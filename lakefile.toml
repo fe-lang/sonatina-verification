@@ -1,15 +1,9 @@
 name = "Prelude"
 version = "0.1.0"
-defaultTargets = ["Prelude", "PreludeTests", "Draft", "Frontend"]
+defaultTargets = ["Prelude", "PreludeTests"]
 
 [[lean_lib]]
 name = "Prelude"
-
-[[lean_lib]]
-name = "Draft"
-
-[[lean_lib]]
-name = "Frontend"
 
 [[lean_lib]]
 name = "PreludeTests"

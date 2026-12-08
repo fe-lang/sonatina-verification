@@ -12,5 +12,5 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: leanprover/lean-action@v1
-      - name: Build the Prelude, the Draft, and their kernel checks
+      - name: Build the Prelude and its kernel checks
         run: lake build

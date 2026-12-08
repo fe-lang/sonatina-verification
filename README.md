@@ -1,6 +1,6 @@
 # Sonatina v2 design proposal
 
-This repository contains the design of a proposed architecutre for Sonatina v2
+This repository contains the design of a proposed architecture for Sonatina v2
 formalized in Lean 4. The proposed architecture is a continuation of the
 research pursued in _FY24-1818: Enhancing Security, Efficiency, and Robustness
 of Sonatina IR Design through Formal Verification_ research grant awarded by
@@ -11,33 +11,19 @@ interfaces and premonoidal string diagrams. Its central problem is
 sequentialization: turning program dependencies into efficient executable code
 by choosing operation order, control flow, sharing, duplication, and storage.
 
-Programs are represented as typed open diagrams. Polynomial boundaries describe
-control alternatives and the values available in each alternative. Wiring
-routes, copies, and discards values, while a linear runtime wire preserves
-effect dependencies. Explicit transformation laws relate different realizations
-of the same computation.
-
-The working hypothesis is that this structure can make sequentialization
-compositional. Interfaces expose the values and control information that must
-survive a computation, allowing alternative sharing and scheduling decisions
-to be considered together with their storage costs. The objective is to retain
-VSDG's optimization freedom while providing systematic operations for
-constructing and comparing sequential implementations.
-
-Implementations and their correctness evidence are constructed together in
-Lean using dependent polynomial specifications. The current implementation
-includes the diagram language, executable and relational semantics, verified
-composition, and dependency ordering and pure-computation merging for a
-straight-line fragment. The broader correspondence with VSDG control, sharing,
-and loop transformations, together with target-specific lowering, remains
-under development.
+The working hypothesis is that separating unordered dependence structure from
+explicit polynomial control-flow realizations (`Int(Poly_*)` and `Para_×`) can
+make sequentialization compositional and target-aware, retaining VSDG's
+optimization freedom while providing systematic operations for constructing and
+comparing sequential implementations.
 
 # Libraries
 
 ## Prelude
 
 A general-purpose constructive Lean 4 prelude for work on polynomial
-interfaces, along with various standard interfaces.
+interfaces, along with various standard interfaces. It is currently frozen as
+the foundational library while the compiler IR architecture is redesigned.
 
 It features a Type-valued identity, decisions, indexed data, Type-valued
 relations and loops, containers as polynomial interfaces, computations and
@@ -52,23 +38,20 @@ comments in the source describe each declaration.
 | `Prelude.Eq`    | Conversion of Lean's `Prop` equality into Type-valued identity. `import Prelude` does not include it. | None               |
 | `Prelude.Axiom` | Optional function extensionality. `import Prelude` does not include it.                               | `Quot.sound`       |
 
-## The Draft
+## Status and archive
 
-`Draft` is a compiler IR on the Prelude. It has one diagram syntax over a
-signature of pure and effectful operations, the function meaning of a diagram,
-the verification of a diagram by its constructors, and an example frontend for
-a typed fragment of Stele. `Frontend` translates the Stele syntax of
-[EquiVM](https://github.com/argotorg/EquiVM) to that fragment, and it compares
-the runs of the compiled functions with the interpreter of EquiVM.
-[PLAN.md](PLAN.md) gives the stages and their status, [CONCEPT.md](CONCEPT.md)
-gives the working design document.
+The earlier ANF-based `Draft` / `Frontend` feasibility probe and prior design
+documents (`CONCEPT.md`, `PLAN.md`, `docs/DESIGN.md`, and
+`outputs/compiler-architecture.md`) are archived on the `archive/draft-anf`
+branch. [NOTES.md](NOTES.md) retains the research observations (`N1`–`N8`) and
+the VSDG / Stele / EVM source contracts.
 
 ## Build
 
 Lean 4.29.0 is pinned in `lean-toolchain`.
 
 ```sh
-lake build    # the Prelude, the Draft, the frontend, and their checks
+lake build    # the Prelude and its kernel checks
 ```
 
 ## LLM Disclosure
