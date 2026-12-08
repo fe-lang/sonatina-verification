@@ -40,6 +40,10 @@ comments in the source describe each declaration.
 
 ## Status and archive
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the current three-layer design
+(RVSDG + flat pure `select` → `Int(Poly_*)` + `Para_×` → EVMLean) and
+milestones `M1`–`M4`.
+
 The earlier ANF-based `Draft` / `Frontend` feasibility probe and prior design
 documents (`CONCEPT.md`, `PLAN.md`, `docs/DESIGN.md`, and
 `outputs/compiler-architecture.md`) are archived on the `archive/draft-anf`
