@@ -51,13 +51,15 @@ incrementally:
 - `Sonatina.Schedule` — straight-line schedule enumeration, Layer 1 → Layer 2 live-bypass compilation, and universal soundness (`toWiring_sound`, `schedules_agree`).
 - `Sonatina.Plan` — bottom-up acyclic symbolic realization DAG (`Plan`), universal live-bypass + `∇` tail-sharing lowering (`Plan.toWiring`), and universal soundness (`Plan.toWiring_sound`).
 - `Sonatina.Proceduralize` — demand analysis (`Demand`, `Region.computeDemand`), general Layer 1 → Layer 2 proceduralization (`Strategy.speculative`, `Strategy.duplicating`, `Strategy.callByNeed` with `γ`-ordering and `∇` tail sharing), constructive static plan verifier (`Plan.verify`), and universal non-strict / speculative soundness (`verify_sound_nonstrict`, `verify_sound_speculative`).
-- `Sonatina.Checks.M1`, `Sonatina.Checks.M2` — Milestone M1 & M2 kernel checks and `#print axioms` audits.
+- `Sonatina.Certify` — direct Layer 2 symbolic verifier (`WiringDiagram.certifyPure` with must-demand anticipation, operator sharing on different operands, explicit `MOV` boxes, and multi-case `Para_×` bypasses), universal soundness (`certifyPure_sound_nonstrict`, `certifyPure_sound_speculative`), and the formal proof of `NOTES.md` Observation N2 (`untagged_four_op_obstruction`).
+- `Sonatina.Cost` — explicit register-machine cost model (`RegStaticCost`, `RegPathCost`) and parameterized EVM stack-machine cost model (`EvmOpCost`, `EvmStaticCost`, `EvmPathCost`, including `DUP`/`POP`/`SWAP` wire adaptation, `JUMPI`/`JUMPDEST`, `Para_×` stored-continuation tag overhead, and `DUP16` reachability).
+- `Sonatina.Checks.M1`, `Sonatina.Checks.M2`, `Sonatina.Checks.M3` — Milestone M1–M3 kernel checks and `#print axioms` audits.
 
 ## Status and archive
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the current three-layer design
 (RVSDG + flat pure `select` → `Int(Poly_*)` + `Para_×` → EVMLean) and
-milestones `M1`–`M4`. Milestones `M1` and `M2` are implemented and verified.
+milestones `M1`–`M4`. Milestones `M1`, `M2`, and `M3` are implemented and verified.
 
 The earlier ANF-based `Draft` / `Frontend` feasibility probe and prior design
 documents (`CONCEPT.md`, `PLAN.md`, `docs/DESIGN.md`, and
@@ -70,7 +72,7 @@ the VSDG / Stele / EVM source contracts.
 Lean 4.29.0 is pinned in `lean-toolchain`.
 
 ```sh
-lake build    # Prelude, PreludeTests, and Sonatina (including M1-M2 checks)
+lake build    # Prelude, PreludeTests, and Sonatina (including M1-M3 checks)
 ```
 
 ## LLM Disclosure

@@ -5,5 +5,8 @@ import Sonatina.Wiring
 import Sonatina.Schedule
 import Sonatina.Plan
 import Sonatina.Proceduralize
+import Sonatina.Certify
+import Sonatina.Cost
 import Sonatina.Checks.M1
 import Sonatina.Checks.M2
+import Sonatina.Checks.M3
