@@ -37,12 +37,25 @@ comments in the source describe each declaration.
 | `Prelude`       | Type-valued identity, decisions, indexed data, relations, containers, and dependent evidence          | None               |
 | `Prelude.Eq`    | Conversion of Lean's `Prop` equality into Type-valued identity. `import Prelude` does not include it. | None               |
 | `Prelude.Axiom` | Optional function extensionality. `import Prelude` does not include it.                               | `Quot.sound`       |
+| `Sonatina`      | Layer 1 RVSDG IR, Layer 2 `Int(Poly_*)` + `Para_×` wirings, partial-state semantics, and scheduling   | None (executable)  |
+
+## Sonatina
+
+`Sonatina` implements the three-layer architecture from [ARCHITECTURE.md](ARCHITECTURE.md)
+incrementally:
+
+- `Sonatina.Signature` — operation signatures over value types and finite linear effect tokens.
+- `Sonatina.Semantics` — small-footprint partial-state separation semantics and disjoint-footprint framing/commutation laws.
+- `Sonatina.Rvsdg` — Layer 1 unordered RVSDG regions + flat pure `select` + declarative order-independent semantics.
+- `Sonatina.Wiring` — Layer 2 `Int(Poly_*)` + `Para_×` open control-flow wiring diagrams, exact finite-control trace (`PolyMap.traceExact`), and trajectory execution.
+- `Sonatina.Schedule` — schedule enumeration, Layer 1 → Layer 2 live-bypass compilation, and universal soundness (`toWiring_sound`, `schedules_agree`).
+- `Sonatina.Checks.M1` — Milestone M1 kernel checks and `#print axioms` audit.
 
 ## Status and archive
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the current three-layer design
 (RVSDG + flat pure `select` → `Int(Poly_*)` + `Para_×` → EVMLean) and
-milestones `M1`–`M4`.
+milestones `M1`–`M4`. Milestone `M1` is implemented and verified.
 
 The earlier ANF-based `Draft` / `Frontend` feasibility probe and prior design
 documents (`CONCEPT.md`, `PLAN.md`, `docs/DESIGN.md`, and
@@ -55,7 +68,7 @@ the VSDG / Stele / EVM source contracts.
 Lean 4.29.0 is pinned in `lean-toolchain`.
 
 ```sh
-lake build    # the Prelude and its kernel checks
+lake build    # Prelude, PreludeTests, and Sonatina (including M1 checks)
 ```
 
 ## LLM Disclosure

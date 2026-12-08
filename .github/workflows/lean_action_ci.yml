@@ -12,5 +12,5 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: leanprover/lean-action@v1
-      - name: Build the Prelude and its kernel checks
+      - name: Build Prelude, PreludeTests, and Sonatina
         run: lake build
