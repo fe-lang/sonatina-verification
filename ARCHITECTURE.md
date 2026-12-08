@@ -19,8 +19,8 @@ Layer 2: Realization IR      (`Int(Poly_*)` + `Para_×` open control-flow wiring
    │   explicit branch order, schedules, tail sharing (`∇`), bypass tags (`Para_×`), loop cuts
    │   target cost comparison (register machine baseline; EVM stack model)
    ▼
-Layer 3: Target Lowering     (EVMLean bytecode / register machine)
-       physical layout assignment, merge coalescing, bytecode emission
+Layer 3: Target Lowering     (Rouvoet co-contextual EVM bytecode → EVMLean / register machine)
+       physical layout assignment, merge coalescing, intrinsically typed jump/stack bytecode
 ```
 
 [NOTES.md](NOTES.md) retains the research observations (`N1`–`N8`) and the
@@ -39,8 +39,8 @@ competing to be the sole IR syntax:
 | **Lawrence (2007)** | The compiler problem: VSDG/RVSDG dependence structure, pure demand & `γ`-ordering (Ch. 3), reuse vs. tail sharing (Ch. 5, Figs. 5.2, 5.6, 5.7), loop cuts (§5.4), and split state chunks (App. B.6). |
 | **Román–Sobociński (2025)** | Semantics inside every Layer 1 region: pure cartesian DAG + linear runtime wire(s) (`R`), centrality of pure operations, and algebraic global-state laws (`get-get`, `put-put`, `put-get`, `get-put`, `get-discard`). |
 | **Kondyrev–Spivak (2026)** | Layer 2 (`Int(Poly_*)` + `Para_×`): polynomial control/data boundaries `Σᵢ y^(Aᵢ)`, tail sharing (`∇`), reuse routing (backward port maps), stored continuations / branch tags (`Para_×` bypasses), traced loops, double-category boundary cells, and operational trajectories. |
-| **Aberlé (2026)** & **Reynolds (2002)** | Compositional verification at stabilized pass/module boundaries (`DepPoly`/`FreeDep`/`Machine`), upgraded with a **partial-state separation algebra** (`Σ₁ • Σ₂ ≃ Σ`) for small-footprint framing (`{P} op {Q} ⇒ {P ∗ R} op {Q ∗ R}`) and footprint-guarded dynamic alias commutation. |
-| **Rouvoet–Krebbers–Visser (2021)** | Optional *construction* mechanism for Layer 3 EVM bytecode (`JUMPDEST` / nameless jump labels with stack-shape safety) or builder combinators over Layer 2—**not** the internal representation of Layer 1. |
+| **Aberlé (2026)** & **Reynolds (2002)** | Operational partial-state separation algebra (`(Σ, •, ε)`, separating conjunction `∗`, small-footprint framing `{P} op {Q} ⇒ {P ∗ R} op {Q ∗ R}`, and dynamic alias separation `i ↦ v₁ ∗ j ↦ v₂ ⇒ i ≠ j`); compositional verification at stabilized pass/module boundaries (`DepPoly`/`FreeDep`/`Machine`). |
+| **Rouvoet–Krebbers–Visser (2021)** | **Required Layer 3 EVM bytecode representation**: co-contextual nameless-label `Bytecode` (`K = (E, I)`, PRSA `K₁ • K₂ ≃ K`) enforcing stack-shape safety and valid `JUMPDEST` binding by construction (and optionally builder combinators over Layer 2)—**not** the internal representation of Layer 1. |
 
 ---
 
@@ -155,11 +155,21 @@ bytecode or register-machine code):
   case `Aᵢ`.
 - Inserts moves / `DUP` / `SWAP` / spills to reconcile layouts at `∇` merges
   and `Para_×` bypass boundaries.
-- Emits bytecode with no target-only failures (no `StackUnderflow`,
-  `StackOverflow`, or `BadJumpDestination`; gas sufficiency for terminating
-  runs, per [NOTES.md](NOTES.md#stele-and-evm-failure-gas-and-loops)).
-- Rouvoet–Krebbers–Visser's co-contextual nameless-label `Bytecode` is an
-  optional encoding here for jump-target and stack-shape safety by construction.
+- **Required EVM bytecode representation (Rouvoet–Krebbers–Visser 2021):**
+  Layer 2 `WiringDiagram`s lower into **intrinsically typed, co-contextual
+  nameless-label `Bytecode`** indexed by stack-shape transitions `⟨ψ₁ { ψ₂ ⟩`
+  and co-contextual label interfaces `K = (E, I)` (linear exports `E`, relevant
+  imports `I`) composed via the proof-relevant separation algebra
+  `K₁ • K₂ ≃ K` (`⊔`, `∪`, `Binds`), using separation-logic combinators
+  (`∗`, `Emp`, framing) to assemble jumps, `JUMPDEST`s, branches, loops, and
+  `Para_×` return labels without name capture or manual label tables.
+- Only **closed** bytecode (`K = ([], [])`) is resolved/serialized to raw EVM
+  bytes (`List UInt8`), guaranteeing by construction that every `JUMP`/`JUMPI`
+  resolves to a uniquely bound `JUMPDEST` with matching stack shape—no
+  `StackUnderflow`, `StackOverflow`, or `BadJumpDestination`, and gas
+  sufficiency for terminating runs (per
+  [NOTES.md](NOTES.md#stele-and-evm-failure-gas-and-loops))—and verified
+  against real `EVMLean` (`Ethereum.EVM.D_J`, `Xstep`, `X`).
 
 ---
 
@@ -167,13 +177,17 @@ bytecode or register-machine code):
 
 ### Two-tier state semantics
 
-In the operational semantics, the machine state forms a **partial-state
-separation algebra** `(Σ, •, ε)` (disjoint storage/memory/exit footprints):
-- Static `Eff` tokens in Layer 1 denote disjoint footprints, so operations on
-  disjoint tokens commute and frame automatically without global-state
-  boilerplate.
-- Dynamic non-aliasing (`i ↦ v₁ ∗ j ↦ v₂` ⇒ `i ≠ j`) justifies guarded
-  commutation rewrites on shared memory/mapping tokens.
+In the operational semantics, machine states form an explicit **partial-state
+separation algebra** `(Σ, •, ε)` (partial commutative monoid with separating
+conjunction `∗`, magic wand `−∗`, and a small-footprint Frame Rule):
+- **Static separation:** token-indexed partial footprints
+  `(e : Eff) → Option (Part e)` instantiate `(Σ, •, ε)`, so Layer 1 operations
+  touching disjoint static `Eff` tokens commute and frame automatically without
+  global-state boilerplate.
+- **Dynamic separation:** partial storage/memory maps (`Key ⇀ Val`) instantiate
+  `(Σ, •, ε)` under disjoint union, so `i ↦ v₁ ∗ j ↦ v₂` implies `i ≠ j` and
+  justifies guarded commutation rewrites (`sstore(i, v)` past `sload(j)`) on
+  shared coarse tokens (`Storage`/`Memory`).
 
 ### Verification discipline
 
@@ -212,11 +226,20 @@ proofs—not on verification-framework plumbing:
    Layer 2; validate against Lawrence's register-machine cost table in
    [NOTES.md](NOTES.md#figure-57-incompatible-sharing-opportunities-and-speculation)
    and an EVM stack cost model.
-4. **M4 — Loops, independent Stele semantics, and EVM slice.**
-   `θ`-loop lowering to `Int(Poly_*)` trace covering **Lawrence Figures 5.9
-   and 5.10** (unpeeling, unrolling, invariant hoisting); small Stele subset
-   with an **independent** big-step semantics proven sound against Layer 1;
-   end-to-end Layer 2 → EVMLean bytecode slice with cost comparison.
+4. **M4 — Loops, separation-algebra semantics, Stele, and Rouvoet EVM slice.**
+   - `θ`-loop lowering to `Int(Poly_*)` trace covering **Lawrence Figures 5.8,
+     5.9, and 5.10** (rolled, unpeeled, unrolled, pipelined, and loop-invariant
+     hoisting).
+   - Explicit **partial-state separation algebra** `(Σ, •, ε)` + small-footprint
+     Frame Rule in `Sonatina/Semantics.lean` covering both static `Eff`
+     footprints and dynamic storage/mapping separation
+     (`i ↦ v₁ ∗ j ↦ v₂ ⇒ i ≠ j`).
+   - Small Stele subset with an **independent** big-step semantics proven sound
+     against Layer 1, bridged from the pinned `EquiVM` `Stele` AST.
+   - End-to-end Layer 2 → **Rouvoet–Krebbers–Visser co-contextual nameless-label
+     EVM `Bytecode`** (`K = (E, I)`, `K₁ • K₂ ≃ K`, intrinsic stack-shape and
+     `JUMPDEST` safety) → raw EVM bytes verified against real `EVMLean`
+     (`Ethereum.EVM.D_J`, `Xstep`, `X`), with cost comparison.
 
 ---
 
@@ -227,6 +250,14 @@ proofs—not on verification-framework plumbing:
 - **Do not embed Rouvoet `K₁ • K₂ ≃ K` splitting witnesses inside Layer 1.**
   Layer 1 must remain flat and directly analyzable for CSE, demand analysis,
   and sharing search.
+- **Do not bypass Rouvoet's co-contextual `Bytecode` in Layer 3 with an untyped
+  symbolic-label assembler.** Jump binding and stack-shape preservation at
+  every `JUMPDEST` / `JUMP` / `JUMPI` must be enforced intrinsically via
+  `K = (E, I)` and `K₁ • K₂ ≃ K` before byte serialization.
+- **Do not conflate static `Eff` token maps with a full partial-state
+  separation algebra.** Keep `(Σ, •, ε)` explicit in the semantics layer so
+  both static token framing and dynamic alias separation (`i ≠ j`) share the
+  same Frame Rule.
 - **Do not couple IR exploration to `Type`-valued run isomorphisms or `.refl`
   kernel reduction of soundness proofs.** Prove soundness in `Prop` first;
   lift stable interfaces to `Prelude` later.
