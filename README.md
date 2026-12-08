@@ -48,14 +48,16 @@ incrementally:
 - `Sonatina.Semantics` — small-footprint partial-state separation semantics and disjoint-footprint framing/commutation laws.
 - `Sonatina.Rvsdg` — Layer 1 unordered RVSDG regions + flat pure `select` + declarative order-independent semantics.
 - `Sonatina.Wiring` — Layer 2 `Int(Poly_*)` + `Para_×` open control-flow wiring diagrams, exact finite-control trace (`PolyMap.traceExact`), and trajectory execution.
-- `Sonatina.Schedule` — schedule enumeration, Layer 1 → Layer 2 live-bypass compilation, and universal soundness (`toWiring_sound`, `schedules_agree`).
-- `Sonatina.Checks.M1` — Milestone M1 kernel checks and `#print axioms` audit.
+- `Sonatina.Schedule` — straight-line schedule enumeration, Layer 1 → Layer 2 live-bypass compilation, and universal soundness (`toWiring_sound`, `schedules_agree`).
+- `Sonatina.Plan` — bottom-up acyclic symbolic realization DAG (`Plan`), universal live-bypass + `∇` tail-sharing lowering (`Plan.toWiring`), and universal soundness (`Plan.toWiring_sound`).
+- `Sonatina.Proceduralize` — demand analysis (`Demand`, `Region.computeDemand`), general Layer 1 → Layer 2 proceduralization (`Strategy.speculative`, `Strategy.duplicating`, `Strategy.callByNeed` with `γ`-ordering and `∇` tail sharing), constructive static plan verifier (`Plan.verify`), and universal non-strict / speculative soundness (`verify_sound_nonstrict`, `verify_sound_speculative`).
+- `Sonatina.Checks.M1`, `Sonatina.Checks.M2` — Milestone M1 & M2 kernel checks and `#print axioms` audits.
 
 ## Status and archive
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the current three-layer design
 (RVSDG + flat pure `select` → `Int(Poly_*)` + `Para_×` → EVMLean) and
-milestones `M1`–`M4`. Milestone `M1` is implemented and verified.
+milestones `M1`–`M4`. Milestones `M1` and `M2` are implemented and verified.
 
 The earlier ANF-based `Draft` / `Frontend` feasibility probe and prior design
 documents (`CONCEPT.md`, `PLAN.md`, `docs/DESIGN.md`, and
@@ -68,7 +70,7 @@ the VSDG / Stele / EVM source contracts.
 Lean 4.29.0 is pinned in `lean-toolchain`.
 
 ```sh
-lake build    # Prelude, PreludeTests, and Sonatina (including M1 checks)
+lake build    # Prelude, PreludeTests, and Sonatina (including M1-M2 checks)
 ```
 
 ## LLM Disclosure

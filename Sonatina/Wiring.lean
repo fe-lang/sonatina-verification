@@ -244,6 +244,27 @@ def peakLivePorts (w : WiringDiagram S) : Nat :=
 def usesBypassTag (w : WiringDiagram S) : Bool :=
   w.boxes.any fun b => b.bypass.length > 1
 
+/-- Sequence of operations executed along a Layer 2 trajectory `log`. -/
+def executedOps (w : WiringDiagram S) (log : List Nat) : List S.Op :=
+  log.filterMap fun i =>
+    match nth? w.boxes i with
+    | none => none
+    | some bspec =>
+        match bspec.kind with
+        | .op o => some o
+        | .branch _ => none
+
+/-- Number of dynamic executions of operation `o` along trajectory `log`. -/
+def dynamicOpCount [DecidableEq S.Op] (w : WiringDiagram S) (log : List Nat) (o : S.Op) : Nat :=
+  (w.executedOps log).foldl (fun acc o' => if o' = o then acc + 1 else acc) 0
+
+/-- Number of static boxes executing operation `o`. -/
+def staticCountOf [DecidableEq S.Op] (w : WiringDiagram S) (o : S.Op) : Nat :=
+  w.boxes.foldl (fun acc b =>
+    match b.kind with
+    | .op o' => if o' = o then acc + 1 else acc
+    | .branch _ => acc) 0
+
 /-- Follow one `WireRoute` on a port-value vector. -/
 def routeVals {α : Type} (r : WireRoute) (vals : List α) : Option (Dest × List α) :=
   match PolyMap.pullPorts r.portSrc vals with
@@ -351,6 +372,21 @@ inductive Reaches {Val : Ty → Type} {Part : Eff → Type} [DecidableEq Eff]
       (hnext : routeVals nextRoute ((splitAt (bspec.bypass.portCount m) vals).1 ++ boxOutVals) =
         some (nextDest, nextVals))
       (htail : Reaches sem asBool w nextDest nextVals s' outCase finalVals sFinal log) :
+      Reaches sem asBool w (.box i m c) vals s outCase finalVals sFinal (i :: log)
+  | stepBranch {i m c : Nat} {bspec : BoxSpec S} {routes : List (Option WireRoute)}
+      {boolTy : Ty} {vals nextVals finalVals : List (Tagged Val)} {v : Tagged Val} {b : Bool}
+      {s sFinal : State Part} {nextRoute : WireRoute} {nextDest : Dest}
+      {outCase : Nat} {log : List Nat}
+      (hbox : w.boxes[i]? = some bspec)
+      (hroutes : w.afterBox[i]? = some routes)
+      (hkind : bspec.kind = .branch boolTy)
+      (hin : (splitAt (bspec.bypass.portCount m) vals).2 = [v])
+      (hbool : asBool v = some b)
+      (hroute : routes[Boundary.prodCase bspec.kind.outBoundary m (if b then 0 else 1)]? =
+        some (some nextRoute))
+      (hnext : routeVals nextRoute (splitAt (bspec.bypass.portCount m) vals).1 =
+        some (nextDest, nextVals))
+      (htail : Reaches sem asBool w nextDest nextVals s outCase finalVals sFinal log) :
       Reaches sem asBool w (.box i m c) vals s outCase finalVals sFinal (i :: log)
 
 end WiringDiagram

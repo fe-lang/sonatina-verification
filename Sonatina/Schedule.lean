@@ -83,7 +83,7 @@ def nodeOutRefs (r : Region S) (u : NodeId) : List ValRef :=
   | some nd =>
       match nd with
       | .op o _ _ => (List.range (S.outVals o).length).map (ValRef.res u)
-      | .select _ _ _ => []
+      | .select _ _ _ _ => []
       | .gamma _ _ _ _ => []
       | .theta _ _ _ => []
 
@@ -124,10 +124,10 @@ def buildBoxes (r : Region S) :
                           | some (restBoxes, restAfter) =>
                               some (bspec :: restBoxes, [some nextRoute] :: restAfter)
                           | none => none
-                      | .select _ _ _ => none
+                      | .select _ _ _ _ => none
                       | .gamma _ _ _ _ => none
                       | .theta _ _ _ => none
-          | .select _ _ _ => none
+          | .select _ _ _ _ => none
           | .gamma _ _ _ _ => none
           | .theta _ _ _ => none
 
@@ -167,7 +167,7 @@ def toWiring (r : Region S) (sched : List NodeId) : Option (WiringDiagram S) :=
                         afterBox := afterBox
                       }
                   | none => none
-              | .select _ _ _ => none
+              | .select _ _ _ _ => none
               | .gamma _ _ _ _ => none
               | .theta _ _ _ => none
 
@@ -555,7 +555,7 @@ theorem valuation_out_typed {Val : Ty → Type} {Part : Eff → Type} [Decidable
                           have hqv := hvOutv q
                           rw [hvx] at hqv
                           exact typedVals_getElem? htv htx hqv.symm
-                        | select _ _ _ => simp [hnv] at htx
+                        | select _ _ _ _ => rcases hwf.opOnly v _ hnv with ⟨_, _, _, hc⟩; cases hc
                         | gamma _ _ _ _ => simp [hnv] at htx
                         | theta _ _ _ => simp [hnv] at htx
                   · exact ihx ts' ys' (fun r' hr' => hdep r' (List.mem_cons_of_mem x hr')) hts' hys'

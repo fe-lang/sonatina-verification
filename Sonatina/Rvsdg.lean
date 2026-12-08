@@ -56,7 +56,7 @@ mutual
     /-- Primitive pure or effectful operation with explicit value and linear effect inputs. -/
     | op (o : S.Op) (valArgs : List ValRef) (effArgs : List (Eff × EffRef Eff))
     /-- Flat pure value multiplexer (Lawrence pure γ-node): sits directly in the DAG. -/
-    | select (cond : ValRef) (onTrue : List ValRef) (onFalse : List ValRef)
+    | select (outTys : List Ty) (cond : ValRef) (onTrue : List ValRef) (onFalse : List ValRef)
     /-- Structured conditional region (for effectful / guarded branches). -/
     | gamma (cond : ValRef) (valArgs : List ValRef) (effArgs : List (Eff × EffRef Eff))
         (branches : List (Region S))
@@ -117,14 +117,14 @@ variable {Ty Eff : Type} {S : Signature Ty Eff}
 /-- All `ValRef`s directly read by a node. -/
 def valInputs : Node S → List ValRef
   | .op _ vs _ => vs
-  | .select c ts fs => c :: (ts ++ fs)
+  | .select _ c ts fs => c :: (ts ++ fs)
   | .gamma c vs _ _ => c :: vs
   | .theta vs _ _ => vs
 
 /-- All `EffRef`s directly consumed by a node. -/
 def effInputs : Node S → List (Eff × EffRef Eff)
   | .op _ _ es => es
-  | .select _ _ _ => []
+  | .select _ _ _ _ => []
   | .gamma _ _ es _ => es
   | .theta _ es _ => es
 
@@ -157,7 +157,7 @@ variable {Ty Eff : Type} {S : Signature Ty Eff}
 def IsOpOnly (r : Region S) : Prop :=
   ∀ (u : NodeId) (nd : Node S), r.nodes[u]? = some nd → ∃ o vs es, nd = .op o vs es
 
-/-- The type of a `ValRef` in an op-only region. -/
+/-- The type of a `ValRef` in an op/select region. -/
 def valRefType? (r : Region S) : ValRef → Option Ty
   | .arg i => nth? r.inVals i
   | .res u p =>
@@ -166,7 +166,7 @@ def valRefType? (r : Region S) : ValRef → Option Ty
       | some nd =>
           match nd with
           | .op o _ _ => nth? (S.outVals o) p
-          | .select _ _ _ => none
+          | .select outTys _ _ _ => nth? outTys p
           | .gamma _ _ _ _ => none
           | .theta _ _ _ => none
 
@@ -262,6 +262,89 @@ def Eval {Val : Ty → Type} {Part : Eff → Type} [DecidableEq Eff]
     (argVals : List (Tagged Val)) (s₀ : State Part)
     (resVals : List (Tagged Val)) (sOut : State Part) : Prop :=
   ∃ val : Valuation sem r argVals s₀,
+    r.outVals.mapM val.valOf = some resVals ∧
+    (∀ e ref, (e, ref) ∈ r.outEffs → val.effOf e ref = some (sOut e)) ∧
+    (∀ e, e ∉ r.inEffs → sOut e = s₀ e)
+
+/-! ### M2: Flat pure `select` regions (non-strict declarative semantics, Lawrence §2.7.2) -/
+
+/-- Every node in the region is either a primitive `.op` or a flat pure `.select`. -/
+def IsOpOrSelect (r : Region S) : Prop :=
+  ∀ (u : NodeId) (nd : Node S), r.nodes[u]? = some nd →
+    (∃ o vs es, nd = .op o vs es) ∨ (∃ outTys c ts fs, nd = .select outTys c ts fs)
+
+/-- Well-formedness of a Layer 1 region containing primitive `.op`s (pure or effectful) and
+flat pure `.select` nodes. -/
+structure WellFormedSelect (boolTy : Ty) (r : Region S) : Prop where
+  opOrSelect : r.IsOpOrSelect
+  inEffs_nodup : r.inEffs.Nodup
+  outEffs_keys : r.outEffs.map Prod.fst = r.inEffs
+  outVals_typed : ∀ ref ∈ r.outVals, (r.valRefType? ref).isSome
+  outEffs_produced : ∀ p ∈ r.outEffs, r.EffProduced p.1 p.2
+  op_wf : ∀ (u : NodeId) (o : S.Op) (vs : List ValRef) (es : List (Eff × EffRef Eff)),
+    r.nodes[u]? = some (.op o vs es) →
+    (S.effects o).Nodup ∧
+    es.map Prod.fst = S.effects o ∧
+    vs.mapM r.valRefType? = some (S.inVals o) ∧
+    ∀ p ∈ es, r.EffProduced p.1 p.2
+  select_wf : ∀ (u : NodeId) (outTys : List Ty) (c : ValRef) (ts fs : List ValRef),
+    r.nodes[u]? = some (.select outTys c ts fs) →
+    r.valRefType? c = some boolTy ∧
+    ts.mapM r.valRefType? = some outTys ∧
+    fs.mapM r.valRefType? = some outTys
+  eff_linear_nodes : ∀ (u₁ u₂ : NodeId) (o₁ o₂ : S.Op) (vs₁ vs₂ : List ValRef)
+    (es₁ es₂ : List (Eff × EffRef Eff)) (e : Eff) (ref : EffRef Eff),
+    r.nodes[u₁]? = some (.op o₁ vs₁ es₁) →
+    r.nodes[u₂]? = some (.op o₂ vs₂ es₂) →
+    (e, ref) ∈ es₁ → (e, ref) ∈ es₂ → u₁ = u₂
+  eff_linear_exit : ∀ (u : NodeId) (o : S.Op) (vs : List ValRef) (es : List (Eff × EffRef Eff))
+    (e : Eff) (ref : EffRef Eff),
+    r.nodes[u]? = some (.op o vs es) →
+    (e, ref) ∈ es → (e, ref) ∉ r.outEffs
+  acyclic : ∃ topo : List NodeId, r.ValidSchedule topo
+
+/-- Boolean decoder law: every value of type `boolTy` decodes to a boolean. -/
+def BoolSem {Val : Ty → Type} (boolTy : Ty) (asBool : Tagged Val → Option Bool) : Prop :=
+  ∀ v : Tagged Val, v.1 = boolTy → ∃ b, asBool v = some b
+
+/-- Totality of pure operations (required for speculative evaluation, Lawrence §2.2.3). -/
+def TotalPure {Val : Ty → Type} {Part : Eff → Type} (sem : OpSem S Val Part) : Prop :=
+  ∀ o args, S.effects o = [] → TypedVals (S.inVals o) args →
+    ∃ outs, sem.eval o args [] = some (outs, [])
+
+/-- Non-strict, order-independent declarative valuation of a Layer 1 region with `.op` and flat
+pure `.select` nodes (Lawrence §2.7.2: unselected arms of `select` need not be defined). -/
+structure SelectValuation {Val : Ty → Type} {Part : Eff → Type} [DecidableEq Eff]
+    (sem : OpSem S Val Part) (asBool : Tagged Val → Option Bool) (r : Region S)
+    (argVals : List (Tagged Val)) (s₀ : State Part) where
+  valOf : ValRef → Option (Tagged Val)
+  effOf : (e : Eff) → EffRef Eff → Option (Part e)
+  arg_eq : ∀ i, i < argVals.length → valOf (.arg i) = argVals[i]?
+  entry_eq : ∀ e, e ∈ r.inEffs → effOf e (.entry e) = some (s₀ e)
+  op_eq : ∀ (u : NodeId) (o : S.Op) (vs : List ValRef) (es : List (Eff × EffRef Eff)),
+    r.nodes[u]? = some (.op o vs es) →
+    (S.effects o ≠ [] ∨ ∃ p, (valOf (.res u p)).isSome) →
+    ∃ vInputs fpIn vOutputs fpOut,
+      vs.mapM valOf = some vInputs ∧
+      es.mapM (fun p => (effOf p.1 p.2).map fun v => (⟨p.1, v⟩ : (e : Eff) × Part e)) = some fpIn ∧
+      sem.eval o vInputs fpIn = some (vOutputs, fpOut) ∧
+      (∀ p, valOf (.res u p) = vOutputs[p]?) ∧
+      (∀ e v, ⟨e, v⟩ ∈ fpOut → effOf e (.after u e) = some v)
+  select_eq : ∀ (u : NodeId) (outTys : List Ty) (c : ValRef) (ts fs : List ValRef),
+    r.nodes[u]? = some (.select outTys c ts fs) →
+    (∃ p, (valOf (.res u p)).isSome) →
+    ∃ cVal b,
+      valOf c = some cVal ∧
+      asBool cVal = some b ∧
+      (b = true → ∃ vOut, ts.mapM valOf = some vOut ∧ ∀ p, valOf (.res u p) = vOut[p]?) ∧
+      (b = false → ∃ vOut, fs.mapM valOf = some vOut ∧ ∀ p, valOf (.res u p) = vOut[p]?)
+
+/-- Declarative non-strict evaluation relation for a Layer 1 `.op` + `.select` region. -/
+def EvalSelect {Val : Ty → Type} {Part : Eff → Type} [DecidableEq Eff]
+    (sem : OpSem S Val Part) (asBool : Tagged Val → Option Bool) (r : Region S)
+    (argVals : List (Tagged Val)) (s₀ : State Part)
+    (resVals : List (Tagged Val)) (sOut : State Part) : Prop :=
+  ∃ val : SelectValuation sem asBool r argVals s₀,
     r.outVals.mapM val.valOf = some resVals ∧
     (∀ e ref, (e, ref) ∈ r.outEffs → val.effOf e ref = some (sOut e)) ∧
     (∀ e, e ∉ r.inEffs → sOut e = s₀ e)
