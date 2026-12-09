@@ -197,17 +197,20 @@ conjunction `∗`, magic wand `−∗`, and a small-footprint Frame Rule):
   Semantic correctness proofs (`Layer 1 ⟶ Layer 2 ⟶ Layer 3` refinement,
   rewrite soundness, independent source semantics) live in **`Prop`** while
   the IR and passes are actively evolving.
-- **Compositional boundary lifting later.** `Prelude` stays frozen. Once a
-  layer interface and pass contract stabilize, its boundary contract can be
-  lifted into `Prelude`'s constructive Aberlé `DepPoly`/`FreeDep`/`Machine`
-  layer with small-footprint separation framing.
+- **Compositional boundary lifting (required in M5).** `Prelude` stays frozen
+  during M1–M4. Once Layer 1–3 interfaces stabilize in M4, their internal pass
+  and machine boundaries **must** be lifted in **M5** into `Prelude`'s
+  constructive Aberlé `DepPoly`/`FreeDep`/`Machine` layer with small-footprint
+  separation framing (leaving only the Mathlib-bound `EvmBridge` / `EquiVM`
+  outer edges in `Prop`).
 
 ---
 
 ## Milestones
 
-Each milestone is gated on concrete compiler capabilities and `Prop` soundness
-proofs—not on verification-framework plumbing:
+Milestones M1–M4 are gated on concrete compiler capabilities and `Prop`
+soundness proofs—not premature verification plumbing—followed by M5 lifting the
+stabilized boundaries into `Prelude`'s Aberlé layer:
 
 1. **M1 — Core Layer 1 & Layer 2 + straight-line scheduling.**
    Concrete RVSDG + `Int(Poly_*)` types, operational interpreters, and
@@ -240,6 +243,19 @@ proofs—not on verification-framework plumbing:
      EVM `Bytecode`** (`K = (E, I)`, `K₁ • K₂ ≃ K`, intrinsic stack-shape and
      `JUMPDEST` safety) → raw EVM bytes verified against real `EVMLean`
      (`Ethereum.EVM.D_J`, `Xstep`, `X`), with cost comparison.
+5. **M5 — Compositional Aberlé `DepPoly`/`FreeDep`/`Machine` lifting & separation framing.**
+   - Connect `Signature` / `OpSem` / `Outcome` directly to
+     `Prelude.Container.runtime` and `Prelude.Container.Machine` (reusing
+     `Prelude` directly; no duplicate `Container`/`Free`/`DepPoly`/`Machine`
+     definitions in `Sonatina/`).
+   - Build a constructive, zero-axiom **small-footprint Frame combinator on
+     `Prelude`'s `DepPoly`** using the `PMap` partial-state separation algebra
+     (upgrading Aberlé's `DepPoly` from Hoare logic to separation logic).
+   - Lift the stabilized **Layer 1 ↔ Layer 2** and **Layer 2 ↔ Layer 3
+     (Rouvoet `Bytecode`)** refinement/safety contracts into composable
+     `Prelude` `ImplDep`/`DepPoly` boundary specifications composed via
+     `ImplDep.comp` (keeping only the Mathlib-dependent `EvmBridge` / `EquiVM`
+     outer edges in `Prop`).
 
 ---
 
@@ -258,8 +274,10 @@ proofs—not on verification-framework plumbing:
   separation algebra.** Keep `(Σ, •, ε)` explicit in the semantics layer so
   both static token framing and dynamic alias separation (`i ≠ j`) share the
   same Frame Rule.
-- **Do not couple IR exploration to `Type`-valued run isomorphisms or `.refl`
-  kernel reduction of soundness proofs.** Prove soundness in `Prop` first;
-  lift stable interfaces to `Prelude` later.
+- **Do not couple M1–M4 IR exploration to `Type`-valued run isomorphisms, and
+  do not phase out `Prelude`'s Aberlé layer.** Prove soundness in `Prop` during
+  M1–M4, then lift the stabilized Layer 1–3 boundaries to `Prelude`'s
+  `DepPoly`/`FreeDep`/`Machine` in M5; never duplicate `Prelude`'s container or
+  machine types in `Sonatina/`.
 - **Do not define a frontend's source contract via the emitted IR's runner.**
   Source semantics must be independent of compilation.
