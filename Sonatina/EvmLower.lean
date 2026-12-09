@@ -15,8 +15,8 @@ The stack of the machine at a destination with the values `bypass ++ ins`:
   value on top;
 - at an operation box with more than one bypass case: `ins ++ [a] ++ bypass`, where `a` is the
   address of the label after the box for the bypass case. The cases share the code of the
-  operation, and the code after it is a `JUMP` to this address: the stored continuation of the
-  `Para_×` form;
+  operation, and the code after it is a return point, a `JUMP` to this address with the labels
+  after the box as its references: the stored continuation of the `Para_×` form;
 - at the exit `0`: the values, the first value on top.
 
 The listing is the code of the entry route, the code of each box in order, and the label of the
@@ -25,8 +25,8 @@ exit:
 - an operation box with one bypass case: its label, the code of the operation, and the code of
   the route after it;
 - an operation box with more bypass cases: the label of the shared code, the code of the
-  operation, the `JUMP` to the address on the stack, and for each bypass case the label after
-  the box with the code of its route;
+  operation, the return point with the `JUMP` to the address on the stack, and for each bypass
+  case the label after the box with the code of its route;
 - a branch box, for each bypass case: its label, a jump on the flag to the label of the true
   case, the code of the route of the false case, the label of the true case, and the code of
   its route.
@@ -266,23 +266,32 @@ def afterCase (w : WiringDiagram S) (i : Nat) (o : S.Op) (b : Nat)
     | some tc => some (.label (afterLabel i m ((S.outVals o).length + b)) :: tc)
   else none
 
-/-- The return from the shared code of an operation with `q` outputs: a `JUMP` to the address
-below the output. There is no code for more than one output. -/
-def returnCode : Nat → Option (List Opcode)
-  | 0 => some [.jump]
+/-- The labels after the shared code of box `i`, on a stack of `n` words: one for each bypass
+case of `cases`, with its index from `m`. -/
+def afterLabels {α : Type} (i n : Nat) : Nat → List α → List EvmLabel
+  | _, [] => []
+  | m, _ :: cases => afterLabel i m n :: afterLabels i n (m + 1) cases
+
+/-- The return from the shared code of an operation with `q` outputs: a return point, the
+`JUMP` to the address below the output, with the labels `ℓs` that it can leave to as its
+references. There is no code for more than one output. -/
+def returnCode (ℓs : List EvmLabel) : Nat → Option (List (Point evmTarget EvmLabel))
+  | 0 => some [.ret .jump ℓs]
   | q + 1 =>
       match q with
-      | 0 => some [.swap ⟨0, by decide⟩, .jump]
+      | 0 => some [.plain (.swap ⟨0, by decide⟩), .ret .jump ℓs]
       | _ + 1 => none
 
 /-- The code of an operation box with the bypass cases `cases` of `b` values each: the label
 of the shared code, the code of the operation above the address of the label after the box, the
-return to this address, and the code after the box for each bypass case. -/
+return to this address with the label after the box for each bypass case as its references, and
+the code after the box for each bypass case. -/
 def sharedBoxCode (ops : OpCode S) (w : WiringDiagram S) (i : Nat) (o : S.Op) (b : Nat)
     (cases : List (List Ty)) (routes : List (Option WireRoute)) :
     Option (List (Point evmTarget EvmLabel)) :=
   if (S.inVals o).length + ops.extra o + (b + 1) ≤ 1024 then
-    match returnCode (S.outVals o).length with
+    match returnCode (afterLabels i ((S.outVals o).length + b) 0 cases)
+        (S.outVals o).length with
     | none => none
     | some rc =>
         match concatCases (afterCase w i o b routes) 0 cases with
@@ -290,7 +299,7 @@ def sharedBoxCode (ops : OpCode S) (w : WiringDiagram S) (i : Nat) (o : S.Op) (b
         | some ac =>
             some (.label (sharedLabel i (S.inVals o).length ((S.outVals o).length + b) b) ::
               (ops.code o (.ret ((S.outVals o).length + b) :: Entry.words b) (.inner i) ++
-                (plainPoints rc ++ ac)))
+                (rc ++ ac)))
   else none
 
 /-- The code of a branch box for the bypass case `m` with the values `B`: the label of the

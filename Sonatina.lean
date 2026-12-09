@@ -67,4 +67,5 @@ import Sonatina.Checks.EvmSeparation
 import Sonatina.Checks.VerifiedBytecode
 import Sonatina.Checks.BytecodeFrame
 import Sonatina.Checks.EvmStructural
+import Sonatina.Checks.EvmLowerStructural
 import Sonatina.Checks.EvmStorageFrame

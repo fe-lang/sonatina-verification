@@ -14,8 +14,9 @@ label is a `JUMPDEST`.
 `evmPlainPost` and `evmJumpPost` are the types of the instructions on stack shapes. A stack has
 at most 1024 entries. A `JUMP` to an address on the stack has a type on the address of a label
 of `k` words above `k` words exactly. `evmRetPost` is the type of a return point: a `JUMP` on
-such a stack, where each reference of the return point is to a label of `k` words
-(`Entry.returnOn`). A return point with a type has the type of its `JUMP` (`evmRetPost_plain`).
+such a stack, where the return point has a reference and each of its references is to a label
+of `k` words (`Entry.returnOn`). A return point with a type has the type of its `JUMP`
+(`evmRetPost_plain`).
 
 The machine code of a listing has the size of the listing (`codeSize_assembleAt`), the address
 of a label is the size of the points before its binder (`labelOffset_binder`), and this address
@@ -114,13 +115,15 @@ def jumpOn : List Entry → Option (Option (List Entry))
 
 /-- The type of a return with references to labels of the shapes `targets`: the address of a
 label of `k` words above `k` words exactly, where the shape of each reference is `k` words.
-Control does not go to the next instruction. -/
-def returnOn (targets : List (List Entry)) : List Entry → Option (Option (List Entry))
-  | [] => none
-  | .word :: _ => none
-  | .ret k :: ψ =>
+A return with no reference has no type: it has no label to leave to. Control does not go to
+the next instruction. -/
+def returnOn : (targets : List (List Entry)) → List Entry → Option (Option (List Entry))
+  | [], _ => none
+  | _ :: _, [] => none
+  | _ :: _, .word :: _ => none
+  | t :: ts, .ret k :: ψ =>
     if ψ = words k then
-      match targets.all fun t => decide (t = words k) with
+      match (t :: ts).all fun t => decide (t = words k) with
       | true => some none
       | false => none
     else none
@@ -193,25 +196,35 @@ def evmRetPost (o : Opcode) (targets : List (List Entry)) (ψ : List Entry) :
 theorem Entry.jumpOn_of_returnOn {targets : List (List Entry)} {ψ : List Entry}
     {x : Option (List Entry)} (h : Entry.returnOn targets ψ = some x) :
     Entry.jumpOn ψ = some x := by
-  cases ψ with
+  cases targets with
   | nil => cases h
-  | cons e ψ =>
-    cases e with
-    | word => cases h
-    | ret k =>
-      show (if ψ = Entry.words k then some none else none) = some x
-      change (if ψ = Entry.words k then
-        (match targets.all fun t => decide (t = Entry.words k) with
-          | true => some none
-          | false => none) else none) = some x at h
-      by_cases hψ : ψ = Entry.words k
-      · rw [if_pos hψ] at h
-        rw [if_pos hψ]
-        cases hall : targets.all fun t => decide (t = Entry.words k) with
-        | true => rw [hall] at h; exact h
-        | false => rw [hall] at h; cases h
-      · rw [if_neg hψ] at h
-        cases h
+  | cons t ts =>
+    cases ψ with
+    | nil => cases h
+    | cons e ψ =>
+      cases e with
+      | word => cases h
+      | ret k =>
+        show (if ψ = Entry.words k then some none else none) = some x
+        change (if ψ = Entry.words k then
+          (match (t :: ts).all fun t => decide (t = Entry.words k) with
+            | true => some none
+            | false => none) else none) = some x at h
+        by_cases hψ : ψ = Entry.words k
+        · rw [if_pos hψ] at h
+          rw [if_pos hψ]
+          cases hall : (t :: ts).all fun t => decide (t = Entry.words k) with
+          | true => rw [hall] at h; exact h
+          | false => rw [hall] at h; cases h
+        · rw [if_neg hψ] at h
+          cases h
+
+/-- A return with a type has a reference. -/
+theorem Entry.returnOn_ne_nil {targets : List (List Entry)} {ψ : List Entry}
+    {x : Option (List Entry)} (h : Entry.returnOn targets ψ = some x) : targets ≠ [] := by
+  cases targets with
+  | nil => cases h
+  | cons t ts => exact List.cons_ne_nil t ts
 
 /-- A return point with a type is a `JUMP`, with its type as an instruction with no label. -/
 theorem evmRetPost_plain {o : Opcode} {targets : List (List Entry)} {ψ : List Entry}

@@ -18,6 +18,8 @@ with a program counter (`Machine`) on a program where the listing of the bytecod
   statement has no condition on the references. Each reference of a closed bytecode is the
   label of one of its binders (`Bytecode.references_closed`), and the binder of a placed
   listing is a valid target of a jump (`Placed.binder_target`).
+* `listing_adequate`: the statement for the closed typed form of a listing (`Bytecode.closedOf`)
+  on the machine code of the listing (`assemble`), with each label at its offset.
 -/
 
 set_option autoImplicit false
@@ -598,6 +600,24 @@ theorem runner_adequate {stackOf : EvmLabel → List Entry} {ψ₁ ψ₂ : List 
   cases Bytecode.runner addr (evmSemantics cd) n b (none, s) with
   | none => exact trivial
   | some r => exact closed_adequate b closed hp s hT hs r.1 r.2
+
+/-- The response of the run that the search finds on the closed typed form of a listing has the
+condition of the machine on the machine code of the listing, with each label at its offset in
+the listing. The listing binds no label two times and has at most `2 ^ 16` bytes. -/
+theorem listing_adequate {stackOf : EvmLabel → List Entry} {ψ₁ ψ₂ : List Entry}
+    {ps : List (Point evmTarget EvmLabel)} {b : Bytecode evmTarget stackOf ψ₁ ψ₂ ⟨[], []⟩}
+    (hb : Bytecode.closedOf stackOf ψ₁ ψ₂ ps = some b) (hnodup : (binders ps).Nodup)
+    (hsize : listingSize ps ≤ 2 ^ 16) (s : EvmState) {σ : Nat → Nat}
+    (hT : Heap.Total s.2 σ) (hs : s.1.1.length ≤ 1024) (n : Nat) :
+    FoundP cd (fun ℓ => labelOffset ℓ 0 ps) (assemble ps) ⟨0, s.1.1, s.1.2, σ⟩
+      (pcAfter (fun ℓ => labelOffset ℓ 0 ps) ps) (none, s)
+      (Bytecode.runner (fun ℓ => labelOffset ℓ 0 ps) (evmSemantics cd) n b (none, s)) := by
+  have hl : b.listing = ps := Bytecode.listing_closedOf hb
+  have hp : Placed (fun ℓ => labelOffset ℓ 0 ps) (assemble ps) [] b.listing := by
+    rw [hl]
+    exact placed_listing ps hnodup hsize
+  have h := runner_adequate (cd := cd) b rfl hp s hT hs n
+  rwa [hl] at h
 
 attribute [irreducible] FoundP
 

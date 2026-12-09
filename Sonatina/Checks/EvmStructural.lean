@@ -370,8 +370,20 @@ set_option smartUnfolding false in
 example : (Bytecode.ofListing (T := evmTarget) shapeOf [.word] []
     (listingWith (.ret .jump [after 0, shared]))).map (fun r => r.1) ≡ none := .refl
 
+/-- A return with no reference has no type on the stack shape of the return: it has no label
+to leave to. -/
+example : ¬ evmTarget.RetTyped .jump [] [.ret 1, .word] [.word] := id
+
+/-- A return with no reference has no type on any stack shape. -/
+example (ψ₁ ψ₂ : List Entry) : ¬ evmTarget.RetTyped .jump [] ψ₁ ψ₂ := id
+
+set_option smartUnfolding false in
+/-- The listing with a return with no reference has no typed form. -/
+example : (Bytecode.ofListing (T := evmTarget) shapeOf [.word] []
+    (listingWith (.ret .jump []))).map (fun r => r.1) ≡ none := .refl
+
 /-- An opcode other than `JUMP` is no return point. -/
-example : ¬ evmTarget.RetTyped .stop [] [] [] := id
+example : ¬ evmTarget.RetTyped .stop ([after 0].map shapeOf) [.ret 1, .word] [.word] := id
 
 set_option smartUnfolding false in
 /-- A return with a reference to a label with no binder: the typed form is not closed. -/

@@ -503,11 +503,12 @@ theorem sharedBoxCode_eq_some {ops : OpCode S} {w : WiringDiagram S} {i : Nat} {
     {b : Nat} {cases : List (List Ty)} {routes : List (Option WireRoute)}
     {c : List (Point evmTarget EvmLabel)} (h : sharedBoxCode ops w i o b cases routes = some c) :
     ∃ rc ac, (S.inVals o).length + ops.extra o + (b + 1) ≤ 1024 ∧
-      returnCode (S.outVals o).length = some rc ∧
+      returnCode (afterLabels i ((S.outVals o).length + b) 0 cases) (S.outVals o).length =
+        some rc ∧
       concatCases (afterCase w i o b routes) 0 cases = some ac ∧
       c = .label (sharedLabel i (S.inVals o).length ((S.outVals o).length + b) b) ::
         (ops.code o (.ret ((S.outVals o).length + b) :: Entry.words b) (.inner i) ++
-          (plainPoints rc ++ ac)) := by
+          (rc ++ ac)) := by
   unfold sharedBoxCode at h
   split at h
   · rename_i hdepth
@@ -779,14 +780,15 @@ theorem BoxesPlaced.op_shared_entry (ctx : BoxesPlaced ops w addr code) {i m : N
     (hby : bspec.bypass = B₀ :: B₁ :: Bs) (hB : nth? bspec.bypass m = some B) :
     ∃ before before' routes rc tc, nth? w.afterBox i = some routes ∧
       (S.inVals o).length + ops.extra o + (B₀.length + 1) ≤ 1024 ∧
-      returnCode (S.outVals o).length = some rc ∧ B.length = B₀.length ∧
+      returnCode (afterLabels i ((S.outVals o).length + B₀.length) 0 (B₀ :: B₁ :: Bs))
+        (S.outVals o).length = some rc ∧ B.length = B₀.length ∧
       transferAt w B₀.length (S.outVals o).length routes
         (Boundary.prodCase (BoxKind.op o : BoxKind S).outBoundary m 0) = some tc ∧
       Placed addr code before
         (.label (sharedLabel i (S.inVals o).length ((S.outVals o).length + B₀.length)
             B₀.length) ::
           (ops.code o (.ret ((S.outVals o).length + B₀.length) :: Entry.words B₀.length)
-            (.inner i) ++ plainPoints rc)) ∧
+            (.inner i) ++ rc)) ∧
       Placed addr code before'
         (.label (afterLabel i m ((S.outVals o).length + B₀.length)) :: tc) := by
   obtain ⟨before, c, hc, hP⟩ := ctx.box i bspec hbox
@@ -806,14 +808,14 @@ theorem BoxesPlaced.op_shared_entry (ctx : BoxesPlaced ops w addr code) {i m : N
         ((Point.label (sharedLabel i (S.inVals o).length ((S.outVals o).length + B₀.length)
             B₀.length) ::
           (ops.code o (.ret ((S.outVals o).length + B₀.length) :: Entry.words B₀.length)
-            (.inner i) ++ plainPoints rc)) ++
+            (.inner i) ++ rc)) ++
           (X ++ Point.label (afterLabel i m ((S.outVals o).length + B₀.length)) :: tc ++ Y)) := by
       simpa only [List.cons_append, List.append_assoc] using hP
     have h₂ : Placed addr code before
         ((Point.label (sharedLabel i (S.inVals o).length ((S.outVals o).length + B₀.length)
             B₀.length) ::
           (ops.code o (.ret ((S.outVals o).length + B₀.length) :: Entry.words B₀.length)
-            (.inner i) ++ (plainPoints rc ++ X))) ++
+            (.inner i) ++ (rc ++ X))) ++
           (Point.label (afterLabel i m ((S.outVals o).length + B₀.length)) :: tc) ++ Y) := by
       simpa only [List.cons_append, List.append_assoc] using hP
     exact ⟨before, _, routes, rc, tc, rfl, hd, hrc, hlen, htc, h₁.left, h₂.middle⟩
@@ -1096,7 +1098,7 @@ theorem BoxesPlaced.op_entry (ctx : BoxesPlaced ops w addr code) {i m c : Nat}
       cases hroutes'
       rw [hroute] at hr₀
       cases hr₀
-      have hrcP := hPs.tail.right.plainPoints_only
+      have hret := hPs.tail.right
       have hland := hPa.label_at.2
       obtain ⟨M', hgo', hsimM⟩ := ctx.transfer_sim (enc := enc) (Rel := Rel) (cd := cd)
         (mem := mem') htr hPa.tail htake hq hnext hrel'
@@ -1109,16 +1111,18 @@ theorem BoxesPlaced.op_entry (ctx : BoxesPlaced ops w addr code) {i m c : Nat}
       cases outs with
       | nil =>
         cases hrc
-        exact Machine.goes_jump (st := (vals.take B.length).map enc) hrcP.head hland
+        exact Machine.goes_jump (st := (vals.take B.length).map enc) hret.ret_at hland
           (by omega)
       | cons v outs' =>
         cases outs' with
         | nil =>
           cases hrc
+          have hjump := hret.tail.ret_at
+          rw [pcAfter_plain] at hjump
           exact (Machine.goes_swap (st' := addr (afterLabel i m ((S.outVals o).length +
-              B₀.length)) :: enc v :: (vals.take B.length).map enc) ⟨0, by decide⟩ hrcP.head rfl
-            (by simp only [List.length_cons]; omega)).trans
-            (Machine.goes_jump (st := enc v :: (vals.take B.length).map enc) hrcP.tail.head
+              B₀.length)) :: enc v :: (vals.take B.length).map enc) ⟨0, by decide⟩
+              hret.plain_at rfl (by simp only [List.length_cons]; omega)).trans
+            (Machine.goes_jump (st := enc v :: (vals.take B.length).map enc) hjump
               hland (by simp only [List.length_cons]; omega))
         | cons _ _ => cases hrc
 
