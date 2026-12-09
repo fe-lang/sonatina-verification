@@ -36,6 +36,7 @@ the pushes of an address of a listing. -/
 def kinds {L : Type} : List (Point evmTarget L) → Nat × Nat × Nat × Nat × Nat
   | [] => (0, 0, 0, 0, 0)
   | .plain _ :: l => let k := kinds l; (k.1 + 1, k.2)
+  | .ret _ _ :: l => let k := kinds l; (k.1 + 1, k.2)
   | .label _ :: l => let k := kinds l; (k.1, k.2.1 + 1, k.2.2)
   | .jump .goto _ :: l => let k := kinds l; (k.1, k.2.1, k.2.2.1 + 1, k.2.2.2)
   | .jump .iftrue _ :: l => let k := kinds l; (k.1, k.2.1, k.2.2.1, k.2.2.2.1 + 1, k.2.2.2.2)

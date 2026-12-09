@@ -496,6 +496,7 @@ def pushedLabels : List (Point evmTarget EvmLabel) → List BlockKey
   | .jump .goto _ :: ps => pushedLabels ps
   | .jump .iftrue _ :: ps => pushedLabels ps
   | .jump .pushLabel ℓ :: ps => ℓ.1 :: pushedLabels ps
+  | .ret _ _ :: ps => pushedLabels ps
 
 /-- The listing of `fig57ParaBypass` pushes the address of the code after box `2` for each of
 the two bypass cases of the box. -/

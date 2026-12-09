@@ -47,7 +47,8 @@ The Prelude imports Lean's `Init` and supplies the following modules:
 | [`Prelude.Decision`](../Prelude/Decision.lean) | Decisions with a witness or a refutation (`Dec`), their combinators, and decidable identity (`DecEq`) with instances by structural recursion |
 | [`Prelude.Indexed`](../Prelude/Indexed.lean) | The positions of an element in a list (`Elem`) and the environments with one value for each element (`All`), with lookup, update at a position, mapping, concatenation, tabulation, and selection, and their laws |
 | [`Prelude.Relation`](../Prelude/Relation.lean) | The paths of a relation (`Steps`), accessibility in `Type`, computations as relations (`Rel`), and loops (`Loop`) with the initial property, the laws, the domain evidence, and the function with fuel |
-| [`Prelude.Container`](../Prelude/Container.lean) | The import of the nine container modules |
+| [`Prelude.Separation`](../Prelude/Separation.lean) | Proof-relevant separation algebras with their laws up to an equivalence (`PRSA`), the unit condition and the separating conjunction (`PRSA.Emp`, `PRSA.Star`), the algebra of a cell with at most one owner (`PRSA.Join`, `PRSA.cell`), and the algebra of the dependent functions to a family of algebras (`PRSA.pi`) |
+| [`Prelude.Container`](../Prelude/Container.lean) | The import of the ten container modules |
 | [`Prelude.Container.Core`](../Prelude/Container/Core.lean) | Containers with shapes and positions, polynomial extensions, and morphisms; constants, identity, sums, family sums, products, and composition |
 | [`Prelude.Container.Agreement`](../Prelude/Container/Agreement.lean) | Agreement of extensions and of morphisms, and the agreement of the two layers of a composite |
 | [`Prelude.Container.Comonoid`](../Prelude/Container/Comonoid.lean) | Comonoids for composition with their homomorphisms, the state object with its comonoid, and lawful lenses |
@@ -56,6 +57,7 @@ The Prelude imports Lean's `Init` and supplies the following modules:
 | [`Prelude.Container.Verified`](../Prelude/Container/Verified.lean) | The evidence that a computation satisfies a specification, lifts of implementations and verified implementations, the runs of a computation along its evidence, and the specification of an implementation from a specification of its calls |
 | [`Prelude.Container.Commute`](../Prelude/Container/Commute.lean) | The calls that commute in a congruence of computations, the central calls, and the copyable calls |
 | [`Prelude.Container.Runtime`](../Prelude/Container/Runtime.lean) | The interface with a runtime, machines, the computation and the implementation with a runtime at each call, specifications with an invariant of the runtime, machines along a lens of runtimes, and the cell with the five equations of global state |
+| [`Prelude.Container.Frame`](../Prelude/Container/Frame.lean) | The frame of a specification with a runtime over a separation algebra (`DepPoly.frame`), and the frame rule of verified computations (`FreeDep.frame`), of verified implementations (`ImplDep.frame`), of local machines (`Machine.Local`, `Evidence.frame`) with the locality of their runs, and of loops (`Loop.frame`) |
 | [`Prelude.Container.Indexed`](../Prelude/Container/Indexed.lean) | Indexed containers with typed extensions, morphisms that preserve the input indices, and indexed composition |
 
 The container modules import only the Prelude foundation.
@@ -89,7 +91,7 @@ Two modules are separate imports. `import Prelude` does not include them.
 lake build
 ```
 
-`lake build` checks the Prelude and its tests. The tests have six modules.
+`lake build` checks the Prelude and its tests. The tests have seven modules.
 [`PreludeTests.Prelude`](../PreludeTests/Prelude.lean) covers universe levels,
 dependent transport, kernel reduction of equality decisions, and indexed
 environments.
@@ -108,6 +110,13 @@ implementation with a runtime, and the congruence of a machine. They check a
 lawful lens of runtimes with its three laws, the composite of two lenses, the
 run of a machine along a lens, and two computations of a cell that have one
 run on a cell of pairs.
+[`PreludeTests.Frame`](../PreludeTests/Frame.lean) checks the frame rule on a
+machine of two cells with arbitrary values: the evidence of a specification
+with a small footprint under a frame, a program and a verified implementation
+that move from a part of the runtime to the whole runtime, the locality of the
+machine of an implementation, and a loop of two rounds under a frame. Each
+check eliminates the part of the last runtime, its composition with the frame,
+or an identity of the postcondition.
 [`PreludeTests.Container`](../PreludeTests/Container.lean) checks container
 universes, position selection and sharing, polynomial composition, the round
 trips of `sumIso` and `compIso`, the value witnesses of composed agreements, a

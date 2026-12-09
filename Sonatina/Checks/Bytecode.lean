@@ -33,6 +33,8 @@ set_option autoImplicit false
 
 namespace Sonatina.Checks.Bytecode
 
+open Prelude
+
 /-! ### The target -/
 
 /-- The types of the entries of the stack. -/
@@ -114,6 +116,7 @@ abbrev machine : Target where
   Out := Byte
   plainPost := plainPost
   jumpPost := jumpPost
+  retPost := fun _ _ _ => none
   plainSize := fun _ => 1
   jumpSize := fun _ => 3
   labelSize := 1

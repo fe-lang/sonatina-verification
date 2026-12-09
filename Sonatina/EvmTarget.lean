@@ -13,7 +13,9 @@ label is a `JUMPDEST`.
 
 `evmPlainPost` and `evmJumpPost` are the types of the instructions on stack shapes. A stack has
 at most 1024 entries. A `JUMP` to an address on the stack has a type on the address of a label
-of `k` words above `k` words exactly.
+of `k` words above `k` words exactly. `evmRetPost` is the type of a return point: a `JUMP` on
+such a stack, where each reference of the return point is to a label of `k` words
+(`Entry.returnOn`). A return point with a type has the type of its `JUMP` (`evmRetPost_plain`).
 
 The machine code of a listing has the size of the listing (`codeSize_assembleAt`), the address
 of a label is the size of the points before its binder (`labelOffset_binder`), and this address
@@ -110,6 +112,19 @@ def jumpOn : List Entry → Option (Option (List Entry))
   | .word :: _ => none
   | .ret k :: ψ => if ψ = words k then some none else none
 
+/-- The type of a return with references to labels of the shapes `targets`: the address of a
+label of `k` words above `k` words exactly, where the shape of each reference is `k` words.
+Control does not go to the next instruction. -/
+def returnOn (targets : List (List Entry)) : List Entry → Option (Option (List Entry))
+  | [] => none
+  | .word :: _ => none
+  | .ret k :: ψ =>
+    if ψ = words k then
+      match targets.all fun t => decide (t = words k) with
+      | true => some none
+      | false => none
+    else none
+
 /-- The type of `DUP(n + 1)`: a copy of the entry `n`. -/
 def dupAt (n : Nat) (ψ : List Entry) : Option (Option (List Entry)) :=
   match nth? ψ n with
@@ -167,6 +182,49 @@ def evmJumpPost : EvmJump → List Entry → List Entry → Option (Option (List
   | .pushLabel, target, ψ =>
       if target = Entry.words target.length then Entry.next (.ret target.length :: ψ) else none
 
+/-- The type of a return point with references to labels of the shapes `targets`. The return
+point is a `JUMP` to the address on the stack: the shape below the address is the shape of each
+label that the `JUMP` can leave to. No other opcode is a return point. -/
+def evmRetPost (o : Opcode) (targets : List (List Entry)) (ψ : List Entry) :
+    Option (Option (List Entry)) :=
+  if o = .jump then Entry.returnOn targets ψ else none
+
+/-- A return with a type has the type of a `JUMP`. -/
+theorem Entry.jumpOn_of_returnOn {targets : List (List Entry)} {ψ : List Entry}
+    {x : Option (List Entry)} (h : Entry.returnOn targets ψ = some x) :
+    Entry.jumpOn ψ = some x := by
+  cases ψ with
+  | nil => cases h
+  | cons e ψ =>
+    cases e with
+    | word => cases h
+    | ret k =>
+      show (if ψ = Entry.words k then some none else none) = some x
+      change (if ψ = Entry.words k then
+        (match targets.all fun t => decide (t = Entry.words k) with
+          | true => some none
+          | false => none) else none) = some x at h
+      by_cases hψ : ψ = Entry.words k
+      · rw [if_pos hψ] at h
+        rw [if_pos hψ]
+        cases hall : targets.all fun t => decide (t = Entry.words k) with
+        | true => rw [hall] at h; exact h
+        | false => rw [hall] at h; cases h
+      · rw [if_neg hψ] at h
+        cases h
+
+/-- A return point with a type is a `JUMP`, with its type as an instruction with no label. -/
+theorem evmRetPost_plain {o : Opcode} {targets : List (List Entry)} {ψ : List Entry}
+    {x : Option (List Entry)} (h : evmRetPost o targets ψ = some x) :
+    evmPlainPost o ψ = some x := by
+  unfold evmRetPost at h
+  by_cases ho : o = .jump
+  · subst ho
+    rw [if_pos rfl] at h
+    exact Entry.jumpOn_of_returnOn h
+  · rw [if_neg ho] at h
+    cases h
+
 /-- The size of the machine code of an instruction with a reference to a label: a `PUSH2` and
 the opcode of the jump. -/
 def EvmJump.size : EvmJump → Nat
@@ -191,6 +249,7 @@ def EvmJump.out : EvmJump → Nat → List Opcode
   Out := Opcode
   plainPost := evmPlainPost
   jumpPost := evmJumpPost
+  retPost := evmRetPost
   plainSize o := o.size
   jumpSize := EvmJump.size
   labelSize := 1
@@ -222,6 +281,10 @@ theorem labelOffset_binder [DecidableEq L] (ℓ : L) :
       rw [labelOffset_binder ℓ _ pre post h, Nat.add_assoc]
       rfl
   | base, .jump j ℓ' :: pre, post, h => by
+      simp only [List.cons_append, labelOffset]
+      rw [labelOffset_binder ℓ _ pre post h, Nat.add_assoc]
+      rfl
+  | base, .ret p ℓs :: pre, post, h => by
       simp only [List.cons_append, labelOffset]
       rw [labelOffset_binder ℓ _ pre post h, Nat.add_assoc]
       rfl
@@ -291,6 +354,7 @@ theorem codeSize_out {L : Type} (addr : L → Nat) (p : Point evmTarget L) :
   | plain o => exact Nat.add_zero _
   | label ℓ => rfl
   | jump j ℓ => cases j <;> rfl
+  | ret o ℓs => exact Nat.add_zero _
 
 /-- The machine code of a listing has the size of the listing. -/
 theorem codeSize_assembleAt {L : Type} (addr : L → Nat) : ∀ (l : List (Point evmTarget L)),

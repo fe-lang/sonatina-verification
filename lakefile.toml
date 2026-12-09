@@ -16,7 +16,7 @@ name = "EvmBridge"
 
 [[lean_lib]]
 name = "PreludeTests"
-roots = ["PreludeTests.Prelude", "PreludeTests.Relation", "PreludeTests.Container", "PreludeTests.Runtime", "PreludeTests.Eq", "PreludeTests.Axiom"]
+roots = ["PreludeTests.Prelude", "PreludeTests.Relation", "PreludeTests.Container", "PreludeTests.Runtime", "PreludeTests.Frame", "PreludeTests.Eq", "PreludeTests.Axiom"]
 
 [[require]]
 name = "evmlean"

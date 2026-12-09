@@ -331,23 +331,6 @@ section Listings
 
 variable {T : Target} {L : Type}
 
-/-- A label of the binders of a listing has a binder in the listing. -/
-private theorem exists_binder : ∀ {l : List (Point T L)} {ℓ : L}, ℓ ∈ binders l →
-    ∃ a b, l = a ++ .label ℓ :: b
-  | [], _, h => by cases h
-  | .plain o :: l, ℓ, h => by
-      obtain ⟨a, b, rfl⟩ := exists_binder (l := l) h
-      exact ⟨.plain o :: a, b, rfl⟩
-  | .jump j ℓ' :: l, ℓ, h => by
-      obtain ⟨a, b, rfl⟩ := exists_binder (l := l) h
-      exact ⟨.jump j ℓ' :: a, b, rfl⟩
-  | .label ℓ' :: l, ℓ, h => by
-      rcases List.mem_cons.mp h with h | h
-      · subst h
-        exact ⟨[], l, rfl⟩
-      · obtain ⟨a, b, rfl⟩ := exists_binder h
-        exact ⟨.label ℓ' :: a, b, rfl⟩
-
 /-- A listing has a reference to the label of each of its jumps. -/
 private theorem mem_references_jump : ∀ (a : List (Point T L)) (j : T.Jump) (ℓ : L)
     (b : List (Point T L)), ℓ ∈ references (a ++ .jump j ℓ :: b)
@@ -355,6 +338,7 @@ private theorem mem_references_jump : ∀ (a : List (Point T L)) (j : T.Jump) (�
   | .plain _ :: a, j, ℓ, b => mem_references_jump a j ℓ b
   | .label _ :: a, j, ℓ, b => mem_references_jump a j ℓ b
   | .jump _ _ :: a, j, ℓ, b => List.mem_cons_of_mem _ (mem_references_jump a j ℓ b)
+  | .ret _ _ :: a, j, ℓ, b => List.mem_append_right _ (mem_references_jump a j ℓ b)
 
 /-- The machine code of a point of a listing is in the machine code of the listing, after the
 machine code of the points before it. -/
@@ -975,9 +959,11 @@ theorem step_jump (hℓ : ℓ ∈ binders l') {t t' : List Nat}
   exact Follows.of_next ho ho' rfl (Machine.exec_jump hk) (Machine.exec_jump hk')
     hrel.length_eq hsim hs
 
-/-- A step of the first run at an opcode of the two listings. -/
-theorem step_plain {o : Opcode} {x : Option (List Entry)}
-    (hl : l = a ++ .plain o :: b) (hl' : l' = a' ++ .plain o :: b') (he : Elides b b')
+/-- A step of the first run at a point of the two listings whose machine code is one opcode:
+an instruction with no label, or a return point. -/
+theorem step_plain {o : Opcode} {q : Point evmTarget L} {x : Option (List Entry)}
+    (hout : ∀ ad : L → Nat, q.out ad = [o])
+    (hl : l = a ++ q :: b) (hl' : l' = a' ++ q :: b') (he : Elides b b')
     (hpost : evmPlainPost o ψ = some x) (htyped : listingPost stackOf b' x ≠ none)
     (hrel : StackRel (RetRel stackOf addr addr' l') ψ st st')
     (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, σ⟩ =
@@ -985,9 +971,9 @@ theorem step_plain {o : Opcode} {x : Option (List Entry)}
     Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, σ⟩
       ⟨(assembleAt addr' a').length, st', mem, σ⟩ s := by
   have ho : nth? (assembleAt addr l) (assembleAt addr a).length = some o :=
-    CodeAt.head (frag := []) (codeAt_point addr hl)
+    CodeAt.head (frag := []) (hout addr ▸ codeAt_point addr hl)
   have ho' : nth? (assembleAt addr' l') (assembleAt addr' a').length = some o :=
-    CodeAt.head (frag := []) (codeAt_point addr' hl')
+    CodeAt.head (frag := []) (hout addr' ▸ codeAt_point addr' hl')
   by_cases hj : o = .jump
   · subst hj
     obtain ⟨k, rfl, rfl⟩ := Entry.jumpOn_eq_some hpost
@@ -1019,12 +1005,14 @@ theorem step_plain {o : Opcode} {x : Option (List Entry)}
         cases hrel₁ with
         | next hx hrel₂ =>
             exact .next hstep hgas
-              (.boundary (a := a ++ [(Point.plain o : Point evmTarget L)])
-                (a' := a' ++ [(Point.plain o : Point evmTarget L)])
+              (.boundary (a := a ++ [q]) (a' := a' ++ [q])
                 (hl.trans (append_cons_eq ..)) (hl'.trans (append_cons_eq ..)) he
                 (hx ▸ htyped) hrel₂
-                (length_assembleAt_snoc addr a (.plain o)).symm
-                (length_assembleAt_snoc addr' a' (.plain o)).symm)
+                ((length_assembleAt_snoc addr a q).trans
+                  (congrArg (fun c => (assembleAt addr a).length + c.length) (hout addr))).symm
+                ((length_assembleAt_snoc addr' a' q).trans
+                  (congrArg (fun c => (assembleAt addr' a').length + c.length)
+                    (hout addr'))).symm)
         | returned data σ₁ => exact .returned hstep hgas
         | reverted => exact .reverted hstep hgas
 
@@ -1180,7 +1168,9 @@ theorem step {m m' : Machine} (hsim : Sim stackOf addr addr' l l' m m')
       | keep q he =>
           obtain ⟨x, hpost, htyped'⟩ := listingPost_cons htyped
           cases q with
-          | plain o => exact E.step_plain hl hl' he hpost htyped' hrel hs
+          | plain o => exact E.step_plain (fun _ => rfl) hl hl' he hpost htyped' hrel hs
+          | ret o ℓs =>
+              exact E.step_plain (fun _ => rfl) hl hl' he (evmRetPost_plain hpost) htyped' hrel hs
           | label ℓ => exact Follows.label hl hl' he htyped hrel hs
           | jump j ℓ =>
               cases j with

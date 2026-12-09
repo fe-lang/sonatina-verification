@@ -15,8 +15,8 @@ import Sonatina.LabelLink
 4. Data over a composition: `Comp.exports`, `Comp.importsLeft`, and `Comp.importsRight` with
    numbers, the data over the image of a composition, the data over the two compositions of a
    reassociation, and the default datum of an element in no part.
-5. Axiom audit of the definitions, the instance, and the types of `Sonatina.Separation`,
-   `Sonatina.Label`, and `Sonatina.LabelLink`.
+5. Axiom audit of the definitions, the instance, and the types of `Sonatina.Label` and
+   `Sonatina.LabelLink`.
 
 ## References
 
@@ -27,6 +27,8 @@ Proc. ACM Program. Lang. 5 (POPL), 2021, §3.1 for Equations 3.4 and 3.5.
 set_option autoImplicit false
 
 namespace Sonatina.Checks.Label
+
+open Prelude
 
 variable {α β : Type}
 
@@ -324,42 +326,6 @@ example (x : α) (d : β) :
       [] [] = [d] := (rfl : _ = _)
 
 /-! ### 5. Axiom audit -/
-
-/-- info: 'Sonatina.PRSA' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Sonatina.PRSA
-
-/-- info: 'Sonatina.PRSA.idRight' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Sonatina.PRSA.idRight
-
-/-- info: 'Sonatina.PRSA.idRightInv' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Sonatina.PRSA.idRightInv
-
-/-- info: 'Sonatina.PRSA.assocLeft' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Sonatina.PRSA.assocLeft
-
-/-- info: 'Sonatina.PRSA.Emp' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Sonatina.PRSA.Emp
-
-/-- info: 'Sonatina.PRSA.Star' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Sonatina.PRSA.Star
-
-/-- info: 'Sonatina.PRSA.Star.comm' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Sonatina.PRSA.Star.comm
-
-/-- info: 'Sonatina.PRSA.Star.assoc' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Sonatina.PRSA.Star.assoc
-
-/-- info: 'Sonatina.PRSA.Star.map' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Sonatina.PRSA.Star.map
 
 /-- info: 'Sonatina.Ins' does not depend on any axioms -/
 #guard_msgs in

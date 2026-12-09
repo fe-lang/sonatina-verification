@@ -45,6 +45,7 @@ def bindsFirst [DecidableEq L] (ℓ : L) : List (Point evmTarget L) → Bool
   | [] => false
   | .plain _ :: _ => false
   | .jump _ _ :: _ => false
+  | .ret _ _ :: _ => false
   | .label ℓ' :: _ =>
       match decEq ℓ' ℓ with
       | isTrue _ => true
@@ -63,6 +64,7 @@ def elideWith [DecidableEq L] (keep : L → Bool) :
       | false => .jump .goto ℓ :: elideWith keep false rest
   | _, .jump .iftrue ℓ :: rest => .jump .iftrue ℓ :: elideWith keep false rest
   | _, .jump .pushLabel ℓ :: rest => .jump .pushLabel ℓ :: elideWith keep false rest
+  | _, .ret o ℓs :: rest => .ret o ℓs :: elideWith keep false rest
   | false, .label ℓ :: rest => .label ℓ :: elideWith keep false rest
   | true, .label ℓ :: rest =>
       match keep ℓ with
@@ -150,6 +152,7 @@ theorem binders_sublist {l l' : List (Point evmTarget L)} (h : Elides l l') :
       cases p with
       | plain o => exact ih
       | jump j ℓ => exact ih
+      | ret o ℓs => exact ih
       | label ℓ => exact ih.cons₂ ℓ
   | dropGoto ℓ _ ih => exact ih
   | dropLabel ℓ _ ih => exact ih.cons ℓ
@@ -177,6 +180,10 @@ theorem mem_references {l l' : List (Point evmTarget L)} (h : Elides l l') {ℓ 
           rcases List.mem_cons.mp hℓ with h | h
           · exact h ▸ List.mem_cons_self
           · exact List.mem_cons_of_mem _ (ih h)
+      | ret o ℓs =>
+          rcases List.mem_append.mp hℓ with h | h
+          · exact List.mem_append_left _ h
+          · exact List.mem_append_right _ (ih h)
   | dropGoto ℓ' _ ih => exact List.mem_cons_of_mem _ (ih hℓ)
   | dropLabel ℓ' _ ih => exact ih hℓ
 
@@ -194,6 +201,7 @@ theorem bindsFirst_eq_true {ℓ : L} : ∀ {l : List (Point evmTarget L)},
   | [], h => by cases h
   | .plain _ :: _, h => by cases h
   | .jump _ _ :: _, h => by cases h
+  | .ret _ _ :: _, h => by cases h
   | .label ℓ' :: rest, h => by
       have h' : (match decEq ℓ' ℓ with
           | isTrue _ => true
@@ -224,6 +232,9 @@ theorem elides_elideWith (keep : L → Bool) : ∀ (l : List (Point evmTarget L)
       unfold elideWith
       exact .keep _ (elides_elideWith keep rest false)
   | .jump .pushLabel ℓ :: rest, _ => by
+      unfold elideWith
+      exact .keep _ (elides_elideWith keep rest false)
+  | .ret o ℓs :: rest, _ => by
       unfold elideWith
       exact .keep _ (elides_elideWith keep rest false)
   | .label ℓ :: rest, false => by
@@ -261,6 +272,9 @@ theorem references_elideWith (keep keep' : L → Bool) :
   | .jump .pushLabel ℓ :: rest, _ => by
       unfold elideWith
       exact congrArg (ℓ :: ·) (references_elideWith keep keep' rest false)
+  | .ret o ℓs :: rest, _ => by
+      unfold elideWith
+      exact congrArg (ℓs ++ ·) (references_elideWith keep keep' rest false)
   | .label ℓ :: rest, false => by
       unfold elideWith
       exact references_elideWith keep keep' rest false
@@ -286,6 +300,9 @@ theorem mem_binders_elideWith {keep : L → Bool} {ℓ : L} (hk : keep ℓ = tru
       unfold elideWith
       exact mem_binders_elideWith hk rest false h
   | .jump .pushLabel ℓ' :: rest, _, h => by
+      unfold elideWith
+      exact mem_binders_elideWith hk rest false h
+  | .ret o ℓs :: rest, _, h => by
       unfold elideWith
       exact mem_binders_elideWith hk rest false h
   | .label ℓ' :: rest, false, h => by
@@ -408,6 +425,17 @@ theorem listingPost_elideWith (keep : L → Bool) :
       exact listingPost_keep h fun x₁ h₁ =>
         listingPost_elideWith keep rest false x₁ x₁ y (fun _ => rfl) (fun hc => nomatch hc) h₁
   | .jump .pushLabel ℓ :: rest, fell, x, x', y, hF, hT, h => by
+      have hx : x' = x := by
+        cases fell with
+        | false => exact hF rfl
+        | true =>
+            obtain ⟨_, _, _, hl, _⟩ := hT rfl
+            cases hl
+      rw [hx]
+      unfold elideWith
+      exact listingPost_keep h fun x₁ h₁ =>
+        listingPost_elideWith keep rest false x₁ x₁ y (fun _ => rfl) (fun hc => nomatch hc) h₁
+  | .ret o ℓs :: rest, fell, x, x', y, hF, hT, h => by
       have hx : x' = x := by
         cases fell with
         | false => exact hF rfl

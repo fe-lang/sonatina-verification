@@ -102,6 +102,13 @@ theorem pcAfter_plain (addr : EvmLabel → Nat) (l : List (Point evmTarget EvmLa
   rw [pcAfter_append]
   rfl
 
+/-- A return point is one opcode. -/
+theorem pcAfter_ret (addr : EvmLabel → Nat) (l : List (Point evmTarget EvmLabel))
+    (o : Opcode) (ℓs : List EvmLabel) :
+    pcAfter addr (l ++ [.ret o ℓs]) = pcAfter addr l + 1 := by
+  rw [pcAfter_append]
+  rfl
+
 /-- The listing `frag` is placed in the program `code` after the listing `before`: the machine
 code of `frag` is in `code` after the machine code of `before`, and the address of each label
 of `frag` is below `2 ^ 16` and is the position of the `JUMPDEST` of its binder. -/
@@ -133,6 +140,21 @@ theorem placed_of_labelsAt {addr : EvmLabel → Nat} {pre l : List (Point evmTar
         simp only [List.append_assoc, List.cons_append]
       rw [hw]
       exact jumpTarget_label addr (pre ++ a) ℓ (b ++ post)
+
+/-- A listing that binds no label two times, of at most `2 ^ 16` bytes, is placed in its machine
+code. -/
+theorem placed_listing (l : List (Point evmTarget EvmLabel)) (hnodup : (binders l).Nodup)
+    (hsize : listingSize l ≤ 2 ^ 16) :
+    Placed (fun ℓ => labelOffset ℓ 0 l) (assemble l) [] l := by
+  have hlabels : LabelsAt (fun ℓ => labelOffset ℓ 0 ([] ++ l ++ [])) [] l :=
+    labelsAt_labelOffset (pre := []) (post := []) (by
+      rw [List.append_nil]
+      exact hnodup)
+  have hP := placed_of_labelsAt (addr := fun ℓ => labelOffset ℓ 0 ([] ++ l ++ [])) []
+    hlabels hsize
+  have hnil : [] ++ l ++ [] = l := List.append_nil l
+  rw [hnil] at hP
+  exact hP
 
 namespace Placed
 
@@ -174,6 +196,19 @@ theorem middle {x y : List (Point evmTarget EvmLabel)}
 theorem plain_at {o : Opcode} (h : Placed addr code before (.plain o :: f)) :
     nth? code (pcAfter addr before) = some o :=
   CodeAt.head (frag := assembleAt addr f) h.codeAt
+
+/-- The opcode of a return point at the start of a placed listing is the opcode of the program
+at its index. -/
+theorem ret_at {o : Opcode} {ℓs : List EvmLabel} (h : Placed addr code before (.ret o ℓs :: f)) :
+    nth? code (pcAfter addr before) = some o :=
+  CodeAt.head (frag := assembleAt addr f) h.codeAt
+
+/-- The label of each binder of a placed listing has an address below `2 ^ 16` that is a valid
+target of a jump. -/
+theorem binder_target {ℓ : EvmLabel} (h : Placed addr code before f) (hℓ : ℓ ∈ binders f) :
+    addr ℓ < 2 ^ 16 ∧ ∃ k, jumpTarget code (addr ℓ) = some k := by
+  obtain ⟨a, b, rfl⟩ := exists_binder hℓ
+  exact ⟨(h.label a ℓ b rfl).1, _, (h.label a ℓ b rfl).2⟩
 
 /-- The opcodes at the start of a placed listing are opcodes of the program. -/
 theorem plainPoints_at {c : List Opcode} (h : Placed addr code before (plainPoints c ++ f)) :

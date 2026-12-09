@@ -1,5 +1,6 @@
 import EvmBridge.Machine
 import Sonatina.Checks.EvmMachine
+import Sonatina.KernelCompare
 
 /-!
 # Checks of the run of the EVM on the bytes of programs
@@ -26,17 +27,11 @@ namespace Sonatina.Checks.EvmBridge
 open Ethereum Ethereum.EVM
 open Sonatina.Checks.EvmMachine (sum increment refuse triangle arithmetic)
 
-/-! ### Instances of the run theorem -/
+/-! ### Instances of the run theorem
 
-open Lean Elab Tactic Meta in
-/-- `kernel_rfl` closes a goal `a = b` with the term `Eq.refl a`. The kernel compares `a` and
-`b`. The elaborator does not compute the arithmetic of natural numbers on a term with free
-variables, and the bound of the gas of a run from a state with variables is such a term. -/
-elab "kernel_rfl" : tactic => do
-  let goal ← getMainGoal
-  let some (_, lhs, _) := (← instantiateMVars (← goal.getType)).eq?
-    | throwError "kernel_rfl: the goal is not an equality"
-  goal.assign (← mkEqRefl lhs)
+The bound of the gas of a run from a state with variables is a term of the arithmetic of
+natural numbers with free variables, and `kernel_rfl` gives the equality of the run to the
+kernel. -/
 
 /-- The sum: a success with the word `12` and with the storage of the contract. -/
 example {σ σ₀ : AccountMap} {A : Substate} {I : ExecutionEnv} {g : UInt256}

@@ -1,4 +1,5 @@
 import Sonatina.LabelLink
+import Sonatina.LabelRoute
 import Sonatina.Listing
 
 /-!
@@ -17,17 +18,20 @@ another type.
 
 ## Main definitions
 
-* `Target.PlainTyped`, `Target.JumpTyped`: the types of the instructions of a target.
+* `Target.PlainTyped`, `Target.JumpTyped`, `Target.RetTyped`: the types of the instructions of
+  a target.
 * `Own`, `Export`, `Import`: ownership of a label context, and the two modalities from the
   predicates on label contexts to the predicates on interfaces.
 * `Instr`, `Code`: the typed instructions, as predicates on label contexts, and the typed code
-  points, as predicates on interfaces.
+  points, as predicates on interfaces. A return (`Instr.ret`) is an instruction with no label
+  in its machine code, with the labels that it can leave to as its context, and its type has
+  the stack shapes of these labels.
 * `IStar`: the indexed Kleene star of a relation of predicates over a proof-relevant separation
-  algebra, with `IStar.single` and `IStar.append`.
+  algebra, with `IStar.single`, `IStar.append`, and `IStar.map`.
 * `Bytecode`: the indexed Kleene star of the code points. `freshLabel` is the binder of a label
   with a reference to it, at the empty interface; `Bytecode.bind` and `Bytecode.jump` are the
-  bytecodes of its two parts. `Bytecode.plain`, `Bytecode.straight?`, `Bytecode.append`,
-  `Bytecode.closedThen`, and `Bytecode.thenClosed` are the other operations.
+  bytecodes of its two parts. `Bytecode.plain`, `Bytecode.ret`, `Bytecode.straight?`,
+  `Bytecode.append`, `Bytecode.closedThen`, and `Bytecode.thenClosed` are the other operations.
 * `Bytecode.listing`: the listing of a bytecode.
 * `Bytecode.ofListing`, `Bytecode.closedOf`: the typed form of a listing, with `Comp.link` at
   each code point, and its closed form.
@@ -46,6 +50,9 @@ another type.
   that listing, and the listing has the type of the bytecode.
 * `Bytecode.wellShaped_listing`: the listing of a bytecode has the type of the bytecode when
   each of its code points has a type in the listing.
+* `Bytecode.referenceRoute`, `Bytecode.references_closed`: each reference of the listing of a
+  bytecode is an import of its interface or the label of a binder of the listing, so a closed
+  bytecode binds each of its references.
 * `Bytecode.exportOffsets_erase`, `Bytecode.emit_erase`: a bytecode and its form with no names
   have the same machine code.
 * `Bytecode.exportOffsets_eq_map`, `Bytecode.emit_eq_assembleAt`: with each binder at its
@@ -115,6 +122,12 @@ def Target.PlainTyped (T : Target) (p : T.Plain) (ψ₁ ψ₂ : List T.Entry) : 
 `target` has a type from the shape `ψ₁` to the shape `ψ₂`. -/
 def Target.JumpTyped (T : Target) (j : T.Jump) (target ψ₁ ψ₂ : List T.Entry) : Prop :=
   Target.PostIs (T.jumpPost j target ψ₁) ψ₂
+
+/-- `T.RetTyped p targets ψ₁ ψ₂`: the return point `p` with references to labels of the shapes
+`targets` has a type from the shape `ψ₁` to the shape `ψ₂`. -/
+def Target.RetTyped (T : Target) (p : T.Plain) (targets : List (List T.Entry))
+    (ψ₁ ψ₂ : List T.Entry) : Prop :=
+  Target.PostIs (T.retPost p targets ψ₁) ψ₂
 
 /-- A result with a type is the shape of the type, or the instruction does not continue. -/
 theorem Target.PostIs.eq_some {Entry : Type} {r : Option (Option (List Entry))}
@@ -214,6 +227,11 @@ inductive Instr {L : Type} (T : Target) (stackOf : L → List T.Entry) (ψ₁ ψ
   /-- An instruction with a reference to the label `ℓ`, at the context `[ℓ]`. -/
   | jump (j : T.Jump) (ℓ : L) : T.JumpTyped j (stackOf ℓ) ψ₁ ψ₂ → Own [ℓ] I →
       Instr T stackOf ψ₁ ψ₂ I
+  /-- A return: an instruction with no label in its machine code that leaves to the label of
+  one of its references `ℓs`, at the context `ℓs`. Its type has the stack shapes of the labels
+  of its references. -/
+  | ret (p : T.Plain) (ℓs : List L) : T.RetTyped p (ℓs.map stackOf) ψ₁ ψ₂ → Own ℓs I →
+      Instr T stackOf ψ₁ ψ₂ I
 
 /-- A typed code point from the shape `ψ₁` to the shape `ψ₂`, as a predicate on interfaces. -/
 inductive Code {L : Type} (T : Target) (stackOf : L → List T.Entry) (ψ₁ ψ₂ : List T.Entry)
@@ -284,6 +302,14 @@ def concat : {i j k : I} → {l r a : A} → IStar R i j l → PRSA.Sep l r a �
 def append {i j k : I} {a : A} (s : PRSA.Star (IStar R i j) (IStar R j k) a) : IStar R i k a :=
   concat s.px s.sep s.qx
 
+/-- The image of a chain under a function of the indices and a map of the elements: the same
+compositions, with the image of each element. -/
+def map {J : Type} {S : J → J → A → Type} (f : I → J)
+    (g : {i j : I} → {a : A} → R i j a → S (f i) (f j) a) :
+    {i k : I} → {a : A} → IStar R i k a → IStar S (f i) (f k) a
+  | _, _, _, .nil e => .nil e
+  | _, _, _, .cons x σ b => .cons (g x) σ (map f g b)
+
 end IStar
 
 /-! ### Bytecode -/
@@ -331,6 +357,11 @@ def jump (j : T.Jump) {ℓ : L} (h : T.JumpTyped j (stackOf ℓ) ψ₁ ψ₂) {K
     (r : Import (Own [ℓ]) K) : Bytecode T stackOf ψ₁ ψ₂ K :=
   instr (r.map (Instr.jump j ℓ h))
 
+/-- The bytecode of one return with the references `ℓs`. -/
+def ret (p : T.Plain) {ℓs : List L} (h : T.RetTyped p (ℓs.map stackOf) ψ₁ ψ₂) {K : Intf L}
+    (r : Import (Own ℓs) K) : Bytecode T stackOf ψ₁ ψ₂ K :=
+  instr (r.map (Instr.ret p ℓs h))
+
 /-- The bytecode of the separating conjunction of two bytecodes. -/
 abbrev append {ψ : List T.Entry} {K : Intf L}
     (s : PRSA.Star (Bytecode T stackOf ψ₁ ψ) (Bytecode T stackOf ψ ψ₂) K) :
@@ -357,6 +388,7 @@ end Bytecode
 def Instr.point {I : List L} : Instr T stackOf ψ₁ ψ₂ I → Point T L
   | .plain p _ _ => .plain p
   | .jump j ℓ _ _ => .jump j ℓ
+  | .ret p ℓs _ _ => .ret p ℓs
 
 /-- The code point of a typed code point. -/
 def Code.point {K : Intf L} : Code T stackOf ψ₁ ψ₂ K → Point T L
@@ -394,6 +426,13 @@ theorem listing_plain (p : T.Plain) (h : T.PlainTyped p ψ₁ ψ₂) :
 /-- The listing of the bytecode of an instruction with a reference. -/
 theorem listing_jump (j : T.Jump) {ℓ : L} (h : T.JumpTyped j (stackOf ℓ) ψ₁ ψ₂) {K : Intf L}
     (r : Import (Own [ℓ]) K) : (Bytecode.jump j h r).listing = [.jump j ℓ] :=
+  rfl
+
+/-- The listing of the bytecode of a return. -/
+theorem listing_ret (p : T.Plain) {ℓs : List L} (h : T.RetTyped p (ℓs.map stackOf) ψ₁ ψ₂)
+    {K : Intf L}
+    (r : Import (Own ℓs) K) :
+    (Bytecode.ret p h r : Bytecode T stackOf ψ₁ ψ₂ K).listing = [.ret p ℓs] :=
   rfl
 
 /-- The listing of a bytecode at an equivalent interface. -/
@@ -441,6 +480,105 @@ theorem listing_empty? [DecidableEq T.Entry] {b : Bytecode T stackOf ψ₁ ψ₂
 
 end Bytecode
 
+/-! ### The binders and the references of a bytecode -/
+
+/-- A position of a label of the binders of a listing, in the binders of the listing after one
+more code point. -/
+def Point.binderAfter : (p : Point T L) → (rest : List (Point T L)) → {ℓ : L} →
+    Elem ℓ (binders rest) → Elem ℓ (binders (p :: rest))
+  | .plain _, _, _, e => e
+  | .jump _ _, _, _, e => e
+  | .ret _ _, _, _, e => e
+  | .label _, _, _, e => .there e
+
+/-- A reference of the code point of an instruction is a label of its context, or a reference
+of the rest of the listing. -/
+def Instr.referenceAt {I : List L} : (i : Instr T stackOf ψ₁ ψ₂ I) →
+    (rest : List (Point T L)) → {ℓ : L} → Elem ℓ (references (i.point :: rest)) →
+      Elem ℓ I ⊕ Elem ℓ (references rest)
+  | .plain _ _ _, _, _, e => .inr e
+  | .jump _ ℓ' _ own, _, _, e =>
+    match e.uncons with
+    | .inl same =>
+      .inl (Identity.transport (fun t => Elem t I) same.symm
+        (Identity.transport (Elem ℓ') own.symm .here))
+    | .inr e' => .inr e'
+  | .ret _ ℓs _ own, _, ℓ, e =>
+    match Elem.split ℓs e with
+    | .inl found => .inl (Identity.transport (Elem ℓ) own.symm found.1)
+    | .inr found => .inr found.1
+
+/-- A reference of the code point of a typed code point is an import of its interface, or a
+reference of the rest of the listing. -/
+def Code.referenceAt {K : Intf L} : (c : Code T stackOf ψ₁ ψ₂ K) → (rest : List (Point T L)) →
+    {ℓ : L} → Elem ℓ (references (c.point :: rest)) → Elem ℓ K.imp ⊕ Elem ℓ (references rest)
+  | .instr i, rest, _, e => i.px.referenceAt rest e
+  | .label _ _ _ _, _, _, e => .inr e
+
+/-- An export of the interface of a typed code point is the label of its binder. -/
+def Code.binderAt {K : Intf L} : (c : Code T stackOf ψ₁ ψ₂ K) → (rest : List (Point T L)) →
+    {ℓ : L} → Elem ℓ K.exp → Elem ℓ (binders (c.point :: rest))
+  | .instr i, _, ℓ, e => (Identity.transport (Elem ℓ) i.noExp e).ofNil
+  | .label ℓ' _ _ ex, rest, ℓ, e =>
+    Identity.transport (fun t => Elem t (ℓ' :: binders rest))
+      (singleElem (Identity.transport (Elem ℓ) ex.px e)).symm .here
+
+namespace Bytecode
+
+/-- An export of the interface of a bytecode is the label of a binder of its listing. -/
+def binderOf : {ψ₁ ψ₂ : List T.Entry} → {K : Intf L} → (b : Bytecode T stackOf ψ₁ ψ₂ K) →
+    {ℓ : L} → Elem ℓ K.exp → Elem ℓ (binders b.listing)
+  | _, _, _, .nil e, _, p => (Perm.noElem e.exp p).elim
+  | _, _, _, .cons c σ b, _, p =>
+    match σ.entry p with
+    | .inl here => c.binderAt (Bytecode.listing b) here
+    | .inr later => c.point.binderAfter (Bytecode.listing b) (binderOf b later)
+
+/-- The route of a reference of the listing of a bytecode along the compositions of the
+interfaces: an import of the interface of the bytecode, or the label of a binder of the
+listing. -/
+def referenceRoute : {ψ₁ ψ₂ : List T.Entry} → {K : Intf L} →
+    (b : Bytecode T stackOf ψ₁ ψ₂ K) → {ℓ : L} → Elem ℓ (references b.listing) →
+      Elem ℓ K.imp ⊕ Elem ℓ (binders b.listing)
+  | _, _, _, .nil _, _, p => p.ofNil
+  | _, _, _, .cons c σ b, _, p =>
+    match c.referenceAt (Bytecode.listing b) p with
+    | .inl here =>
+      match σ.exitLeft here with
+      | .inl out => .inl out
+      | .inr bound => .inr (c.point.binderAfter (Bytecode.listing b) (binderOf b bound))
+    | .inr later =>
+      match referenceRoute b later with
+      | .inl open' =>
+        match σ.exitRight open' with
+        | .inl out => .inl out
+        | .inr bound => .inr (c.binderAt (Bytecode.listing b) bound)
+      | .inr bound => .inr (c.point.binderAfter (Bytecode.listing b) bound)
+
+/-- A member of a list has a position. -/
+private theorem elem_of_mem {α : Type} {x : α} : ∀ {xs : List α}, x ∈ xs → Nonempty (Elem x xs)
+  | _ :: _, .head _ => ⟨.here⟩
+  | _ :: _, .tail _ h => (elem_of_mem h).elim fun e => ⟨.there e⟩
+
+/-- Each reference of the listing of a bytecode is an import of its interface or the label of
+a binder of the listing. -/
+theorem mem_references {K : Intf L} (b : Bytecode T stackOf ψ₁ ψ₂ K) {ℓ : L}
+    (h : ℓ ∈ references b.listing) : ℓ ∈ K.imp ∨ ℓ ∈ binders b.listing := by
+  obtain ⟨e⟩ := elem_of_mem h
+  cases referenceRoute b e with
+  | inl out => exact .inl out.toMem
+  | inr bound => exact .inr bound.toMem
+
+/-- A closed bytecode binds each of its references: each reference of its listing is the label
+of a binder of the listing. -/
+theorem references_closed {K : Intf L} (b : Bytecode T stackOf ψ₁ ψ₂ K) (closed : K.imp = [])
+    {ℓ : L} (h : ℓ ∈ references b.listing) : ℓ ∈ binders b.listing := by
+  cases mem_references b h with
+  | inl out => rw [closed] at out; cases out
+  | inr bound => exact bound
+
+end Bytecode
+
 /-! ### The type of the listing of a bytecode -/
 
 /-- The decision of the equality of an element with itself. -/
@@ -471,6 +609,7 @@ theorem Code.post_point {K : Intf L} (c : Code T stackOf ψ₁ ψ₂ K) :
     cases px with
     | plain p h _ => exact Target.PostIs.eq_some h
     | jump j ℓ h _ => exact Target.PostIs.eq_some h
+    | ret p ℓs h _ => exact Target.PostIs.eq_some h
   | label ℓ h₁ h₂ _ =>
     refine .inl ?_
     show (Point.label ℓ : Point T L).post stackOf (some ψ₁) = some (some ψ₂)
@@ -546,12 +685,13 @@ end Shape
 
 /-! ### The typed form of a listing -/
 
-/-- The interface of a code point: a binder exports its label, and an instruction with a
-reference imports its label. -/
+/-- The interface of a code point: a binder exports its label, an instruction with a reference
+imports its label, and a return imports its references. -/
 def Point.intf : Point T L → Intf L
   | .plain _ => ⟨[], []⟩
   | .label ℓ => ⟨[ℓ], []⟩
   | .jump _ ℓ => ⟨[], [ℓ]⟩
+  | .ret _ ℓs => ⟨[], ℓs⟩
 
 /-- The shape at the start of a listing when control does not come from the code point before
 it: the shape of the label of a binder, and the shape `ψ₂` at the end. An instruction has no
@@ -562,6 +702,7 @@ def listingEntry (stackOf : L → List T.Entry) (ψ₂ : List T.Entry) :
   | .plain _ :: _ => none
   | .label ℓ :: _ => some (stackOf ℓ)
   | .jump _ _ :: _ => none
+  | .ret _ _ :: _ => none
 
 namespace Bytecode
 
@@ -606,6 +747,9 @@ def Code.ofPoint (stackOf : L → List T.Entry) (next : Option (List T.Entry))
   | .jump j ℓ =>
     (Target.typed? next (T.jumpPost j (stackOf ℓ) ψ₁)).map fun x =>
       ⟨x.1, .instr (Import.imports (.jump j ℓ x.2 .refl))⟩
+  | .ret p ℓs =>
+    (Target.typed? next (T.retPost p (ℓs.map stackOf) ψ₁)).map fun x =>
+      ⟨x.1, .instr (Import.imports (.ret p ℓs x.2 .refl))⟩
 
 /-- The code point of the typed code point of a code point. -/
 theorem Code.point_ofPoint {next : Option (List T.Entry)} {p : Point T L}
@@ -623,6 +767,10 @@ theorem Code.point_ofPoint {next : Option (List T.Entry)} {p : Point T L}
       rfl
     · cases h
   | jump j ℓ =>
+    obtain ⟨x, _, h⟩ := eq_some_of_map h
+    subst h
+    rfl
+  | ret p ℓs =>
     obtain ⟨x, _, h⟩ := eq_some_of_map h
     subst h
     rfl
@@ -651,6 +799,10 @@ theorem Code.post_ofPoint {next : Option (List T.Entry)} {p : Point T L}
     obtain ⟨x, hx, h⟩ := eq_some_of_map h
     subst h
     exact Target.typed?_eq_some hx
+  | ret p ℓs =>
+    obtain ⟨x, hx, h⟩ := eq_some_of_map h
+    subst h
+    exact Target.typed?_eq_some hx
 
 /-- A listing with a shape at its start from no shape has a type from no shape when it has a
 type from that shape. -/
@@ -661,6 +813,7 @@ theorem listingPost_entry {ψ : List T.Entry} :
   | [], _, _ => rfl
   | .plain _ :: _, h, _ => by cases h
   | .jump _ _ :: _, h, _ => by cases h
+  | .ret _ _ :: _, h, _ => by cases h
   | .label ℓ :: ps, h, hs => by
     cases h
     have hs : (match (Point.label ℓ : Point T L).post stackOf (some (stackOf ℓ)) with
@@ -811,11 +964,19 @@ def Intf.Eqv.map {α β : Type} (f : α → β) {K K' : Intf α} (h : Intf.Eqv K
     Intf.Eqv (K.map f) (K'.map f) :=
   ⟨h.exp.map f, h.imp.map f⟩
 
+/-- The image of a list under the identity is the list. -/
+theorem map_id_eq {α : Type} : ∀ xs : List α, xs.map id = xs
+  | [] => rfl
+  | x :: xs => congrArg (x :: ·) (map_id_eq xs)
+
 /-- The typed instruction with the stack shapes of the labels as the labels. -/
 def Instr.erase {I : List L} : Instr T stackOf ψ₁ ψ₂ I →
     Instr T (id : List T.Entry → List T.Entry) ψ₁ ψ₂ (I.map stackOf)
   | .plain p h o => .plain p h (Identity.cong (List.map stackOf) o)
   | .jump j ℓ h o => .jump j (stackOf ℓ) h (Identity.cong (List.map stackOf) o)
+  | .ret p ℓs h o =>
+    .ret p (ℓs.map stackOf) ((map_id_eq (ℓs.map stackOf)).symm ▸ h)
+      (Identity.cong (List.map stackOf) o)
 
 /-- The typed code point with the stack shapes of the labels as the labels. -/
 def Code.erase {K : Intf L} : Code T stackOf ψ₁ ψ₂ K →
@@ -839,6 +1000,7 @@ over its label context. -/
 def Instr.emit {I : List L} (imports : List Nat) : Instr T stackOf ψ₁ ψ₂ I → List T.Out
   | .plain p _ _ => T.plainOut p
   | .jump j _ _ _ => T.jumpOut j (imports.headD 0)
+  | .ret p _ _ _ => T.plainOut p
 
 namespace Code
 
@@ -1013,6 +1175,7 @@ theorem Instr.emit_eq_out (addr : L → Nat) {I : List L} (i : Instr T stackOf �
   | jump j ℓ _ o =>
     cases o
     rfl
+  | ret _ _ _ _ => rfl
 
 namespace Code
 
@@ -1109,6 +1272,10 @@ private theorem labelOffset_append (ℓ : L) (rest : List (Point T L)) :
     rfl
   | .jump j _ :: pre, base, h => by
     show labelOffset ℓ (base + T.jumpSize j) (pre ++ rest) = _
+    rw [labelOffset_append ℓ rest pre _ h, Nat.add_assoc]
+    rfl
+  | .ret p _ :: pre, base, h => by
+    show labelOffset ℓ (base + T.plainSize p) (pre ++ rest) = _
     rw [labelOffset_append ℓ rest pre _ h, Nat.add_assoc]
     rfl
   | .label ℓ' :: pre, base, h => by

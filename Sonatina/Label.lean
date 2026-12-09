@@ -1,4 +1,4 @@
-import Sonatina.Separation
+import Prelude
 
 /-!
 # Label contexts and label interfaces

@@ -1,4 +1,4 @@
-import Prelude
+import Prelude.Identity
 
 /-!
 # Proof-relevant separation algebras
@@ -18,6 +18,12 @@ the left part and `Q` at the right part. `PRSA.Star.comm` and `PRSA.Star.assoc` 
 the conjunction, and `PRSA.Star.map` is its monotonicity in the two predicates, the frame rule
 of the algebra.
 
+Two algebras are general. A cell with at most one owner is an `Option`: `PRSA.Join a b c` is
+the composition of two cells, where a cell with no owner composes with each cell and two owned
+cells do not compose. A family of algebras gives the algebra of its dependent functions, with
+the composition and the equivalence at each index. A partial map with one owner of each key
+is a function to cells, and its equivalence is the identity of the cells at each key.
+
 ## References
 
 A. Rouvoet, R. Krebbers, E. Visser, "Intrinsically Typed Compilation with Nameless Labels",
@@ -25,8 +31,9 @@ Proc. ACM Program. Lang. 5 (POPL), 2021: §4.1 for the algebras, and §4.2 for t
 -/
 
 set_option autoImplicit false
+set_option genInjectivity false
 
-namespace Sonatina
+namespace Prelude
 
 /-- A proof-relevant separation algebra on `A`, with its laws relative to an equivalence. -/
 class PRSA (A : Type) where
@@ -115,6 +122,82 @@ def map (f : {b : A} → P b → P' b) (g : {b : A} → Q b → Q' b) (s : Star 
 
 end Star
 
+/-! ### Cells with at most one owner -/
+
+/-- The compositions of two cells with at most one owner. A cell with no owner and a cell
+compose into that cell, and two owned cells do not compose. -/
+def Join {α : Type} : Option α → Option α → Option α → Type
+  | none, b, c => b ≡ c
+  | some a, none, c => some a ≡ c
+  | some _, some _, _ => Empty
+
+namespace Join
+
+variable {α : Type}
+
+/-- An owned cell and a cell with no owner compose into the owned cell. -/
+def owned (x : α) : Join (some x) none (some x) := .refl
+
+/-- A composition of two cells is a composition in the other order. -/
+def comm : {a b c : Option α} → Join a b c → Join b a c
+  | none, none, _, h => h
+  | none, some _, _, h => h
+  | some _, none, _, h => h
+  | some _, some _, _, h => h.elim
+
+/-- The associativity of the composition of cells. -/
+def assoc : {a b ab c abc : Option α} → Join a b ab → Join ab c abc →
+    (bc : Option α) × Join a bc abc × Join b c bc
+  | none, _, _, c, abc, h₁, h₂ =>
+      ⟨abc, .refl, Identity.transport (fun x => Join x c abc) h₁.symm h₂⟩
+  | some _, none, _, none, abc, h₁, h₂ =>
+      ⟨none, Identity.transport (fun x => Join x none abc) h₁.symm h₂, .refl⟩
+  | some _, none, _, some y, abc, h₁, h₂ =>
+      (Identity.transport (fun x => Join x (some y) abc) h₁.symm h₂).elim
+  | some _, some _, _, _, _, h₁, _ => h₁.elim
+
+/-- The composition of cells respects the identity in its three positions. -/
+def resp {a a' b b' c c' : Option α} (ea : a ≡ a') (eb : b ≡ b') (ec : c ≡ c')
+    (h : Join a b c) : Join a' b' c' :=
+  Identity.transport (fun x => Join x b' c') ea
+    (Identity.transport (fun x => Join a x c') eb (Identity.transport (Join a b) ec h))
+
+end Join
+
+/-- The algebra of a cell with at most one owner. Its equivalence is the identity, and its unit
+is the cell with no owner. -/
+instance cell {α : Type} : PRSA (Option α) where
+  Eqv a b := a ≡ b
+  eqvRefl _ := .refl
+  eqvSymm h := h.symm
+  eqvTrans h k := h.trans k
+  Sep := Join
+  unit := none
+  idLeft _ := .refl
+  idLeftInv σ := σ
+  comm := Join.comm
+  assoc := Join.assoc
+  resp := Join.resp
+
+/-! ### Dependent functions -/
+
+/-- The algebra of the dependent functions to a family of algebras, with the equivalence, the
+composition, and the unit at each index. -/
+instance pi {ι : Type} {B : ι → Type} [(i : ι) → PRSA (B i)] : PRSA ((i : ι) → B i) where
+  Eqv p q := (i : ι) → Eqv (p i) (q i)
+  eqvRefl p i := eqvRefl (p i)
+  eqvSymm h i := eqvSymm (h i)
+  eqvTrans h k i := eqvTrans (h i) (k i)
+  Sep p q r := (i : ι) → Sep (p i) (q i) (r i)
+  unit := fun _ => unit
+  idLeft p i := idLeft (p i)
+  idLeftInv σ i := idLeftInv (σ i)
+  comm σ i := comm (σ i)
+  assoc σ₁ σ₂ :=
+    ⟨fun i => (assoc (σ₁ i) (σ₂ i)).1, fun i => (assoc (σ₁ i) (σ₂ i)).2.1,
+      fun i => (assoc (σ₁ i) (σ₂ i)).2.2⟩
+  resp ea eb ec σ i := resp (ea i) (eb i) (ec i) (σ i)
+
 end PRSA
 
-end Sonatina
+end Prelude

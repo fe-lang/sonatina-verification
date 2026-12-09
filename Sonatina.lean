@@ -24,7 +24,6 @@ import Sonatina.MiniSteleSound
 import Sonatina.MiniSteleLower
 import Sonatina.EvmCode
 import Sonatina.EvmMachine
-import Sonatina.Separation
 import Sonatina.Label
 import Sonatina.LabelLink
 import Sonatina.Listing
@@ -37,6 +36,18 @@ import Sonatina.EvmFallthrough
 import Sonatina.EvmFunction
 import Sonatina.EvmFallthroughSound
 import Sonatina.EvmFunctionSound
+import Sonatina.OperationMachine
+import Sonatina.StateSeparation
+import Sonatina.HeapMachine
+import Sonatina.IteratedSeparation
+import Sonatina.EvmSeparation
+import Sonatina.KernelCompare
+import Sonatina.LabelRoute
+import Sonatina.FragmentLink
+import Sonatina.VerifiedBytecode
+import Sonatina.BytecodeFrame
+import Sonatina.EvmStructural
+import Sonatina.EvmStructuralSound
 import Sonatina.Checks.M1
 import Sonatina.Checks.M2
 import Sonatina.Checks.M3
@@ -51,3 +62,9 @@ import Sonatina.Checks.EvmFallthrough
 import Sonatina.Checks.EvmFunction
 import Sonatina.Checks.EvmFunctionSound
 import Sonatina.Checks.EvmCost
+import Sonatina.Checks.StateSeparation
+import Sonatina.Checks.EvmSeparation
+import Sonatina.Checks.VerifiedBytecode
+import Sonatina.Checks.BytecodeFrame
+import Sonatina.Checks.EvmStructural
+import Sonatina.Checks.EvmStorageFrame
