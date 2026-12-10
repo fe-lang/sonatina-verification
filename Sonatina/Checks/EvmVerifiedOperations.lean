@@ -336,11 +336,11 @@ end
 #guard_msgs in
 #print axioms Sonatina.VerifiedBytecode.listing_star
 
-/-- info: 'Sonatina.VerifiedOp.goes' depends on axioms: [propext] -/
+/-- info: 'Sonatina.VerifiedOp.goes' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.VerifiedOp.goes
 
-/-- info: 'Sonatina.VerifiedOp.stops' depends on axioms: [propext] -/
+/-- info: 'Sonatina.VerifiedOp.stops' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.VerifiedOp.stops
 

@@ -664,7 +664,7 @@ example (L : Layout) (store : MiniStele.Store) (σ : Nat → Nat) :
 
 /-! #### The theorems of the lowering -/
 
-/-- info: 'Sonatina.shuffle_stackRun' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Sonatina.shuffle_stackRun' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.shuffle_stackRun
 
@@ -688,7 +688,7 @@ example (L : Layout) (store : MiniStele.Store) (σ : Nat → Nat) :
 #guard_msgs in
 #print axioms Sonatina.lowerDiagram_stops
 
-/-- info: 'Sonatina.evmOpCode_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Sonatina.evmOpCode_sound' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.evmOpCode_sound
 

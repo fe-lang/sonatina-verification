@@ -1,345 +1,588 @@
 import Sonatina.BytecodePositions
-import Sonatina.EvmStructural
-import Sonatina.EvmLower
 import Sonatina.EvmStackRun
+import Sonatina.EvmVerifiedOperations
+import Sonatina.EvmLayoutHeap
+import Sonatina.BytecodeFrame
+import Sonatina.EvmLower
+import Sonatina.ListNat
 
 /-!
 # The steps of the structural semantics of the EVM in a bytecode
 
-`PointsAt l before frag` says that the code points `frag` are the code points of the listing
-`l` after the code points `before`.
-
-The steps of `evmSemantics` on a state with a stack, a memory, and a heap:
-
-- `evmSemantics_plain_next`: an opcode with no use of the storage and no address has the step
-  of the machine on the stack and the memory, with the same heap;
-- `evmSemantics_goto`, `evmSemantics_iftrue_taken`, `evmSemantics_iftrue_skipped`,
-  `evmSemantics_pushLabel`: the instructions with a reference to a label;
-- `evmSemantics_leave`: a `JUMP` leaves to the address on the stack;
-- `evmSemantics_revert`: a `REVERT` of no bytes stops the run.
-
-`firstAt_of_mem` gives the reference of a return point at the address of a label, when no other
-reference of the point has this address.
-
-The steps of a bytecode `b` between two of its positions (`Bytecode.Goes`), at a part of its
-listing (`PointsAt b.listing before frag`), from the position `before.length`:
+A path of steps of a bytecode `b` between two of its outcomes is a value of the type
+`Bytecode.Goes`. The paths of this module are at a part of the listing of `b`
+(`PointsAt b.listing before frag`), from the position `before.length`:
 
 - `PointsAt.goes_opcode`, `PointsAt.goes_swap`, `PointsAt.goes_label`,
-  `PointsAt.goes_iftrue_skipped`, `PointsAt.goes_pushLabel`: to the position after the code
-  point;
+  `PointsAt.goes_iftrue_skipped`, `PointsAt.goes_pushLabel`: to the position
+  `before.length + 1` after the code point;
 - `PointsAt.goes_goto`, `PointsAt.goes_iftrue_taken`, `PointsAt.goes_return`: to the position
-  after the binder of the label, in a bytecode with no import that binds no label two times;
-- `PointsAt.goes_stackRun`, `PointsAt.goes_shuffle`: through a run of opcodes on the stack, to
-  the position after the opcodes.
+  `a.length + 1` after the binder of the label, the code point after the code points `a`, in a
+  bytecode with no import that binds no label two times;
+- `PointsAt.goes_stackRun`, `PointsAt.goes_shuffle`: through a run of the opcodes `c` on the
+  stack (`StackRun`), to the position `before.length + c.length` after the opcodes.
+
+`Layout.Framed L F s h` is the type of the compositions of the heap `h` from a part with the
+storage of the layout at the state `s` (`Layout.Holds`) and a part with the condition `F`. A
+write of the part that a state has at a token gives the same part at each token
+(`State.set_eq_self`), and the storage of the layout depends on the part of each token
+(`Layout.Holds.ofSame`), so such a write keeps the layout with a frame
+(`Layout.Framed.set_self`, `Layout.Framed.set_exit`).
+
+The code of an operation is verified bytecode over `Layout.Holds` (`Sonatina.VerifiedOp`). The
+frame rule with the condition `F` (`VerifiedBytecode.star`) and the steps of verified bytecode
+in a bytecode (`VerifiedBytecode.goes_straight`) give the paths of the code as a part of a
+bytecode: `VerifiedOp.goes` for verified code with no stop, with the heap after the code and
+its layout with the frame, and `VerifiedOp.stops` for verified code that reverts.
+
+`OpCode.Sound` is the condition on the code of an operation of a signature, as a part of a
+bytecode: where the operation has a result (`OpSem.stepOutcome_ok`), a heap in the relation
+`Rel` to the new state and a path from the first code point of the code to the position
+`before.length + (ops.code o ψ key).length` after it; where the operation stops the run
+(`OpSem.stepOutcome_stop`), a path to a revert. `sound_binary` is this condition for an
+operation of `evmSig` on two words with one opcode, with the relation `Layout.Framed L F`.
 
 References: Rouvoet, Krebbers, Visser, "Intrinsically Typed Compilation with Nameless Labels",
-Proc. ACM Program. Lang. 5 (POPL), 2021, for bytecode over interfaces of labels. Wood,
-"Ethereum: A Secure Decentralised Generalised Transaction Ledger" (the Ethereum Yellow Paper),
-Section 9 (the execution model) and Appendix H.2.
+Proc. ACM Program. Lang. 5 (POPL), 2021, for bytecode over interfaces of labels and for the
+proof-relevant separating conjunction. O'Hearn, Reynolds, Yang, "Local Reasoning about Programs
+that Alter Data Structures", CSL 2001, for the frame rule. Aberlé, "Compositional Program
+Verification with Polynomial Functors in Dependent Type Theory", arXiv:2604.01303, 2026, for
+verified code as a pair of a plain part and its verification. Wood, "Ethereum: A Secure
+Decentralised Generalised Transaction Ledger" (the Ethereum Yellow Paper), Section 9 (the
+execution model) and Appendix H.2.
 -/
 
 set_option autoImplicit false
 
 namespace Sonatina
 
-open EvmLower Prelude
+open EvmLower Prelude ListNat
 open scoped Prelude
-
-/-! ### Parts of a listing -/
-
-/-- The code points `frag` are the code points of the listing `l` after the code points
-`before`. -/
-def PointsAt {T : Target} {L : Type} (l before frag : List (Point T L)) : Prop :=
-  ∃ after, l = before ++ frag ++ after
-
-namespace PointsAt
-
-variable {T : Target} {L : Type} {l before f g : List (Point T L)} {p : Point T L}
-
-/-- The first code point of the part is the code point of the listing after `before`. -/
-theorem head (h : PointsAt l before (p :: f)) : ∃ after, l = before ++ p :: after := by
-  obtain ⟨after, rfl⟩ := h
-  exact ⟨f ++ after, by simp only [List.cons_append, List.append_assoc]⟩
-
-/-- The first of two parts in sequence is after `before`. -/
-theorem left (h : PointsAt l before (f ++ g)) : PointsAt l before f := by
-  obtain ⟨after, rfl⟩ := h
-  exact ⟨g ++ after, by simp only [List.append_assoc]⟩
-
-/-- The second of two parts in sequence is after the first one. -/
-theorem right (h : PointsAt l before (f ++ g)) : PointsAt l (before ++ f) g := by
-  obtain ⟨after, rfl⟩ := h
-  exact ⟨after, by simp only [List.append_assoc]⟩
-
-/-- The code points after the first code point of the part are after it. -/
-theorem tail (h : PointsAt l before (p :: f)) : PointsAt l (before ++ [p]) f :=
-  right (f := [p]) h
-
-/-- A part between two lists of code points is after the first list. -/
-theorem middle {x y : List (Point T L)} (h : PointsAt l before (x ++ f ++ y)) :
-    PointsAt l (before ++ x) f := by
-  obtain ⟨after, rfl⟩ := h
-  exact ⟨y ++ after, by simp only [List.append_assoc]⟩
-
-/-- A part that is all the code points after `before` up to the code points `after`. -/
-theorem split (h : PointsAt l before f) : ∃ after, l = before ++ f ++ after := h
-
-end PointsAt
-
-/-- A label with a binder in a listing is a binder of the listing. -/
-theorem mem_binders_of_split {T : Target} {L : Type} {l a c : List (Point T L)} {ℓ : L}
-    (h : l = a ++ .label ℓ :: c) : ℓ ∈ binders l :=
-  h ▸ mem_binders_label a ℓ c
-
-/-- The references of a return point of a listing are references of the listing. -/
-theorem mem_references_ret {T : Target} {L : Type} {o : T.Plain} {ℓs : List L} {ℓ : L}
-    (hℓ : ℓ ∈ ℓs) : ∀ {l a c : List (Point T L)}, l = a ++ .ret o ℓs :: c → ℓ ∈ references l
-  | _, [], c, h => by
-    subst h
-    exact List.mem_append_left _ hℓ
-  | _, p :: a, c, h => by
-    subst h
-    have ih := mem_references_ret hℓ (l := a ++ .ret o ℓs :: c) rfl
-    cases p with
-    | plain _ => exact ih
-    | label _ => exact ih
-    | jump _ _ => exact List.mem_cons_of_mem _ ih
-    | ret _ _ => exact List.mem_append_right _ ih
-
-/-! ### The first reference at an address -/
-
-/-- A return point has a reference at the address of each of its references. -/
-theorem firstAt_isSome_of_mem {L : Type} (addr : L → Nat) {ℓ : L} :
-    ∀ {ℓs : List L}, ℓ ∈ ℓs → ∃ x : LabelIn ℓs, firstAt addr (addr ℓ) ℓs = some x
-  | [], h => by cases h
-  | ℓ' :: ℓs, h => by
-    unfold firstAt
-    cases hdec : Nat.decEq (addr ℓ') (addr ℓ) with
-    | isTrue _ => exact ⟨_, rfl⟩
-    | isFalse hne =>
-      have hmem : ℓ ∈ ℓs := by
-        cases h with
-        | head => exact absurd rfl hne
-        | tail _ h' => exact h'
-      obtain ⟨x, hx⟩ := firstAt_isSome_of_mem addr hmem
-      simp only [hx]
-      exact ⟨_, rfl⟩
-
-/-- The first reference of a return point at the address of its reference `ℓ` is `ℓ`, when no
-other reference of the point has this address. -/
-theorem firstAt_of_mem {L : Type} (addr : L → Nat) {ℓ : L} {ℓs : List L} (hℓ : ℓ ∈ ℓs)
-    (hinj : ∀ ℓ' ∈ ℓs, addr ℓ' = addr ℓ → ℓ' = ℓ) :
-    ∃ x : LabelIn ℓs, firstAt addr (addr ℓ) ℓs = some x ∧ x.1 = ℓ := by
-  obtain ⟨x, hx⟩ := firstAt_isSome_of_mem addr hℓ
-  obtain ⟨ha, hm⟩ := firstAt_spec ℓs x hx
-  exact ⟨x, hx, hinj x.1 hm ha⟩
-
-/-! ### The steps of the structural semantics -/
-
-section Steps
-
-variable {cd : CallData} {st mem : List Nat} {h : Heap Nat Nat}
-
-/-- The step of an opcode with no use of the storage and no address keeps the heap. -/
-theorem evmSemantics_plain_other {o : Opcode} (hk : o.kind = .other)
-    (x : List Nat × List Nat) :
-    (evmSemantics cd).plain o (x, h) = keepResource h (EvmState.pureStep cd o x) := by
-  show EvmState.stepOf cd o o.kind (x, h) = _
-  rw [hk]
-  rfl
-
-/-- An opcode with no use of the storage and no address goes to the next stack and memory of
-the machine, with the same heap. -/
-theorem evmSemantics_plain_next {o : Opcode} (hk : o.kind = .other) {m : Machine}
-    (he : (⟨0, st, mem, fun _ => 0⟩ : Machine).exec cd [] o = some (.next m))
-    (hb : m.stack.length ≤ 1024) :
-    (evmSemantics cd).plain o ((st, mem), h) = .inr (none, ((m.stack, m.memory), h)) := by
-  rw [evmSemantics_plain_other hk, EvmState.pureStep_next he hb]
-  rfl
-
-/-- A step of the stack keeps the heap. -/
-theorem evmSemantics_plain_pure {o : Opcode} (hk : o.kind = .other) {st' : List Nat}
-    (hs : EvmState.pureStep cd o (st, mem) = .inr (.inr (none, (st', mem)))) :
-    (evmSemantics cd).plain o ((st, mem), h) = .inr (none, ((st', mem), h)) := by
-  rw [evmSemantics_plain_other hk, hs]
-  rfl
-
-/-- A jump to a label. -/
-theorem evmSemantics_goto (a : Nat) (hb : st.length + 1 ≤ 1024) :
-    (evmSemantics cd).jump .goto a ((st, mem), h) = .inr (true, ((st, mem), h)) := by
-  show keepResource h (if st.length + 1 ≤ 1024 then .inr (.inr (true, (st, mem)))
-    else .inl Halt.fault : EvmState.Pure Bool) = _
-  rw [if_pos hb]
-  rfl
-
-/-- A jump on a flag that is not zero. -/
-theorem evmSemantics_iftrue_taken (a : Nat) {flag : Nat} (hflag : flag ≠ 0)
-    (hb : st.length + 2 ≤ 1024) :
-    (evmSemantics cd).jump .iftrue a ((flag :: st, mem), h) = .inr (true, ((st, mem), h)) := by
-  show keepResource h (if st.length + 2 ≤ 1024 then
-    (if flag = 0 then .inr (.inr (false, (st, mem))) else .inr (.inr (true, (st, mem))))
-    else .inl Halt.fault : EvmState.Pure Bool) = _
-  rw [if_pos hb, if_neg hflag]
-  rfl
-
-/-- A jump on the flag zero goes on. -/
-theorem evmSemantics_iftrue_skipped (a : Nat) (hb : st.length + 2 ≤ 1024) :
-    (evmSemantics cd).jump .iftrue a ((0 :: st, mem), h) = .inr (false, ((st, mem), h)) := by
-  show keepResource h (if st.length + 2 ≤ 1024 then
-    (if (0 : Nat) = 0 then .inr (.inr (false, (st, mem))) else .inr (.inr (true, (st, mem))))
-    else .inl Halt.fault : EvmState.Pure Bool) = _
-  rw [if_pos hb, if_pos rfl]
-  rfl
-
-/-- The push of the address of a label below `2 ^ 16`. -/
-theorem evmSemantics_pushLabel {a : Nat} (ha : a < 2 ^ 16) (hb : st.length + 1 ≤ 1024) :
-    (evmSemantics cd).jump .pushLabel a ((st, mem), h) =
-      .inr (false, ((a :: st, mem), h)) := by
-  have hmod : a % 256 ^ (1 + 1) = a := Nat.mod_eq_of_lt (Nat.lt_of_lt_of_eq ha (by decide))
-  show keepResource h (if st.length + 1 ≤ 1024 then
-    .inr (.inr (false, (a % 256 ^ (1 + 1) :: st, mem))) else .inl Halt.fault :
-      EvmState.Pure Bool) = _
-  rw [if_pos hb, hmod]
-  rfl
-
-/-- A `JUMP` leaves to the address on the stack. -/
-theorem evmSemantics_leave (a : Nat) :
-    (evmSemantics cd).plain .jump ((a :: st, mem), h) = .inr (some a, ((st, mem), h)) :=
-  rfl
-
-/-- A `REVERT` of no bytes stops the run. -/
-theorem evmSemantics_revert (a : Nat) :
-    (evmSemantics cd).plain .revert ((a :: 0 :: st, mem), h) = .inl (.inl .stop) :=
-  rfl
-
-end Steps
 
 /-! ### The steps of the EVM at the code points of a bytecode -/
 
 namespace PointsAt
 
 variable {ψ₁ ψ₂ : List Entry} {K : Intf EvmLabel} {b : Bytecode evmTarget Prod.snd ψ₁ ψ₂ K}
-  {addr : EvmLabel → Nat} {cd : CallData} {st mem : List Nat} {h : Heap Nat Nat}
+  {addr : EvmLabel → Nat} {cd : CallData} {mem : List Nat} {h : Heap Nat Nat}
   {before f : List (Point evmTarget EvmLabel)}
+
+section Point
+
+variable {st : List Nat}
 
 /-- An opcode with no use of the storage and no address goes to the next code point, with the
 next stack and memory of the machine. -/
-theorem goes_opcode {o : Opcode} (hP : PointsAt b.listing before (.plain o :: f))
-    (hk : o.kind = .other) {m : Machine}
-    (he : (⟨0, st, mem, fun _ => 0⟩ : Machine).exec cd [] o = some (.next m))
+def goes_opcode {o : Opcode} (hP : PointsAt b.listing before (.plain o :: f))
+    (hk : o.kind ≡ .other) {m : Machine}
+    (he : (⟨0, st, mem, fun _ => 0⟩ : Machine).exec cd [] o ≡ some (.next m))
     (hb : m.stack.length ≤ 1024) :
     Bytecode.Goes addr (evmSemantics cd) b (Chain.start b before.length ((st, mem), h))
-      (Chain.start b (before ++ [Point.plain o]).length ((m.stack, m.memory), h)) := by
-  obtain ⟨after, hl⟩ := hP.head
-  rw [List.length_append, List.length_singleton]
-  exact Bytecode.goes_plain hl (evmSemantics_plain_next hk he hb)
+      (Chain.start b (before.length + 1) ((m.stack, m.memory), h)) :=
+  Bytecode.goes_plain hP.head (evmSemantics_plain_next hk he hb)
 
 /-- A `SWAP` goes to the next code point with the exchange of the two words. -/
-theorem goes_swap (n : Fin 16) (hP : PointsAt b.listing before (.plain (.swap n) :: f))
+def goes_swap (n : Fin 16) (hP : PointsAt b.listing before (.plain (.swap n) :: f))
     {st' : List Nat} (hx : exchange st n.val = some st') (hb : st'.length ≤ 1024) :
     Bytecode.Goes addr (evmSemantics cd) b (Chain.start b before.length ((st, mem), h))
-      (Chain.start b (before ++ [Point.plain (Opcode.swap n)]).length ((st', mem), h)) :=
-  hP.goes_opcode (m := ⟨1, st', mem, fun _ => 0⟩) rfl
-    (by
-      show (exchange st n.val).map _ = _
-      rw [hx]
-      rfl)
+      (Chain.start b (before.length + 1) ((st', mem), h)) :=
+  hP.goes_opcode (m := ⟨0 + 1, st', mem, fun _ => 0⟩) .refl
+    (Identity.cong
+      (fun o : Option (List Nat) => o.map (Machine.advance ⟨0, st, mem, fun _ => 0⟩))
+      (Identity.ofEq hx))
     hb
 
 /-- The binder of a label goes to the next code point. -/
-theorem goes_label {ℓ : EvmLabel} {s : EvmState}
+def goes_label {ℓ : EvmLabel} {s : EvmState}
     (hP : PointsAt b.listing before (.label ℓ :: f)) :
     Bytecode.Goes addr (evmSemantics cd) b (Chain.start b before.length s)
-      (Chain.start b (before ++ [Point.label ℓ]).length s) := by
-  obtain ⟨after, hl⟩ := hP.head
-  rw [List.length_append, List.length_singleton]
-  exact Bytecode.goes_label hl
+      (Chain.start b (before.length + 1) s) :=
+  Bytecode.goes_label hP.head
 
 /-- A jump to a label goes to the code point after the binder of the label. -/
-theorem goes_goto {ℓ : EvmLabel} {a c : List (Point evmTarget EvmLabel)} (closed : K.imp = [])
+def goes_goto {ℓ : EvmLabel} {a : List (Point evmTarget EvmLabel)} (closed : K.imp = [])
     (hn : (binders b.listing).Nodup) (hP : PointsAt b.listing before (.jump .goto ℓ :: f))
-    (hℓ : b.listing = a ++ .label ℓ :: c) (hb : st.length + 1 ≤ 1024) :
+    (hℓ : ∃ c, b.listing = a ++ .label ℓ :: c) (hb : st.length + 1 ≤ 1024) :
     Bytecode.Goes addr (evmSemantics cd) b (Chain.start b before.length ((st, mem), h))
-      (Chain.start b (a ++ [Point.label ℓ]).length ((st, mem), h)) := by
-  obtain ⟨after, hl⟩ := hP.head
-  rw [List.length_append, List.length_singleton]
-  exact Bytecode.goes_jump_taken closed hn hl hℓ (evmSemantics_goto (addr ℓ) hb)
+      (Chain.start b (a.length + 1) ((st, mem), h)) :=
+  Bytecode.goes_jump_taken closed hn hP.head hℓ (evmSemantics_goto (addr ℓ) hb)
 
 /-- A jump on a flag that is not zero goes to the code point after the binder of the label. -/
-theorem goes_iftrue_taken {ℓ : EvmLabel} {a c : List (Point evmTarget EvmLabel)} {flag : Nat}
+def goes_iftrue_taken {ℓ : EvmLabel} {a : List (Point evmTarget EvmLabel)} {flag : Nat}
     (closed : K.imp = []) (hn : (binders b.listing).Nodup)
     (hP : PointsAt b.listing before (.jump .iftrue ℓ :: f))
-    (hℓ : b.listing = a ++ .label ℓ :: c) (hflag : flag ≠ 0) (hb : st.length + 2 ≤ 1024) :
+    (hℓ : ∃ c, b.listing = a ++ .label ℓ :: c) (hflag : flag ≠ 0) (hb : st.length + 2 ≤ 1024) :
     Bytecode.Goes addr (evmSemantics cd) b (Chain.start b before.length ((flag :: st, mem), h))
-      (Chain.start b (a ++ [Point.label ℓ]).length ((st, mem), h)) := by
-  obtain ⟨after, hl⟩ := hP.head
-  rw [List.length_append, List.length_singleton]
-  exact Bytecode.goes_jump_taken closed hn hl hℓ (evmSemantics_iftrue_taken (addr ℓ) hflag hb)
+      (Chain.start b (a.length + 1) ((st, mem), h)) :=
+  Bytecode.goes_jump_taken closed hn hP.head hℓ (evmSemantics_iftrue_taken (addr ℓ) hflag hb)
 
 /-- A jump on the flag zero goes to the next code point. -/
-theorem goes_iftrue_skipped {ℓ : EvmLabel}
+def goes_iftrue_skipped {ℓ : EvmLabel}
     (hP : PointsAt b.listing before (.jump .iftrue ℓ :: f)) (hb : st.length + 2 ≤ 1024) :
     Bytecode.Goes addr (evmSemantics cd) b (Chain.start b before.length ((0 :: st, mem), h))
-      (Chain.start b (before ++ [Point.jump EvmJump.iftrue ℓ]).length ((st, mem), h)) := by
-  obtain ⟨after, hl⟩ := hP.head
-  rw [List.length_append, List.length_singleton]
-  exact Bytecode.goes_jump_skipped hl (evmSemantics_iftrue_skipped (addr ℓ) hb)
+      (Chain.start b (before.length + 1) ((st, mem), h)) :=
+  Bytecode.goes_jump_skipped hP.head (evmSemantics_iftrue_skipped (addr ℓ) hb)
 
 /-- The push of a label puts the address of the label on the stack. -/
-theorem goes_pushLabel {ℓ : EvmLabel} (hP : PointsAt b.listing before (.jump .pushLabel ℓ :: f))
+def goes_pushLabel {ℓ : EvmLabel} (hP : PointsAt b.listing before (.jump .pushLabel ℓ :: f))
     (ha : addr ℓ < 2 ^ 16) (hb : st.length + 1 ≤ 1024) :
     Bytecode.Goes addr (evmSemantics cd) b (Chain.start b before.length ((st, mem), h))
-      (Chain.start b (before ++ [Point.jump EvmJump.pushLabel ℓ]).length ((addr ℓ :: st, mem), h)) := by
-  obtain ⟨after, hl⟩ := hP.head
-  rw [List.length_append, List.length_singleton]
-  exact Bytecode.goes_jump_skipped hl (evmSemantics_pushLabel ha hb)
+      (Chain.start b (before.length + 1) ((addr ℓ :: st, mem), h)) :=
+  Bytecode.goes_jump_skipped hP.head (evmSemantics_pushLabel ha hb)
 
 /-- A return point with the address of its reference `ℓ` on the stack goes to the code point
 after the binder of `ℓ`, when no other reference of the point has this address. -/
-theorem goes_return {ℓs : List EvmLabel} {ℓ : EvmLabel} {a c : List (Point evmTarget EvmLabel)}
+def goes_return {ℓs : List EvmLabel} {ℓ : EvmLabel} {a : List (Point evmTarget EvmLabel)}
     (closed : K.imp = []) (hn : (binders b.listing).Nodup)
-    (hP : PointsAt b.listing before (.ret .jump ℓs :: f)) (hℓ : b.listing = a ++ .label ℓ :: c)
-    (hmem : ℓ ∈ ℓs) (hinj : ∀ ℓ' ∈ ℓs, addr ℓ' = addr ℓ → ℓ' = ℓ) :
+    (hP : PointsAt b.listing before (.ret .jump ℓs :: f))
+    (hℓ : ∃ c, b.listing = a ++ .label ℓ :: c) (hmem : ℓ ∈ ℓs)
+    (hinj : ∀ ℓ' ∈ ℓs, addr ℓ' = addr ℓ → ℓ' = ℓ) :
     Bytecode.Goes addr (evmSemantics cd) b
       (Chain.start b before.length ((addr ℓ :: st, mem), h))
-      (Chain.start b (a ++ [Point.label ℓ]).length ((st, mem), h)) := by
-  obtain ⟨after, hl⟩ := hP.head
-  obtain ⟨x, hx, hxℓ⟩ := firstAt_of_mem addr hmem hinj
-  rw [List.length_append, List.length_singleton]
-  exact Bytecode.goes_ret closed hn hl (hxℓ ▸ hℓ) (evmSemantics_leave (addr ℓ)) hx
+      (Chain.start b (a.length + 1) ((st, mem), h)) :=
+  let found := firstAtOfMem addr hmem hinj
+  Bytecode.goes_ret closed hn hP.head
+    (Identity.transport
+      (fun ℓ' : EvmLabel => ∃ c, b.listing = a ++ Point.label ℓ' :: c) found.2.2.symm hℓ)
+    (evmSemantics_leave (addr ℓ)) found.2.1
+
+end Point
 
 /-- A run of the stack through opcodes of a bytecode. -/
-theorem goes_stackRun {c : List Opcode} {st' : List Nat} (hr : StackRun cd mem c st st') :
-    ∀ {before : List (Point evmTarget EvmLabel)}, PointsAt b.listing before (plainPoints c ++ f) →
+def goes_stackRun : {c : List Opcode} → {st st' : List Nat} → StackRun cd mem c st st' →
+    {before : List (Point evmTarget EvmLabel)} →
+    PointsAt b.listing before (plainPoints c ++ f) →
       Bytecode.Goes addr (evmSemantics cd) b (Chain.start b before.length ((st, mem), h))
-        (Chain.start b (before ++ plainPoints c).length ((st', mem), h)) := by
-  induction hr with
-  | nil st =>
-    intro before _
-    rw [show before ++ plainPoints [] = before from List.append_nil before]
-    exact Bytecode.Goes.refl _
-  | @cons o c st st₁ st₂ hk hs _ ih =>
-    intro before hP
-    have hP' : PointsAt b.listing before (.plain o :: (plainPoints c ++ f)) := hP
-    obtain ⟨after, hl⟩ := hP'.head
-    have g := Bytecode.goes_plain (addr := addr) hl (evmSemantics_plain_pure (h := h) hk hs)
-    have g' := ih hP'.tail
-    rw [List.append_assoc] at g'
-    have e : (before ++ [(Point.plain o : Point evmTarget EvmLabel)]).length =
-        before.length + 1 := by
-      rw [List.length_append, List.length_singleton]
-    rw [← e] at g
-    exact g.trans g'
+        (Chain.start b (before.length + c.length) ((st', mem), h))
+  | _, _, _, .nil _, _, _ => Bytecode.Goes.refl _
+  | _, _, st', .cons (o := o) (c := c) (st' := st₁) hk hs r, before, hP =>
+    have hP' : PointsAt b.listing before (Point.plain o :: (plainPoints c ++ f)) := hP
+    Bytecode.Goes.trans (Bytecode.goes_plain hP'.head (evmSemantics_plain_pure hk hs))
+      (Identity.transport
+        (fun n => Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b (before.length + 1) ((st₁, mem), h)) (Chain.start b n ((st', mem), h)))
+        (succAdd before.length c.length)
+        (Identity.transport
+          (fun n => Bytecode.Goes addr (evmSemantics cd) b (Chain.start b n ((st₁, mem), h))
+            (Chain.start b (n + c.length) ((st', mem), h)))
+          (lengthAppendSingle (Point.plain o) before) (goes_stackRun r hP'.tail)))
 
 /-- The code of a shuffle replaces the top `n` words by the words at the sources. -/
-theorem goes_shuffle {n : Nat} {srcs : List Nat} {sc : List Opcode} {rest : List Nat}
-    (hs : shuffle n srcs = some sc) (hP : PointsAt b.listing before (plainPoints sc ++ f))
-    (hst : st.length = n) (hb : n + srcs.length + rest.length ≤ 1024) :
+def goes_shuffle {st : List Nat} {n : Nat} {srcs : List Nat} {sc : List Opcode}
+    {rest : List Nat} (hs : shuffle n srcs = some sc)
+    (hP : PointsAt b.listing before (plainPoints sc ++ f)) (hst : st.length = n)
+    (hb : n + srcs.length + rest.length ≤ 1024) :
     Bytecode.Goes addr (evmSemantics cd) b
       (Chain.start b before.length ((st ++ rest, mem), h))
-      (Chain.start b (before ++ plainPoints sc).length ((gather st srcs ++ rest, mem), h)) :=
+      (Chain.start b (before.length + sc.length) ((gather st srcs ++ rest, mem), h)) :=
   hP.goes_stackRun (shuffle_stackRun hs hst hb)
 
 end PointsAt
+
+/-! ### The layout of a state with a frame -/
+
+/-- The heap `h` has the layout of the state `s` at one part and the condition `F` at the other
+part. -/
+def Layout.Framed (L : Layout) (F : Heap Nat Nat → Type) (s : State EvmPart) (h : Heap Nat Nat) :
+    Type :=
+  PRSA.Star (Layout.Holds L s) F h
+
+/-- The part of a token after a write of the part that the state has at a token, from the
+decision of the identity of the two tokens. -/
+private def State.setSelfAt {Eff : Type} {Part : Eff → Type} (s : State Part) (e e' : Eff) :
+    (d : Decidable (e' = e)) → @dite _ (e' = e) d (fun h => h ▸ s e) (fun _ => s e') ≡ s e'
+  | isTrue h => by
+    cases h
+    exact .refl
+  | isFalse _ => .refl
+
+/-- A write of the part that a state has at a token gives a state with the same part at each
+token. -/
+def State.set_eq_self {Eff : Type} [DecidableEq Eff] {Part : Eff → Type} (s : State Part)
+    (e e' : Eff) : s.set e (s e) e' ≡ s e' :=
+  State.setSelfAt s e e' _
+
+/-- The storage of a layout at a state is the storage of the layout at each state with the same
+part at each token. -/
+def Layout.Holds.ofSame {L : Layout} {s s' : State EvmPart} (same : (e : EvmEff) → s e ≡ s' e)
+    {q : Heap Nat Nat} (held : Layout.Holds L s q) : Layout.Holds L s' q :=
+  PRSA.Star.map
+    (fun {r} (slots : Stars (Layout.SlotAt s) L.slots r) =>
+      Stars.mapWith (Q := Layout.SlotAt s') (l := PRSA.unit)
+        (fun k {r₁ _} _ (cell : Heap.PointsTo k (s (.slot k)) r₁) =>
+          Identity.transport (fun w => Heap.PointsTo k w r₁) (same (.slot k)) cell)
+        L.slots (PRSA.idLeft r) slots)
+    (fun {r} (arrays : Stars (Layout.ArrayAt s) L.arrays r) =>
+      Stars.mapWith (Q := Layout.ArrayAt s') (l := PRSA.unit)
+        (fun bl {r₁ _} _
+            (cells : Stars (Layout.CellAt bl.1 (s (.array bl.1 bl.2))) (Layout.indices bl.2) r₁) =>
+          Identity.transport
+            (fun m => Stars (Layout.CellAt bl.1 m) (Layout.indices bl.2) r₁)
+            (same (.array bl.1 bl.2)) cells)
+        L.arrays (PRSA.idLeft r) arrays)
+    held
+
+namespace Layout.Framed
+
+variable {L : Layout} {F : Heap Nat Nat → Type} {h : Heap Nat Nat} {s : State EvmPart}
+
+/-- A write of the part of a token keeps the layout with a frame. -/
+def set_self (hr : L.Framed F s h) (e : EvmEff) : L.Framed F (s.set e (s e)) h :=
+  PRSA.Star.map
+    (fun held => Layout.Holds.ofSame (fun e' => (State.set_eq_self s e e').symm) held)
+    (fun framed => framed) hr
+
+/-- A write of the exit token keeps the layout with a frame. -/
+def set_exit (hr : L.Framed F s h) : L.Framed F (s.set .exit ()) h :=
+  hr.set_self EvmEff.exit
+
+end Layout.Framed
+
+/-! ### The steps of the verified code of an operation in a bytecode -/
+
+namespace VerifiedOp
+
+/-- The condition of a stop of the verified code of an operation: a revert. -/
+abbrev Reverts : EvmStop → Type := fun r => r ≡ .inl Halt.stop
+
+variable {L : Layout} {cd : CallData} {mem : List Nat} {addr : EvmLabel → Nat}
+  {F : Heap Nat Nat → Type} {ψ₁ ψ₂ : List Entry} {K : Intf EvmLabel}
+  {b : Bytecode evmTarget Prod.snd ψ₁ ψ₂ K} {specOf : EvmLabel → Assn}
+  {ψa ψb : List Entry} {st : List Nat} {s : State EvmPart} {c : List Opcode}
+  {before f : List (Point evmTarget EvmLabel)} {h : Heap Nat Nat}
+
+/-- No stop has the empty condition with a frame. -/
+private def noStop : (stop : EvmStop) → starStop (fun _ : EvmStop => Empty) F stop → Empty
+  | .inl _, e => e
+  | .inr _, e => e.px
+
+/-- A stop with the condition of a revert with a frame is a revert. -/
+private def revertOfStop : (stop : EvmStop) → starStop Reverts F stop → stop ≡ .inl Halt.stop
+  | .inl _, p => p
+  | .inr z, p =>
+    (Identity.transport
+      (fun r : EvmStop =>
+        match r with
+        | .inl _ => Empty
+        | .inr _ => Unit)
+      (PRSA.Star.px (P := fun r₁ : Heap Nat Nat => (Sum.inr (z.1, r₁) : EvmStop) ≡ .inl Halt.stop)
+        p)
+      ()).elim
+
+/-- A revert is no fault. -/
+private def revertNotFault : (e : Halt) → Reverts (.inl e) → Halt.IsFault e → Empty
+  | .stop, _, q =>
+    Identity.transport
+      (fun r : Halt =>
+        match r with
+        | .stop => Unit
+        | .fault => Empty)
+      q ()
+  | .fault, p, _ =>
+    Identity.transport
+      (fun r : Halt =>
+        match r with
+        | .stop => Empty
+        | .fault => Unit)
+      (Identity.inlInject p) ()
+
+/-- The steps of verified code with no stop, as a part of a bytecode: from a heap with the
+layout of the state and a frame, the bytecode goes through the code to the stack of its end
+condition and a heap with the layout of its state and the same frame. The heap, the layout with
+the frame, and the path are data. -/
+def goes {st' : List Nat} {s' : State EvmPart}
+    (v : Code L cd mem (fun _ => Empty) specOf addr ψa (.at st s) ψb (.at st' s'))
+    (hc : Bytecode.listing (VerifiedBytecode.plain v) = plainPoints c)
+    (hP : PointsAt b.listing before (plainPoints c ++ f)) (hrel : L.Framed F s h) :
+    (h' : Heap Nat Nat) × L.Framed F s' h' × Bytecode.Goes addr (evmSemantics cd) b
+      (Chain.start b before.length ((st, mem), h))
+      (Chain.start b (before.length + c.length) ((st', mem), h')) :=
+  have pre : PRSA.Star (fun r₁ : Heap Nat Nat => holds L mem (.at st s) ((st, mem), r₁)) F h :=
+    { px := (Identity.refl, PRSA.Star.px hrel), sep := PRSA.Star.sep hrel,
+      qx := PRSA.Star.qx hrel }
+  match VerifiedBytecode.goes_straight (b := b)
+      (VerifiedBytecode.star F (evmSemanticsLocal cd) (fun _ (x : Empty) _ => x) v)
+      c ((VerifiedBytecode.listing_star _ _ _ v).trans hc) before hP.left
+      ((st, mem), h) pre with
+  | .inl ⟨x', hx', hgo⟩ =>
+    have post : PRSA.Star
+        (fun r₁ : Heap Nat Nat => (x'.1 ≡ (st', mem)) × Layout.Holds L s' r₁) F x'.2 := hx'
+    ⟨x'.2, { px := post.px.2, sep := post.sep, qx := post.qx },
+      Identity.transport
+        (fun y : List Nat × List Nat =>
+          Bytecode.Goes addr (evmSemantics cd) b (Chain.start b before.length ((st, mem), h))
+            (Chain.start b (before.length + c.length) (y, x'.2)))
+        post.px.1 hgo⟩
+  | .inr ⟨stop, hstop, _⟩ => (noStop stop hstop).elim
+
+/-- The steps of verified code with no end, as a part of a bytecode: from a heap with the
+layout of the state and a frame, the bytecode goes to a revert. -/
+def stops
+    (v : Code L cd mem Reverts specOf addr ψa (.at st s) ψb .never)
+    (hc : Bytecode.listing (VerifiedBytecode.plain v) = plainPoints c)
+    (hP : PointsAt b.listing before (plainPoints c ++ f)) (hrel : L.Framed F s h) :
+    Bytecode.Goes addr (evmSemantics cd) b (Chain.start b before.length ((st, mem), h))
+      (.inl (.inl (.inl Halt.stop))) :=
+  have pre : PRSA.Star (fun r₁ : Heap Nat Nat => holds L mem (.at st s) ((st, mem), r₁)) F h :=
+    { px := (Identity.refl, PRSA.Star.px hrel), sep := PRSA.Star.sep hrel,
+      qx := PRSA.Star.qx hrel }
+  match VerifiedBytecode.goes_straight (b := b)
+      (VerifiedBytecode.star F (evmSemanticsLocal cd) revertNotFault v)
+      c ((VerifiedBytecode.listing_star _ _ _ v).trans hc) before hP.left
+      ((st, mem), h) pre with
+  | .inl ⟨x', hx', _⟩ =>
+    (PRSA.Star.px (P := fun _ : Heap Nat Nat => Empty) (Q := F) (a := x'.2) hx').elim
+  | .inr ⟨stop, hstop, hgo⟩ =>
+    Identity.transport
+      (fun r : EvmStop =>
+        Bytecode.Goes addr (evmSemantics cd) b (Chain.start b before.length ((st, mem), h))
+          (.inl (.inl r)))
+      (revertOfStop stop hstop) hgo
+
+end VerifiedOp
+
+/-! ### The soundness of the code of an operation -/
+
+section Simulation
+
+variable {Ty Eff : Type} [DecidableEq Eff] {S : Signature Ty Eff} {Val : Ty → Type}
+  {Part : Eff → Type}
+
+/-- The code of the operation `o` is sound for the semantics `sem`, the encoding `enc` of a
+value as a word, and the relation `Rel` between a state and a heap. The code is a part of a
+bytecode with no import that binds no label two times, with the operands on top of the words
+`rest`. -/
+structure OpCode.Sound (ops : OpCode S) (sem : OpSem S Val Part) (enc : Tagged Val → Nat)
+    (Rel : State Part → Heap Nat Nat → Type) (cd : CallData) (o : S.Op) : Type where
+  /-- Where the operation has a result: a heap related to the new state, and a path of the
+  bytecode from the first code point of the code to the code point after it, with the results
+  on top of `rest` and the same memory. -/
+  ok : {ψ₁ ψ₂ : List Entry} → {K : Intf EvmLabel} → {b : Bytecode evmTarget Prod.snd ψ₁ ψ₂ K} →
+      {addr : EvmLabel → Nat} → {before : List (Point evmTarget EvmLabel)} → {ψ : List Entry} →
+      {key : Nat → BlockKey} → {args outs : List (Tagged Val)} → {s s' : State Part} →
+      {h : Heap Nat Nat} → {rest mem : List Nat} →
+      K.imp = [] → (binders b.listing).Nodup →
+      PointsAt b.listing before (ops.code o ψ key) →
+      sem.stepOutcome o args s ≡ .ok (outs, s') → Rel s h →
+      args.length + ops.extra o + rest.length ≤ 1024 →
+      (h' : Heap Nat Nat) × Rel s' h' × Bytecode.Goes addr (evmSemantics cd) b
+        (Chain.start b before.length ((args.map enc ++ rest, mem), h))
+        (Chain.start b (before.length + (ops.code o ψ key).length)
+          ((outs.map enc ++ rest, mem), h'))
+  /-- Where the operation stops the run: a path of the bytecode from the first code point of
+  the code to a revert. -/
+  stop : {ψ₁ ψ₂ : List Entry} → {K : Intf EvmLabel} →
+      {b : Bytecode evmTarget Prod.snd ψ₁ ψ₂ K} → {addr : EvmLabel → Nat} →
+      {before : List (Point evmTarget EvmLabel)} → {ψ : List Entry} → {key : Nat → BlockKey} →
+      {args : List (Tagged Val)} → {s : State Part} → {h : Heap Nat Nat} →
+      {rest mem : List Nat} →
+      K.imp = [] → (binders b.listing).Nodup →
+      PointsAt b.listing before (ops.code o ψ key) →
+      sem.stepOutcome o args s ≡ .stop → Rel s h →
+      args.length + ops.extra o + rest.length ≤ 1024 →
+      Bytecode.Goes addr (evmSemantics cd) b
+        (Chain.start b before.length ((args.map enc ++ rest, mem), h))
+        (.inl (.inl (.inl Halt.stop)))
+
+end Simulation
+
+/-! ### The outcome of an operation on a state -/
+
+section Outcomes
+
+variable {Ty Eff : Type} [DecidableEq Eff] {S : Signature Ty Eff} {Val : Ty → Type}
+  {Part : Eff → Type}
+
+/-- The result of an outcome with a result, and the value `d` at a stop and at a fault. -/
+private def Outcome.resultOr {α : Type} (d : α) : Outcome α → α
+  | .ok a => a
+  | .stop => d
+  | .fault => d
+
+/-- The type with one element at an outcome with a result, and the empty type at a stop and at
+a fault. -/
+private def Outcome.OkCode {α : Type} : Outcome α → Type
+  | .ok _ => Unit
+  | .stop => Empty
+  | .fault => Empty
+
+/-- The type with one element at a stop, and the empty type at an outcome with a result and at
+a fault. -/
+private def Outcome.StopCode {α : Type} : Outcome α → Type
+  | .ok _ => Empty
+  | .stop => Unit
+  | .fault => Empty
+
+/-- The outcome from an evaluation and a stop flag is a result: the evaluation has this
+result. -/
+private def evalOfOk {a : List (Tagged Val) × Footprint Part} :
+    (r : Option (List (Tagged Val) × Footprint Part)) → (t : Bool) →
+      (match r with
+        | some x => Outcome.ok x
+        | none =>
+          match t with
+          | true => Outcome.stop
+          | false => Outcome.fault) ≡ Outcome.ok a →
+        r ≡ some a
+  | some _, _, e => Identity.cong (fun x => some (Outcome.resultOr a x)) e
+  | none, true, e => (Identity.transport Outcome.OkCode e.symm ()).elim
+  | none, false, e => (Identity.transport Outcome.OkCode e.symm ()).elim
+
+/-- The outcome from an evaluation and a stop flag is a stop: the flag is `true`. -/
+private def flagOfStop :
+    (r : Option (List (Tagged Val) × Footprint Part)) → (t : Bool) →
+      (match r with
+        | some x => Outcome.ok x
+        | none =>
+          match t with
+          | true => Outcome.stop
+          | false => Outcome.fault) ≡ Outcome.stop →
+        t ≡ true
+  | some _, _, e => (Identity.transport Outcome.StopCode e.symm ()).elim
+  | none, true, _ => .refl
+  | none, false, e => (Identity.transport Outcome.StopCode e.symm ()).elim
+
+/-- The outcome on a state from an outcome on a footprint is a result: the outcome on the
+footprint is the result with a footprint, and the state has the write of this footprint. -/
+private def writeOfOk (s : State Part) {outs : List (Tagged Val)} {s' : State Part} :
+    (x : Outcome (List (Tagged Val) × Footprint Part)) →
+      (match x with
+        | .ok (vals, fp) => Outcome.ok (vals, applyFootprint s fp)
+        | .stop => Outcome.stop
+        | .fault => Outcome.fault) ≡ Outcome.ok (outs, s') →
+      (fp' : Footprint Part) × (x ≡ .ok (outs, fp')) × (s' ≡ applyFootprint s fp')
+  | .ok (vals, fp), e =>
+    let same : (vals, applyFootprint s fp) ≡ (outs, s') :=
+      Identity.cong (Outcome.resultOr (vals, applyFootprint s fp)) e
+    ⟨fp, Identity.cong (fun r : List (Tagged Val) × State Part => Outcome.ok (r.1, fp)) same,
+      (Identity.cong Prod.snd same).symm⟩
+  | .stop, e => (Identity.transport Outcome.OkCode e.symm ()).elim
+  | .fault, e => (Identity.transport Outcome.OkCode e.symm ()).elim
+
+/-- The outcome on a state from an outcome on a footprint is a stop: the outcome on the
+footprint is a stop. -/
+private def stopOfWrite (s : State Part) :
+    (x : Outcome (List (Tagged Val) × Footprint Part)) →
+      (match x with
+        | .ok (vals, fp) => Outcome.ok (vals, applyFootprint s fp)
+        | .stop => Outcome.stop
+        | .fault => Outcome.fault) ≡ Outcome.stop →
+      x ≡ .stop
+  | .ok (_, _), e => (Identity.transport Outcome.StopCode e.symm ()).elim
+  | .stop, _ => .refl
+  | .fault, e => (Identity.transport Outcome.StopCode e.symm ()).elim
+
+/-- An operation with a result has a result of its evaluation on the parts of its tokens: the
+footprint of the result, the identity of the evaluation and the result with this footprint, and
+the identity of the new state and the state with the write of the footprint. -/
+def OpSem.stepOutcome_ok {sem : OpSem S Val Part} {o : S.Op} {args : List (Tagged Val)}
+    {s : State Part} {outs : List (Tagged Val)} {s' : State Part}
+    (h : sem.stepOutcome o args s ≡ .ok (outs, s')) :
+    (fp' : Footprint Part) ×
+      (sem.eval o args (readFootprint s (S.effects o)) ≡ some (outs, fp')) ×
+      (s' ≡ applyFootprint s fp') :=
+  let found := writeOfOk s (sem.outcome o args (readFootprint s (S.effects o))) h
+  ⟨found.1,
+    evalOfOk (sem.eval o args (readFootprint s (S.effects o)))
+      (sem.stopsOn o args (readFootprint s (S.effects o))) found.2.1,
+    found.2.2⟩
+
+/-- An operation that stops the run has the stop flag on the parts of its tokens. -/
+def OpSem.stepOutcome_stop {sem : OpSem S Val Part} {o : S.Op} {args : List (Tagged Val)}
+    {s : State Part} (h : sem.stepOutcome o args s ≡ .stop) :
+    sem.stopsOn o args (readFootprint s (S.effects o)) ≡ true :=
+  flagOfStop (sem.eval o args (readFootprint s (S.effects o)))
+    (sem.stopsOn o args (readFootprint s (S.effects o)))
+    (stopOfWrite s (sem.outcome o args (readFootprint s (S.effects o))) h)
+
+end Outcomes
+
+/-! ### The soundness of the code of the operations on two words -/
+
+section EvmOperations
+
+variable {cd : CallData} {L : Layout} {F : Heap Nat Nat → Type}
+
+/-- An operation on two words with a result: the arguments are two values, the result is the
+word of the function at their numbers, and the footprint has no part. -/
+private def binaryResult {f : Nat → Nat → Nat} {outs : List (Tagged EvmVal)}
+    {fp' : Footprint EvmPart} : (args : List (Tagged EvmVal)) →
+      binary f args ≡ some (outs, fp') →
+        (x : Tagged EvmVal) × (y : Tagged EvmVal) × (args ≡ [x, y]) ×
+          (outs ≡ [word (f (wordOf x) (wordOf y))]) × (fp' ≡ [])
+  | [], e => (Identity.noneNotSome e).elim
+  | [_], e => (Identity.noneNotSome e).elim
+  | [x, y], e =>
+    have same : pureResult (f (wordOf x) (wordOf y)) ≡ (outs, fp') := Identity.someInject e
+    ⟨x, y, .refl, (Identity.cong Prod.fst same).symm, (Identity.cong Prod.snd same).symm⟩
+  | _ :: _ :: _ :: _, e => (Identity.noneNotSome e).elim
+
+/-- The soundness of the code of an operation on two words with one opcode: the operation and
+the opcode have the same function of two words. -/
+def sound_binary {o : EvmOp} {op : Opcode} {f : Nat → Nat → Nat}
+    (hcode : evmOpCode.code o = fun _ _ => [.plain op])
+    (hextra : evmOpCode.extra o = 0)
+    (heval : (evmOpSem cd.callvalue).eval o ≡ fun args _ => binary f args)
+    (hstops : (evmOpSem cd.callvalue).stopsOn o = fun _ _ => false)
+    (kind : op.kind ≡ .other)
+    (run : (mem : List Nat) → (x y : Nat) → (rest : List Nat) →
+      Machine.exec cd [] ⟨0, x :: y :: rest, mem, fun _ => 0⟩ op ≡
+        some (.next ⟨1, f x y :: rest, mem, fun _ => 0⟩))
+    (typed : evmTarget.PlainTyped op [.word, .word] [.word]) :
+    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed F) cd o where
+  ok := @fun _ _ _ b addr before ψ key args outs s _ h rest mem _ _ hP hout hrel hdepth =>
+    let found := OpSem.stepOutcome_ok hout
+    let result := binaryResult args
+      ((Identity.cong
+        (fun ev : List (Tagged EvmVal) → Footprint EvmPart →
+            Option (List (Tagged EvmVal) × Footprint EvmPart) =>
+          ev args (readFootprint s (evmSig.effects o)))
+        heval).symm.trans found.2.1)
+    let x := result.1
+    let y := result.2.1
+    have hc : evmOpCode.code o ψ key = [Point.plain op] := congrFun (congrFun hcode ψ) key
+    have hP₁ : PointsAt b.listing before [Point.plain op] := hc ▸ hP
+    have hP' : PointsAt b.listing before (plainPoints [op] ++ []) := hP₁
+    have hdepth' : [x, y].length + evmOpCode.extra o + rest.length ≤ 1024 :=
+      Identity.transport
+        (fun a : List (Tagged EvmVal) => a.length + evmOpCode.extra o + rest.length ≤ 1024)
+        result.2.2.1 hdepth
+    have hdepth₀ : [x, y].length + 0 + rest.length ≤ 1024 := hextra ▸ hdepth'
+    have hdepth'' : 2 + rest.length ≤ 1024 := hdepth₀
+    let through := VerifiedOp.goes (F := F) (c := [op])
+      (VerifiedOp.binary L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr op f
+        (s := s) (ψ := []) kind (run mem (wordOf x) (wordOf y) rest) typed
+        (Nat.le_trans (succ_le_two_add rest.length) hdepth''))
+      rfl hP' hrel
+    ⟨through.1,
+      Identity.transport (fun t : State EvmPart => L.Framed F t through.1)
+        (found.2.2.trans (Identity.cong (applyFootprint s) result.2.2.2.2)).symm through.2.1,
+      Identity.transport
+        (fun a : List (Tagged EvmVal) =>
+          Bytecode.Goes addr (evmSemantics cd) b
+            (Chain.start b before.length ((a.map wordOf ++ rest, mem), h))
+            (Chain.start b (before.length + (evmOpCode.code o ψ key).length)
+              ((outs.map wordOf ++ rest, mem), through.1)))
+        result.2.2.1.symm
+        (Identity.transport
+          (fun r : List (Tagged EvmVal) =>
+            Bytecode.Goes addr (evmSemantics cd) b
+              (Chain.start b before.length (([x, y].map wordOf ++ rest, mem), h))
+              (Chain.start b (before.length + (evmOpCode.code o ψ key).length)
+                ((r.map wordOf ++ rest, mem), through.1)))
+          result.2.2.2.1.symm
+          (Identity.transport
+            (fun n : Nat =>
+              Bytecode.Goes addr (evmSemantics cd) b
+                (Chain.start b before.length (([x, y].map wordOf ++ rest, mem), h))
+                (Chain.start b (before.length + n)
+                  (([word (f (wordOf x) (wordOf y))].map wordOf ++ rest, mem), through.1)))
+            (Dec.path (DecEq.nat _ _) (Identity.ofEq (congrArg List.length hc).symm))
+            through.2.2))⟩
+  stop := @fun _ _ _ _ _ _ _ _ args s _ _ _ _ _ _ hout _ _ =>
+    nomatch (congrFun (congrFun hstops args) (readFootprint s (evmSig.effects o))).symm.trans
+      (OpSem.stepOutcome_stop hout).toEq
+
+end EvmOperations
 
 end Sonatina

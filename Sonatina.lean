@@ -1,4 +1,5 @@
 import Sonatina.Signature
+import Sonatina.ListNat
 import Sonatina.Semantics
 import Sonatina.Rvsdg
 import Sonatina.Wiring
@@ -42,6 +43,7 @@ import Sonatina.EvmPushWord
 import Sonatina.EvmStackRun
 import Sonatina.EvmPositions
 import Sonatina.EvmLowerSound
+import Sonatina.EvmLowerContract
 import Sonatina.EvmVerifiedOperations
 import Sonatina.EvmLayoutHeap
 import Sonatina.EvmOpCodeSound
@@ -76,6 +78,8 @@ import Sonatina.Checks.EvmMachine
 import Sonatina.Checks.Label
 import Sonatina.Checks.Bytecode
 import Sonatina.Checks.EvmLower
+import Sonatina.Checks.EvmLowerSim
+import Sonatina.Checks.EvmLowerContract
 import Sonatina.Checks.EvmFallthrough
 import Sonatina.Checks.EvmFunction
 import Sonatina.Checks.EvmFunctionSound

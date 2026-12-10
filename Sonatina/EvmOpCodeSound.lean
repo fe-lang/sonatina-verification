@@ -1,712 +1,899 @@
-import Sonatina.EvmLowerSound
-import Sonatina.EvmVerifiedOperations
+import Sonatina.EvmLowerContract
 import Sonatina.EvmLayoutHeap
+import Sonatina.ListNat
 
 /-!
-# The code of the operations of the EVM signature is sound
+# Soundness of the code of the EVM operations and the EVM lowering contract
 
-For the signature of the EVM, a `Layout` is the list of the storage slots and of the storage
-arrays of a program. `Layout.Framed L f₀ s h` says that the heap `h` is a composition of the
-storage of the layout at the state `s` (`Layout.Holds`) and the frame `f₀`.
+Every operation of `evmSig` covered by a checked storage layout `L` satisfies `OpCode.Sound`
+for `evmOpSem cd.callvalue`, `wordOf`, and `L.Framed F` (`evmOpCode_sound`), and therefore
+every box of a covered diagram does (`evmOpCode_sound_boxes`).
 
-The code of each operation of `evmSig` is verified bytecode over `Layout.Holds`
-(`Sonatina.VerifiedOp`). The frame rule (`VerifiedBytecode.star`) and the steps of verified
-bytecode in a bytecode (`VerifiedBytecode.goes_straight`) give the condition `OpCode.Sound` of
-the lowering for the relation `Layout.Framed L f₀`, with each frame `f₀`: `VerifiedOp.goes` for
-verified code with no stop, and `VerifiedOp.stops` for verified code that reverts.
-`evmOpCode_sound` is the soundness of the code of each operation of `evmSig` that a checked
-layout covers.
+Instantiates the lowering contract (`EvmLower.evmLowerVerified`) and the composed sharing +
+lowering pass (`EvmLower.evmShareThenLower := (shareVerified fuel).trans (evmLowerVerified …)`)
+with zero axioms.
 
-`evmLower_runs` and `evmLower_stops` are the theorems of the lowering for `evmOpCode`, with the
-relation `Layout.Rel` of a state to a storage: the storage after a run is in the relation of
-the layout to the final state, and it has the word of the storage before the run at each key
-that the layout does not own (`Layout.Owns`). The heap with each key of a storage in the
-relation of the layout is a composition of the storage of the layout and a frame
-(`Layout.holds_of_rel`), and the frame is the same after the run (`Layout.frame_of_holds`).
-`evmLower_runs_placed` and `evmLower_stops_placed` are the theorems for a placed listing, and
-`evmLower_runs_assemble` and `evmLower_stops_assemble` are the theorems for the program
-`assemble l`.
+At the boundary to `EvmMachine`, projects relational runs of `evmSig` diagrams into machine
+runs preserving `Layout.Rel` and non-owned storage (`evmLower_runs_placed`,
+`evmLower_stops_placed`, `evmLower_runs`, `evmLower_stops`, `evmLower_runs_assemble`,
+`evmLower_stops_assemble`).
 
-The machine computes on natural numbers with the functions of `evmOpSem`, so the theorems have
-no condition on the range of the words.
-
-## References
-
-O'Hearn, Reynolds, Yang, "Local Reasoning about Programs that Alter Data Structures", CSL 2001,
-for the frame rule. Rouvoet, Krebbers, Visser, "Intrinsically Typed Compilation with Nameless
-Labels", Proc. ACM Program. Lang. 5 (POPL), 2021, for bytecode over interfaces of labels.
-Aberlé, "Compositional Program Verification with Polynomial Functors in Dependent Type Theory",
-arXiv:2604.01303, 2026, for the pair of a plain part and its verification. Wood, "Ethereum: A
-Secure Decentralised Generalised Transaction Ledger" (the Ethereum Yellow Paper), Section 9.
+References: O'Hearn, Reynolds, Yang, "Local Reasoning about Programs that Alter Data
+Structures", CSL 2001, for the frame rule. Rouvoet, Krebbers, Visser, "Intrinsically Typed
+Compilation with Nameless Labels", Proc. ACM Program. Lang. 5 (POPL), 2021. Aberlé,
+"Compositional Program Verification with Polynomial Functors in Dependent Type Theory",
+arXiv:2604.01303, 2026. Wood, "Ethereum: A Secure Decentralised Generalised Transaction
+Ledger" (the Ethereum Yellow Paper), Section 9 and Appendix H.2.
 -/
 
 set_option autoImplicit false
 
 namespace Sonatina
 
-open EvmLower Prelude
+open EvmLower Prelude Prelude.Container ListNat
 open scoped Prelude
 
-/-! ### The layout of a state with a frame -/
+/-! ### Local helpers -/
 
-/-- The heap `h` has the layout of the state `s` at one part and the frame `f₀` at the other
-part. -/
-def Layout.Framed (L : Layout) (f₀ : Heap Nat Nat) (s : State EvmPart) (h : Heap Nat Nat) :
-    Prop :=
-  Nonempty (PRSA.Star (Layout.Holds L s) (fun r : Heap Nat Nat => r ≡ f₀) h)
+/-- The reduction of a number to a word is a word. -/
+private theorem wrap256_lt (n : Nat) : wrap256 n < wordMod :=
+  Nat.mod_lt n (Nat.two_pow_pos 256)
 
-/-- A write of the part that a state has at a token gives the same state. -/
-theorem State.set_eq_self {Eff : Type} [DecidableEq Eff] {Part : Eff → Type} (s : State Part)
-    (e : Eff) : s.set e (s e) = s := by
-  funext e'
-  by_cases h : e' = e
-  · subst h
-    exact State.set_same s e' (s e')
-  · exact State.set_other s h (s e)
+/-- The key of a slot of a checked layout is a word. -/
+private theorem Layout.slot_lt_wordMod {L : Layout} (hok : L.ok = true) {k : Nat}
+    (hk : k ∈ L.slots) : k < wordMod :=
+  have h : L.slots.all (fun k => decide (k < wordMod)) = true :=
+    and_true_left (and_true_left hok)
+  of_decide_eq_true (all_of_mem (p := fun k => decide (k < wordMod)) h hk)
 
-namespace Layout.Framed
+/-- An array of a checked layout ends at a key that is at most `2 ^ 256`, and its length is a
+word. -/
+private theorem Layout.array_le_wordMod {L : Layout} (hok : L.ok = true) {p : Nat × Nat}
+    (hp : p ∈ L.arrays) : p.1 + p.2 ≤ wordMod ∧ p.2 < wordMod :=
+  have h : L.arrays.all
+      (fun p => decide (p.1 + p.2 ≤ wordMod) && decide (p.2 < wordMod)) = true :=
+    and_true_right (and_true_left hok)
+  have hp' := all_of_mem h hp
+  ⟨of_decide_eq_true (and_true_left hp'), of_decide_eq_true (and_true_right hp')⟩
 
-variable {L : Layout} {f₀ h : Heap Nat Nat} {s : State EvmPart}
+/-- The position of a number below a bound in the list of the numbers below the bound. -/
+private def elemIndices {i : Nat} : (n : Nat) → i < n → Elem i (Layout.indices n)
+  | 0, h => absurd h (Nat.not_lt_zero i)
+  | n + 1, h =>
+    match decideEq i n with
+    | .yes e => Identity.transport (fun z : Nat => Elem i (z :: Layout.indices n)) e Elem.here
+    | .no differ =>
+      .there (elemIndices n
+        (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ h) fun e => (differ (Identity.ofEq e)).elim))
 
-/-- A write of the part of a token keeps the layout with a frame. -/
-theorem set_self (hr : L.Framed f₀ s h) (e : EvmEff) : L.Framed f₀ (s.set e (s e)) h := by
-  rw [State.set_eq_self]
-  exact hr
+/-! ### The arguments of an evaluation -/
 
-/-- A write of the exit token keeps the layout with a frame. -/
-theorem set_exit (hr : L.Framed f₀ s h) : L.Framed f₀ (s.set .exit ()) h :=
-  hr.set_self EvmEff.exit
+/-- A nullary operation with a result has no arguments, outputs `[word v]`, and writes no
+footprint. -/
+private def nullaryResult {v : Nat} {outs : List (Tagged EvmVal)} {fp' : Footprint EvmPart} :
+    (args : List (Tagged EvmVal)) → nullary v args ≡ some (outs, fp') →
+      (args ≡ []) × (outs ≡ [word v]) × (fp' ≡ [])
+  | [], e =>
+    have same : pureResult v ≡ (outs, fp') := Identity.someInject e
+    ⟨.refl, (Identity.cong Prod.fst same).symm, (Identity.cong Prod.snd same).symm⟩
+  | _ :: _, e => (Identity.noneNotSome e).elim
 
-end Layout.Framed
+/-- A unary operation with a result has one argument `x`, outputs `[word (f (wordOf x))]`, and
+writes no footprint. -/
+private def unaryResult {f : Nat → Nat} {outs : List (Tagged EvmVal)} {fp' : Footprint EvmPart} :
+    (args : List (Tagged EvmVal)) → unary f args ≡ some (outs, fp') →
+      (x : Tagged EvmVal) × (args ≡ [x]) × (outs ≡ [word (f (wordOf x))]) × (fp' ≡ [])
+  | [], e => (Identity.noneNotSome e).elim
+  | [x], e =>
+    have same : pureResult (f (wordOf x)) ≡ (outs, fp') := Identity.someInject e
+    ⟨x, .refl, (Identity.cong Prod.fst same).symm, (Identity.cong Prod.snd same).symm⟩
+  | _ :: _ :: _, e => (Identity.noneNotSome e).elim
 
-/-! ### The steps of the verified code of an operation in a bytecode -/
+/-- A family on the lists of arguments with no value at a list of one or more arguments: a
+list with a value is the empty list. -/
+private def noArgument {M : List (Tagged EvmVal) → Type} :
+    (args : List (Tagged EvmVal)) → M args →
+      ((x : Tagged EvmVal) → (xs : List (Tagged EvmVal)) → M (x :: xs) → Empty) →
+        (args ≡ []) × M []
+  | [], m, _ => ⟨.refl, m⟩
+  | x :: xs, m, more => (more x xs m).elim
 
-namespace VerifiedOp
+/-- A family on the lists of arguments with no value at the empty list and at a list of two or
+more arguments: a list with a value is a list of one argument. -/
+private def oneArgument {M : List (Tagged EvmVal) → Type} :
+    (args : List (Tagged EvmVal)) → M args → (M [] → Empty) →
+      ((x y : Tagged EvmVal) → (zs : List (Tagged EvmVal)) → M (x :: y :: zs) → Empty) →
+        (x : Tagged EvmVal) × (args ≡ [x]) × M [x]
+  | [], m, empty, _ => (empty m).elim
+  | [x], m, _, _ => ⟨x, .refl, m⟩
+  | x :: y :: zs, m, _, more => (more x y zs m).elim
 
-/-- The condition of a stop of the verified code of an operation: a revert. -/
-abbrev Reverts : EvmStop → Type := fun r => r ≡ .inl Halt.stop
-
-variable {L : Layout} {cd : CallData} {mem : List Nat} {addr : EvmLabel → Nat}
-  {f₀ : Heap Nat Nat} {ψ₁ ψ₂ : List Entry} {K : Intf EvmLabel}
-  {b : Bytecode evmTarget Prod.snd ψ₁ ψ₂ K} {specOf : EvmLabel → Assn}
-  {ψa ψb : List Entry} {st : List Nat} {s : State EvmPart} {c : List Opcode}
-  {before f : List (Point evmTarget EvmLabel)} {h : Heap Nat Nat}
-
-/-- The steps of verified code with no stop, as a part of a bytecode: from a heap with the
-layout of the state and a frame, the bytecode goes through the code to the stack of its end
-condition and a heap with the layout of its state and the same frame. -/
-theorem goes {st' : List Nat} {s' : State EvmPart}
-    (v : Code L cd mem (fun _ => Empty) specOf addr ψa (.at st s) ψb (.at st' s'))
-    (hc : Bytecode.listing (VerifiedBytecode.plain v) = plainPoints c)
-    (hP : PointsAt b.listing before (plainPoints c ++ f)) (hrel : L.Framed f₀ s h) :
-    ∃ h', L.Framed f₀ s' h' ∧ Bytecode.Goes addr (evmSemantics cd) b
-      (Chain.start b before.length ((st, mem), h))
-      (Chain.start b (before ++ plainPoints c).length ((st', mem), h')) := by
-  obtain ⟨star⟩ := hrel
-  obtain ⟨after, hl⟩ := hP
-  have hl' : b.listing = before ++ c.map Point.plain ++ (f ++ after) := by
-    rw [hl]
-    simp only [plainPoints, List.append_assoc]
-  have pre : PRSA.Star (fun r₁ : Heap Nat Nat => holds L mem (.at st s) ((st, mem), r₁))
-      (fun r : Heap Nat Nat => r ≡ f₀) h := ⟨(Identity.refl, star.px), star.sep, star.qx⟩
-  rcases VerifiedBytecode.goes_straight (b := b)
-      (VerifiedBytecode.star (fun r : Heap Nat Nat => r ≡ f₀) (evmSemanticsLocal cd)
-        (fun _ (x : Empty) _ => x) v)
-      c ((VerifiedBytecode.listing_star _ _ _ v).trans hc) before (f ++ after) hl'
-      ((st, mem), h) pre with ⟨x', ⟨hx'⟩, hgo⟩ | ⟨stop, ⟨hstop⟩, _⟩
-  · obtain ⟨⟨stk, m'⟩, h'⟩ := x'
-    have hx'' : PRSA.Star
-        (fun r₁ : Heap Nat Nat => (((stk, m') : List Nat × List Nat) ≡ (st', mem)) ×
-          Layout.Holds L s' r₁)
-        (fun r : Heap Nat Nat => r ≡ f₀) h' := hx'
-    have e : (stk, m') = (st', mem) := hx''.px.1.toEq
-    cases e
-    refine ⟨h', ⟨⟨hx''.px.2, hx''.sep, hx''.qx⟩⟩, ?_⟩
-    have hlen : (plainPoints c).length = c.length := List.length_map _
-    rw [List.length_append, hlen]
-    exact hgo
-  · exfalso
-    cases stop with
-    | inl e => exact (hstop : Empty).elim
-    | inr z =>
-      exact (PRSA.Star.px (P := fun _ : Heap Nat Nat => Empty) hstop).elim
-
-/-- The steps of verified code with no end, as a part of a bytecode: from a heap with the
-layout of the state and a frame, the bytecode goes to a revert. -/
-theorem stops
-    (v : Code L cd mem Reverts specOf addr ψa (.at st s) ψb .never)
-    (hc : Bytecode.listing (VerifiedBytecode.plain v) = plainPoints c)
-    (hP : PointsAt b.listing before (plainPoints c ++ f)) (hrel : L.Framed f₀ s h) :
-    Bytecode.Goes addr (evmSemantics cd) b (Chain.start b before.length ((st, mem), h))
-      (.inl (.inl (.inl Halt.stop))) := by
-  obtain ⟨star⟩ := hrel
-  obtain ⟨after, hl⟩ := hP
-  have hl' : b.listing = before ++ c.map Point.plain ++ (f ++ after) := by
-    rw [hl]
-    simp only [plainPoints, List.append_assoc]
-  have pre : PRSA.Star (fun r₁ : Heap Nat Nat => holds L mem (.at st s) ((st, mem), r₁))
-      (fun r : Heap Nat Nat => r ≡ f₀) h := ⟨(Identity.refl, star.px), star.sep, star.qx⟩
-  have safe : (e : Halt) → Reverts (.inl e) → Halt.IsFault e → Empty := fun e p q =>
-    False.elim (by
-      have h₂ : e = Halt.fault := q.toEq
-      subst h₂
-      exact nomatch p.toEq)
-  rcases VerifiedBytecode.goes_straight (b := b)
-      (VerifiedBytecode.star (fun r : Heap Nat Nat => r ≡ f₀) (evmSemanticsLocal cd) safe v)
-      c ((VerifiedBytecode.listing_star _ _ _ v).trans hc) before (f ++ after) hl'
-      ((st, mem), h) pre with ⟨x', ⟨hx'⟩, _⟩ | ⟨stop, ⟨hstop⟩, hgo⟩
-  · exact (PRSA.Star.px (P := fun _ : Heap Nat Nat => Empty) hx').elim
-  · cases stop with
-    | inl e =>
-      have p : (Sum.inl e : EvmStop) ≡ .inl Halt.stop := hstop
-      have e' : e = Halt.stop := Sum.inl.inj p.toEq
-      subst e'
-      exact hgo
-    | inr z =>
-      have p := PRSA.Star.px
-        (P := fun r₁ : Heap Nat Nat => (Sum.inr (z.1, r₁) : EvmStop) ≡ .inl Halt.stop) hstop
-      exact nomatch p.toEq
-
-end VerifiedOp
+/-- A family on the lists of arguments with no value at the empty list, at a list of one
+argument, and at a list of three or more arguments: a list with a value is a list of two
+arguments. -/
+private def twoArguments {M : List (Tagged EvmVal) → Type} :
+    (args : List (Tagged EvmVal)) → M args → (M [] → Empty) →
+      ((x : Tagged EvmVal) → M [x] → Empty) →
+      ((x y z : Tagged EvmVal) → (zs : List (Tagged EvmVal)) → M (x :: y :: z :: zs) → Empty) →
+        (x : Tagged EvmVal) × (y : Tagged EvmVal) × (args ≡ [x, y]) × M [x, y]
+  | [], m, empty, _, _ => (empty m).elim
+  | [x], m, _, one, _ => (one x m).elim
+  | [x, y], m, _, _, _ => ⟨x, y, .refl, m⟩
+  | x :: y :: z :: zs, m, _, _, more => (more x y z zs m).elim
 
 /-! ### The soundness of the code of the operations of the EVM signature -/
 
-section Outcomes
-
-variable {Ty Eff : Type} [DecidableEq Eff] {S : Signature Ty Eff} {Val : Ty → Type}
-  {Part : Eff → Type}
-
-/-- An operation with a result has a result of its evaluation on the parts of its tokens. -/
-theorem OpSem.stepOutcome_ok {sem : OpSem S Val Part} {o : S.Op} {args : List (Tagged Val)}
-    {s : State Part} {outs : List (Tagged Val)} {s' : State Part}
-    (h : sem.stepOutcome o args s = .ok (outs, s')) :
-    ∃ fp', sem.eval o args (readFootprint s (S.effects o)) = some (outs, fp') ∧
-      s' = applyFootprint s fp' := by
-  have hg := (sem.stepGlobal_eq_some_iff o args s (outs, s')).mpr h
-  unfold OpSem.stepGlobal at hg
-  cases he : sem.eval o args (readFootprint s (S.effects o)) with
-  | none => rw [he] at hg; cases hg
-  | some res =>
-    obtain ⟨outs', fp'⟩ := res
-    rw [he] at hg
-    cases hg
-    exact ⟨fp', rfl, rfl⟩
-
-/-- An operation that stops the run has the stop flag on the parts of its tokens. -/
-theorem OpSem.stepOutcome_stop {sem : OpSem S Val Part} {o : S.Op} {args : List (Tagged Val)}
-    {s : State Part} (h : sem.stepOutcome o args s = .stop) :
-    sem.stopsOn o args (readFootprint s (S.effects o)) = true := by
-  unfold OpSem.stepOutcome OpSem.outcome at h
-  cases he : sem.eval o args (readFootprint s (S.effects o)) with
-  | some res =>
-    rw [he] at h
-    cases h
-  | none =>
-    rw [he] at h
-    cases hs : sem.stopsOn o args (readFootprint s (S.effects o)) with
-    | true => rfl
-    | false =>
-      rw [hs] at h
-      cases h
-
-end Outcomes
-
 section EvmOperations
 
-variable {cd : CallData} {L : Layout} {f₀ : Heap Nat Nat}
+variable {cd : CallData} {L : Layout} {F : Heap Nat Nat → Type}
 
-/-- The test of an index in a bytecode: with an index below `len` the bytecode goes through the
-test, and with another index it goes to a revert. -/
-theorem boundTest_goes {ψ₁ ψ₂ : List Entry} {K : Intf EvmLabel}
-    {b : Bytecode evmTarget Prod.snd ψ₁ ψ₂ K} {addr : EvmLabel → Nat} {mem : List Nat}
-    {len : Nat} (hlen : len < wordMod) {ℓ : EvmLabel}
+section Paths
+
+variable {ψ₁ ψ₂ : List Entry} {K : Intf EvmLabel} {b : Bytecode evmTarget Prod.snd ψ₁ ψ₂ K}
+  {addr : EvmLabel → Nat} {before : List (Point evmTarget EvmLabel)} {h : Heap Nat Nat}
+  {rest mem : List Nat}
+
+/-- The heap, the layout with the frame, and the path of the code of an operation at
+arguments, outputs, and a state, from the ones at identical arguments, outputs, and state. The
+heap is the same. -/
+private def resultAt {args₀ args outs₀ outs : List (Tagged EvmVal)} {s₀ s' : State EvmPart}
+    {n : Nat} (hargs : args₀ ≡ args) (houts : outs₀ ≡ outs) (hs : s₀ ≡ s')
+    (through : (h' : Heap Nat Nat) × L.Framed F s₀ h' ×
+      Bytecode.Goes addr (evmSemantics cd) b
+        (Chain.start b before.length ((args₀.map wordOf ++ rest, mem), h))
+        (Chain.start b (before.length + n) ((outs₀.map wordOf ++ rest, mem), h'))) :
+    (h' : Heap Nat Nat) × L.Framed F s' h' × Bytecode.Goes addr (evmSemantics cd) b
+      (Chain.start b before.length ((args.map wordOf ++ rest, mem), h))
+      (Chain.start b (before.length + n) ((outs.map wordOf ++ rest, mem), h')) :=
+  ⟨through.1, Identity.transport (fun t : State EvmPart => L.Framed F t through.1) hs through.2.1,
+    Identity.transport
+      (fun a : List (Tagged EvmVal) =>
+        Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b before.length ((a.map wordOf ++ rest, mem), h))
+          (Chain.start b (before.length + n) ((outs.map wordOf ++ rest, mem), through.1)))
+      hargs
+      (Identity.transport
+        (fun r : List (Tagged EvmVal) =>
+          Bytecode.Goes addr (evmSemantics cd) b
+            (Chain.start b before.length ((args₀.map wordOf ++ rest, mem), h))
+            (Chain.start b (before.length + n) ((r.map wordOf ++ rest, mem), through.1)))
+        houts through.2.2)⟩
+
+/-- A `boundTest` with an index `i < len` passes through all 8 code points of `boundTest`
+leaving `i :: rest` on the stack and preserving the framed layout. -/
+def boundTest_goes_lt {len : Nat} (hlen : len < wordMod) {ℓ : EvmLabel}
     (closed : K.imp = []) (hn : (binders b.listing).Nodup)
-    {before f : List (Point evmTarget EvmLabel)}
-    (hP : PointsAt b.listing before (boundTest len ℓ ++ f)) {i : Nat} {rest : List Nat}
-    {s : State EvmPart} {h : Heap Nat Nat} (hrel : L.Framed f₀ s h)
-    (hd : rest.length + 3 ≤ 1024) :
-    (i < len → ∃ h', L.Framed f₀ s h' ∧ Bytecode.Goes addr (evmSemantics cd) b
+    {f : List (Point evmTarget EvmLabel)}
+    (hP : PointsAt b.listing before (boundTest len ℓ ++ f)) {i : Nat}
+    {s : State EvmPart} (hrel : L.Framed F s h) (hd : rest.length + 3 ≤ 1024) (hi : i < len) :
+    (h' : Heap Nat Nat) × L.Framed F s h' ×
+      Bytecode.Goes addr (evmSemantics cd) b
         (Chain.start b before.length ((i :: rest, mem), h))
-        (Chain.start b (before ++ boundTest len ℓ).length ((i :: rest, mem), h'))) ∧
-      (len ≤ i → Bytecode.Goes addr (evmSemantics cd) b
-        (Chain.start b before.length ((i :: rest, mem), h))
-        (.inl (.inl (.inl Halt.stop)))) := by
+        (Chain.start b (before.length + 8) ((i :: rest, mem), h')) :=
+  let c₁ : List Opcode := [.dup ⟨0, by decide⟩, pushWord len, .gt]
+  let c₂ : List Opcode := [.push0, .push0, .revert]
   have hP₁ : PointsAt b.listing before
-      (plainPoints [.dup ⟨0, by decide⟩, pushWord len, .gt] ++
-        (.jump .iftrue ℓ :: (plainPoints [.push0, .push0, .revert] ++ (.label ℓ :: f)))) := hP
-  obtain ⟨h₁, hrel₁, g₁⟩ := VerifiedOp.goes (f₀ := f₀)
+      (plainPoints c₁ ++ (.jump .iftrue ℓ :: (plainPoints c₂ ++ (.label ℓ :: f)))) := hP
+  let step₁ := VerifiedOp.goes (F := F) (c := c₁)
     (VerifiedOp.boundTest L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr len i
       hlen (rest := rest) (s := s) (ψ := []) hd (by decide))
     rfl hP₁ hrel
-  have hP₂ := hP₁.right
-  have hP₃ := hP₂.tail
-  obtain ⟨afterℓ, hsplit⟩ := hP₃.right.head
-  constructor
-  · intro hi
-    rw [if_pos hi] at g₁
-    have g₂ := hP₂.goes_iftrue_taken (addr := addr) (cd := cd) (st := i :: rest) (mem := mem)
-      (h := h₁) closed hn hsplit (flag := 1) (by decide)
-      (by simp only [List.length_cons]; omega)
-    have hlist : (((before ++ plainPoints [.dup ⟨0, by decide⟩, pushWord len, .gt]) ++
-        [Point.jump EvmJump.iftrue ℓ]) ++ plainPoints [.push0, .push0, .revert]) ++
-          [Point.label ℓ] = before ++ boundTest len ℓ := by
-      simp only [boundTest, plainPoints, List.map, List.append_assoc, List.cons_append,
-        List.nil_append]
-    rw [hlist] at g₂
-    exact ⟨h₁, hrel₁, g₁.trans g₂⟩
-  · intro hi
-    rw [if_neg (Nat.not_lt.mpr hi)] at g₁
-    have g₂ := hP₂.goes_iftrue_skipped (addr := addr) (cd := cd) (st := i :: rest) (mem := mem)
-      (h := h₁) (by simp only [List.length_cons]; omega)
-    have g₃ := VerifiedOp.stops (f₀ := f₀)
-      (VerifiedOp.fail L cd mem VerifiedOp.Reverts (fun _ => VerifiedOp.Assn.never) addr
-        Identity.refl (rest := i :: rest) (s := s) (ψ := []) []
-        (by simp only [List.length_cons]; omega) (by decide))
-      rfl hP₃ hrel₁
-    exact (g₁.trans g₂).trans g₃
+  let hP₂ := hP₁.right
+  let hP₃ := hP₂.tail
+  let g₁ : Bytecode.Goes addr (evmSemantics cd) b
+      (Chain.start b before.length ((i :: rest, mem), h))
+      (Chain.start b (before ++ plainPoints c₁).length ((1 :: i :: rest, mem), step₁.1)) :=
+    Identity.transport
+      (fun n => Bytecode.Goes addr (evmSemantics cd) b
+        (Chain.start b before.length ((i :: rest, mem), h))
+        (Chain.start b n ((1 :: i :: rest, mem), step₁.1)))
+      (lengthAppend before (plainPoints c₁)).symm
+      (Identity.transport
+        (fun flag => Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b before.length ((i :: rest, mem), h))
+          (Chain.start b (before.length + 3) ((flag :: i :: rest, mem), step₁.1)))
+        (iteTrue _ hi)
+        step₁.2.2)
+  let g₂ : Bytecode.Goes addr (evmSemantics cd) b
+      (Chain.start b (before ++ plainPoints c₁).length ((1 :: i :: rest, mem), step₁.1))
+      (Chain.start b
+        ((((before ++ plainPoints c₁) ++ [Point.jump EvmJump.iftrue ℓ]) ++ plainPoints c₂).length + 1)
+        ((i :: rest, mem), step₁.1)) :=
+    hP₂.goes_iftrue_taken closed hn hP₃.right.head (fun h => nomatch h) hd
+  let hlen₈ :
+      (((before ++ plainPoints c₁) ++ [Point.jump EvmJump.iftrue ℓ]) ++ plainPoints c₂).length + 1 ≡
+        before.length + 8 :=
+    (Identity.cong (· + 1)
+      ((lengthAppend ((before ++ plainPoints c₁) ++ [Point.jump EvmJump.iftrue ℓ])
+          (plainPoints c₂)).trans
+        (Identity.cong (· + 3)
+          ((lengthAppendSingle (Point.jump EvmJump.iftrue ℓ) (before ++ plainPoints c₁)).trans
+            (Identity.cong (· + 1) (lengthAppend before (plainPoints c₁)))))))
+  ⟨step₁.1, step₁.2.1,
+    g₁.trans
+      (Identity.transport
+        (fun n => Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b (before ++ plainPoints c₁).length ((1 :: i :: rest, mem), step₁.1))
+          (Chain.start b n ((i :: rest, mem), step₁.1)))
+        hlen₈ g₂)⟩
 
-/-- The soundness of the code of an operation on two words with one opcode: the operation and
-the opcode have the same function of two words. -/
-theorem sound_binary {o : EvmOp} {op : Opcode} {f : Nat → Nat → Nat}
-    (hcode : evmOpCode.code o = fun _ _ => [.plain op])
-    (hextra : evmOpCode.extra o = 0)
-    (heval : (evmOpSem cd.callvalue).eval o = fun args _ => binary f args)
-    (hstops : (evmOpSem cd.callvalue).stopsOn o = fun _ _ => false)
-    (kind : op.kind ≡ .other)
-    (run : ∀ (mem : List Nat) (x y : Nat) (rest : List Nat),
-      Machine.exec cd [] ⟨0, x :: y :: rest, mem, fun _ => 0⟩ op ≡
-        some (.next ⟨1, f x y :: rest, mem, fun _ => 0⟩))
-    (typed : evmTarget.PlainTyped op [.word, .word] [.word]) :
-    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed f₀) cd o where
-  ok := by
-    intro ψ₁ ψ₂ K b addr before ψ key args outs s s' h rest mem closed hn hP hout hrel hdepth
-    obtain ⟨fp', heval', rfl⟩ := OpSem.stepOutcome_ok hout
-    have h' : binary f args = some (outs, fp') :=
-      (congrFun (congrFun heval args) _).symm.trans heval'
-    cases args with
-    | nil => cases h'
-    | cons x rest₁ =>
-      cases rest₁ with
-      | nil => cases h'
-      | cons y rest₂ =>
-        cases rest₂ with
-        | cons _ _ => cases h'
-        | nil =>
-          cases h'
-          rw [hextra] at hdepth
-          have hd : rest.length + 1 ≤ 1024 := by
-            have hd' : 2 + 0 + rest.length ≤ 1024 := hdepth
-            omega
-          have hc := congrFun (congrFun hcode ψ) key
-          rw [hc] at hP ⊢
-          have hP' : PointsAt b.listing before (plainPoints [op] ++ []) := by
-            rw [List.append_nil]
-            exact hP
-          exact VerifiedOp.goes (f₀ := f₀)
-            (VerifiedOp.binary L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr
-              op f (s := s) (ψ := []) kind (run mem (wordOf x) (wordOf y) rest) typed hd)
-            rfl hP' hrel
-  stop := by
-    intro ψ₁ ψ₂ K b addr before ψ key args s h rest mem closed hn hP hout hrel hdepth
-    have hs := OpSem.stepOutcome_stop hout
-    rw [congrFun (congrFun hstops args) _] at hs
-    cases hs
+/-- A `boundTest` with an out-of-bounds index `len ≤ i` goes to a revert. -/
+def boundTest_goes_ge {len : Nat} (hlen : len < wordMod) {ℓ : EvmLabel}
+    {f : List (Point evmTarget EvmLabel)}
+    (hP : PointsAt b.listing before (boundTest len ℓ ++ f)) {i : Nat}
+    {s : State EvmPart} (hrel : L.Framed F s h) (hd : rest.length + 3 ≤ 1024) (hi : len ≤ i) :
+    Bytecode.Goes addr (evmSemantics cd) b
+      (Chain.start b before.length ((i :: rest, mem), h))
+      (.inl (.inl (.inl Halt.stop))) :=
+  let c₁ : List Opcode := [.dup ⟨0, by decide⟩, pushWord len, .gt]
+  let c₂ : List Opcode := [.push0, .push0, .revert]
+  have hP₁ : PointsAt b.listing before
+      (plainPoints c₁ ++ (.jump .iftrue ℓ :: (plainPoints c₂ ++ (.label ℓ :: f)))) := hP
+  let step₁ := VerifiedOp.goes (F := F) (c := c₁)
+    (VerifiedOp.boundTest L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr len i
+      hlen (rest := rest) (s := s) (ψ := []) hd (by decide))
+    rfl hP₁ hrel
+  let hP₂ := hP₁.right
+  let hP₃ := hP₂.tail
+  let g₁ : Bytecode.Goes addr (evmSemantics cd) b
+      (Chain.start b before.length ((i :: rest, mem), h))
+      (Chain.start b (before ++ plainPoints c₁).length ((0 :: i :: rest, mem), step₁.1)) :=
+    Identity.transport
+      (fun n => Bytecode.Goes addr (evmSemantics cd) b
+        (Chain.start b before.length ((i :: rest, mem), h))
+        (Chain.start b n ((0 :: i :: rest, mem), step₁.1)))
+      (lengthAppend before (plainPoints c₁)).symm
+      (Identity.transport
+        (fun flag => Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b before.length ((i :: rest, mem), h))
+          (Chain.start b (before.length + 3) ((flag :: i :: rest, mem), step₁.1)))
+        (iteFalse _ (Nat.not_lt_of_ge hi))
+        step₁.2.2)
+  let g₂ : Bytecode.Goes addr (evmSemantics cd) b
+      (Chain.start b (before ++ plainPoints c₁).length ((0 :: i :: rest, mem), step₁.1))
+      (Chain.start b ((before ++ plainPoints c₁) ++ [Point.jump EvmJump.iftrue ℓ]).length
+        ((i :: rest, mem), step₁.1)) :=
+    Identity.transport
+      (fun n => Bytecode.Goes addr (evmSemantics cd) b
+        (Chain.start b (before ++ plainPoints c₁).length ((0 :: i :: rest, mem), step₁.1))
+        (Chain.start b n ((i :: rest, mem), step₁.1)))
+      (lengthAppendSingle (Point.jump EvmJump.iftrue ℓ) (before ++ plainPoints c₁)).symm
+      (hP₂.goes_iftrue_skipped hd)
+  let g₃ : Bytecode.Goes addr (evmSemantics cd) b
+      (Chain.start b ((before ++ plainPoints c₁) ++ [Point.jump EvmJump.iftrue ℓ]).length
+        ((i :: rest, mem), step₁.1))
+      (.inl (.inl (.inl Halt.stop))) :=
+    VerifiedOp.stops (F := F) (c := c₂)
+      (VerifiedOp.fail L cd mem VerifiedOp.Reverts (fun _ => VerifiedOp.Assn.never) addr
+        Identity.refl (rest := i :: rest) (s := s) (ψ := []) [] hd (by decide))
+      rfl hP₃ step₁.2.1
+  (g₁.trans g₂).trans g₃
+
+end Paths
 
 /-- The code of a constant is sound: a `PUSH` of its word. -/
-theorem sound_const (n : Nat) :
-    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed f₀) cd (.const n) where
-  ok := by
-    intro ψ₁ ψ₂ K b addr before ψ key args outs s s' h rest mem closed hn hP hout hrel hdepth
-    obtain ⟨fp', heval, rfl⟩ := OpSem.stepOutcome_ok hout
-    cases args with
-    | cons _ _ => cases heval
-    | nil =>
-      cases heval
-      have hd : rest.length + 1 ≤ 1024 := by
-        have hd' : 0 + 1 + rest.length ≤ 1024 := hdepth
-        omega
-      have hP' : PointsAt b.listing before (plainPoints [pushWord (wrap256 n)] ++ []) := by
-        rw [List.append_nil]
-        exact hP
-      exact VerifiedOp.goes (f₀ := f₀)
-        (VerifiedOp.const L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr
-          (wrap256 n) (Nat.mod_lt n (Nat.two_pow_pos 256)) (s := s) (ψ := []) hd (by decide))
-        rfl hP' hrel
-  stop := by
-    intro ψ₁ ψ₂ K b addr before ψ key args s h rest mem closed hn hP hout hrel hdepth
-    cases OpSem.stepOutcome_stop hout
+def sound_const (n : Nat) :
+    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed F) cd (.const n) where
+  ok := @fun _ _ _ b addr before _ _ args outs s _ _ rest mem _ _ hP hout hrel hdepth =>
+    let found := OpSem.stepOutcome_ok hout
+    let result := nullaryResult args
+      (found.2.1 : nullary (wrap256 n) args ≡ some (outs, found.1))
+    have hP' : PointsAt b.listing before (plainPoints [pushWord (wrap256 n)] ++ []) := hP
+    have hd : 0 + 1 + rest.length ≤ 1024 :=
+      Identity.transport
+        (fun a : List (Tagged EvmVal) =>
+          a.length + evmOpCode.extra (EvmOp.const n) + rest.length ≤ 1024)
+        result.1 hdepth
+    let through := VerifiedOp.goes (F := F) (c := [pushWord (wrap256 n)])
+      (VerifiedOp.const L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr
+        (wrap256 n) (wrap256_lt n) (s := s) (ψ := []) (add_le_of_le (Nat.le_refl 1) hd)
+        (by decide))
+      rfl hP' hrel
+    resultAt (args₀ := []) (outs₀ := [word (wrap256 n)]) result.1.symm result.2.1.symm
+      (found.2.2.trans (Identity.cong (applyFootprint s) result.2.2)).symm through
+  stop := @fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hout _ _ =>
+    nomatch ((OpSem.stepOutcome_stop hout).toEq : false = true)
 
 /-- The code of `callvalue` is sound: `CALLVALUE` in a call with the same value. -/
-theorem sound_callvalue :
-    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed f₀) cd .callvalue where
-  ok := by
-    intro ψ₁ ψ₂ K b addr before ψ key args outs s s' h rest mem closed hn hP hout hrel hdepth
-    obtain ⟨fp', heval, rfl⟩ := OpSem.stepOutcome_ok hout
-    cases args with
-    | cons _ _ => cases heval
-    | nil =>
-      cases heval
-      have hd : rest.length + 1 ≤ 1024 := by
-        have hd' : 0 + 1 + rest.length ≤ 1024 := hdepth
-        omega
-      have hP' : PointsAt b.listing before (plainPoints [Opcode.callvalue] ++ []) := by
-        rw [List.append_nil]
-        exact hP
-      exact VerifiedOp.goes (f₀ := f₀)
-        (VerifiedOp.callvalue L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr
-          (s := s) (ψ := []) hd (by decide))
-        rfl hP' hrel
-  stop := by
-    intro ψ₁ ψ₂ K b addr before ψ key args s h rest mem closed hn hP hout hrel hdepth
-    cases OpSem.stepOutcome_stop hout
+def sound_callvalue :
+    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed F) cd .callvalue where
+  ok := @fun _ _ _ b addr before _ _ args outs s _ _ rest mem _ _ hP hout hrel hdepth =>
+    let found := OpSem.stepOutcome_ok hout
+    let result := nullaryResult args
+      (found.2.1 : nullary (wrap256 cd.callvalue) args ≡ some (outs, found.1))
+    have hP' : PointsAt b.listing before (plainPoints [Opcode.callvalue] ++ []) := hP
+    have hd : 0 + 1 + rest.length ≤ 1024 :=
+      Identity.transport
+        (fun a : List (Tagged EvmVal) =>
+          a.length + evmOpCode.extra EvmOp.callvalue + rest.length ≤ 1024)
+        result.1 hdepth
+    let through := VerifiedOp.goes (F := F) (c := [Opcode.callvalue])
+      (VerifiedOp.callvalue L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr
+        (s := s) (ψ := []) (add_le_of_le (Nat.le_refl 1) hd) (by decide))
+      rfl hP' hrel
+    resultAt (args₀ := []) (outs₀ := [word (wrap256 cd.callvalue)]) result.1.symm
+      result.2.1.symm (found.2.2.trans (Identity.cong (applyFootprint s) result.2.2)).symm
+      through
+  stop := @fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hout _ _ =>
+    nomatch ((OpSem.stepOutcome_stop hout).toEq : false = true)
 
 /-- The code of `isZero` is sound: `ISZERO`. -/
-theorem sound_isZero :
-    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed f₀) cd .isZero where
-  ok := by
-    intro ψ₁ ψ₂ K b addr before ψ key args outs s s' h rest mem closed hn hP hout hrel hdepth
-    obtain ⟨fp', heval, rfl⟩ := OpSem.stepOutcome_ok hout
-    cases args with
-    | nil => cases heval
-    | cons x rest₁ =>
-      cases rest₁ with
-      | cons _ _ => cases heval
-      | nil =>
-        cases heval
-        have hd : rest.length + 1 ≤ 1024 := by
-          have hd' : 1 + 0 + rest.length ≤ 1024 := hdepth
-          omega
-        have hP' : PointsAt b.listing before (plainPoints [Opcode.iszero] ++ []) := by
-          rw [List.append_nil]
-          exact hP
-        exact VerifiedOp.goes (f₀ := f₀)
-          (VerifiedOp.isZero L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr
-            (a := wordOf x) (s := s) (ψ := []) hd)
-          rfl hP' hrel
-  stop := by
-    intro ψ₁ ψ₂ K b addr before ψ key args s h rest mem closed hn hP hout hrel hdepth
-    cases OpSem.stepOutcome_stop hout
+def sound_isZero :
+    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed F) cd .isZero where
+  ok := @fun _ _ _ b addr before _ _ args outs s _ _ rest mem _ _ hP hout hrel hdepth =>
+    let found := OpSem.stepOutcome_ok hout
+    let result := unaryResult args
+      (found.2.1 : unary (fun a => if a = 0 then 1 else 0) args ≡ some (outs, found.1))
+    let x := result.1
+    have hP' : PointsAt b.listing before (plainPoints [Opcode.iszero] ++ []) := hP
+    have hd : 1 + 0 + rest.length ≤ 1024 :=
+      Identity.transport
+        (fun a : List (Tagged EvmVal) =>
+          a.length + evmOpCode.extra EvmOp.isZero + rest.length ≤ 1024)
+        result.2.1 hdepth
+    let through := VerifiedOp.goes (F := F) (c := [Opcode.iszero])
+      (VerifiedOp.isZero L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr
+        (a := wordOf x) (s := s) (ψ := []) (add_le_of_le (Nat.le_refl 1) hd))
+      rfl hP' hrel
+    resultAt (args₀ := [x]) (outs₀ := [word (if wordOf x = 0 then 1 else 0)])
+      result.2.1.symm result.2.2.1.symm
+      (found.2.2.trans (Identity.cong (applyFootprint s) result.2.2.2)).symm through
+  stop := @fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hout _ _ =>
+    nomatch ((OpSem.stepOutcome_stop hout).toEq : false = true)
 
 /-- The code of the read of a slot of a checked layout is sound. -/
-theorem sound_sload (hok : L.ok = true) {k : Nat} (hk : k ∈ L.slots) :
-    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed f₀) cd (.sload k) where
-  ok := by
-    intro ψ₁ ψ₂ K b addr before ψ key args outs s s' h rest mem closed hn hP hout hrel hdepth
-    obtain ⟨fp', heval, rfl⟩ := OpSem.stepOutcome_ok hout
-    cases args with
-    | cons _ _ => cases heval
-    | nil =>
-      cases heval
-      have hd : rest.length + 1 ≤ 1024 := by
-        have hd' : 0 + 1 + rest.length ≤ 1024 := hdepth
-        omega
-      obtain ⟨i⟩ := elem_of_mem hk
-      have hP' : PointsAt b.listing before (plainPoints [pushWord k, .sload] ++ []) := by
-        rw [List.append_nil]
-        exact hP
-      obtain ⟨h', hrel', g⟩ := VerifiedOp.goes (f₀ := f₀)
-        (VerifiedOp.load L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr
-          (Layout.Access.slot k i) (Layout.ok_slot hok hk) (s := s) (ψ := []) hd (by decide))
-        rfl hP' hrel
-      exact ⟨h', hrel'.set_self (EvmEff.slot k), g⟩
-  stop := by
-    intro ψ₁ ψ₂ K b addr before ψ key args s h rest mem closed hn hP hout hrel hdepth
-    cases OpSem.stepOutcome_stop hout
+def sound_sload (hok : L.ok = true) {k : Nat} (hk : k ∈ L.slots) :
+    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed F) cd (.sload k) where
+  ok := @fun _ _ _ b addr before _ _ args outs s _ h rest mem _ _ hP hout hrel hdepth =>
+    let found := OpSem.stepOutcome_ok hout
+    let arg0 := noArgument
+      (M := fun a =>
+        (evmOpSem cd.callvalue).eval (.sload k) a (readFootprint s (evmSig.effects (.sload k))) ≡
+          some (outs, found.1))
+      args found.2.1 (fun _ _ e => Identity.noneNotSome e)
+    let same : ([word (s (.slot k))], [⟨EvmEff.slot k, s (.slot k)⟩]) ≡ (outs, found.1) :=
+      Identity.someInject arg0.2
+    have hP' : PointsAt b.listing before (plainPoints [pushWord k, .sload] ++ []) := hP
+    have hd : 0 + 1 + rest.length ≤ 1024 :=
+      Identity.transport
+        (fun a : List (Tagged EvmVal) =>
+          a.length + evmOpCode.extra (EvmOp.sload k) + rest.length ≤ 1024)
+        arg0.1 hdepth
+    let idx : Elem k L.slots := elemOfMem L.slots hk
+    let through := VerifiedOp.goes (F := F) (c := [pushWord k, .sload])
+      (VerifiedOp.load L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr
+        (Layout.Access.slot k idx) (Layout.slot_lt_wordMod hok hk) (s := s) (ψ := [])
+        (add_le_of_le (Nat.le_refl 1) hd) (by decide))
+      rfl hP' hrel
+    let through' : (h' : Heap Nat Nat) × L.Framed F (s.set (.slot k) (s (.slot k))) h' ×
+        Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b before.length ((rest, mem), h))
+          (Chain.start b (before.length + 2) ((s (.slot k) :: rest, mem), h')) :=
+      ⟨through.1, through.2.1.set_self (.slot k), through.2.2⟩
+    resultAt (args₀ := []) (outs₀ := [word (s (.slot k))]) (s₀ := s.set (.slot k) (s (.slot k)))
+      arg0.1.symm (Identity.cong Prod.fst same)
+      (found.2.2.trans (Identity.cong (applyFootprint s) (Identity.cong Prod.snd same).symm)).symm
+      through'
+  stop := @fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hout _ _ =>
+    nomatch ((OpSem.stepOutcome_stop hout).toEq : false = true)
 
 /-- The code of the write of a slot of a checked layout is sound. -/
-theorem sound_sstore (hok : L.ok = true) {k : Nat} (hk : k ∈ L.slots) :
-    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed f₀) cd (.sstore k) where
-  ok := by
-    intro ψ₁ ψ₂ K b addr before ψ key args outs s s' h rest mem closed hn hP hout hrel hdepth
-    obtain ⟨fp', heval, rfl⟩ := OpSem.stepOutcome_ok hout
-    cases args with
-    | nil => cases heval
-    | cons x rest₁ =>
-      cases rest₁ with
-      | cons _ _ => cases heval
-      | nil =>
-        cases heval
-        have hd : rest.length + 2 ≤ 1024 := by
-          have hd' : 1 + 1 + rest.length ≤ 1024 := hdepth
-          omega
-        obtain ⟨i⟩ := elem_of_mem hk
-        have hP' : PointsAt b.listing before (plainPoints [pushWord k, .sstore] ++ []) := by
-          rw [List.append_nil]
-          exact hP
-        exact VerifiedOp.goes (f₀ := f₀)
-          (VerifiedOp.store L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr
-            (Layout.Access.slot k i) (wordOf x) (Layout.ok_slot hok hk) (s := s) (ψ := []) hd
-            (by decide))
-          rfl hP' hrel
-  stop := by
-    intro ψ₁ ψ₂ K b addr before ψ key args s h rest mem closed hn hP hout hrel hdepth
-    cases OpSem.stepOutcome_stop hout
+def sound_sstore (hok : L.ok = true) {k : Nat} (hk : k ∈ L.slots) :
+    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed F) cd (.sstore k) where
+  ok := @fun _ _ _ b addr before _ _ args outs s _ _ rest mem _ _ hP hout hrel hdepth =>
+    let found := OpSem.stepOutcome_ok hout
+    let arg1 := oneArgument
+      (M := fun a =>
+        ((args1 a).bind fun v =>
+          some (([], [⟨EvmEff.slot k, v⟩]) : List (Tagged EvmVal) × Footprint EvmPart)) ≡
+          some (outs, found.1))
+      args found.2.1 (fun e => Identity.noneNotSome e) (fun _ _ _ e => Identity.noneNotSome e)
+    let x := arg1.1
+    let same : (([], [⟨EvmEff.slot k, wordOf x⟩]) : List (Tagged EvmVal) × Footprint EvmPart) ≡
+        (outs, found.1) :=
+      Identity.someInject arg1.2.2
+    have hP' : PointsAt b.listing before (plainPoints [pushWord k, .sstore] ++ []) := hP
+    have hd : 1 + 1 + rest.length ≤ 1024 :=
+      Identity.transport
+        (fun a : List (Tagged EvmVal) =>
+          a.length + evmOpCode.extra (EvmOp.sstore k) + rest.length ≤ 1024)
+        arg1.2.1 hdepth
+    let idx : Elem k L.slots := elemOfMem L.slots hk
+    let through := VerifiedOp.goes (F := F) (c := [pushWord k, .sstore])
+      (VerifiedOp.store L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr
+        (Layout.Access.slot k idx) (wordOf x) (Layout.slot_lt_wordMod hok hk) (s := s) (ψ := [])
+        (add_le_of_le (Nat.le_refl 2) hd) (by decide))
+      rfl hP' hrel
+    resultAt (args₀ := [x]) (outs₀ := []) (s₀ := s.set (.slot k) (wordOf x))
+      arg1.2.1.symm (Identity.cong Prod.fst same)
+      (found.2.2.trans (Identity.cong (applyFootprint s) (Identity.cong Prod.snd same).symm)).symm
+      through
+  stop := @fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hout _ _ =>
+    nomatch ((OpSem.stepOutcome_stop hout).toEq : false = true)
 
 /-- The code of the read of an array of a checked layout is sound: the bytecode goes to a
 revert at an index that is not below the length. -/
-theorem sound_aload (hok : L.ok = true) {base len : Nat} (hp : (base, len) ∈ L.arrays) :
-    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed f₀) cd (.aload base len) where
-  ok := by
-    intro ψ₁ ψ₂ K b addr before ψ key args outs s s' h rest mem closed hn hP hout hrel hdepth
-    obtain ⟨fp', heval, rfl⟩ := OpSem.stepOutcome_ok hout
-    obtain ⟨hend, hlen⟩ := Layout.ok_array hok hp
-    cases args with
-    | nil => cases heval
-    | cons x rest₁ =>
-      cases rest₁ with
-      | cons _ _ => cases heval
-      | nil =>
-        have heval' : (if wordOf x < len then
-            some (([word (s (EvmEff.array base len) (wordOf x))],
-              [⟨EvmEff.array base len, s (EvmEff.array base len)⟩, ⟨EvmEff.exit, ()⟩]) :
+def sound_aload (hok : L.ok = true) {base len : Nat} (hp : (base, len) ∈ L.arrays) :
+    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed F) cd (.aload base len) where
+  ok := @fun _ _ _ b addr before ψ key args outs s _ h rest mem closed hn hP hout hrel hdepth =>
+    let found := OpSem.stepOutcome_ok hout
+    let arg1 := oneArgument
+      (M := fun a =>
+        ((args1 a).bind fun i =>
+          if i < len then
+            some (([word (s (.array base len) i)],
+              [⟨EvmEff.array base len, s (.array base len)⟩, ⟨EvmEff.exit, ()⟩]) :
               List (Tagged EvmVal) × Footprint EvmPart)
-            else none) = some (outs, fp') := heval
-        by_cases hi : wordOf x < len
-        · rw [if_pos hi] at heval'
-          cases heval'
-          have hP' : PointsAt b.listing before
-              (boundTest len (key 0, .word :: ψ) ++
-                plainPoints [pushWord base, .add, .sload]) := hP
-          have hd : rest.length + 3 ≤ 1024 := by
-            have hd' : 1 + 2 + rest.length ≤ 1024 := hdepth
-            omega
-          obtain ⟨h₁, hrel₁, g₁⟩ := (boundTest_goes (cd := cd) (mem := mem) (addr := addr) hlen
-            closed hn hP' hrel hd).1 hi
-          obtain ⟨a⟩ := elem_of_mem hp
-          obtain ⟨e⟩ := elem_of_mem (Layout.mem_indices.mpr hi)
-          have hP₂ : PointsAt b.listing (before ++ boundTest len (key 0, .word :: ψ))
-              (plainPoints [pushWord base, .add, .sload] ++ []) := by
-            rw [List.append_nil]
-            exact hP'.right
-          obtain ⟨h₂, hrel₂, g₂⟩ := VerifiedOp.goes (f₀ := f₀)
-            (VerifiedOp.loadIndex L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never)
-              addr base len (wordOf x) a e hend hi (rest := rest) (s := s) (ψ := [])
-              (by omega) (by decide))
-            rfl hP₂ hrel₁
-          refine ⟨h₂, (hrel₂.set_self (EvmEff.array base len)).set_exit, ?_⟩
-          show Bytecode.Goes addr (evmSemantics cd) b
-            (Chain.start b before.length ((wordOf x :: rest, mem), h))
-            (Chain.start b (before ++ (boundTest len (key 0, .word :: ψ) ++
-              plainPoints [pushWord base, .add, .sload])).length
-              ((s (EvmEff.array base len) (wordOf x) :: rest, mem), h₂))
-          rw [← List.append_assoc]
-          exact g₁.trans g₂
-        · rw [if_neg hi] at heval'
-          cases heval'
-  stop := by
-    intro ψ₁ ψ₂ K b addr before ψ key args s h rest mem closed hn hP hout hrel hdepth
-    have hs := OpSem.stepOutcome_stop hout
-    obtain ⟨hend, hlen⟩ := Layout.ok_array hok hp
-    cases args with
-    | nil => cases hs
-    | cons x rest₁ =>
-      cases rest₁ with
-      | cons _ _ => cases hs
-      | nil =>
-        have hi : len ≤ wordOf x := of_decide_eq_true hs
-        have hP' : PointsAt b.listing before
-            (boundTest len (key 0, .word :: ψ) ++
-              plainPoints [pushWord base, .add, .sload]) := hP
-        have hd : rest.length + 3 ≤ 1024 := by
-          have hd' : 1 + 2 + rest.length ≤ 1024 := hdepth
-          omega
-        exact (boundTest_goes (cd := cd) (mem := mem) (addr := addr) hlen closed hn hP' hrel
-          hd).2 hi
+          else none) ≡ some (outs, found.1))
+      args found.2.1 (fun e => Identity.noneNotSome e) (fun _ _ _ e => Identity.noneNotSome e)
+    let x := arg1.1
+    let branch := thenOfSome _ arg1.2.2
+    let hi : wordOf x < len := branch.1
+    let same : ([word (s (.array base len) (wordOf x))],
+        [⟨EvmEff.array base len, s (.array base len)⟩, ⟨EvmEff.exit, ()⟩]) ≡ (outs, found.1) :=
+      Identity.someInject branch.2
+    have hbounds := Layout.array_le_wordMod hok hp
+    have hd : 1 + 2 + rest.length ≤ 1024 :=
+      Identity.transport
+        (fun a : List (Tagged EvmVal) =>
+          a.length + evmOpCode.extra (EvmOp.aload base len) + rest.length ≤ 1024)
+        arg1.2.1 hdepth
+    have hd3 : rest.length + 3 ≤ 1024 := add_le_of_le (Nat.le_refl 3) hd
+    have hP' : PointsAt b.listing before
+        (boundTest len (key 0, .word :: ψ) ++
+          plainPoints [pushWord base, .add, .sload]) := hP
+    let step₁ := boundTest_goes_lt (F := F) hbounds.2 closed hn hP' hrel hd3 hi
+    let arrElem : Elem (base, len) L.arrays := elemOfMem L.arrays hp
+    let idxElem : Elem (wordOf x) (Layout.indices len) := elemIndices len hi
+    have hP₂ : PointsAt b.listing (before ++ boundTest len (key 0, .word :: ψ))
+        (plainPoints [pushWord base, .add, .sload] ++ []) := hP'.right
+    let step₂ := VerifiedOp.goes (F := F) (c := [pushWord base, .add, .sload])
+      (VerifiedOp.loadIndex L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr
+        base len (wordOf x) arrElem idxElem hbounds.1 hi (rest := rest) (s := s) (ψ := [])
+        (Nat.le_of_succ_le hd3) (by decide))
+      rfl hP₂ step₁.2.1
+    let g₂ : Bytecode.Goes addr (evmSemantics cd) b
+        (Chain.start b (before.length + 8) ((wordOf x :: rest, mem), step₁.1))
+        (Chain.start b (before.length + 11)
+          ((s (.array base len) (wordOf x) :: rest, mem), step₂.1)) :=
+      Identity.transport
+        (fun n => Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b n ((wordOf x :: rest, mem), step₁.1))
+          (Chain.start b (n + 3) ((s (.array base len) (wordOf x) :: rest, mem), step₂.1)))
+        (lengthAppend before (boundTest len (key 0, .word :: ψ)))
+        step₂.2.2
+    let through : (h' : Heap Nat Nat) ×
+        L.Framed F ((s.set (.array base len) (s (.array base len))).set .exit ()) h' ×
+        Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b before.length (([x].map wordOf ++ rest, mem), h))
+          (Chain.start b (before.length + 11)
+            (([word (s (.array base len) (wordOf x))].map wordOf ++ rest, mem), h')) :=
+      ⟨step₂.1, (step₂.2.1.set_self (.array base len)).set_exit, step₁.2.2.trans g₂⟩
+    resultAt (args₀ := [x]) (outs₀ := [word (s (.array base len) (wordOf x))])
+      (s₀ := (s.set (.array base len) (s (.array base len))).set .exit ())
+      arg1.2.1.symm (Identity.cong Prod.fst same)
+      (found.2.2.trans (Identity.cong (applyFootprint s) (Identity.cong Prod.snd same).symm)).symm
+      through
+  stop := @fun _ _ _ b addr before ψ key args s h rest mem _ _ hP hout hrel hdepth =>
+    let hs := OpSem.stepOutcome_stop hout
+    let arg1 := oneArgument
+      (M := fun a =>
+        (evmOpSem cd.callvalue).stopsOn (.aload base len) a
+          (readFootprint s (evmSig.effects (.aload base len))) ≡ true)
+      args hs (fun e => falseNotTrue e) (fun _ _ _ e => falseNotTrue e)
+    let x := arg1.1
+    have hi : len ≤ wordOf x := of_decide_eq_true arg1.2.2.toEq
+    have hbounds := Layout.array_le_wordMod hok hp
+    have hd : 1 + 2 + rest.length ≤ 1024 :=
+      Identity.transport
+        (fun a : List (Tagged EvmVal) =>
+          a.length + evmOpCode.extra (EvmOp.aload base len) + rest.length ≤ 1024)
+        arg1.2.1 hdepth
+    have hP' : PointsAt b.listing before
+        (boundTest len (key 0, .word :: ψ) ++
+          plainPoints [pushWord base, .add, .sload]) := hP
+    Identity.transport
+      (fun a : List (Tagged EvmVal) =>
+        Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b before.length ((a.map wordOf ++ rest, mem), h))
+          (.inl (.inl (.inl Halt.stop))))
+      arg1.2.1.symm
+      (boundTest_goes_ge (F := F) hbounds.2 hP' hrel (add_le_of_le (Nat.le_refl 3) hd) hi)
 
 /-- The code of the write of an array of a checked layout is sound: the bytecode goes to a
 revert at an index that is not below the length. -/
-theorem sound_astore (hok : L.ok = true) {base len : Nat} (hp : (base, len) ∈ L.arrays) :
-    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed f₀) cd (.astore base len) where
-  ok := by
-    intro ψ₁ ψ₂ K b addr before ψ key args outs s s' h rest mem closed hn hP hout hrel hdepth
-    obtain ⟨fp', heval, rfl⟩ := OpSem.stepOutcome_ok hout
-    obtain ⟨hend, hlen⟩ := Layout.ok_array hok hp
-    cases args with
-    | nil => cases heval
-    | cons x rest₁ =>
-      cases rest₁ with
-      | nil => cases heval
-      | cons y rest₂ =>
-        cases rest₂ with
-        | cons _ _ => cases heval
-        | nil =>
-          have heval' : (if wordOf x < len then
-              some (([], [⟨EvmEff.array base len,
-                  setIndex (s (EvmEff.array base len)) (wordOf x) (wordOf y)⟩,
-                ⟨EvmEff.exit, ()⟩]) : List (Tagged EvmVal) × Footprint EvmPart)
-              else none) = some (outs, fp') := heval
-          by_cases hi : wordOf x < len
-          · rw [if_pos hi] at heval'
-            cases heval'
-            have hP' : PointsAt b.listing before
-                (boundTest len (key 0, .word :: .word :: ψ) ++
-                  plainPoints [pushWord base, .add, .sstore]) := hP
-            have hd : rest.length + 4 ≤ 1024 := by
-              have hd' : 2 + 2 + rest.length ≤ 1024 := hdepth
-              omega
-            obtain ⟨h₁, hrel₁, g₁⟩ := (boundTest_goes (cd := cd) (mem := mem) (addr := addr)
-              (rest := wordOf y :: rest) hlen closed hn hP' hrel
-              (by simp only [List.length_cons]; omega)).1 hi
-            obtain ⟨a⟩ := elem_of_mem hp
-            obtain ⟨e⟩ := elem_of_mem (Layout.mem_indices.mpr hi)
-            have hP₂ : PointsAt b.listing
-                (before ++ boundTest len (key 0, .word :: .word :: ψ))
-                (plainPoints [pushWord base, .add, .sstore] ++ []) := by
-              rw [List.append_nil]
-              exact hP'.right
-            obtain ⟨h₂, hrel₂, g₂⟩ := VerifiedOp.goes (f₀ := f₀)
-              (VerifiedOp.storeIndex L cd mem (fun _ => Empty)
-                (fun _ => VerifiedOp.Assn.never) addr base len (wordOf x) (wordOf y) a e hend hi
-                (rest := rest) (s := s) (ψ := []) (by omega) (by decide))
-              rfl hP₂ hrel₁
-            refine ⟨h₂, hrel₂.set_exit, ?_⟩
-            show Bytecode.Goes addr (evmSemantics cd) b
-              (Chain.start b before.length ((wordOf x :: wordOf y :: rest, mem), h))
-              (Chain.start b (before ++ (boundTest len (key 0, .word :: .word :: ψ) ++
-                plainPoints [pushWord base, .add, .sstore])).length ((rest, mem), h₂))
-            rw [← List.append_assoc]
-            exact g₁.trans g₂
-          · rw [if_neg hi] at heval'
-            cases heval'
-  stop := by
-    intro ψ₁ ψ₂ K b addr before ψ key args s h rest mem closed hn hP hout hrel hdepth
-    have hs := OpSem.stepOutcome_stop hout
-    obtain ⟨hend, hlen⟩ := Layout.ok_array hok hp
-    cases args with
-    | nil => cases hs
-    | cons x rest₁ =>
-      cases rest₁ with
-      | nil => cases hs
-      | cons y rest₂ =>
-        cases rest₂ with
-        | cons _ _ => cases hs
-        | nil =>
-          have hi : len ≤ wordOf x := of_decide_eq_true hs
-          have hP' : PointsAt b.listing before
-              (boundTest len (key 0, .word :: .word :: ψ) ++
-                plainPoints [pushWord base, .add, .sstore]) := hP
-          have hd' : 2 + 2 + rest.length ≤ 1024 := hdepth
-          exact (boundTest_goes (cd := cd) (mem := mem) (addr := addr)
-            (rest := wordOf y :: rest) hlen closed hn hP' hrel
-            (by simp only [List.length_cons]; omega)).2 hi
+def sound_astore (hok : L.ok = true) {base len : Nat} (hp : (base, len) ∈ L.arrays) :
+    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed F) cd (.astore base len) where
+  ok := @fun _ _ _ b addr before ψ key args outs s _ h rest mem closed hn hP hout hrel hdepth =>
+    let found := OpSem.stepOutcome_ok hout
+    let arg2 := twoArguments
+      (M := fun a =>
+        ((args2 a).bind fun p =>
+          if p.1 < len then
+            some (([], [⟨EvmEff.array base len, setIndex (s (.array base len)) p.1 p.2⟩,
+              ⟨EvmEff.exit, ()⟩]) : List (Tagged EvmVal) × Footprint EvmPart)
+          else none) ≡ some (outs, found.1))
+      args found.2.1 (fun e => Identity.noneNotSome e) (fun _ e => Identity.noneNotSome e)
+      (fun _ _ _ _ e => Identity.noneNotSome e)
+    let x := arg2.1
+    let y := arg2.2.1
+    let branch := thenOfSome _ arg2.2.2.2
+    let hi : wordOf x < len := branch.1
+    let same : (([], [⟨EvmEff.array base len,
+          setIndex (s (.array base len)) (wordOf x) (wordOf y)⟩,
+        ⟨EvmEff.exit, ()⟩]) : List (Tagged EvmVal) × Footprint EvmPart) ≡ (outs, found.1) :=
+      Identity.someInject branch.2
+    have hbounds := Layout.array_le_wordMod hok hp
+    have hd : 2 + 2 + rest.length ≤ 1024 :=
+      Identity.transport
+        (fun a : List (Tagged EvmVal) =>
+          a.length + evmOpCode.extra (EvmOp.astore base len) + rest.length ≤ 1024)
+        arg2.2.2.1 hdepth
+    have hd4 : rest.length + 4 ≤ 1024 := add_le_of_le (Nat.le_refl 4) hd
+    have hdRest : (wordOf y :: rest).length + 3 ≤ 1024 := hd4
+    have hP' : PointsAt b.listing before
+        (boundTest len (key 0, .word :: .word :: ψ) ++
+          plainPoints [pushWord base, .add, .sstore]) := hP
+    let step₁ := boundTest_goes_lt (F := F) (rest := wordOf y :: rest) hbounds.2 closed hn hP'
+      hrel hdRest hi
+    let arrElem : Elem (base, len) L.arrays := elemOfMem L.arrays hp
+    let idxElem : Elem (wordOf x) (Layout.indices len) := elemIndices len hi
+    have hP₂ : PointsAt b.listing (before ++ boundTest len (key 0, .word :: .word :: ψ))
+        (plainPoints [pushWord base, .add, .sstore] ++ []) := hP'.right
+    let step₂ := VerifiedOp.goes (F := F) (c := [pushWord base, .add, .sstore])
+      (VerifiedOp.storeIndex L cd mem (fun _ => Empty) (fun _ => VerifiedOp.Assn.never) addr
+        base len (wordOf x) (wordOf y) arrElem idxElem hbounds.1 hi (rest := rest) (s := s)
+        (ψ := []) (Nat.le_of_succ_le hd4) (by decide))
+      rfl hP₂ step₁.2.1
+    let g₂ : Bytecode.Goes addr (evmSemantics cd) b
+        (Chain.start b (before.length + 8) ((wordOf x :: wordOf y :: rest, mem), step₁.1))
+        (Chain.start b (before.length + 11) ((rest, mem), step₂.1)) :=
+      Identity.transport
+        (fun n => Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b n ((wordOf x :: wordOf y :: rest, mem), step₁.1))
+          (Chain.start b (n + 3) ((rest, mem), step₂.1)))
+        (lengthAppend before (boundTest len (key 0, .word :: .word :: ψ)))
+        step₂.2.2
+    let through : (h' : Heap Nat Nat) ×
+        L.Framed F ((s.set (.array base len)
+          (setIndex (s (.array base len)) (wordOf x) (wordOf y))).set .exit ()) h' ×
+        Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b before.length (([x, y].map wordOf ++ rest, mem), h))
+          (Chain.start b (before.length + 11) (([].map wordOf ++ rest, mem), h')) :=
+      ⟨step₂.1, step₂.2.1.set_exit, step₁.2.2.trans g₂⟩
+    resultAt (args₀ := [x, y]) (outs₀ := [])
+      (s₀ := (s.set (.array base len)
+        (setIndex (s (.array base len)) (wordOf x) (wordOf y))).set .exit ())
+      arg2.2.2.1.symm (Identity.cong Prod.fst same)
+      (found.2.2.trans (Identity.cong (applyFootprint s) (Identity.cong Prod.snd same).symm)).symm
+      through
+  stop := @fun _ _ _ b addr before ψ key args s h rest mem _ _ hP hout hrel hdepth =>
+    let hs := OpSem.stepOutcome_stop hout
+    let arg2 := twoArguments
+      (M := fun a =>
+        (evmOpSem cd.callvalue).stopsOn (.astore base len) a
+          (readFootprint s (evmSig.effects (.astore base len))) ≡ true)
+      args hs (fun e => falseNotTrue e) (fun _ e => falseNotTrue e)
+      (fun _ _ _ _ e => falseNotTrue e)
+    let x := arg2.1
+    let y := arg2.2.1
+    have hi : len ≤ wordOf x := of_decide_eq_true arg2.2.2.2.toEq
+    have hbounds := Layout.array_le_wordMod hok hp
+    have hd : 2 + 2 + rest.length ≤ 1024 :=
+      Identity.transport
+        (fun a : List (Tagged EvmVal) =>
+          a.length + evmOpCode.extra (EvmOp.astore base len) + rest.length ≤ 1024)
+        arg2.2.2.1 hdepth
+    have hd4 : rest.length + 4 ≤ 1024 := add_le_of_le (Nat.le_refl 4) hd
+    have hdRest : (wordOf y :: rest).length + 3 ≤ 1024 := hd4
+    have hP' : PointsAt b.listing before
+        (boundTest len (key 0, .word :: .word :: ψ) ++
+          plainPoints [pushWord base, .add, .sstore]) := hP
+    Identity.transport
+      (fun a : List (Tagged EvmVal) =>
+        Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b before.length ((a.map wordOf ++ rest, mem), h))
+          (.inl (.inl (.inl Halt.stop))))
+      arg2.2.2.1.symm
+      (boundTest_goes_ge (F := F) (rest := wordOf y :: rest) hbounds.2 hP' hrel hdRest hi)
 
 /-- The code of `assertNonZero` is sound: a jump over a revert. -/
-theorem sound_assertNonZero :
-    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed f₀) cd .assertNonZero where
-  ok := by
-    intro ψ₁ ψ₂ K b addr before ψ key args outs s s' h rest mem closed hn hP hout hrel hdepth
-    obtain ⟨fp', heval, rfl⟩ := OpSem.stepOutcome_ok hout
-    cases args with
-    | nil => cases heval
-    | cons x rest₁ =>
-      cases rest₁ with
-      | cons _ _ => cases heval
-      | nil =>
-        have heval' : (if wordOf x = 0 then none else
-            some (([], [⟨EvmEff.exit, ()⟩]) : List (Tagged EvmVal) × Footprint EvmPart)) =
-              some (outs, fp') := heval
-        by_cases hx : wordOf x = 0
-        · rw [if_pos hx] at heval'
-          cases heval'
-        · rw [if_neg hx] at heval'
-          cases heval'
-          have hP' : PointsAt b.listing before
-              (.jump .iftrue (key 0, ψ) ::
-                (plainPoints [.push0, .push0, .revert] ++ [.label (key 0, ψ)])) := hP
-          obtain ⟨afterℓ, hsplit⟩ := hP'.tail.right.head
-          have hd' : 1 + 1 + rest.length ≤ 1024 := hdepth
-          have hgo := hP'.goes_iftrue_taken (addr := addr) (cd := cd) (st := rest) (mem := mem)
-            (h := h) closed hn hsplit hx (by omega)
-          have hlist : before ++ [Point.jump EvmJump.iftrue (key 0, ψ)] ++
-              plainPoints [.push0, .push0, .revert] ++ [Point.label (key 0, ψ)] =
-                before ++ evmOpCode.code EvmOp.assertNonZero ψ key := by
-            simp only [evmOpCode, plainPoints, List.map, List.append_assoc, List.cons_append,
-              List.nil_append]
-          rw [hlist] at hgo
-          exact ⟨h, hrel.set_exit, hgo⟩
-  stop := by
-    intro ψ₁ ψ₂ K b addr before ψ key args s h rest mem closed hn hP hout hrel hdepth
-    have hs := OpSem.stepOutcome_stop hout
-    cases args with
-    | nil => cases hs
-    | cons x rest₁ =>
-      cases rest₁ with
-      | cons _ _ => cases hs
-      | nil =>
-        have hx : wordOf x = 0 := of_decide_eq_true hs
-        have hP' : PointsAt b.listing before
-            (.jump .iftrue (key 0, ψ) ::
-              (plainPoints [.push0, .push0, .revert] ++ [.label (key 0, ψ)])) := hP
-        have hd' : 1 + 1 + rest.length ≤ 1024 := hdepth
-        show Bytecode.Goes addr (evmSemantics cd) b
-          (Chain.start b before.length ((wordOf x :: rest, mem), h))
-          (.inl (.inl (.inl Halt.stop)))
-        rw [hx]
-        have g₁ := hP'.goes_iftrue_skipped (addr := addr) (cd := cd) (st := rest) (mem := mem)
-          (h := h) (by omega)
-        have g₂ := VerifiedOp.stops (f₀ := f₀)
-          (VerifiedOp.fail L cd mem VerifiedOp.Reverts (fun _ => VerifiedOp.Assn.never) addr
-            Identity.refl (rest := rest) (s := s) (ψ := []) [] (by omega) (by decide))
-          rfl hP'.tail hrel
-        exact g₁.trans g₂
+def sound_assertNonZero :
+    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed F) cd .assertNonZero where
+  ok := @fun _ _ _ b addr before ψ key args outs s _ h rest mem closed hn hP hout hrel hdepth =>
+    let found := OpSem.stepOutcome_ok hout
+    let arg1 := oneArgument
+      (M := fun a =>
+        ((args1 a).bind fun c =>
+          if c = 0 then none
+          else some (([], [⟨EvmEff.exit, ()⟩]) : List (Tagged EvmVal) × Footprint EvmPart)) ≡
+          some (outs, found.1))
+      args found.2.1 (fun e => Identity.noneNotSome e) (fun _ _ _ e => Identity.noneNotSome e)
+    let x := arg1.1
+    let branch := elseOfSome _ arg1.2.2
+    let hnz : wordOf x ≠ 0 := branch.1
+    let same : (([], [⟨EvmEff.exit, ()⟩]) : List (Tagged EvmVal) × Footprint EvmPart) ≡
+        (outs, found.1) :=
+      Identity.someInject branch.2
+    let cFail : List Opcode := [.push0, .push0, .revert]
+    have hd : 1 + 1 + rest.length ≤ 1024 :=
+      Identity.transport
+        (fun a : List (Tagged EvmVal) =>
+          a.length + evmOpCode.extra EvmOp.assertNonZero + rest.length ≤ 1024)
+        arg1.2.1 hdepth
+    have hd2 : rest.length + 2 ≤ 1024 := add_le_of_le (Nat.le_refl 2) hd
+    have hP' : PointsAt b.listing before
+        (.jump .iftrue (key 0, ψ) :: (plainPoints cFail ++ [.label (key 0, ψ)])) := hP
+    let hgo := hP'.goes_iftrue_taken (addr := addr) (cd := cd) (st := rest) (mem := mem) (h := h)
+      closed hn hP'.tail.right.head hnz hd2
+    let hlen₅ :
+        ((before ++ [Point.jump EvmJump.iftrue (key 0, ψ)]) ++ plainPoints cFail).length + 1 ≡
+          before.length + 5 :=
+      Identity.cong (· + 1)
+        ((lengthAppend (before ++ [Point.jump EvmJump.iftrue (key 0, ψ)]) (plainPoints cFail)).trans
+          (Identity.cong (· + 3)
+            (lengthAppendSingle (Point.jump EvmJump.iftrue (key 0, ψ)) before)))
+    let through : (h' : Heap Nat Nat) × L.Framed F (s.set .exit ()) h' ×
+        Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b before.length (([x].map wordOf ++ rest, mem), h))
+          (Chain.start b (before.length + 5) (([].map wordOf ++ rest, mem), h')) :=
+      ⟨h, hrel.set_exit,
+        Identity.transport
+          (fun n => Bytecode.Goes addr (evmSemantics cd) b
+            (Chain.start b before.length ((wordOf x :: rest, mem), h))
+            (Chain.start b n ((rest, mem), h)))
+          hlen₅ hgo⟩
+    resultAt (args₀ := [x]) (outs₀ := []) (s₀ := s.set .exit ())
+      arg1.2.1.symm (Identity.cong Prod.fst same)
+      (found.2.2.trans (Identity.cong (applyFootprint s) (Identity.cong Prod.snd same).symm)).symm
+      through
+  stop := @fun _ _ _ b addr before ψ key args s h rest mem _ _ hP hout hrel hdepth =>
+    let hs := OpSem.stepOutcome_stop hout
+    let arg1 := oneArgument
+      (M := fun a =>
+        (match args1 a with
+          | some c => decide (c = 0)
+          | none => false) ≡ true)
+      args hs (fun e => falseNotTrue e) (fun _ _ _ e => falseNotTrue e)
+    let x := arg1.1
+    have hx : wordOf x = 0 := of_decide_eq_true arg1.2.2.toEq
+    let cFail : List Opcode := [.push0, .push0, .revert]
+    have hd : 1 + 1 + rest.length ≤ 1024 :=
+      Identity.transport
+        (fun a : List (Tagged EvmVal) =>
+          a.length + evmOpCode.extra EvmOp.assertNonZero + rest.length ≤ 1024)
+        arg1.2.1 hdepth
+    have hd2 : rest.length + 2 ≤ 1024 := add_le_of_le (Nat.le_refl 2) hd
+    have hP' : PointsAt b.listing before
+        (.jump .iftrue (key 0, ψ) :: (plainPoints cFail ++ [.label (key 0, ψ)])) := hP
+    let g₁ : Bytecode.Goes addr (evmSemantics cd) b
+        (Chain.start b before.length ((wordOf x :: rest, mem), h))
+        (Chain.start b (before ++ [Point.jump EvmJump.iftrue (key 0, ψ)]).length ((rest, mem), h)) :=
+      Identity.transport
+        (fun w => Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b before.length ((w :: rest, mem), h))
+          (Chain.start b (before ++ [Point.jump EvmJump.iftrue (key 0, ψ)]).length ((rest, mem), h)))
+        (identityOfNatEq (wordOf x) 0 hx).symm
+        (Identity.transport
+          (fun n => Bytecode.Goes addr (evmSemantics cd) b
+            (Chain.start b before.length ((0 :: rest, mem), h))
+            (Chain.start b n ((rest, mem), h)))
+          (lengthAppendSingle (Point.jump EvmJump.iftrue (key 0, ψ)) before).symm
+          (hP'.goes_iftrue_skipped hd2))
+    let g₂ : Bytecode.Goes addr (evmSemantics cd) b
+        (Chain.start b (before ++ [Point.jump EvmJump.iftrue (key 0, ψ)]).length ((rest, mem), h))
+        (.inl (.inl (.inl Halt.stop))) :=
+      VerifiedOp.stops (F := F) (c := cFail)
+        (VerifiedOp.fail L cd mem VerifiedOp.Reverts (fun _ => VerifiedOp.Assn.never) addr
+          Identity.refl (rest := rest) (s := s) (ψ := []) [] hd2 (by decide))
+        rfl hP'.tail hrel
+    Identity.transport
+      (fun a : List (Tagged EvmVal) =>
+        Bytecode.Goes addr (evmSemantics cd) b
+          (Chain.start b before.length ((a.map wordOf ++ rest, mem), h))
+          (.inl (.inl (.inl Halt.stop))))
+      arg1.2.1.symm
+      (g₁.trans g₂)
 
 /-- The code of each operation of `evmSig` that a checked layout covers is sound, for the
-layout with a frame. -/
-theorem evmOpCode_sound (hok : L.ok = true) (cd : CallData) {o : EvmOp}
-    (hcov : L.covers o = true) :
-    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed f₀) cd o := by
-  cases o with
-  | const n => exact sound_const n
-  | add =>
-    exact sound_binary (o := .add) (op := .add) rfl rfl rfl rfl .refl (fun _ _ _ _ => .refl) rfl
-  | sub =>
-    exact sound_binary (o := .sub) (op := .sub) rfl rfl rfl rfl .refl (fun _ _ _ _ => .refl) rfl
-  | mul =>
-    exact sound_binary (o := .mul) (op := .mul) rfl rfl rfl rfl .refl (fun _ _ _ _ => .refl) rfl
-  | div =>
-    exact sound_binary (o := .div) (op := .div) rfl rfl rfl rfl .refl (fun _ _ _ _ => .refl) rfl
-  | mod =>
-    exact sound_binary (o := .mod) (op := .mod) rfl rfl rfl rfl .refl (fun _ _ _ _ => .refl) rfl
-  | eq =>
-    exact sound_binary (o := .eq) (op := .eq) rfl rfl rfl rfl .refl (fun _ _ _ _ => .refl) rfl
-  | lt =>
-    exact sound_binary (o := .lt) (op := .lt) rfl rfl rfl rfl .refl (fun _ _ _ _ => .refl) rfl
-  | gt =>
-    exact sound_binary (o := .gt) (op := .gt) rfl rfl rfl rfl .refl (fun _ _ _ _ => .refl) rfl
-  | isZero => exact sound_isZero
-  | callvalue => exact sound_callvalue
-  | sload k => exact sound_sload hok (List.contains_iff_mem.mp hcov)
-  | sstore k => exact sound_sstore hok (List.contains_iff_mem.mp hcov)
-  | aload base len => exact sound_aload hok (List.contains_iff_mem.mp hcov)
-  | astore base len => exact sound_astore hok (List.contains_iff_mem.mp hcov)
-  | assertNonZero => exact sound_assertNonZero
+layout with any frame `F`. -/
+def evmOpCode_sound (hok : L.ok = true) (cd : CallData) :
+    {o : EvmOp} → L.covers o = true →
+      evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed F) cd o
+  | .const n, _ => sound_const n
+  | .add, _ => sound_binary (o := .add) (op := .add) rfl rfl .refl rfl .refl (fun _ _ _ _ => .refl) rfl
+  | .sub, _ => sound_binary (o := .sub) (op := .sub) rfl rfl .refl rfl .refl (fun _ _ _ _ => .refl) rfl
+  | .mul, _ => sound_binary (o := .mul) (op := .mul) rfl rfl .refl rfl .refl (fun _ _ _ _ => .refl) rfl
+  | .div, _ => sound_binary (o := .div) (op := .div) rfl rfl .refl rfl .refl (fun _ _ _ _ => .refl) rfl
+  | .mod, _ => sound_binary (o := .mod) (op := .mod) rfl rfl .refl rfl .refl (fun _ _ _ _ => .refl) rfl
+  | .eq, _ => sound_binary (o := .eq) (op := .eq) rfl rfl .refl rfl .refl (fun _ _ _ _ => .refl) rfl
+  | .lt, _ => sound_binary (o := .lt) (op := .lt) rfl rfl .refl rfl .refl (fun _ _ _ _ => .refl) rfl
+  | .gt, _ => sound_binary (o := .gt) (op := .gt) rfl rfl .refl rfl .refl (fun _ _ _ _ => .refl) rfl
+  | .isZero, _ => sound_isZero
+  | .callvalue, _ => sound_callvalue
+  | .sload _, hcov => sound_sload hok (mem_of_contains_by eq_of_beq_nat hcov)
+  | .sstore _, hcov => sound_sstore hok (mem_of_contains_by eq_of_beq_nat hcov)
+  | .aload _ _, hcov => sound_aload hok (mem_of_contains_by eq_of_beq_nat_prod hcov)
+  | .astore _ _, hcov => sound_astore hok (mem_of_contains_by eq_of_beq_nat_prod hcov)
+  | .assertNonZero, _ => sound_assertNonZero
+
+/-- The code of the operation of each box of a diagram that a checked layout covers is sound,
+for the layout with any frame `F`. -/
+def evmOpCode_sound_boxes (hok : L.ok = true) {w : WiringDiagram evmSig}
+    (hcov : L.coversDiagram w = true) (cd : CallData) (bspec : BoxSpec evmSig)
+    (hmem : bspec ∈ w.boxes) (o : evmSig.Op) (hkind : bspec.kind = .op o) :
+    evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed F) cd o :=
+  evmOpCode_sound hok cd (by
+    have h := all_of_mem hcov hmem
+    unfold Layout.coversKind at h
+    rw [hkind] at h
+    exact h)
 
 end EvmOperations
 
-/-! ### The theorems for the EVM signature -/
+/-! ### The EVM lowering contract instance -/
 
 /-- A word is true when it is not `0`. -/
-theorem evmAsBool_wordOf (v : Tagged EvmVal) (b : Bool) (h : evmAsBool v = some b) :
-    wordOf v ≠ 0 ↔ b = true := by
-  obtain ⟨ty, n⟩ := v
-  cases ty
-  cases h
-  exact bne_iff_ne.symm
+theorem evmAsBool_wordOf :
+    ∀ (v : Tagged EvmVal) (b : Bool), evmAsBool v = some b → (wordOf v ≠ 0 ↔ b = true)
+  | ⟨.word, 0⟩, false, _ => ⟨fun h => absurd rfl h, fun h => nomatch h⟩
+  | ⟨.word, 0⟩, true, h => nomatch h
+  | ⟨.word, _ + 1⟩, false, h => nomatch h
+  | ⟨.word, _ + 1⟩, true, _ => ⟨fun _ => rfl, fun _ h => nomatch h⟩
+
+namespace EvmLower
+
+/-- Axiom-free proof that `evmOpSem cv` preserves signature output arity. -/
+theorem evmOpSem_outArity (cv : Nat) : (evmOpSem cv).OutArity := by
+  intro o args fp outs fp' he
+  cases o with
+  | const _ =>
+    cases args with
+    | nil => cases he; rfl
+    | cons _ _ => cases he
+  | add | sub | mul | div | mod | eq | lt | gt =>
+    cases args with
+    | nil => cases he
+    | cons _ r₁ =>
+      cases r₁ with
+      | nil => cases he
+      | cons _ r₂ =>
+        cases r₂ with
+        | nil => cases he; rfl
+        | cons _ _ => cases he
+  | isZero =>
+    cases args with
+    | nil => cases he
+    | cons _ r =>
+      cases r with
+      | nil => cases he; rfl
+      | cons _ _ => cases he
+  | callvalue =>
+    cases args with
+    | nil => cases he; rfl
+    | cons _ _ => cases he
+  | sload _ =>
+    cases args with
+    | nil =>
+      cases fp with
+      | nil => cases he
+      | cons p _ =>
+        cases p with
+        | mk e _ =>
+          cases e with
+          | slot _ => cases he; rfl
+          | array _ _ => cases he
+          | exit => cases he
+    | cons _ _ => cases he
+  | sstore _ =>
+    cases args with
+    | nil => cases he
+    | cons _ r =>
+      cases r with
+      | nil =>
+        cases fp with
+        | nil => cases he
+        | cons p _ =>
+          cases p with
+          | mk e _ =>
+            cases e with
+            | slot _ => cases he; rfl
+            | array _ _ => cases he
+            | exit => cases he
+      | cons _ _ => cases he
+  | aload base len =>
+    cases args with
+    | nil => cases he
+    | cons x r =>
+      cases r with
+      | nil =>
+        cases fp with
+        | nil => cases he
+        | cons p _ =>
+          cases p with
+          | mk e m =>
+            cases e with
+            | slot _ => cases he
+            | array _ _ =>
+              have h' : (if wordOf x < len then
+                  some ([word (m (wordOf x))], [⟨.array base len, m⟩, ⟨.exit, ()⟩])
+                else none) = some (outs, fp') := he
+              cases hd : decide (wordOf x < len) with
+              | true => rw [if_pos (of_decide_eq_true hd)] at h'; cases h'; rfl
+              | false => rw [if_neg (of_decide_eq_false hd)] at h'; cases h'
+            | exit => cases he
+      | cons _ _ => cases he
+  | astore base len =>
+    cases args with
+    | nil => cases he
+    | cons x r =>
+      cases r with
+      | nil => cases he
+      | cons y r' =>
+        cases r' with
+        | nil =>
+          cases fp with
+          | nil => cases he
+          | cons p _ =>
+            cases p with
+            | mk e m =>
+              cases e with
+              | slot _ => cases he
+              | array _ _ =>
+                have h' : (if wordOf x < len then
+                    some ([], [⟨.array base len, fun j => if j = wordOf x then wordOf y else m j⟩,
+                      ⟨.exit, ()⟩])
+                  else none) = some (outs, fp') := he
+                cases hd : decide (wordOf x < len) with
+                | true => rw [if_pos (of_decide_eq_true hd)] at h'; cases h'; rfl
+                | false => rw [if_neg (of_decide_eq_false hd)] at h'; cases h'
+              | exit => cases he
+        | cons _ _ => cases he
+  | assertNonZero =>
+    cases args with
+    | nil => cases he
+    | cons x r =>
+      cases r with
+      | nil =>
+        have h' : (if wordOf x = 0 then none else some ([], [⟨.exit, ()⟩])) = some (outs, fp') := he
+        cases hd : decide (wordOf x = 0) with
+        | true => rw [if_pos (of_decide_eq_true hd)] at h'; cases h'
+        | false => rw [if_neg (of_decide_eq_false hd)] at h'; cases h'; rfl
+      | cons _ _ => cases he
+
+/-- The EVM lowering as a verified implementation for a layout `L` and frame `F`. -/
+def evmLowerVerified (L : Layout) (F : Heap Nat Nat → Type) (mem : List Nat)
+    (addr : EvmLabel → Nat) (cd : CallData) :
+    VerifiedImpl
+      (WiringDiagram.runSpec (evmOpSem cd.callvalue) evmAsBool wordOf (L.Framed F)
+        (LowerCond evmOpCode (evmOpSem cd.callvalue) wordOf (L.Framed F) addr cd))
+      (Bytecode.runSpec (L := EvmLabel) (T := evmTarget) (stackOf := Prod.snd) addr
+        (evmSemantics cd)) :=
+  lowerDiagramVerified evmOpCode mem addr cd evmAsBool_wordOf
+    (EvmLower.evmOpSem_outArity cd.callvalue)
+
+/-- Tail sharing followed by EVM lowering, composed via `VerifiedImpl.trans`. -/
+def evmShareThenLower (fuel : Nat) (L : Layout) (F : Heap Nat Nat → Type) (mem : List Nat)
+    (addr : EvmLabel → Nat) (cd : CallData) :
+    VerifiedImpl
+      (WiringDiagram.runSpec (evmOpSem cd.callvalue) evmAsBool wordOf (L.Framed F)
+        (fun a =>
+          LowerCond evmOpCode (evmOpSem cd.callvalue) wordOf (L.Framed F) addr cd
+            (a.mapDiagram (WiringDiagram.share fuel))))
+      (Bytecode.runSpec (L := EvmLabel) (T := evmTarget) (stackOf := Prod.snd) addr
+        (evmSemantics cd)) :=
+  (WiringDiagram.shareVerified
+      (Q := LowerCond evmOpCode (evmOpSem cd.callvalue) wordOf (L.Framed F) addr cd) fuel).trans
+    (evmLowerVerified L F mem addr cd)
+
+end EvmLower
+
+/-! ### The theorems for the EVM signature -/
 
 section EvmTheorems
 
 variable {L : Layout} {w : WiringDiagram evmSig} {l pre post : List (Point evmTarget EvmLabel)}
-  {addr : EvmLabel → Nat} {code : List Opcode} {cd : CallData} {f₀ : Heap Nat Nat}
-
-/-- The code of the operation of each box of a diagram that a checked layout covers is
-sound, for the layout with each frame. -/
-theorem evmOpCode_sound_boxes (hok : L.ok = true) (hcov : L.coversDiagram w = true)
-    (cd : CallData) : ∀ bspec ∈ w.boxes, ∀ o, bspec.kind = .op o →
-      evmOpCode.Sound (evmOpSem cd.callvalue) wordOf (L.Framed f₀) cd o := by
-  intro bspec hmem o hkind
-  have h := List.all_eq_true.mp hcov bspec hmem
-  rw [hkind] at h
-  exact evmOpCode_sound hok cd h
+  {addr : EvmLabel → Nat} {code : List Opcode} {cd : CallData}
 
 /-- Semantic preservation of the lowering of a diagram of `evmSig` at a placed listing, for a
 run to the exit. -/
@@ -719,12 +906,12 @@ theorem evmLower_runs_placed (hok : L.ok = true) (hcov : L.coversDiagram w = tru
     ∃ σ', L.Rel s' σ' ∧ (∀ k, ¬ L.Owns k → σ' k = σ k) ∧
       Machine.Goes cd code ⟨pcAfter addr pre, inVals.map wordOf, mem, σ⟩
         ⟨pcAfter addr (pre ++ l), outVals.map wordOf, mem, σ'⟩ := by
-  obtain ⟨f₀, hfr⟩ := Layout.holds_of_rel hok hrel
-  obtain ⟨h', σ', hT', hfr', hgo⟩ := lowerDiagram_runs_placed (mem := mem) hl hP
-    evmAsBool_wordOf (evmOpSem_outArity cd.callvalue)
-    (evmOpCode_sound_boxes (f₀ := f₀) hok hcov cd) hin hruns (Heap.total_total σ) hfr
+  obtain ⟨f₀, ⟨hfr⟩⟩ := Layout.holds_of_rel hok hrel
+  obtain ⟨h', σ', hT', hfr', hgo⟩ := lowerDiagram_runs_placed (Rel := L.Framed (fun r => r ≡ f₀))
+    (mem := mem) hl hP evmAsBool_wordOf (EvmLower.evmOpSem_outArity cd.callvalue)
+    (evmOpCode_sound_boxes (F := fun r => r ≡ f₀) hok hcov cd) hin hruns (Heap.total_total σ) hfr
   exact ⟨σ', Layout.rel_of_holds hfr' hT',
-    Layout.frame_of_holds hfr (Heap.total_total σ) hfr' hT', hgo⟩
+    Layout.frame_of_holds ⟨hfr⟩ (Heap.total_total σ) hfr' hT', hgo⟩
 
 /-- Semantic preservation of the lowering of a diagram of `evmSig` at a placed listing, for a
 run that stops. -/
@@ -734,10 +921,11 @@ theorem evmLower_stops_placed (hok : L.ok = true) (hcov : L.coversDiagram w = tr
     (hin : inVals.length = w.outerIn.portCount 0)
     (hstops : w.Stops (evmOpSem cd.callvalue) evmAsBool 0 inVals s) (hrel : L.Rel s σ) :
     ∃ g, Machine.Ends cd code ⟨pcAfter addr pre, inVals.map wordOf, mem, σ⟩ g none := by
-  obtain ⟨f₀, hfr⟩ := Layout.holds_of_rel hok hrel
-  exact lowerDiagram_stops_placed (mem := mem) hl hP evmAsBool_wordOf
-    (evmOpSem_outArity cd.callvalue) (evmOpCode_sound_boxes (f₀ := f₀) hok hcov cd) hin hstops
-    (Heap.total_total σ) hfr
+  obtain ⟨f₀, ⟨hfr⟩⟩ := Layout.holds_of_rel hok hrel
+  exact lowerDiagram_stops_placed (Rel := L.Framed (fun r => r ≡ f₀)) (mem := mem) hl hP
+    evmAsBool_wordOf (EvmLower.evmOpSem_outArity cd.callvalue)
+    (evmOpCode_sound_boxes (F := fun r => r ≡ f₀) hok hcov cd) hin hstops (Heap.total_total σ)
+    hfr
 
 /-- Semantic preservation of the lowering of a diagram of `evmSig`, for a run to the exit.
 With a checked layout that covers the diagram, and the listing `l` of the diagram in a listing
