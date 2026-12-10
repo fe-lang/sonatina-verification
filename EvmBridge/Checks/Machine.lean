@@ -25,7 +25,7 @@ set_option autoImplicit false
 namespace Sonatina.Checks.EvmBridge
 
 open Ethereum Ethereum.EVM
-open Sonatina.Checks.EvmMachine (sum increment refuse triangle arithmetic)
+open Sonatina.Checks.EvmMachine (sum increment refuse triangle arithmetic memorySlice)
 
 /-! ### Instances of the run theorem
 
@@ -191,5 +191,26 @@ both. -/
   .returned 148 [5, 2, 0, 0, 2 ^ 256 - 1, 2 ^ 256 - 2, 36, 1] []
 #guard entryRun arithmetic 100 0 [3] [] =
   .returned 148 [5, 2, 0, 0, 2 ^ 256 - 1, 2 ^ 256 - 2, 36, 1] []
+
+/-! #### Random-access `MLOAD`, `MSTORE`, and slice `RETURN` -/
+
+#guard evmRun memorySlice 100000 0 [] [] = .returned 55 [11, 22] []
+#guard entryRun memorySlice 100 0 [] [] = .returned 55 [11, 22] []
+#guard evmRun memorySlice 55 0 [] [] = .returned 55 [11, 22] []
+#guard evmRun memorySlice 54 0 [] [] = .outOfGas
+
+/-! ### Axioms -/
+
+/--
+info: 'Sonatina.Xi_ends' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Sonatina.Xi_ends
+
+/--
+info: 'Sonatina.Xi_ends_of_gas' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Sonatina.Xi_ends_of_gas
 
 end Sonatina.Checks.EvmBridge

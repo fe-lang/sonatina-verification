@@ -70,17 +70,17 @@ Detailed specifications and theorem lists live in each module's header docstring
 | `Label`, `LabelLink`, `LabelRoute` | Bag-based label interfaces `K = (E, I)`, four-relation `Comp` PRSA (Rouvoet–Krebbers–Visser POPL 2021), environment transport, and entry/exit routing |
 | `Listing`, `Bytecode`, `ListingTypedForm` | Target signature (`Target`), listings with `Point.ret` return points, intrinsically typed co-contextual `Bytecode` (`IStar`), `ofListing`, erasure, and closed-only resolution |
 | `FragmentLink`, `VerifiedBytecode`, `BytecodeFrame`, `ChainPositions`, `BytecodePositions`, `BytecodeContract` | Open-fragment linking via `Prelude.Loop`, `VerifiedPoint`/`VerifiedBytecode`, state-framed bytecode (`VerifiedBytecode.star`), Bekić flattening (`Chain.toChain`), `Type`-valued position-level steps (`Chain.advance`, `Bytecode.Goes`, `VerifiedBytecode.goes_straight`), and the run contract of bytecode (`Bytecode.runSpec`) |
-| `EvmCode`, `EvmMachine`, `EvmTarget`, `EvmProgram`, `EvmLayout`, `EvmPlacement` | EVM opcodes/encoding/jump targets, executable opcode machine with gas bounds, `evmTarget` (incl. `evmRetPost`), storage layout checks, and code placement |
-| `EvmStructural`, `EvmStructuralSound`, `EvmPushWord`, `EvmStackRun`, `EvmPositions`, `EvmLayoutHeap`, `EvmVerifiedOperations`, `EvmOpCodeSound` | PC-free structural EVM semantics (`evmSemanticsLocal`), `closed_adequate` to `EvmMachine`, axiom-free `PUSH` width arithmetic, `Type`-valued `StackRun`, `PointsAt.goes_*`, `Layout.Framed`, all 16 `Type`-valued `VerifiedOp`s over `Layout.Holds`, framed `Type`-valued `OpCode.Sound`, `evmLowerVerified`, `evmShareThenLower`, and machine projections |
-| `EvmLower`, `EvmLowerEquations`, `EvmLowerSound`, `EvmLowerContract` | Layer 2 → EVM listing lowering (with `Para_×` `Point.ret` shared returns and `listingOk`), `PSigma`-valued lowering equations, zero-axiom `StepSim` forward simulation (`StepView`, `BoxesAt.stepSim`, `lowerDiagram_run`, `EvmLower.Ends`), verified contract (`lowerVerified`, `LowerCond`, `lowerDiagramVerified`, `shareThenLower`), and `Prop` projections into `closed_adequate` |
-| `EvmFallthrough`, `EvmFallthroughSound`, `EvmFunction`, `EvmFunctionSound` | Adjacent jump/label fallthrough elision with stack-typed gas-monotone simulation, and full calldata/return/revert entry-exit wrapper (`compileFunction`, `compileDiagram`) |
+| `EvmCode`, `EvmMachine`, `EvmTarget`, `EvmProgram`, `EvmLayout`, `EvmPlacement` | EVM opcodes (incl. `MLOAD`, random-access word-aligned `MSTORE`, slice `RETURN`)/encoding/jump targets, executable opcode machine with `activeWords` and exact gas bounds, `evmTarget` (incl. `evmRetPost`), in-place `shuffle` and spill-aware `spillShuffle` synthesizers, storage layout checks, and code placement |
+| `EvmStructural`, `EvmStructuralSound`, `EvmPushWord`, `EvmStackRun`, `EvmSpill`, `EvmPositions`, `EvmLayoutHeap`, `EvmVerifiedOperations`, `EvmOpCodeSound` | PC-free structural EVM semantics over a local product `PRSA` on `List Nat × (Heap Nat Nat × Heap Nat Nat)` (`evmSemanticsLocal`), `closed_adequate` to `EvmMachine`, axiom-free `PUSH` width arithmetic, `Type`-valued `StackRun` (`runSymStackRun`) and `MemStackRun` (`MemCells`, `spillShuffleRun`, `PointsAt.goes_spillShuffle`), `PointsAt.goes_*`, `Layout.Framed`, all 16 `Type`-valued `VerifiedOp`s over `Layout.Holds`, framed `Type`-valued `OpCode.Sound`, `evmLowerVerified`, `evmShareThenLower`, and machine projections |
+| `EvmLower`, `EvmLowerEquations`, `EvmLowerSound`, `EvmLowerContract` | Layer 2 → EVM listing lowering with `Para_×` `Point.ret` shared returns, boundary-window spilling (`K = 0` fast path for `maxLive ≤ 16`, `W = 12` window and `K = max 1 (2 * maxSpill)` spill slots for `maxLive > 16`), and `listingOk`; `PSigma`-valued lowering equations; zero-axiom `StepSim` forward simulation over framed spill memory (`StepView`, `BoxesAt.stepSim`, `lowerDiagram_run`, `EvmLower.Ends`); verified contract (`lowerVerified`, `LowerCond`, `lowerDiagramVerified`, `shareThenLower`); and `Prop` projections into `closed_adequate` |
+| `EvmFallthrough`, `EvmFallthroughSound`, `EvmFunction`, `EvmFunctionSound` | Adjacent jump/label fallthrough elision with stack-typed gas-monotone simulation, and full calldata/spill/return/revert entry-exit wrapper (`compileFunction`, `compileDiagram`, `loadVarsK`, `returnVarsK`, `RETURN (32 * K) (32 * r)`) |
 
 ### `Sonatina` — MiniStele & `Checks/`
 
 | Module | Summary |
 | --- | --- |
 | `MiniStele`, `MiniSteleCompile`, `MiniSteleSound`, `MiniSteleLower` | Independent MiniStele source semantics (wrapping 256-bit words, slots, arrays, reverts, loops), compilation to Layer 1, soundness, and lowering to Layer 2 |
-| `Sonatina.Checks.*` | 26 kernel-checked test and `#print axioms` audit modules (`M1`–`M3`, `LoopForms`, `DiagramRun`, `RegionContract`, `ScheduleCongruence`, `MiniStele`, `EvmMachine`, `Label`, `Bytecode`, `EvmLower`, `EvmLowerSim`, `EvmLowerContract`, `EvmLowerStructural`, `EvmFallthrough`, `EvmFunction`, `EvmFunctionSound`, `EvmCost`, `StateSeparation`, `EvmSeparation`, `VerifiedBytecode`, `BytecodeFrame`, `EvmStructural`, `EvmStorageFrame`, `EvmVerifiedOperations`) |
+| `Sonatina.Checks.*` | 27 kernel-checked test and `#print axioms` audit modules (`M1`–`M3`, `LoopForms`, `DiagramRun`, `RegionContract`, `ScheduleCongruence`, `MiniStele`, `EvmMachine`, `Label`, `Bytecode`, `EvmSpill`, `EvmLower`, `EvmLowerSim`, `EvmLowerContract`, `EvmLowerStructural`, `EvmFallthrough`, `EvmFunction`, `EvmFunctionSound`, `EvmCost`, `StateSeparation`, `EvmSeparation`, `VerifiedBytecode`, `BytecodeFrame`, `EvmStructural`, `EvmStorageFrame`, `EvmVerifiedOperations`) |
 
 ### `Frontend` and `EvmBridge`
 
@@ -89,11 +89,11 @@ Detailed specifications and theorem lists live in each module's header docstring
 | `Frontend.Stele`, `Frontend.StorageLayout`, `Frontend.Compile` | Zero-axiom EquiVM Stele → MiniStele elaboration, Solidity storage layout check (`elabLayout_ok`), and end-to-end `compileTransition` |
 | `Frontend.Checks.*` | `Functions`, `Agreement` (differential checks vs `Stele.Interp`), and `Compile` |
 | `EvmBridge.Machine`, `EvmBridge.Function`, `EvmBridge.Transition` | Real `Ethereum.EVM.Ξ` soundness (`Xi_ends`, `function_Xi_returns`, `transition_Xi_returns`, plus revert/short-calldata/gas-sufficiency theorems and whole-account storage framing) |
-| `EvmBridge.Checks.*` | `Machine`, `Cost` (real `Ξ` gas table for all 13 loop/Fig. 5.7 programs), and `Transition` (three-way `Ξ` / `Stele.Interp` / MiniStele checks) |
+| `EvmBridge.Checks.*` | `Machine`, `Cost` (real `Ξ` gas table for all 13 loop/Fig. 5.7 programs), and `Transition` (three-way `Ξ` / `Stele.Interp` / MiniStele checks on `demo` and the 20-variable `wideContract`) |
 
 ## Status and archive
 
-Milestones `M1`–`M5` are complete and verified; see [HANDOFF.md](HANDOFF.md) for the milestone summary, locked-in design decisions, and post-M5 backlog.
+Milestones `M1`–`M6` are complete and verified; see [HANDOFF.md](HANDOFF.md) for the milestone summary, locked-in design decisions, and post-M6 backlog.
 
 The earlier ANF-based `Draft` / `Frontend` feasibility probe and prior design
 documents (`CONCEPT.md`, `PLAN.md`, `docs/DESIGN.md`, and

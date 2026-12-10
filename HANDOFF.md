@@ -1,6 +1,6 @@
 # Handoff & Milestone Status
 
-Milestones **M1–M5 are complete.** All five libraries build cleanly under `scripts/guarded_build.py`, and `scripts/audit.py` reports `0` violations across `140` Lean files with `1128` `#print axioms` guards (`40` of them expect axioms: `Prop` theorems only).
+Milestones **M1–M6 are complete.** All five libraries build cleanly under `scripts/guarded_build.py`, and `scripts/audit.py` reports `0` violations across `142` Lean files with `1174` `#print axioms` guards (`42` of them expect axioms: `Prop` theorems only, zero `Lean.ofReduceBool`).
 
 ## Completed
 
@@ -20,6 +20,13 @@ Milestones **M1–M5 are complete.** All five libraries build cleanly under `scr
   - `RegionContract` & `Checks/RegionContract`: target-independent Layer 1 → Layer 2 `VerifiedImpl` (`Region.runSpec`, `Region.lowerRegionVerified`, `Region.lowerThenShare`) parametric in `(CVal, enc, CSt, Rel, Q)`, composing end-to-end across all three layers via `VerifiedImpl.trans` (`(Region.lowerRegionVerified ...).trans (evmShareThenLower ...)`) with symbolic `.refl` checks and a `kernel_rfl` check on `sumLoopRegion` (paired with negative rejection).
   - `ScheduleCongruence` & `Checks/ScheduleCongruence`: `Prelude.Container.Free.Congruence` up to `PRSA.Eqv` (`eqvCongruenceOn`, `eqvRequestGuarded`, `localCommute`, `partialCommute`, `heapStoreStoreCommute`) with zero changes to `Prelude`, direct interoperability with `Prelude.Container.Free.Congruence.Commute.bind`, and general topological-schedule independence (`schedulesEqv`) checked symbolically on `M1.abcRegion` (`ABC`, `ACB`, `CAB` over a partial state owning only `slot0`), EVM disjoint-slot regions (`twoStoreRegion`), and `Heap.machine`.
   - Retired the `Prop` `SepAlg`/`LawfulSepAlg`/`ExclJoin`/`Cmd`/`Triple`/`Local` layer from `Sonatina/Semantics.lean` and deleted `Sonatina/Checks/Separation.lean` (kept `Semantics` axiom guards live in `Sonatina/Checks/StateSeparation.lean`; `Sonatina/Checks/MiniStele.lean` array commutation checks run directly on `OpSem.stepOutcome`).
+- **M6 (Stack Allocation, Shuffle Synthesis, Memory Model, and Verified Spilling):**
+  - **M6.1 (`a6a3d94`):** Surplus-first in-place `DUP`/`SWAP`/`POP` stack-shuffle synthesizer (`synthShuffle`/`shuffle` in `EvmProgram`) paired with constructive symbolic-stack validation (`runSymStackRun` in `EvmStackRun`), reducing real `Ξ` gas by 13%–42% across the 13 `EvmBridge/Checks/Cost` benchmarks and 59.4% on `sum [20]` with 16-slot stack stress tests in `Checks/EvmMachine`.
+  - **M6.2 (Memory Model, Product PRSA, and Verified Spilling):**
+    - `EvmCode`/`EvmMachine`/`EvmTarget`/`EvmBridge.Machine`: `Opcode.mload`, `Machine.activeWords` (`memory.length ≤ activeWords`), word-aligned random-access `MLOAD`/`MSTORE`, slice `RETURN (32 * off) (32 * len)`, exact `Machine.gasBound` (accounting for quadratic memory expansion), and `native_decide`-free `wordsBytes`/`Represents` proofs (`Xi_ends` and `Xi_ends_of_gas` guarded with `[propext, Classical.choice, Quot.sound]`, zero `Lean.ofReduceBool`).
+    - `EvmStructural`/`EvmStructuralSound`/`EvmVerifiedOperations`/`EvmOpCodeSound`: local product `PRSA` on `EvmState := List Nat × (Heap Nat Nat × Heap Nat Nat)` in `Sonatina/EvmStructural.lean` (zero `Prelude` changes), `MemCells`, `evmSemanticsLocal`, and `closed_adequate`.
+    - `EvmSpill`/`EvmLower*`/`EvmFunction*`: boundary-window spilling with `K = 0` fast path (bit-for-bit identical for `diagramMaxLive ≤ 16`) and `W = 12` stack window + `K = max 1 (2 * maxSpill)` spill slots (covering cyclic staging scratch slots) when `diagramMaxLive > 16`; constructive `MemStackRun` validator (`spillShuffleRun`, `PointsAt.goes_spillShuffle`); framed `MemCells 0 spill ∗ MemF` simulation in `EvmLowerSound`/`EvmLowerContract`; and `K`-parameterized entry/exit (`storeSpillArgs`, `loadVarsK`, `returnVarsK`, `RETURN (32 * K) (32 * r)`).
+    - End-to-end >16-variable verification: 18-variable `Para_×` shared-box diagram (`wideSharedDiagram`) kernel-checked via `evmLowerVerified` (`kernel_rfl`) and `compileDiagram` in `Sonatina/Checks/EvmSpill.lean`; 17-variable `wideFun` in `Sonatina/Checks/EvmFunction.lean`; 20-variable Stele contract (`wideContract.compute`, 6 parameters + 14 locals, arithmetic, `require`, `if`/`else`, `while`, 2 storage slots, deep return `var 19` + shallow `var 6`) verified end-to-end across `Ethereum.EVM.Ξ`, EquiVM `Stele.Interp`, and MiniStele in `Frontend/Checks/` and `EvmBridge/Checks/Transition.lean` (`1897` opcodes, `2957` bytes, exact gas `33838`/`15855`/`11300` and unowned storage framing).
 
 ## Locked-in design decisions (do not relitigate without asking)
 
@@ -31,14 +38,14 @@ Milestones **M1–M5 are complete.** All five libraries build cleanly under `scr
 6. **Schedule seam:** `Free.Congruence` up to `PRSA.Eqv` (`Sonatina.ScheduleCongruence`) with precondition-relative commutation of disjoint footprints (`localCommute`, `partialCommute`, `schedulesEqv`); `Outcome` stays with its `Halt ⊕ α` isomorphism at the bridge.
 7. **Values and call condition of the run contract:** `runSpec` is also parametric in concrete values with an encoding `(CVal, enc : Tagged Val → CVal)` and in a call condition `Q : RunCall → Type`, which carries the per-diagram facts of a pass (for the lowering: typed form, bounds, operation soundness).
 8. **`StepSim`** stays in `Sonatina.LoopSimulation`; it does not move into `Prelude`.
-9. **`StackRun`** stays an inductive family in `Type`.
+9. **`StackRun` and `MemStackRun`** stay inductive families in `Type`.
+10. **M6 EVM memory and spilling design:** `Machine.activeWords` tracks the active word watermark (`memory.length ≤ activeWords`) for exact memory-expansion gas; `EvmStructural` uses a local product `PRSA` on `Heap Nat Nat × Heap Nat Nat` (`MemCells` × storage `Heap`) without extending `Prelude`; `EvmLower`/`EvmFunction` use Layer 3 boundary-window spilling (`K = 0` fast path for `diagramMaxLive ≤ 16`, `W = 12` window and `K = max 1 (2 * maxSpill)` spill slots for `diagramMaxLive > 16`) validated by `runMemSymRun`/`MemStackRun`, returning via `RETURN (32 * K) (32 * r)`.
 
-## Post-M5 backlog (toward a practical EVM compiler)
+## Post-M6 backlog (toward a practical EVM compiler)
 
-1. Stack allocation + verified memory spilling beyond `DUP16`/`SWAP16` reach.
+1. VSDG optimization and untrusted cost-guided search validated by `Plan` + `homCheck` (see [docs/optimizations.md](docs/optimizations.md)).
 2. Real EVM surface area (ABI selector dispatch, linear memory, `KECCAK256`/mappings/dynamic arrays, `CALL`/`LOG`/revert data, multi-account world-state framing).
-3. Untrusted cost-guided optimization search validated by `Plan` + `homCheck` (see [docs/optimizations.md](docs/optimizations.md)).
-4. Broader bytecode peephole passes beyond `EvmFallthrough`.
+3. Broader bytecode peephole passes beyond `EvmFallthrough`.
 
 ## Quick verification
 

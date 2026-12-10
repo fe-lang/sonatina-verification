@@ -175,7 +175,7 @@ the returned words with the storage at the keys `0`, `10`, `11`, and `12`, and `
 revert. -/
 def machineRun (w : WiringDiagram evmSig) (fuel cv : Nat) (args : List Nat) (slot : Nat)
     (arr : List Nat) : Option (Option (List Nat × List Nat)) :=
-  (Machine.run ⟨cv, 0, fun _ => 0⟩ (program w) fuel ⟨0, args, [], storage slot arr⟩).map
+  (Machine.run ⟨cv, 0, fun _ => 0⟩ (program w) fuel ⟨0, args, [], 0, storage slot arr⟩).map
     fun p => p.2.map fun r => (r.1, [r.2 0, r.2 10, r.2 11, r.2 12])
 
 /-- The run of a diagram from the argument words: the output words with the slot `0` and the
@@ -258,24 +258,42 @@ example : (⟨[0], []⟩ : Layout).coversDiagram storeUpdate = false := by decid
 /-- A run of `storeUpdate` to its exit is a run of the machine through its code, and the
 storage keeps its word at each key that the layout does not own. -/
 example {cd : CallData} {inVals outVals : List (Tagged EvmVal)} {s s' : State EvmPart}
-    {σ : Nat → Nat} {mem : List Nat} (hin : inVals.length = 2)
+    {σ : Nat → Nat} {mem : List Nat} {aw : Nat} (hin : inVals.length = 2)
     (hruns : storeUpdate.Runs (evmOpSem cd.callvalue) evmAsBool 0 inVals s 0 outVals s')
     (hrel : layout.Rel s σ) :
-    ∃ σ', layout.Rel s' σ' ∧ (∀ k, ¬ layout.Owns k → σ' k = σ k) ∧
-      Machine.Goes cd (assemble (listing storeUpdate)) ⟨0, inVals.map wordOf, mem, σ⟩
-        ⟨(assemble (listing storeUpdate)).length, outVals.map wordOf, mem, σ'⟩ :=
-  evmLower_runs_assemble (L := layout) (by decide +kernel) (by decide +kernel)
-    (lowered storeUpdate (by decide +kernel)) hin hruns hrel
+    ∃ mem' aw' σ', layout.Rel s' σ' ∧ (∀ k, ¬ layout.Owns k → σ' k = σ k) ∧
+      Machine.Goes cd (assemble (listing storeUpdate)) ⟨0, inVals.map wordOf, mem, aw, σ⟩
+        ⟨(assemble (listing storeUpdate)).length, outVals.map wordOf, mem', aw', σ'⟩ := by
+  obtain ⟨mem', aw', σ', hrel', hfr, houtLen, _, hgo⟩ :=
+    evmLower_runs_assemble (L := layout) (by decide +kernel) (by decide +kernel)
+      (lowered storeUpdate (by decide +kernel)) hin (fun _ hj => absurd hj (Nat.not_lt_zero _))
+      hruns hrel
+  have htakeIn : (inVals.map wordOf).take 2 = inVals.map wordOf :=
+    List.take_of_length_le (by rw [List.length_map, hin]; exact Nat.le_refl _)
+  have htakeOut : (outVals.map wordOf).take 1 = outVals.map wordOf :=
+    List.take_of_length_le (by rw [List.length_map, houtLen]; exact Nat.le_refl _)
+  change Machine.Goes cd (assemble (listing storeUpdate))
+    ⟨0, (inVals.map wordOf).take 2, mem, aw, σ⟩
+    ⟨(assemble (listing storeUpdate)).length, (outVals.map wordOf).take 1, mem', aw', σ'⟩ at hgo
+  rw [htakeIn, htakeOut] at hgo
+  exact ⟨mem', aw', σ', hrel', hfr, hgo⟩
 
 /-- A run of `storeUpdate` that stops is a run of the machine that ends with a revert. -/
 example {cd : CallData} {inVals : List (Tagged EvmVal)} {s : State EvmPart} {σ : Nat → Nat}
-    {mem : List Nat} (hin : inVals.length = 2)
+    {mem : List Nat} {aw : Nat} (hin : inVals.length = 2)
     (hstops : storeUpdate.Stops (evmOpSem cd.callvalue) evmAsBool 0 inVals s)
     (hrel : layout.Rel s σ) :
-    ∃ g, Machine.Ends cd (assemble (listing storeUpdate)) ⟨0, inVals.map wordOf, mem, σ⟩ g
-      none :=
-  evmLower_stops_assemble (L := layout) (by decide +kernel) (by decide +kernel)
-    (lowered storeUpdate (by decide +kernel)) hin hstops hrel
+    ∃ g, Machine.Ends cd (assemble (listing storeUpdate)) ⟨0, inVals.map wordOf, mem, aw, σ⟩ g
+      none := by
+  have hend := evmLower_stops_assemble (L := layout) (mem := mem) (aw := aw)
+    (by decide +kernel) (by decide +kernel)
+    (lowered storeUpdate (by decide +kernel)) hin (fun _ hj => absurd hj (Nat.not_lt_zero _))
+    hstops hrel
+  have htakeIn : (inVals.map wordOf).take 2 = inVals.map wordOf :=
+    List.take_of_length_le (by rw [List.length_map, hin]; exact Nat.le_refl _)
+  change ∃ g, Machine.Ends cd (assemble (listing storeUpdate))
+    ⟨0, (inVals.map wordOf).take 2, mem, aw, σ⟩ g none at hend
+  rwa [htakeIn] at hend
 
 /-- The code of a diagram in a listing with code after it: each label of the diagram is at
 its address when the listing binds no label two times. -/
@@ -476,6 +494,34 @@ example (L : Layout) (store : MiniStele.Store) (σ : Nat → Nat) :
 #guard_msgs in
 #print axioms Sonatina.EvmLower.distinct
 
+/-- info: 'Sonatina.EvmLower.minNat' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.EvmLower.minNat
+
+/-- info: 'Sonatina.EvmLower.windowOf' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.EvmLower.windowOf
+
+/-- info: 'Sonatina.EvmLower.outerStk' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.EvmLower.outerStk
+
+/-- info: 'Sonatina.EvmLower.bypassOnStack' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.EvmLower.bypassOnStack
+
+/-- info: 'Sonatina.EvmLower.boxMaxLive' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.EvmLower.boxMaxLive
+
+/-- info: 'Sonatina.EvmLower.diagramMaxLive' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.EvmLower.diagramMaxLive
+
+/-- info: 'Sonatina.EvmLower.diagramSpillSlots' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.EvmLower.diagramSpillSlots
+
 /-- info: 'Sonatina.EvmLower.boxLabel' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.EvmLower.boxLabel
@@ -611,6 +657,10 @@ example (L : Layout) (store : MiniStele.Store) (σ : Nat → Nat) :
 /-- info: 'Sonatina.jumpStack' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.jumpStack
+
+/-- info: 'Sonatina.landingSpill' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.landingSpill
 
 /-- info: 'Sonatina.Sim' does not depend on any axioms -/
 #guard_msgs in

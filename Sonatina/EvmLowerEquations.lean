@@ -220,10 +220,10 @@ def concatCases_nth {α : Type} {f : Nat → α → Option (List (Point evmTarge
 
 /-- The route at an index of a list of routes with code at the index: the code at the index is
 the code of the route. -/
-def transferAt_eq_some {w : WiringDiagram S} {b q : Nat} {routes : List (Option WireRoute)}
+def transferAt_eq_some {w : WiringDiagram S} {b q nStk : Nat} {routes : List (Option WireRoute)}
     {idx : Nat} {tc : List (Point evmTarget EvmLabel)}
-    (h : transferAt w b q routes idx = some tc) :
-    (r : WireRoute) ×' (nth? routes idx = some (some r) ∧ transfer w b q r = some tc) :=
+    (h : transferAt w b q nStk routes idx = some tc) :
+    (r : WireRoute) ×' (nth? routes idx = some (some r) ∧ transfer w b q nStk r = some tc) :=
   match hr : nth? routes idx with
   | none => False.elim (by unfold transferAt at h; rw [hr] at h; cases h)
   | some none => False.elim (by unfold transferAt at h; rw [hr] at h; cases h)
@@ -232,110 +232,194 @@ def transferAt_eq_some {w : WiringDiagram S} {b q : Nat} {routes : List (Option 
       rw [hr] at h
       exact ⟨rfl, h⟩⟩
 
-/-- The parts of the code of a route: the landing of its destination, the shuffle, and the jump
-of the landing, with the checks of the number of the sources and of the depth of the stack. -/
-def transfer_eq_some {w : WiringDiagram S} {b q : Nat} {r : WireRoute}
-    {tc : List (Point evmTarget EvmLabel)} (h : transfer w b q r = some tc) :
+/-- The parts of the code of a route: the landing of its destination, the shuffle or spill
+shuffle, and the jump of the landing, split constructively on `diagramSpillSlots w = 0`. -/
+def transfer_eq_some {w : WiringDiagram S} {b q nStk : Nat} {r : WireRoute}
+    {tc : List (Point evmTarget EvmLabel)} (h : transfer w b q nStk r = some tc) :
     (lg : Landing) ×' (sc : List Opcode) ×' (jc : List (Point evmTarget EvmLabel)) ×'
       (landing w r.dest = some lg ∧ r.portSrc.length = lg.bypass + lg.ins ∧
-        b + q + r.portSrc.length + 2 ≤ 1024 ∧
-        shuffle (b + q) ((lg.order r.portSrc).map (stackIndex b q)) = some sc ∧
-        lg.jump = some jc ∧ tc = plainPoints sc ++ jc) :=
+        lg.jump = some jc ∧ tc = plainPoints sc ++ jc ∧
+        (if diagramSpillSlots w = 0 then
+          nStk = b + q ∧ lg.stkSize = lg.bypass + lg.ins ∧
+            b + q + r.portSrc.length + 2 ≤ 1024 ∧
+            shuffle (b + q) ((lg.order r.portSrc).map (stackIndex b q)) = some sc
+        else
+          nStk ≤ b + q ∧ lg.stkSize ≤ lg.bypass + lg.ins ∧ lg.stkSize + 2 ≤ 1024 ∧
+            spillShuffle (diagramSpillSlots w) nStk (b + q - nStk)
+              (((lg.order r.portSrc).map (stackIndex b q)).take lg.stkSize)
+              (((lg.order r.portSrc).map (stackIndex b q)).drop lg.stkSize) = some sc)) :=
   match hlg : landing w r.dest with
   | none => False.elim (by unfold transfer at h; rw [hlg] at h; cases h)
   | some lg =>
-    match hsh : shuffle (b + q) ((lg.order r.portSrc).map (stackIndex b q)) with
-    | none => False.elim (by
-        unfold transfer at h
-        rw [hlg] at h
-        have hthen := (of_ite_none_eq_some h).2
-        rw [hsh] at hthen
-        cases hthen)
-    | some sc =>
-      match hj : lg.jump with
+    match (inferInstance : Decidable (diagramSpillSlots w = 0)) with
+    | isTrue h0 =>
+      match hsh : shuffle (b + q) ((lg.order r.portSrc).map (stackIndex b q)) with
       | none => False.elim (by
           unfold transfer at h
+          dsimp only at h
           rw [hlg] at h
+          dsimp only at h
+          rw [if_pos h0] at h
           have hthen := (of_ite_none_eq_some h).2
-          rw [hsh, hj] at hthen
+          rw [hsh] at hthen
           cases hthen)
-      | some jc => ⟨lg, sc, jc, by
+      | some sc =>
+        match hj : lg.jump with
+        | none => False.elim (by
+            unfold transfer at h
+            dsimp only at h
+            rw [hlg] at h
+            dsimp only at h
+            rw [if_pos h0] at h
+            have hthen := (of_ite_none_eq_some h).2
+            rw [hsh, hj] at hthen
+            cases hthen)
+        | some jc => ⟨lg, sc, jc, by
+            unfold transfer at h
+            dsimp only at h
+            rw [hlg] at h
+            dsimp only at h
+            rw [if_pos h0] at h
+            have hcond := of_ite_none_eq_some h
+            have hthen := hcond.2
+            rw [hsh, hj] at hthen
+            cases hthen
+            refine ⟨rfl, hcond.1.1, hj, rfl, ?_⟩
+            rw [if_pos h0]
+            exact ⟨hcond.1.2.1, hcond.1.2.2.1, hcond.1.2.2.2, hsh⟩⟩
+    | isFalse hne =>
+      match hsh : spillShuffle (diagramSpillSlots w) nStk (b + q - nStk)
+          (((lg.order r.portSrc).map (stackIndex b q)).take lg.stkSize)
+          (((lg.order r.portSrc).map (stackIndex b q)).drop lg.stkSize) with
+      | none => False.elim (by
           unfold transfer at h
+          dsimp only at h
           rw [hlg] at h
-          have hcond := of_ite_none_eq_some h
-          have hthen := hcond.2
-          rw [hsh, hj] at hthen
-          cases hthen
-          exact ⟨rfl, hcond.1.1, hcond.1.2, hsh, hj, rfl⟩⟩
+          dsimp only at h
+          rw [if_neg hne] at h
+          have hthen := (of_ite_none_eq_some h).2
+          rw [hsh] at hthen
+          cases hthen)
+      | some sc =>
+        match hj : lg.jump with
+        | none => False.elim (by
+            unfold transfer at h
+            dsimp only at h
+            rw [hlg] at h
+            dsimp only at h
+            rw [if_neg hne] at h
+            have hthen := (of_ite_none_eq_some h).2
+            rw [hsh, hj] at hthen
+            cases hthen)
+        | some jc => ⟨lg, sc, jc, by
+            unfold transfer at h
+            dsimp only at h
+            rw [hlg] at h
+            dsimp only at h
+            rw [if_neg hne] at h
+            have hcond := of_ite_none_eq_some h
+            have hthen := hcond.2
+            rw [hsh, hj] at hthen
+            cases hthen
+            refine ⟨rfl, hcond.1.1, hj, rfl, ?_⟩
+            rw [if_neg hne]
+            exact ⟨hcond.1.2.1, hcond.1.2.2.1, hcond.1.2.2.2, hsh⟩⟩
 
 /-- The part of the code of an operation box with one bypass case after its label and the code
 of the operation: the code of its route. -/
 def opBoxCode_eq_some {ops : OpCode S} {w : WiringDiagram S} {i : Nat} {o : S.Op}
     {B : List Ty} {routes : List (Option WireRoute)} {c : List (Point evmTarget EvmLabel)}
     (h : opBoxCode ops w i o B routes = some c) :
+    let K := diagramSpillSlots w
+    let a := (S.inVals o).length
+    let q := (S.outVals o).length
+    let stkB := bypassOnStack K (maxNat a q) B.length
     (tc : List (Point evmTarget EvmLabel)) ×'
-      ((S.inVals o).length + ops.extra o + B.length ≤ 1024 ∧
-        transferAt w B.length (S.outVals o).length routes
+      (((K = 0 ∨ maxNat a q ≤ 12) ∧ a + ops.extra o + stkB ≤ 1024) ∧
+        transferAt w B.length q (q + stkB) routes
           (Boundary.prodCase (BoxKind.op o : BoxKind S).outBoundary 0 0) = some tc ∧
-        c = .label (boxLabel i 0 ((S.inVals o).length + B.length)) ::
-          (ops.code o (Entry.words B.length) (.inner i) ++ tc)) :=
-  match htc : transferAt w B.length (S.outVals o).length routes
+        c = .label (boxLabel i 0 (a + stkB)) ::
+          (ops.code o (Entry.words stkB) (.inner i) ++ tc)) :=
+  let K := diagramSpillSlots w
+  let a := (S.inVals o).length
+  let q := (S.outVals o).length
+  let stkB := bypassOnStack K (maxNat a q) B.length
+  match htc : transferAt w B.length q (q + stkB) routes
       (Boundary.prodCase (BoxKind.op o : BoxKind S).outBoundary 0 0) with
   | none => False.elim (by
       unfold opBoxCode at h
+      dsimp only at h
       have hthen := (of_ite_none_eq_some h).2
       rw [htc] at hthen
       cases hthen)
   | some tc => ⟨tc, by
       unfold opBoxCode at h
+      dsimp only at h
       have hcond := of_ite_none_eq_some h
       have hthen := hcond.2
       rw [htc] at hthen
       cases hthen
-      exact ⟨hcond.1, rfl, rfl⟩⟩
+      exact ⟨hcond.1, htc, rfl⟩⟩
 
 /-- The part of the code after a box with shared code, for one bypass case, after its label:
 the code of the route of the case. -/
 def afterCase_eq_some {w : WiringDiagram S} {i : Nat} {o : S.Op} {b : Nat}
     {routes : List (Option WireRoute)} {m : Nat} {B : List Ty}
     {c : List (Point evmTarget EvmLabel)} (h : afterCase w i o b routes m B = some c) :
+    let K := diagramSpillSlots w
+    let a := (S.inVals o).length
+    let q := (S.outVals o).length
+    let stkB := bypassOnStack K (maxNat a q + 1) b
     (tc : List (Point evmTarget EvmLabel)) ×'
       (B.length = b ∧
-        transferAt w b (S.outVals o).length routes
+        transferAt w b q (q + stkB) routes
           (Boundary.prodCase (BoxKind.op o : BoxKind S).outBoundary m 0) = some tc ∧
-        c = .label (afterLabel i m ((S.outVals o).length + b)) :: tc) :=
-  match htc : transferAt w b (S.outVals o).length routes
+        c = .label (afterLabel i m (q + stkB)) :: tc) :=
+  let K := diagramSpillSlots w
+  let a := (S.inVals o).length
+  let q := (S.outVals o).length
+  let stkB := bypassOnStack K (maxNat a q + 1) b
+  match htc : transferAt w b q (q + stkB) routes
       (Boundary.prodCase (BoxKind.op o : BoxKind S).outBoundary m 0) with
   | none => False.elim (by
       unfold afterCase at h
+      dsimp only at h
       have hthen := (of_ite_none_eq_some h).2
       rw [htc] at hthen
       cases hthen)
   | some tc => ⟨tc, by
       unfold afterCase at h
+      dsimp only at h
       have hcond := of_ite_none_eq_some h
       have hthen := hcond.2
       rw [htc] at hthen
       cases hthen
-      exact ⟨hcond.1, rfl, rfl⟩⟩
+      exact ⟨hcond.1, htc, rfl⟩⟩
 
 /-- The parts of the code of an operation box with shared code after its label and the code of
 the operation: the return, and the code after the box for each bypass case. -/
 def sharedBoxCode_eq_some {ops : OpCode S} {w : WiringDiagram S} {i : Nat} {o : S.Op}
     {b : Nat} {cases : List (List Ty)} {routes : List (Option WireRoute)}
     {c : List (Point evmTarget EvmLabel)} (h : sharedBoxCode ops w i o b cases routes = some c) :
+    let K := diagramSpillSlots w
+    let a := (S.inVals o).length
+    let q := (S.outVals o).length
+    let stkB := bypassOnStack K (maxNat a q + 1) b
     (rc : List (Point evmTarget EvmLabel)) ×' (ac : List (Point evmTarget EvmLabel)) ×'
-      ((S.inVals o).length + ops.extra o + (b + 1) ≤ 1024 ∧
-        returnCode (afterLabels i ((S.outVals o).length + b) 0 cases) (S.outVals o).length =
-          some rc ∧
+      (((K = 0 ∨ maxNat a q ≤ 11) ∧ a + ops.extra o + (stkB + 1) ≤ 1024) ∧
+        returnCode (afterLabels i (q + stkB) 0 cases) q = some rc ∧
         concatCases (afterCase w i o b routes) 0 cases = some ac ∧
-        c = .label (sharedLabel i (S.inVals o).length ((S.outVals o).length + b) b) ::
-          (ops.code o (.ret ((S.outVals o).length + b) :: Entry.words b) (.inner i) ++
+        c = .label (sharedLabel i a (q + stkB) stkB) ::
+          (ops.code o (.ret (q + stkB) :: Entry.words stkB) (.inner i) ++
             (rc ++ ac))) :=
-  match hrc : returnCode (afterLabels i ((S.outVals o).length + b) 0 cases)
-      (S.outVals o).length with
+  let K := diagramSpillSlots w
+  let a := (S.inVals o).length
+  let q := (S.outVals o).length
+  let stkB := bypassOnStack K (maxNat a q + 1) b
+  match hrc : returnCode (afterLabels i (q + stkB) 0 cases) q with
   | none => False.elim (by
       unfold sharedBoxCode at h
+      dsimp only at h
       have hthen := (of_ite_none_eq_some h).2
       rw [hrc] at hthen
       cases hthen)
@@ -343,68 +427,79 @@ def sharedBoxCode_eq_some {ops : OpCode S} {w : WiringDiagram S} {i : Nat} {o : 
     match hac : concatCases (afterCase w i o b routes) 0 cases with
     | none => False.elim (by
         unfold sharedBoxCode at h
+        dsimp only at h
         have hthen := (of_ite_none_eq_some h).2
         rw [hrc, hac] at hthen
         cases hthen)
     | some ac => ⟨rc, ac, by
         unfold sharedBoxCode at h
+        dsimp only at h
         have hcond := of_ite_none_eq_some h
         have hthen := hcond.2
         rw [hrc, hac] at hthen
         cases hthen
-        exact ⟨hcond.1, rfl, rfl, rfl⟩⟩
+        exact ⟨hcond.1, hrc, rfl, rfl⟩⟩
 
 /-- The parts of the code of a bypass case of a branch box: the code of the route of a true
-flag and the code of the route of a false flag. The code of the case is its label, the jump on
-the flag, the code of the route of a false flag, the label of a true flag, and the code of its
-route. -/
+flag and the code of the route of a false flag. -/
 def branchCase_eq_some {w : WiringDiagram S} {i : Nat} {boolTy : Ty}
     {routes : List (Option WireRoute)} {m : Nat} {B : List Ty}
     {c : List (Point evmTarget EvmLabel)} (h : branchCase w i boolTy routes m B = some c) :
+    let stkB := bypassOnStack (diagramSpillSlots w) 1 B.length
     (tT : List (Point evmTarget EvmLabel)) ×' (tF : List (Point evmTarget EvmLabel)) ×'
-      (B.length + 2 ≤ 1024 ∧
-        transferAt w B.length 0 routes
+      (stkB + 2 ≤ 1024 ∧
+        transferAt w B.length 0 stkB routes
           (Boundary.prodCase (BoxKind.branch (S := S) boolTy).outBoundary m 0) = some tT ∧
-        transferAt w B.length 0 routes
+        transferAt w B.length 0 stkB routes
           (Boundary.prodCase (BoxKind.branch (S := S) boolTy).outBoundary m 1) = some tF ∧
-        c = .label (boxLabel i m (1 + B.length)) :: .jump .iftrue (takenLabel i m B.length) ::
-          (tF ++ .label (takenLabel i m B.length) :: tT)) :=
-  match htT : transferAt w B.length 0 routes
+        c = .label (boxLabel i m (1 + stkB)) :: .jump .iftrue (takenLabel i m stkB) ::
+          (tF ++ .label (takenLabel i m stkB) :: tT)) :=
+  let stkB := bypassOnStack (diagramSpillSlots w) 1 B.length
+  match htT : transferAt w B.length 0 stkB routes
       (Boundary.prodCase (BoxKind.branch (S := S) boolTy).outBoundary m 0) with
   | none => False.elim (by
       unfold branchCase at h
+      dsimp only at h
       have hthen := (of_ite_none_eq_some h).2
       rw [htT] at hthen
       cases hthen)
   | some tT =>
-    match htF : transferAt w B.length 0 routes
+    match htF : transferAt w B.length 0 stkB routes
         (Boundary.prodCase (BoxKind.branch (S := S) boolTy).outBoundary m 1) with
     | none => False.elim (by
         unfold branchCase at h
+        dsimp only at h
         have hthen := (of_ite_none_eq_some h).2
         rw [htT, htF] at hthen
         cases hthen)
     | some tF => ⟨tT, tF, by
         unfold branchCase at h
+        dsimp only at h
         have hcond := of_ite_none_eq_some h
         have hthen := hcond.2
         rw [htT, htF] at hthen
         cases hthen
-        exact ⟨hcond.1, rfl, rfl, rfl⟩⟩
+        exact ⟨hcond.1, htT, htF, rfl⟩⟩
 
 /-- The parts of the listing of a lowered diagram before the label of the exit: the code of the
 entry route and the code of the boxes, with the checks of the listing. -/
 def lowerDiagram_eq_some {ops : OpCode S} {w : WiringDiagram S}
     {l : List (Point evmTarget EvmLabel)} (h : lowerDiagram ops w = some l) :
+    let K := diagramSpillSlots w
+    let nIn := w.outerIn.portCount 0
+    let nOut := w.outerOut.portCount 0
     (ec : List (Point evmTarget EvmLabel)) ×' (bc : List (Point evmTarget EvmLabel)) ×'
-      (transferAt w 0 (w.outerIn.portCount 0) w.entry 0 = some ec ∧
+      (transferAt w 0 nIn (outerStk K nIn) w.entry 0 = some ec ∧
         concatCases (lowerBox ops w) 0 w.boxes = some bc ∧
         l = ec ++ (bc ++ [.label (exitLabel w)]) ∧
-        listingOk (Entry.words (w.outerIn.portCount 0)) (Entry.words (w.outerOut.portCount 0))
-          l = true) :=
-  match hec : transferAt w 0 (w.outerIn.portCount 0) w.entry 0 with
+        listingOk (Entry.words (outerStk K nIn)) (Entry.words (outerStk K nOut)) l = true) :=
+  let K := diagramSpillSlots w
+  let nIn := w.outerIn.portCount 0
+  let nOut := w.outerOut.portCount 0
+  match hec : transferAt w 0 nIn (outerStk K nIn) w.entry 0 with
   | none => False.elim (by
       unfold lowerDiagram at h
+      dsimp only at h
       have hthen := (of_ite_none_eq_some h).2
       rw [hec] at hthen
       cases hthen)
@@ -412,24 +507,26 @@ def lowerDiagram_eq_some {ops : OpCode S} {w : WiringDiagram S}
     match hbc : concatCases (lowerBox ops w) 0 w.boxes with
     | none => False.elim (by
         unfold lowerDiagram at h
+        dsimp only at h
         have hthen := (of_ite_none_eq_some h).2
         rw [hec, hbc] at hthen
         cases hthen)
     | some bc => ⟨ec, bc, by
         unfold lowerDiagram at h
+        dsimp only at h
         have hthen := (of_ite_none_eq_some h).2
         rw [hec, hbc] at hthen
-        have hchecked : (match listingOk (Entry.words (w.outerIn.portCount 0))
-              (Entry.words (w.outerOut.portCount 0)) (ec ++ (bc ++ [.label (exitLabel w)])) with
+        have hchecked : (match listingOk (Entry.words (outerStk K nIn))
+              (Entry.words (outerStk K nOut)) (ec ++ (bc ++ [.label (exitLabel w)])) with
             | true => some (ec ++ (bc ++ [.label (exitLabel w)]))
             | false => none) = some l := hthen
-        cases hok : listingOk (Entry.words (w.outerIn.portCount 0))
-            (Entry.words (w.outerOut.portCount 0)) (ec ++ (bc ++ [.label (exitLabel w)])) with
+        cases hok : listingOk (Entry.words (outerStk K nIn))
+            (Entry.words (outerStk K nOut)) (ec ++ (bc ++ [.label (exitLabel w)])) with
         | false => rw [hok] at hchecked; cases hchecked
         | true =>
           rw [hok] at hchecked
           cases hchecked
-          exact ⟨rfl, rfl, rfl, hok⟩⟩
+          exact ⟨hec, rfl, rfl, hok⟩⟩
 
 /-! ### Landings -/
 
@@ -491,10 +588,11 @@ theorem mem_afterLabels {α : Type} (i n : Nat) : ∀ (m₀ : Nat) {xs : List α
     exact List.Mem.tail _ ih
 
 /-- The values of a bypass case of a branch box with a landing, and the landing of the case. -/
-def boxLanding_branch {i m : Nat} {bspec : BoxSpec S} {boolTy : Ty} {lg : Landing}
-    (hkind : bspec.kind = .branch boolTy) (h : boxLanding i m bspec = some lg) :
+def boxLanding_branch {K i m : Nat} {bspec : BoxSpec S} {boolTy : Ty} {lg : Landing}
+    (hkind : bspec.kind = .branch boolTy) (h : boxLanding K i m bspec = some lg) :
     (B : List Ty) ×' (nth? bspec.bypass m = some B ∧
-      lg = ⟨boxLabel i m (1 + B.length), B.length, 1, none⟩) :=
+      lg = ⟨boxLabel i m (1 + bypassOnStack K 1 B.length), B.length, 1,
+        1 + bypassOnStack K 1 B.length, none⟩) :=
   match hB : nth? bspec.bypass m with
   | none => False.elim (by unfold boxLanding at h; rw [hB] at h; cases h)
   | some B => ⟨B, by
@@ -504,21 +602,20 @@ def boxLanding_branch {i m : Nat} {bspec : BoxSpec S} {boolTy : Ty} {lg : Landin
       exact ⟨rfl, rfl⟩⟩
 
 /-- The values of a bypass case of an operation box with a landing, and the landing of the
-case. The first alternative is a box with one bypass case: the landing has the label of the
-box. The second alternative is a box with more bypass cases: the landing has the label of the
-shared code and the label after the box. -/
-def boxLanding_op {i m : Nat} {bspec : BoxSpec S} {o : S.Op} {lg : Landing}
-    (hkind : bspec.kind = .op o) (h : boxLanding i m bspec = some lg) :
+case. -/
+def boxLanding_op {K i m : Nat} {bspec : BoxSpec S} {o : S.Op} {lg : Landing}
+    (hkind : bspec.kind = .op o) (h : boxLanding K i m bspec = some lg) :
+    let a := (S.inVals o).length
+    let q := (S.outVals o).length
     (B : List Ty) ×' (_ : nth? bspec.bypass m = some B) ×'
       (((B₀ : List Ty) ×' (bspec.bypass = [B₀] ∧
-          lg = ⟨boxLabel i 0 ((S.inVals o).length + B₀.length), B.length,
-            (S.inVals o).length, none⟩)) ⊕'
+          let stkB := bypassOnStack K (maxNat a q) B₀.length
+          lg = ⟨boxLabel i 0 (a + stkB), B.length, a, a + stkB, none⟩)) ⊕'
         ((B₀ : List Ty) ×' (B₁ : List Ty) ×' (Bs : List (List Ty)) ×'
           (bspec.bypass = B₀ :: B₁ :: Bs ∧
-            lg = ⟨sharedLabel i (S.inVals o).length ((S.outVals o).length + B₀.length)
-                B₀.length,
-              B.length, (S.inVals o).length,
-              some (afterLabel i m ((S.outVals o).length + B₀.length))⟩))) :=
+            let stkB := bypassOnStack K (maxNat a q + 1) B₀.length
+            lg = ⟨sharedLabel i a (q + stkB) stkB, B.length, a, a + stkB,
+              some (afterLabel i m (q + stkB))⟩))) :=
   match hB : nth? bspec.bypass m with
   | none => False.elim (by unfold boxLanding at h; rw [hB] at h; cases h)
   | some B =>
@@ -556,15 +653,15 @@ theorem distinct_nodup {α : Type} [DecidableEq α] : ∀ {xs : List α},
 
 /-- The checks of the listing of a lowered diagram. -/
 theorem lowerDiagram_listingOk (h : lowerDiagram ops w = some l) :
-    listingOk (Entry.words (w.outerIn.portCount 0)) (Entry.words (w.outerOut.portCount 0))
-      l = true :=
+    listingOk (Entry.words (outerStk (diagramSpillSlots w) (w.outerIn.portCount 0)))
+      (Entry.words (outerStk (diagramSpillSlots w) (w.outerOut.portCount 0))) l = true :=
   (lowerDiagram_eq_some h).2.2.2.2.2
 
-/-- The listing of a lowered diagram has a type from the words of the input case to the words
-of the output case. -/
+/-- The listing of a lowered diagram has a type from the stack-resident input words to the
+stack-resident output words. -/
 theorem lowerDiagram_wellShaped (h : lowerDiagram ops w = some l) :
-    wellShaped Prod.snd (Entry.words (w.outerIn.portCount 0))
-      (Entry.words (w.outerOut.portCount 0)) l = true :=
+    wellShaped Prod.snd (Entry.words (outerStk (diagramSpillSlots w) (w.outerIn.portCount 0)))
+      (Entry.words (outerStk (diagramSpillSlots w) (w.outerOut.portCount 0))) l = true :=
   and_true_left (and_true_left (and_true_left (and_true_left (and_true_left
     (lowerDiagram_listingOk h)))))
 
@@ -618,14 +715,17 @@ theorem lowerDiagram_returns_nodup (h : lowerDiagram ops w = some l) :
     ∀ (p : evmTarget.Plain) (ℓs : List EvmLabel), Point.ret p ℓs ∈ l → ℓs.Nodup :=
   returnsDistinct_nodup (and_true_right (and_true_left (and_true_left (lowerDiagram_listingOk h))))
 
-/-- The listing of a lowered diagram has a typed form from the words of the input case to the
-words of the output case, and the interface of the typed form has no import. -/
+/-- The listing of a lowered diagram has a typed form from the stack-resident input words to the
+stack-resident output words, and the interface of the typed form has no import. -/
 theorem lowerDiagram_typedForm (h : lowerDiagram ops w = some l) :
     ∃ (K : Intf EvmLabel)
-      (b : Bytecode evmTarget Prod.snd (Entry.words (w.outerIn.portCount 0))
-        (Entry.words (w.outerOut.portCount 0)) K),
-      Bytecode.ofListing Prod.snd (Entry.words (w.outerIn.portCount 0))
-        (Entry.words (w.outerOut.portCount 0)) l = some ⟨K, b⟩ ∧ K.imp = [] :=
+      (b : Bytecode evmTarget Prod.snd
+        (Entry.words (outerStk (diagramSpillSlots w) (w.outerIn.portCount 0)))
+        (Entry.words (outerStk (diagramSpillSlots w) (w.outerOut.portCount 0))) K),
+      Bytecode.ofListing Prod.snd
+        (Entry.words (outerStk (diagramSpillSlots w) (w.outerIn.portCount 0)))
+        (Entry.words (outerStk (diagramSpillSlots w) (w.outerOut.portCount 0))) l = some ⟨K, b⟩ ∧
+      K.imp = [] :=
   Bytecode.ofListing_closed_of_wellShaped (lowerDiagram_wellShaped h)
     (lowerDiagram_binders_nodup h) (lowerDiagram_returns_nodup h) (lowerDiagram_references h)
 

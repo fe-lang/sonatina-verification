@@ -10,10 +10,12 @@ is one step of the run. The step has no result at a configuration with no rule: 
 number outside the program, a stack with too few words, a stack of more than 1024 words, a
 jump to a position that is not a `JUMPDEST`, or a use of the memory outside the rules below.
 
-- The memory is a list of words. `MSTORE` writes the next word at the end of the memory: its
-  position is 32 times the number of the words of the memory.
-- `RETURN` ends the run with all the words of the memory: its position is `0` and its length
-  is the length of the memory. `STOP` ends the run with no words.
+- The memory is a list of words paired with an active-word count `activeWords` (`memory.length ≤
+  activeWords`). `MLOAD` and `MSTORE` operate at word-aligned byte offsets (`32 * i`), zero-reading
+  past the end of `memory`, zero-padding gaps on write, and updating `activeWords` to
+  `maxNat activeWords (i + 1)`.
+- `RETURN` ends the run with the word-aligned slice `[a / 32 .. a / 32 + b / 32)` of memory
+  (zero-padded past `memory.length`). `STOP` ends the run with no words.
 - `REVERT` ends the run with no data: its length is `0`.
 
 `Machine.gasBound` is a bound of the gas of the next opcode. It is the gas of the opcode, with
@@ -45,6 +47,7 @@ structure Machine where
   pc : Nat
   stack : List Nat
   memory : List Nat
+  activeWords : Nat
   storage : Nat → Nat
 
 /-- The result of a step: the next configuration, the end of the run with returned words and
@@ -54,16 +57,34 @@ inductive Step where
   | returned (data : List Nat) (storage : Nat → Nat)
   | reverted
 
+/-- Maximum of two natural numbers. -/
+def maxNat (a b : Nat) : Nat :=
+  if a ≤ b then b else a
+
 /-- The exchange of the first word of a stack with its word `n + 1`. -/
 def exchange : List Nat → Nat → Option (List Nat)
   | [], _ => none
   | a :: t, n => (nth? t n).map fun v => v :: t.set n a
 
+/-- Word `i` of memory `mem`, returning `0` beyond its end. -/
+def memRead (mem : List Nat) (i : Nat) : Nat :=
+  nthD mem i 0
+
+/-- Write word `v` at slot `i` of memory `mem`, zero-padding any gap. -/
+def memWrite (mem : List Nat) (i v : Nat) : List Nat :=
+  if i < mem.length then mem.set i v
+  else mem ++ List.replicate (i - mem.length) 0 ++ [v]
+
+/-- Slice of `len` words starting at word offset `off`, zero-padded past `mem.length`. -/
+def memSlice (mem : List Nat) (off : Nat) : Nat → List Nat
+  | 0 => []
+  | len + 1 => memRead mem off :: memSlice mem (off + 1) len
+
 /-- The gas of a memory of `n` words. -/
 def memoryGas (n : Nat) : Nat := 3 * n + n * n / 512
 
-/-- A bound of the gas of an opcode at a memory of `words` words. -/
-def Opcode.gasBound (words : Nat) : Opcode → Nat
+/-- A bound of the gas of an opcode at `words` active memory words and stack `st`. -/
+def Opcode.gasBound (words : Nat) (st : List Nat) : Opcode → Nat
   | .stop => 0
   | .add => 3
   | .mul => 5
@@ -78,7 +99,14 @@ def Opcode.gasBound (words : Nat) : Opcode → Nat
   | .calldataload => 3
   | .calldatasize => 2
   | .pop => 2
-  | .mstore => 3 + (memoryGas (words + 1) - memoryGas words)
+  | .mload =>
+      match st with
+      | a :: _ => 3 + (memoryGas (maxNat words (a / 32 + 1)) - memoryGas words)
+      | [] => 0
+  | .mstore =>
+      match st with
+      | a :: _ => 3 + (memoryGas (maxNat words (a / 32 + 1)) - memoryGas words)
+      | [] => 0
   | .sload => 2100
   | .sstore => 22100
   | .jump => 8
@@ -88,7 +116,13 @@ def Opcode.gasBound (words : Nat) : Opcode → Nat
   | .push _ _ => 3
   | .dup _ => 3
   | .swap _ => 3
-  | .ret => 0
+  | .ret =>
+      match st with
+      | a :: b :: _ =>
+          if b = 0 then 0
+          else memoryGas (maxNat words (a / 32 + b / 32)) - memoryGas words
+      | [_] => 0
+      | [] => 0
   | .revert => 0
 
 namespace Machine
@@ -133,11 +167,24 @@ def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option 
       match m.stack with
       | _ :: t => some (m.advance t)
       | [] => none
+  | .mload =>
+      match m.stack with
+      | a :: t =>
+          if a % 32 = 0 then
+            let i := a / 32
+            some (.next { m with
+              pc := m.pc + 1, stack := memRead m.memory i :: t,
+              activeWords := maxNat m.activeWords (i + 1) })
+          else none
+      | [] => none
   | .mstore =>
       match m.stack with
       | a :: b :: t =>
-          if a = 32 * m.memory.length then
-            some (.next { m with pc := m.pc + 1, stack := t, memory := m.memory ++ [b] })
+          if a % 32 = 0 then
+            let i := a / 32
+            some (.next { m with
+              pc := m.pc + 1, stack := t, memory := memWrite m.memory i b,
+              activeWords := maxNat m.activeWords (i + 1) })
           else none
       | [_] => none
       | [] => none
@@ -166,8 +213,10 @@ def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option 
   | .ret =>
       match m.stack with
       | a :: b :: _ =>
-          if a = 0 then
-            if b = 32 * m.memory.length then some (.returned m.memory m.storage) else none
+          if a % 32 = 0 then
+            if b % 32 = 0 then
+              some (.returned (memSlice m.memory (a / 32) (b / 32)) m.storage)
+            else none
           else none
       | [_] => none
       | [] => none
@@ -191,7 +240,7 @@ def step (cd : CallData) (code : List Opcode) (m : Machine) : Option Step :=
 /-- A bound of the gas of the next opcode. -/
 def gasBound (code : List Opcode) (m : Machine) : Nat :=
   match nth? code m.pc with
-  | some o => o.gasBound m.memory.length
+  | some o => o.gasBound m.activeWords m.stack
   | none => 0
 
 /-- `Reaches cd code m g m'`: the program goes from `m` to `m'`, and `g` is the sum of the
@@ -328,10 +377,26 @@ theorem pop_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : Ste
   · rename_i a t hs; cases h; exact ⟨a, t, hs, rfl⟩
   · cases h
 
+theorem mload_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : Step}
+    (h : m.exec cd code .mload = some st) :
+    ∃ a t, m.stack = a :: t ∧ a % 32 = 0 ∧
+      st = .next { m with
+        pc := m.pc + 1, stack := memRead m.memory (a / 32) :: t,
+        activeWords := maxNat m.activeWords (a / 32 + 1) } := by
+  simp only [exec] at h
+  split at h
+  · rename_i a t hs
+    split at h
+    · rename_i ha; cases h; exact ⟨a, t, hs, ha, rfl⟩
+    · cases h
+  · cases h
+
 theorem mstore_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : Step}
     (h : m.exec cd code .mstore = some st) :
-    ∃ a b t, m.stack = a :: b :: t ∧ a = 32 * m.memory.length ∧
-      st = .next { m with pc := m.pc + 1, stack := t, memory := m.memory ++ [b] } := by
+    ∃ a b t, m.stack = a :: b :: t ∧ a % 32 = 0 ∧
+      st = .next { m with
+        pc := m.pc + 1, stack := t, memory := memWrite m.memory (a / 32) b,
+        activeWords := maxNat m.activeWords (a / 32 + 1) } := by
   simp only [exec] at h
   split at h
   · rename_i a b t hs
@@ -389,8 +454,8 @@ theorem jumpi_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : S
 
 theorem ret_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : Step}
     (h : m.exec cd code .ret = some st) :
-    ∃ a b t, m.stack = a :: b :: t ∧ a = 0 ∧ b = 32 * m.memory.length ∧
-      st = .returned m.memory m.storage := by
+    ∃ a b t, m.stack = a :: b :: t ∧ a % 32 = 0 ∧ b % 32 = 0 ∧
+      st = .returned (memSlice m.memory (a / 32) (b / 32)) m.storage := by
   simp only [exec] at h
   split at h
   · rename_i a b t hs
@@ -426,6 +491,7 @@ theorem exec_returned {cd : CallData} {code : List Opcode} {m : Machine} {o : Op
   | iszero | calldataload | sload => obtain ⟨_, _, _, h'⟩ := unary_eq_some h; cases h'
   | callvalue | calldatasize | jumpdest | push0 | push _ _ => cases h
   | pop => obtain ⟨_, _, _, h'⟩ := pop_eq_some h; cases h'
+  | mload => obtain ⟨_, _, _, _, h'⟩ := mload_eq_some h; cases h'
   | mstore => obtain ⟨_, _, _, _, _, h'⟩ := mstore_eq_some h; cases h'
   | sstore => obtain ⟨_, _, _, _, h'⟩ := sstore_eq_some h; cases h'
   | jump => obtain ⟨_, _, _, _, _, h'⟩ := jump_eq_some h; cases h'
@@ -451,6 +517,7 @@ theorem exec_reverted {cd : CallData} {code : List Opcode} {m : Machine} {o : Op
   | iszero | calldataload | sload => obtain ⟨_, _, _, h'⟩ := unary_eq_some h; cases h'
   | callvalue | calldatasize | jumpdest | push0 | push _ _ => cases h
   | pop => obtain ⟨_, _, _, h'⟩ := pop_eq_some h; cases h'
+  | mload => obtain ⟨_, _, _, _, h'⟩ := mload_eq_some h; cases h'
   | mstore => obtain ⟨_, _, _, _, _, h'⟩ := mstore_eq_some h; cases h'
   | sstore => obtain ⟨_, _, _, _, h'⟩ := sstore_eq_some h; cases h'
   | jump => obtain ⟨_, _, _, _, _, h'⟩ := jump_eq_some h; cases h'

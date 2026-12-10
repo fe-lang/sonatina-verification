@@ -157,19 +157,19 @@ theorem lt_pow_pushWidth (v : Nat) (h : v < wordMod) :
   exact lt_pow_byteWidth_succ 31 v (wordMod_eq_pow_32 ▸ h)
 
 /-- The `PUSH` of a word puts the word on the stack of the machine. -/
-theorem goes_pushWord {cd : CallData} {code : List Opcode} {st mem : List Nat} {σ : Nat → Nat}
-    {v p : Nat} (hv : v < wordMod) (ho : nth? code p = some (pushWord v))
+theorem goes_pushWord {cd : CallData} {code : List Opcode} {st mem : List Nat} {aw : Nat}
+    {σ : Nat → Nat} {v p : Nat} (hv : v < wordMod) (ho : nth? code p = some (pushWord v))
     (hb : st.length + 1 ≤ 1024) :
-    Machine.Goes cd code ⟨p, st, mem, σ⟩ ⟨p + 1, v :: st, mem, σ⟩ := by
+    Machine.Goes cd code ⟨p, st, mem, aw, σ⟩ ⟨p + 1, v :: st, mem, aw, σ⟩ := by
   unfold pushWord at ho
   by_cases h0 : v = 0
   · rw [if_pos h0] at ho
     subst h0
     exact Machine.goes_push0 ho hb
   · rw [if_neg h0] at ho
-    have hpush := Machine.goes_push (cd := cd) (st := st) (mem := mem) (σ := σ) _ v ho hb
-    have hgo : Machine.Goes cd code ⟨p, st, mem, σ⟩
-        ⟨p + 1, v % 256 ^ (byteWidth 31 v % 32 + 1) :: st, mem, σ⟩ := hpush
+    have hpush := Machine.goes_push (cd := cd) (st := st) (mem := mem) (aw := aw) (σ := σ) _ v ho hb
+    have hgo : Machine.Goes cd code ⟨p, st, mem, aw, σ⟩
+        ⟨p + 1, v % 256 ^ (byteWidth 31 v % 32 + 1) :: st, mem, aw, σ⟩ := hpush
     have hmod : v % 256 ^ (byteWidth 31 v % 32 + 1) = v :=
       mod_eq_self_of_lt (lt_pow_pushWidth v hv)
     rwa [hmod] at hgo

@@ -115,6 +115,83 @@ def distinct {α : Type} [DecidableEq α] : List α → Bool
   | [] => true
   | x :: xs => !(xs.contains x) && distinct xs
 
+/-! ### Spill sizing and boundary windows -/
+
+/-- Minimum of two natural numbers. -/
+def minNat (a b : Nat) : Nat :=
+  if a ≤ b then a else b
+
+/-- Stack window size for a diagram with `K` spill slots (`16` when `K = 0`, `12` when `K > 0`). -/
+def windowOf (K : Nat) : Nat :=
+  if K = 0 then 16 else 12
+
+/-- Number of stack-resident outer values at entry or exit for `n` logical values. -/
+def outerStk (K n : Nat) : Nat :=
+  if K = 0 then n else minNat 12 n
+
+/-- Number of bypass values kept on the stack for a box with `top` stack-resident words above the
+bypass (`K = 0` keeps all `b` on the stack; `K > 0` caps at `12 - top`). -/
+def bypassOnStack (K top b : Nat) : Nat :=
+  if K = 0 then b else minNat (12 - top) b
+
+section SpillSizing
+
+variable {Ty Eff : Type} {S : Signature Ty Eff}
+
+private def maxBypassLive (extra : Nat) : List (List Ty) → Nat
+  | [] => 0
+  | B :: rest => maxNat (extra + B.length) (maxBypassLive extra rest)
+
+/-- Maximum number of live values at any boundary of a single box. -/
+def boxMaxLive (bspec : BoxSpec S) : Nat :=
+  match bspec.kind with
+  | .branch _ => maxBypassLive 1 bspec.bypass
+  | .op o =>
+      let top := maxNat (S.inVals o).length (S.outVals o).length
+      match bspec.bypass with
+      | [] => 0
+      | [B] => top + B.length
+      | B :: B' :: rest => maxBypassLive (top + 1) (B :: B' :: rest)
+
+private def boxesMaxLive : List (BoxSpec S) → Nat
+  | [] => 0
+  | b :: bs => maxNat (boxMaxLive b) (boxesMaxLive bs)
+
+/-- Maximum number of live values at any boundary of `w` (entry, exit, and every box boundary). -/
+def diagramMaxLive (w : WiringDiagram S) : Nat :=
+  maxNat (maxNat (w.outerIn.portCount 0) (w.outerOut.portCount 0)) (boxesMaxLive w.boxes)
+
+private def maxBypassSpill (cap : Nat) : List (List Ty) → Nat
+  | [] => 0
+  | B :: rest => maxNat (B.length - minNat cap B.length) (maxBypassSpill cap rest)
+
+private def boxMaxSpill (bspec : BoxSpec S) : Nat :=
+  match bspec.kind with
+  | .branch _ => maxBypassSpill 11 bspec.bypass
+  | .op o =>
+      let top := maxNat (S.inVals o).length (S.outVals o).length
+      match bspec.bypass with
+      | [] => 0
+      | [B] => B.length - minNat (12 - top) B.length
+      | B :: B' :: rest => maxBypassSpill (11 - top) (B :: B' :: rest)
+
+private def boxesMaxSpill : List (BoxSpec S) → Nat
+  | [] => 0
+  | b :: bs => maxNat (boxMaxSpill b) (boxesMaxSpill bs)
+
+/-- Number of spill memory slots `K` allocated for diagram `w`: `0` when `diagramMaxLive w ≤ 16`
+(keeping all values on the EVM stack), and `max 1 (2 * maxSpill)` otherwise so staging slots
+never overlap live source or destination spill slots. -/
+def diagramSpillSlots (w : WiringDiagram S) : Nat :=
+  if diagramMaxLive w ≤ 16 then 0
+  else
+    let nIn := w.outerIn.portCount 0
+    let nOut := w.outerOut.portCount 0
+    let ms := maxNat (maxNat (nIn - minNat 12 nIn) (nOut - minNat 12 nOut)) (boxesMaxSpill w.boxes)
+    maxNat 1 (2 * ms)
+
+end SpillSizing
+
 /-! ### Labels and landings -/
 
 /-- The label of the code of the bypass case `m` of box `i`, on a stack of `n` words. -/
@@ -133,14 +210,14 @@ def afterLabel (i m n : Nat) : EvmLabel := (.after i m, Entry.words n)
 `n` words. -/
 def takenLabel (i m n : Nat) : EvmLabel := (.taken i m, Entry.words n)
 
-/-- The entry of a destination of a route: the label of its code, the number of its bypass
-values, the number of its other values, and for a box with shared code the label after the box.
-The stack at the entry has the other values on top of the bypass values, and for a box with
-shared code the address of the label after the box between them. -/
+/-- The entry of a destination of a route: the label of its code, the number of its logical
+bypass values, the number of its other logical values, the number of values resident on the stack
+before `Landing.jump`, and for a box with shared code the label after the box. -/
 structure Landing where
   label : EvmLabel
   bypass : Nat
   ins : Nat
+  stkSize : Nat
   ret : Option EvmLabel
 
 section Diagram
@@ -148,39 +225,45 @@ section Diagram
 variable {Ty Eff : Type} {S : Signature Ty Eff}
 
 /-- The label of the exit of a diagram. -/
-def exitLabel (w : WiringDiagram S) : EvmLabel := (.exit, Entry.words (w.outerOut.portCount 0))
+def exitLabel (w : WiringDiagram S) : EvmLabel :=
+  (.exit, Entry.words (outerStk (diagramSpillSlots w) (w.outerOut.portCount 0)))
 
-/-- The landing of the bypass case `m` of box `i`. -/
-def boxLanding (i m : Nat) (bspec : BoxSpec S) : Option Landing :=
+/-- The landing of the bypass case `m` of box `i` under spill budget `K`. -/
+def boxLanding (K i m : Nat) (bspec : BoxSpec S) : Option Landing :=
   match nth? bspec.bypass m with
   | none => none
   | some B =>
       match bspec.kind with
-      | .branch _ => some ⟨boxLabel i m (1 + B.length), B.length, 1, none⟩
+      | .branch _ =>
+          let stkB := bypassOnStack K 1 B.length
+          some ⟨boxLabel i m (1 + stkB), B.length, 1, 1 + stkB, none⟩
       | .op o =>
+          let a := (S.inVals o).length
+          let q := (S.outVals o).length
           match bspec.bypass with
           | [] => none
           | B₀ :: rest =>
               match rest with
               | [] =>
-                  some ⟨boxLabel i 0 ((S.inVals o).length + B₀.length), B.length,
-                    (S.inVals o).length, none⟩
+                  let stkB := bypassOnStack K (maxNat a q) B₀.length
+                  some ⟨boxLabel i 0 (a + stkB), B.length, a, a + stkB, none⟩
               | _ :: _ =>
-                  some ⟨sharedLabel i (S.inVals o).length ((S.outVals o).length + B₀.length)
-                      B₀.length,
-                    B.length, (S.inVals o).length,
-                    some (afterLabel i m ((S.outVals o).length + B₀.length))⟩
+                  let stkB := bypassOnStack K (maxNat a q + 1) B₀.length
+                  some ⟨sharedLabel i a (q + stkB) stkB, B.length, a, a + stkB,
+                    some (afterLabel i m (q + stkB))⟩
 
 /-- The landing of a destination: the exit `0`, or a bypass case of a box. -/
 def landing (w : WiringDiagram S) : Dest → Option Landing
   | .exit c =>
       match c with
-      | 0 => some ⟨exitLabel w, 0, w.outerOut.portCount 0, none⟩
+      | 0 =>
+          let nOut := w.outerOut.portCount 0
+          some ⟨exitLabel w, 0, nOut, outerStk (diagramSpillSlots w) nOut, none⟩
       | _ + 1 => none
   | .box i m _ =>
       match nth? w.boxes i with
       | none => none
-      | some bspec => boxLanding i m bspec
+      | some bspec => boxLanding (diagramSpillSlots w) i m bspec
 
 /-- The sources of the values of a destination in the order of the stack before the jump to a
 landing: the other values on top of the bypass values. For a box with shared code the first of
@@ -209,36 +292,50 @@ def Landing.jump (lg : Landing) : Option (List (Point evmTarget EvmLabel)) :=
       | none => none
       | some sw => some (.jump .pushLabel ℓ :: (plainPoints sw ++ [.jump .goto lg.label]))
 
-/-- The index in the stack `outs ++ bypass` of the value `i` of the vector `bypass ++ outs`,
+/-- The index in the logical vector `outs ++ bypass` of the value `i` of `bypass ++ outs`,
 with `b` bypass values and `q` outputs. -/
 def stackIndex (b q i : Nat) : Nat :=
   if i < b then i + q else i - b
 
-/-- The code of a route from the stack `outs ++ bypass` of `b` bypass values and `q` outputs:
-the shuffle to the stack of the destination and the jump to its landing. There is no code when
-the destination has no landing, when the number of the values of the route is not the number of
-the values of the destination, or when the stack is deeper than 1024 words. -/
-def transfer (w : WiringDiagram S) (b q : Nat) (r : WireRoute) :
+/-- The code of a route from a boundary with `b` bypass values, `q` outputs, and `nStk`
+stack-resident values (`(b + q) - nStk` spilled). When `diagramSpillSlots w = 0`, uses pure
+register `shuffle`; otherwise uses `spillShuffle`. -/
+def transfer (w : WiringDiagram S) (b q nStk : Nat) (r : WireRoute) :
     Option (List (Point evmTarget EvmLabel)) :=
+  let K := diagramSpillSlots w
   match landing w r.dest with
   | none => none
   | some lg =>
-      if r.portSrc.length = lg.bypass + lg.ins ∧ b + q + r.portSrc.length + 2 ≤ 1024 then
-        match shuffle (b + q) ((lg.order r.portSrc).map (stackIndex b q)) with
-        | none => none
-        | some sc =>
-            match lg.jump with
-            | none => none
-            | some jc => some (plainPoints sc ++ jc)
-      else none
+      let idxs := (lg.order r.portSrc).map (stackIndex b q)
+      if K = 0 then
+        if r.portSrc.length = lg.bypass + lg.ins ∧ nStk = b + q ∧
+           lg.stkSize = lg.bypass + lg.ins ∧ b + q + r.portSrc.length + 2 ≤ 1024 then
+          match shuffle (b + q) idxs with
+          | none => none
+          | some sc =>
+              match lg.jump with
+              | none => none
+              | some jc => some (plainPoints sc ++ jc)
+        else none
+      else
+        if r.portSrc.length = lg.bypass + lg.ins ∧ nStk ≤ b + q ∧
+           lg.stkSize ≤ lg.bypass + lg.ins ∧ lg.stkSize + 2 ≤ 1024 then
+          match spillShuffle K nStk (b + q - nStk)
+              (idxs.take lg.stkSize) (idxs.drop lg.stkSize) with
+          | none => none
+          | some sc =>
+              match lg.jump with
+              | none => none
+              | some jc => some (plainPoints sc ++ jc)
+        else none
 
 /-- The code of a route of a list of routes; no code for an index with no route. -/
-def transferAt (w : WiringDiagram S) (b q : Nat) (routes : List (Option WireRoute))
+def transferAt (w : WiringDiagram S) (b q nStk : Nat) (routes : List (Option WireRoute))
     (idx : Nat) : Option (List (Point evmTarget EvmLabel)) :=
   match nth? routes idx with
   | none => none
   | some none => none
-  | some (some r) => transfer w b q r
+  | some (some r) => transfer w b q nStk r
 
 /-! ### Boxes -/
 
@@ -246,25 +343,33 @@ def transferAt (w : WiringDiagram S) (b q : Nat) (routes : List (Option WireRout
 of the operation, and the code of the route after it. -/
 def opBoxCode (ops : OpCode S) (w : WiringDiagram S) (i : Nat) (o : S.Op) (B : List Ty)
     (routes : List (Option WireRoute)) : Option (List (Point evmTarget EvmLabel)) :=
-  if (S.inVals o).length + ops.extra o + B.length ≤ 1024 then
-    match transferAt w B.length (S.outVals o).length routes
+  let K := diagramSpillSlots w
+  let a := (S.inVals o).length
+  let q := (S.outVals o).length
+  let stkB := bypassOnStack K (maxNat a q) B.length
+  if (K = 0 ∨ maxNat a q ≤ 12) ∧ a + ops.extra o + stkB ≤ 1024 then
+    match transferAt w B.length q (q + stkB) routes
         (Boundary.prodCase (BoxKind.op o : BoxKind S).outBoundary 0 0) with
     | none => none
     | some tc =>
-        some (.label (boxLabel i 0 ((S.inVals o).length + B.length)) ::
-          (ops.code o (Entry.words B.length) (.inner i) ++ tc))
+        some (.label (boxLabel i 0 (a + stkB)) ::
+          (ops.code o (Entry.words stkB) (.inner i) ++ tc))
   else none
 
 /-- The code after the shared code of an operation box for the bypass case `m`: the label
-after the box and the code of the route. Each bypass case has `b` values. -/
+after the box and the code of the route. Each bypass case has `b` logical bypass values. -/
 def afterCase (w : WiringDiagram S) (i : Nat) (o : S.Op) (b : Nat)
     (routes : List (Option WireRoute)) (m : Nat) (B : List Ty) :
     Option (List (Point evmTarget EvmLabel)) :=
+  let K := diagramSpillSlots w
+  let a := (S.inVals o).length
+  let q := (S.outVals o).length
+  let stkB := bypassOnStack K (maxNat a q + 1) b
   if B.length = b then
-    match transferAt w b (S.outVals o).length routes
+    match transferAt w b q (q + stkB) routes
         (Boundary.prodCase (BoxKind.op o : BoxKind S).outBoundary m 0) with
     | none => none
-    | some tc => some (.label (afterLabel i m ((S.outVals o).length + b)) :: tc)
+    | some tc => some (.label (afterLabel i m (q + stkB)) :: tc)
   else none
 
 /-- The labels after the shared code of box `i`, on a stack of `n` words: one for each bypass
@@ -283,44 +388,49 @@ def returnCode (ℓs : List EvmLabel) : Nat → Option (List (Point evmTarget Ev
       | 0 => some [.plain (.swap ⟨0, by decide⟩), .ret .jump ℓs]
       | _ + 1 => none
 
-/-- The code of an operation box with the bypass cases `cases` of `b` values each: the label
-of the shared code, the code of the operation above the address of the label after the box, the
-return to this address with the label after the box for each bypass case as its references, and
-the code after the box for each bypass case. -/
+/-- The code of an operation box with the bypass cases `cases` of `b` logical values each: the
+label of the shared code, the code of the operation above the address of the label after the box,
+the return to this address with the label after the box for each bypass case as its references,
+and the code after the box for each bypass case. -/
 def sharedBoxCode (ops : OpCode S) (w : WiringDiagram S) (i : Nat) (o : S.Op) (b : Nat)
     (cases : List (List Ty)) (routes : List (Option WireRoute)) :
     Option (List (Point evmTarget EvmLabel)) :=
-  if (S.inVals o).length + ops.extra o + (b + 1) ≤ 1024 then
-    match returnCode (afterLabels i ((S.outVals o).length + b) 0 cases)
-        (S.outVals o).length with
+  let K := diagramSpillSlots w
+  let a := (S.inVals o).length
+  let q := (S.outVals o).length
+  let stkB := bypassOnStack K (maxNat a q + 1) b
+  if (K = 0 ∨ maxNat a q ≤ 11) ∧ a + ops.extra o + (stkB + 1) ≤ 1024 then
+    match returnCode (afterLabels i (q + stkB) 0 cases) q with
     | none => none
     | some rc =>
         match concatCases (afterCase w i o b routes) 0 cases with
         | none => none
         | some ac =>
-            some (.label (sharedLabel i (S.inVals o).length ((S.outVals o).length + b) b) ::
-              (ops.code o (.ret ((S.outVals o).length + b) :: Entry.words b) (.inner i) ++
+            some (.label (sharedLabel i a (q + stkB) stkB) ::
+              (ops.code o (.ret (q + stkB) :: Entry.words stkB) (.inner i) ++
                 (rc ++ ac)))
   else none
 
-/-- The code of a branch box for the bypass case `m` with the values `B`: the label of the
-case, the jump on the flag to the label of the true case, the code of the route of the false
-case, the label of the true case, and the code of its route. -/
+/-- The code of a branch box for the bypass case `m` with the logical bypass values `B`: the
+label of the case, the jump on the flag to the label of the true case, the code of the route of
+the false case, the label of the true case, and the code of its route. -/
 def branchCase (w : WiringDiagram S) (i : Nat) (boolTy : Ty)
     (routes : List (Option WireRoute)) (m : Nat) (B : List Ty) :
     Option (List (Point evmTarget EvmLabel)) :=
-  if B.length + 2 ≤ 1024 then
-    match transferAt w B.length 0 routes
+  let K := diagramSpillSlots w
+  let stkB := bypassOnStack K 1 B.length
+  if stkB + 2 ≤ 1024 then
+    match transferAt w B.length 0 stkB routes
         (Boundary.prodCase (BoxKind.branch (S := S) boolTy).outBoundary m 0) with
     | none => none
     | some tT =>
-        match transferAt w B.length 0 routes
+        match transferAt w B.length 0 stkB routes
             (Boundary.prodCase (BoxKind.branch (S := S) boolTy).outBoundary m 1) with
         | none => none
         | some tF =>
-            some (.label (boxLabel i m (1 + B.length)) ::
-              .jump .iftrue (takenLabel i m B.length) ::
-              (tF ++ .label (takenLabel i m B.length) :: tT))
+            some (.label (boxLabel i m (1 + stkB)) ::
+              .jump .iftrue (takenLabel i m stkB) ::
+              (tF ++ .label (takenLabel i m stkB) :: tT))
   else none
 
 /-- The code of box `i`. -/
@@ -366,34 +476,28 @@ end EvmLower
 open EvmLower in
 /-- The listing of a diagram with one outer input case and one outer output case: the code of
 the entry route from the stack of the input values, the code of each box, and the label of the
-exit. The stack at the start has the input values, the first value on top, and the stack at the
-end has the output values of exit `0`, the first value on top. -/
+exit. When `diagramSpillSlots w = 0`, all outer inputs and outputs sit on the stack; when
+`diagramSpillSlots w > 0`, the stack carries the top `min 12` values and the remainder sits in
+spill memory slots `0 ..`. -/
 def lowerDiagram {Ty Eff : Type} {S : Signature Ty Eff} (ops : OpCode S) (w : WiringDiagram S) :
     Option (List (Point evmTarget EvmLabel)) :=
+  let K := diagramSpillSlots w
+  let nIn := w.outerIn.portCount 0
+  let nOut := w.outerOut.portCount 0
   if w.outerIn.length = 1 ∧ w.outerOut.length = 1 then
-    match transferAt w 0 (w.outerIn.portCount 0) w.entry 0 with
+    match transferAt w 0 nIn (outerStk K nIn) w.entry 0 with
     | none => none
     | some ec =>
         match concatCases (lowerBox ops w) 0 w.boxes with
         | none => none
         | some bc =>
-            match listingOk (Entry.words (w.outerIn.portCount 0))
-                (Entry.words (w.outerOut.portCount 0)) (ec ++ (bc ++ [.label (exitLabel w)])) with
+            match listingOk (Entry.words (outerStk K nIn))
+                (Entry.words (outerStk K nOut)) (ec ++ (bc ++ [.label (exitLabel w)])) with
             | true => some (ec ++ (bc ++ [.label (exitLabel w)]))
             | false => none
   else none
 
 /-! ### The code of the operations of the EVM signature -/
-
-/-- The number of the bytes of a value less one, at most `fuel`. -/
-def byteWidth : Nat → Nat → Nat
-  | 0, _ => 0
-  | fuel + 1, v => if v < 256 then 0 else byteWidth fuel (v / 256) + 1
-
-/-- The `PUSH` of a value with the least width: `PUSH0` for `0`, and `PUSH32` for a value of
-more than 31 bytes. -/
-def pushWord (v : Nat) : Opcode :=
-  if v = 0 then .push0 else .push ⟨byteWidth 31 v % 32, Nat.mod_lt _ (by decide)⟩ v
 
 /-- The code of the test of an index below `len`, on a stack with the index on top of `rest`:
 a revert when the index is not below `len`, and the label `ℓ` with the index on top of `rest`

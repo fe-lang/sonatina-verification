@@ -103,6 +103,47 @@ def demo : Stele.ContractDecl := solidity% contract Demo {
   }
 }
 
+/-- A 20-variable Stele contract (`6` parameters and `14` locals) that exercises boundary-window
+spilling across arithmetic, `require`, `if`/`else`, `while`, storage read/write, and deep return
+variables (`var 19` and `var 6`). -/
+def wideContract : Stele.ContractDecl := solidity% contract Wide {
+  uint256 total;
+  uint256 last;
+  constructor() payable { }
+
+  function compute(uint256 a, uint256 b, uint256 c, uint256 d, uint256 flag, uint256 n)
+      external returns (uint256, uint256) {
+    require(!(d == 0));
+    uint256 t0 = uint256(a + 1);
+    uint256 t1 = uint256(b + 2);
+    uint256 t2 = uint256(c + 3);
+    uint256 t3 = uint256(d + 4);
+    uint256 t4 = uint256(t0 + t1);
+    uint256 t5 = uint256(t2 + t3);
+    uint256 t6 = uint256(t4 + t5);
+    uint256 t7 = uint256(a * b);
+    uint256 t8 = uint256(c * d);
+    uint256 t9 = uint256(t7 + t8);
+    uint256 step = 0;
+    uint256 acc = 0;
+    uint256 i = n;
+    uint256 deepOut = 0;
+    if (flag != 0) {
+      step = uint256(t6 + t9);
+    } else {
+      step = uint256(t6 + a);
+    }
+    while (0 < i) {
+      acc = uint256(acc + step);
+      i = uint256(i - 1);
+    }
+    total = uint256(total + acc);
+    last = step;
+    deepOut = uint256(acc + t9);
+    return (deepOut, t0);
+  }
+}
+
 /-- The observation of a run. -/
 inductive Observation where
   | returned (values : List Nat) (slots : List Nat)
@@ -132,10 +173,11 @@ def slotWords (slot : Nat → Nat) (arr : Nat → Nat → Nat → Nat) (places :
     (slots : List Nat) : List Nat :=
   (List.range slots.length).map fun j => slotWord slot arr (slots.getD j 0) places j
 
-/-- The run of a transition of the contract as a MiniStele function, with at most `rounds`
+/-- The run of a transition of a contract as a MiniStele function, with at most `rounds`
 rounds of each loop. -/
-def observe (name : String) (rounds cv : Nat) (args slots : List Nat) : Observation :=
-  match elabFunction demo name, elabLayout 0 demo.storage with
+def observeIn (c : Stele.ContractDecl) (name : String) (rounds cv : Nat)
+    (args slots : List Nat) : Observation :=
+  match elabFunction c name, elabLayout 0 c.storage with
   | .error reason, _ => .rejected reason
   | _, .error reason => .rejected reason
   | .ok f, .ok places =>
@@ -144,11 +186,15 @@ def observe (name : String) (rounds cv : Nat) (args slots : List Nat) : Observat
       | some none => .reverted
       | some (some (values, σ)) => .returned values (slotWords σ.slot σ.arr places slots)
 
-/-- The run of the Layer 2 diagram of a transition of the contract: the returned words and the
+/-- The run of a transition of `demo` as a MiniStele function. -/
+def observe (name : String) (rounds cv : Nat) (args slots : List Nat) : Observation :=
+  observeIn demo name rounds cv args slots
+
+/-- The run of the Layer 2 diagram of a transition of a contract: the returned words and the
 words of the slots. -/
-def observeDiagram (name : String) (cv : Nat) (args slots : List Nat) :
-    Option (List Nat × List Nat) :=
-  match elabFunction demo name, elabLayout 0 demo.storage with
+def observeDiagramIn (c : Stele.ContractDecl) (name : String) (cv : Nat)
+    (args slots : List Nat) : Option (List Nat × List Nat) :=
+  match elabFunction c name, elabLayout 0 c.storage with
   | .ok f, .ok places =>
       match lower f.vars f.body with
       | none => none
@@ -162,13 +208,24 @@ def observeDiagram (name : String) (cv : Nat) (args slots : List Nat) :
                   slots)
   | _, _ => none
 
+/-- The run of the Layer 2 diagram of a transition of `demo`. -/
+def observeDiagram (name : String) (cv : Nat) (args slots : List Nat) :
+    Option (List Nat × List Nat) :=
+  observeDiagramIn demo name cv args slots
+
+/-- The run of the diagram of a transition has the result of the run of the function, and no
+result when the function reverts. -/
+def diagramAgreesIn (c : Stele.ContractDecl) (name : String) (cv : Nat)
+    (args slots : List Nat) : Bool :=
+  match observeIn c name 64 cv args slots with
+  | .returned values after => observeDiagramIn c name cv args slots == some (values, after)
+  | .reverted => observeDiagramIn c name cv args slots == none
+  | _ => false
+
 /-- The run of the diagram has the result of the run of the function, and no result when the
 function reverts. -/
 def diagramAgrees (name : String) (cv : Nat) (args slots : List Nat) : Bool :=
-  match observe name 64 cv args slots with
-  | .returned values after => observeDiagram name cv args slots == some (values, after)
-  | .reverted => observeDiagram name cv args slots == none
-  | _ => false
+  diagramAgreesIn demo name cv args slots
 
 -- A declaration, a write of storage, and a read of storage, modulo `2 ^ 256`.
 #guard observe "update" 64 0 [3, 4] [10, 0] == .returned [22] [25, 0]
@@ -236,5 +293,18 @@ def diagramAgrees (name : String) (cv : Nat) (args slots : List Nat) : Bool :=
 #guard diagramAgrees "fill" 0 [5] [0, 7, 7, 7, 7, 0]
 #guard diagramAgrees "pay" 9 [30] [0]
 #guard diagramAgrees "blocks" 0 [5] []
+
+-- The 20-variable `wideContract.compute`: both branches, loop, storage, deep return, and reverts.
+#guard observeIn wideContract "compute" 64 0 [2, 3, 4, 5, 1, 3] [100, 0] ==
+  .returned [176, 3] [250, 50]
+#guard observeIn wideContract "compute" 64 0 [2, 3, 4, 5, 0, 2] [10, 99] ==
+  .returned [78, 3] [62, 26]
+#guard observeIn wideContract "compute" 64 0 [1, 2, 3, 4, 1, 0] [5, 7] ==
+  .returned [14, 2] [5, 34]
+#guard observeIn wideContract "compute" 64 0 [2, 3, 4, 0, 1, 3] [100, 0] == .reverted
+#guard observeIn wideContract "compute" 64 1 [2, 3, 4, 5, 1, 3] [100, 0] == .reverted
+#guard diagramAgreesIn wideContract "compute" 0 [2, 3, 4, 5, 1, 3] [100, 0]
+#guard diagramAgreesIn wideContract "compute" 0 [2, 3, 4, 5, 0, 2] [10, 99]
+#guard diagramAgreesIn wideContract "compute" 0 [2, 3, 4, 0, 1, 3] [100, 0]
 
 end Frontend.Checks

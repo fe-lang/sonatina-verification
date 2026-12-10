@@ -44,6 +44,15 @@ def triangle : List Opcode :=
     .jumpdest,
     .push0, .push0, .revert ]
 
+/-- Out-of-order `MSTORE`, `MLOAD` past the written end (expanding `activeWords`), overwrite of a
+spill slot, and slice `RETURN` starting at byte offset `64` (`[slot2, slot3]`). -/
+def memorySlice : List Opcode :=
+  [ .push 0 11, .push 0 64, .mstore,
+    .push 0 96, .mload,
+    .push 0 22, .push0, .mstore,
+    .push0, .mload,
+    .add, .push 0 96, .mstore,
+    .push 0 64, .push 0 64, .ret ]
 /-- Eight words: `17 / 3`, `17 % 3`, `17 / 0`, `17 % 0`, `0 - 1`, `(2 ^ 256 - 1) * 2`, the
 size of the data of the call, and `2 < 3`. -/
 def arithmetic : List Opcode :=
@@ -102,7 +111,8 @@ slots: the bound of the gas, with the returned words and the first storage slots
 def machineRun (code : List Opcode) (fuel : Nat) (cd : CallData) (slots : List Nat) :
     Option (Nat × Option (List Nat × List Nat)) :=
   (Machine.run cd code fuel
-      { pc := 0, stack := [], memory := [], storage := fun k => (nth? slots k).getD 0 }).map
+      { pc := 0, stack := [], memory := [], activeWords := 0,
+        storage := fun k => (nth? slots k).getD 0 }).map
     fun p => (p.1, p.2.map fun r => (r.1, (List.range slots.length).map r.2))
 
 example : machineRun sum 8 (call 0 []) [] = some (22, some ([12], [])) := by decide +kernel
@@ -123,6 +133,9 @@ example : machineRun triangle 100 (call 1 [3]) [] = some (20, none) := by decide
 
 example : machineRun arithmetic 100 (call 0 [3]) [] =
     some (148, some ([5, 2, 0, 0, 2 ^ 256 - 1, 2 ^ 256 - 2, 36, 1], [])) := by decide +kernel
+
+example : machineRun memorySlice 100 (call 0 []) [] = some (55, some ([11, 22], [])) := by
+  decide +kernel
 
 /-! ### Axiom audit -/
 
@@ -183,9 +196,25 @@ example : machineRun arithmetic 100 (call 0 [3]) [] =
 
 /-! #### `Sonatina.EvmMachine` -/
 
+/-- info: 'Sonatina.maxNat' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.maxNat
+
 /-- info: 'Sonatina.exchange' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.exchange
+
+/-- info: 'Sonatina.memRead' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.memRead
+
+/-- info: 'Sonatina.memWrite' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.memWrite
+
+/-- info: 'Sonatina.memSlice' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.memSlice
 
 /-- info: 'Sonatina.memoryGas' does not depend on any axioms -/
 #guard_msgs in

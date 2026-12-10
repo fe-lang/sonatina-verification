@@ -167,7 +167,7 @@ abbrev Result := Option (Option (List Nat × List Nat))
 /-- The run of the machine on a code, at most 2000 steps from the empty stack, the position
 `0`, and the empty memory. -/
 def machineRun (code : List Opcode) (c : Call) : Result :=
-  (Machine.run (callData c) code 2000 ⟨0, [], [], machineStore c⟩).map
+  (Machine.run (callData c) code 2000 ⟨0, [], [], 0, machineStore c⟩).map
     fun p => p.2.map fun r => (r.1, [r.2 0, r.2 10, r.2 11, r.2 12, r.2 13])
 
 /-- The run of a function, at most 64 rounds of each loop. -/
@@ -300,6 +300,38 @@ example : report (compileDiagram evmOpCode 2 0 [0] addWords)
       some none]⟩ := by
   decide +kernel
 
+/-- A 17-variable function (`14` parameters and `3` locals) that triggers boundary-window spilling
+(`diagramMaxLive = 19`, `diagramSpillSlots = 14`), exercising spilled parameters, arithmetic on
+spilled and stack-resident variables, storage slot `0` read/write, and returning both spilled
+(`x₁₆`, `x₁₃`) and stack-resident (`x₀`) variables. -/
+def wideFun : SFun :=
+  { params := 14, locals := 3
+    body := .seq (.assign 16 (.bin .add (.var 0) (.var 13)))
+      (.sstore 0 (.bin .add (.sload 0) (.var 16)))
+    rets := [16, 13, 0] }
+
+/-- Calls of `wideFun`. -/
+def wideFunCalls : List Call :=
+  [ call 0 [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10] 100
+  , call 0 [2 ^ 256 - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] 7 ]
+
+/-- `wideFun` compiles with boundary-window spilling (`235` opcodes, `355` bytes) and matches
+`SFun.run` on every call; the call with one byte less of data reverts at the size test. -/
+example : report (compileFunction wideFun)
+      (wideFunCalls ++ [short (call 0 [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10] 100)]) =
+    some ⟨235, 355, wideFunCalls.map (sourceRun wideFun) ++ [some none]⟩ := by
+  decide +kernel
+
+/-- Concrete expected results of `wideFunCalls`. -/
+example : wideFunCalls.map (sourceRun wideFun) =
+    [ some (some ([15, 10, 5], [115, 0, 0, 0, 0]))
+    , some (some ([0, 1, 2 ^ 256 - 1], [7, 0, 0, 0, 0])) ] := by
+  decide +kernel
+
+/-- `returnVarsK` supports deep return variables when `K > 0`. -/
+example : (returnVarsK 12 18 [17, 13, 0]).isSome = true := by decide +kernel
+example : returnVarsK 12 18 [18] = none := by decide +kernel
+
 /-! ### Functions and diagrams with no machine code -/
 
 /-- The input case of the diagram does not have the variables of the entry. -/
@@ -326,6 +358,18 @@ example : compileFunction { mulAdd with rets := [3] } = none := by decide +kerne
 #guard_msgs in
 #print axioms loadVars
 
+/-- info: 'Sonatina.storeSpillArgs' does not depend on any axioms -/
+#guard_msgs in
+#print axioms storeSpillArgs
+
+/-- info: 'Sonatina.loadVarsK' does not depend on any axioms -/
+#guard_msgs in
+#print axioms loadVarsK
+
+/-- info: 'Sonatina.fetchVarK' does not depend on any axioms -/
+#guard_msgs in
+#print axioms fetchVarK
+
 /-- info: 'Sonatina.dupVar' does not depend on any axioms -/
 #guard_msgs in
 #print axioms dupVar
@@ -334,13 +378,25 @@ example : compileFunction { mulAdd with rets := [3] } = none := by decide +kerne
 #guard_msgs in
 #print axioms storeVars
 
+/-- info: 'Sonatina.storeVarsK' does not depend on any axioms -/
+#guard_msgs in
+#print axioms storeVarsK
+
 /-- info: 'Sonatina.returnOps' does not depend on any axioms -/
 #guard_msgs in
 #print axioms returnOps
 
+/-- info: 'Sonatina.returnOpsK' does not depend on any axioms -/
+#guard_msgs in
+#print axioms returnOpsK
+
 /-- info: 'Sonatina.returnVars' does not depend on any axioms -/
 #guard_msgs in
 #print axioms returnVars
+
+/-- info: 'Sonatina.returnVarsK' does not depend on any axioms -/
+#guard_msgs in
+#print axioms returnVarsK
 
 /-- info: 'Sonatina.revertCode' does not depend on any axioms -/
 #guard_msgs in
@@ -354,9 +410,17 @@ example : compileFunction { mulAdd with rets := [3] } = none := by decide +kerne
 #guard_msgs in
 #print axioms codePrefix
 
+/-- info: 'Sonatina.codePrefixK' does not depend on any axioms -/
+#guard_msgs in
+#print axioms codePrefixK
+
 /-- info: 'Sonatina.codeSuffix' does not depend on any axioms -/
 #guard_msgs in
 #print axioms codeSuffix
+
+/-- info: 'Sonatina.codeSuffixK' does not depend on any axioms -/
+#guard_msgs in
+#print axioms codeSuffixK
 
 /-- info: 'Sonatina.iftrue_revertLabel' does not depend on any axioms -/
 #guard_msgs in
@@ -369,6 +433,10 @@ example : compileFunction { mulAdd with rets := [3] } = none := by decide +kerne
 /-- info: 'Sonatina.wrapCode' does not depend on any axioms -/
 #guard_msgs in
 #print axioms wrapCode
+
+/-- info: 'Sonatina.wrapCodeK' does not depend on any axioms -/
+#guard_msgs in
+#print axioms wrapCodeK
 
 /-- info: 'Sonatina.fallthroughBody' does not depend on any axioms -/
 #guard_msgs in
@@ -429,6 +497,10 @@ example : compileFunction { mulAdd with rets := [3] } = none := by decide +kerne
 /-- info: 'Sonatina.Checks.EvmFunction.fill' does not depend on any axioms -/
 #guard_msgs in
 #print axioms fill
+
+/-- info: 'Sonatina.Checks.EvmFunction.wideFun' does not depend on any axioms -/
+#guard_msgs in
+#print axioms wideFun
 
 /-- info: 'Sonatina.Checks.EvmFunction.addWords' does not depend on any axioms -/
 #guard_msgs in

@@ -127,7 +127,7 @@ variable {contract : Stele.ContractDecl} {name : String} {c : Compiled} {cd : Ca
 arguments reverts. -/
 theorem transition_short (h : compileTransition contract name = .ok c)
     (hshort : wrap256 cd.size < 4 + 32 * c.function.params) (σ : Nat → Nat) :
-    ∃ g, Machine.Ends cd c.code ⟨0, [], [], σ⟩ g none :=
+    ∃ g, Machine.Ends cd c.code ⟨0, [], [], 0, σ⟩ g none :=
   compileFunction_short (compileTransition_eq_ok h).2.2.2.2 hshort σ
 
 /-- A call of the function of a transition with returned words is a run of the machine code
@@ -141,7 +141,7 @@ theorem transition_returns (h : compileTransition contract name = .ok c)
       (some (out, store')))
     (hrel : c.layout.Rel (stateOf store) σ) :
     ∃ σ' g, c.layout.Rel (stateOf store') σ' ∧ (∀ k, ¬ c.layout.Owns k → σ' k = σ k) ∧
-      Machine.Ends cd c.code ⟨0, [], [], σ⟩ g (some (out, σ')) :=
+      Machine.Ends cd c.code ⟨0, [], [], 0, σ⟩ g (some (out, σ')) :=
   have hc := compileTransition_eq_ok h
   compileFunction_returns hc.2.2.2.2 hc.2.2.1 hc.2.2.2.1 hlong hexec hrel
 
@@ -152,7 +152,7 @@ theorem transition_reverts (h : compileTransition contract name = .ok c)
     {store : Store} {σ : Nat → Nat}
     (hexec : c.function.Exec cd.callvalue (cd.args c.function.params) store none)
     (hrel : c.layout.Rel (stateOf store) σ) :
-    ∃ g, Machine.Ends cd c.code ⟨0, [], [], σ⟩ g none :=
+    ∃ g, Machine.Ends cd c.code ⟨0, [], [], 0, σ⟩ g none :=
   have hc := compileTransition_eq_ok h
   compileFunction_reverts hc.2.2.2.2 hc.2.2.1 hc.2.2.2.1 hlong hexec hrel
 

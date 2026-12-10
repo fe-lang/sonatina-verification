@@ -363,28 +363,29 @@ end Listings
 
 namespace Machine
 
-variable {cd : CallData} {code : List Opcode} {p : Nat} {st mem : List Nat} {σ : Nat → Nat}
+variable {cd : CallData} {code : List Opcode} {p : Nat} {st mem : List Nat} {aw : Nat}
+  {σ : Nat → Nat}
 
 /-- The step at an opcode of the program is the step of the opcode in the bound of the
 stack. -/
 private theorem step_eq_of_nth {o : Opcode} (ho : nth? code p = some o) :
-    Machine.step cd code ⟨p, st, mem, σ⟩ =
-      (Machine.exec cd code ⟨p, st, mem, σ⟩ o).bind bounded := by
+    Machine.step cd code ⟨p, st, mem, aw, σ⟩ =
+      (Machine.exec cd code ⟨p, st, mem, aw, σ⟩ o).bind bounded := by
   unfold step
-  rw [show nth? code (Machine.pc ⟨p, st, mem, σ⟩) = some o from ho]
+  rw [show nth? code (Machine.pc ⟨p, st, mem, aw, σ⟩) = some o from ho]
   rfl
 
 /-- The bound of the gas at an opcode of the program is the bound of the opcode. -/
 private theorem gasBound_of_nth {o : Opcode} (ho : nth? code p = some o) :
-    Machine.gasBound code ⟨p, st, mem, σ⟩ = o.gasBound mem.length := by
+    Machine.gasBound code ⟨p, st, mem, aw, σ⟩ = o.gasBound aw st := by
   unfold gasBound
-  rw [show nth? code (Machine.pc ⟨p, st, mem, σ⟩) = some o from ho]
+  rw [show nth? code (Machine.pc ⟨p, st, mem, aw, σ⟩) = some o from ho]
 
 /-- A step at an opcode with a next configuration is this configuration, in the bound of the
 stack. -/
 private theorem step_next {o : Opcode} {m₁ : Machine} {s : Step} (ho : nth? code p = some o)
-    (he : Machine.exec cd code ⟨p, st, mem, σ⟩ o = some (.next m₁))
-    (hs : Machine.step cd code ⟨p, st, mem, σ⟩ = some s) :
+    (he : Machine.exec cd code ⟨p, st, mem, aw, σ⟩ o = some (.next m₁))
+    (hs : Machine.step cd code ⟨p, st, mem, aw, σ⟩ = some s) :
     s = .next m₁ ∧ m₁.stack.length ≤ 1024 := by
   rw [step_eq_of_nth ho, he] at hs
   have hs' : bounded (.next m₁) = some s := hs
@@ -397,29 +398,29 @@ private theorem step_next {o : Opcode} {m₁ : Machine} {s : Step} (ho : nth? co
 
 /-- An opcode with a next configuration in the bound of the stack has this step. -/
 private theorem step_of_next {o : Opcode} {m₁ : Machine} (ho : nth? code p = some o)
-    (he : Machine.exec cd code ⟨p, st, mem, σ⟩ o = some (.next m₁))
+    (he : Machine.exec cd code ⟨p, st, mem, aw, σ⟩ o = some (.next m₁))
     (hl : m₁.stack.length ≤ 1024) :
-    Machine.step cd code ⟨p, st, mem, σ⟩ = some (.next m₁) := by
+    Machine.step cd code ⟨p, st, mem, aw, σ⟩ = some (.next m₁) := by
   rw [step_eq_of_nth ho, he]
   show bounded (.next m₁) = _
   rw [bounded, if_pos hl]
 
 /-- `JUMPDEST` goes to the next opcode. -/
 private theorem exec_jumpdest :
-    Machine.exec cd code ⟨p, st, mem, σ⟩ .jumpdest = some (.next ⟨p + 1, st, mem, σ⟩) :=
+    Machine.exec cd code ⟨p, st, mem, aw, σ⟩ .jumpdest = some (.next ⟨p + 1, st, mem, aw, σ⟩) :=
   rfl
 
 /-- The push of an address below `2 ^ 16` puts the address on the stack. -/
 private theorem exec_pushAddress {a : Nat} (ha : a < 2 ^ 16) :
-    Machine.exec cd code ⟨p, st, mem, σ⟩ (pushAddress a) =
-      some (.next ⟨p + 1, a :: st, mem, σ⟩) := by
+    Machine.exec cd code ⟨p, st, mem, aw, σ⟩ (pushAddress a) =
+      some (.next ⟨p + 1, a :: st, mem, aw, σ⟩) := by
   have hmod : a % 256 ^ (1 + 1) = a := Nat.mod_eq_of_lt (Nat.lt_of_lt_of_eq ha (by decide))
-  show some (Step.next ⟨p + 1, a % 256 ^ (1 + 1) :: st, mem, σ⟩) = _
+  show some (Step.next ⟨p + 1, a % 256 ^ (1 + 1) :: st, mem, aw, σ⟩) = _
   rw [hmod]
 
 /-- `JUMP` to a valid target goes to the `JUMPDEST` of the target. -/
 private theorem exec_jump {a k : Nat} (hk : jumpTarget code a = some k) :
-    Machine.exec cd code ⟨p, a :: st, mem, σ⟩ .jump = some (.next ⟨k, st, mem, σ⟩) := by
+    Machine.exec cd code ⟨p, a :: st, mem, aw, σ⟩ .jump = some (.next ⟨k, st, mem, aw, σ⟩) := by
   show (jumpTarget code a).map _ = _
   rw [hk]
   rfl
@@ -428,16 +429,16 @@ private theorem exec_jump {a k : Nat} (hk : jumpTarget code a = some k) :
 target. -/
 private theorem exec_jumpi_taken {a k flag : Nat} (hk : jumpTarget code a = some k)
     (hflag : flag ≠ 0) :
-    Machine.exec cd code ⟨p, a :: flag :: st, mem, σ⟩ .jumpi =
-      some (.next ⟨k, st, mem, σ⟩) := by
+    Machine.exec cd code ⟨p, a :: flag :: st, mem, aw, σ⟩ .jumpi =
+      some (.next ⟨k, st, mem, aw, σ⟩) := by
   show (if flag = 0 then _ else (jumpTarget code a).map _) = _
   rw [if_neg hflag, hk]
   rfl
 
 /-- `JUMPI` on the flag zero goes to the next opcode. -/
 private theorem exec_jumpi_skipped {a : Nat} :
-    Machine.exec cd code ⟨p, a :: 0 :: st, mem, σ⟩ .jumpi =
-      some (.next ⟨p + 1, st, mem, σ⟩) :=
+    Machine.exec cd code ⟨p, a :: 0 :: st, mem, aw, σ⟩ .jumpi =
+      some (.next ⟨p + 1, st, mem, aw, σ⟩) :=
   rfl
 
 end Machine
@@ -539,13 +540,13 @@ end StackRel
 /-! ### Related steps of an opcode -/
 
 /-- The relation of the results of a step in two runs: two next configurations at the opcodes
-`q` and `q'` with stacks related at the shape `x`, the same memory, and the same storage; or
-the same end of the run. -/
+`q` and `q'` with stacks related at the shape `x`, the same memory, active-words count, and
+storage; or the same end of the run. -/
 inductive StepRel (R : Nat → Nat → Nat → Prop) (q q' : Nat) (x : Option (List Entry)) :
     Step → Step → Prop where
-  | next {ψ : List Entry} {st st' mem : List Nat} {σ : Nat → Nat} :
+  | next {ψ : List Entry} {st st' mem : List Nat} {aw : Nat} {σ : Nat → Nat} :
       x = some ψ → StackRel R ψ st st' →
-      StepRel R q q' x (.next ⟨q, st, mem, σ⟩) (.next ⟨q', st', mem, σ⟩)
+      StepRel R q q' x (.next ⟨q, st, mem, aw, σ⟩) (.next ⟨q', st', mem, aw, σ⟩)
   | returned (data : List Nat) (σ : Nat → Nat) :
       StepRel R q q' x (.returned data σ) (.returned data σ)
   | reverted : StepRel R q q' x .reverted .reverted
@@ -553,21 +554,22 @@ inductive StepRel (R : Nat → Nat → Nat → Prop) (q q' : Nat) (x : Option (L
 section Opcodes
 
 variable {R : Nat → Nat → Nat → Prop} {cd : CallData} {code code' : List Opcode} {p p' : Nat}
-  {ψ : List Entry} {x : Option (List Entry)} {st st' mem : List Nat} {σ : Nat → Nat} {s : Step}
+  {ψ : List Entry} {x : Option (List Entry)} {st st' mem : List Nat} {aw : Nat} {σ : Nat → Nat}
+  {s : Step}
 
 /-- Two related results are in the bound of the stack together. -/
 theorem StepRel.bounded {q q' : Nat} {s₀ s₀' : Step} (h : StepRel R q q' x s₀ s₀')
     (hb : Machine.bounded s₀ = some s) :
     ∃ s', Machine.bounded s₀' = some s' ∧ StepRel R q q' x s s' := by
   cases h with
-  | @next ψ₁ st₁ st₁' mem₁ σ₁ hx hrel =>
+  | @next ψ₁ st₁ st₁' mem₁ aw₁ σ₁ hx hrel =>
       by_cases hl : st₁.length ≤ 1024
-      · have hb' : Machine.bounded (.next ⟨q, st₁, mem₁, σ₁⟩) =
-            some (.next ⟨q, st₁, mem₁, σ₁⟩) := if_pos hl
+      · have hb' : Machine.bounded (.next ⟨q, st₁, mem₁, aw₁, σ₁⟩) =
+            some (.next ⟨q, st₁, mem₁, aw₁, σ₁⟩) := if_pos hl
         rw [hb'] at hb
         cases hb
         exact ⟨_, if_pos (hrel.length_eq ▸ hl), .next hx hrel⟩
-      · have hb' : Machine.bounded (.next ⟨q, st₁, mem₁, σ₁⟩) = none := if_neg hl
+      · have hb' : Machine.bounded (.next ⟨q, st₁, mem₁, aw₁, σ₁⟩) = none := if_neg hl
         rw [hb'] at hb
         cases hb
   | returned data σ₁ =>
@@ -580,33 +582,55 @@ theorem StepRel.bounded {q q' : Nat} {s₀ s₀' : Step} (h : StepRel R q q' x s
 /-- The push of one word in two runs. -/
 theorem push_rel (v : Nat) (hpost : Entry.next (.word :: ψ) = some x)
     (hrel : StackRel R ψ st st') :
-    StepRel R (p + 1) (p' + 1) x (.next ⟨p + 1, v :: st, mem, σ⟩)
-      (.next ⟨p' + 1, v :: st', mem, σ⟩) :=
+    StepRel R (p + 1) (p' + 1) x (.next ⟨p + 1, v :: st, mem, aw, σ⟩)
+      (.next ⟨p' + 1, v :: st', mem, aw, σ⟩) :=
   .next (Entry.next_eq_some hpost) (.cons rfl hrel)
 
 /-- An opcode from two words to one word in two runs. -/
 theorem binary_rel {f : Nat → Nat → Nat} (hpost : Entry.binary ψ = some x)
-    (hrel : StackRel R ψ st st') (he : Machine.binary ⟨p, st, mem, σ⟩ f = some s) :
-    ∃ s', Machine.binary ⟨p', st', mem, σ⟩ f = some s' ∧ StepRel R (p + 1) (p' + 1) x s s' := by
+    (hrel : StackRel R ψ st st') (he : Machine.binary ⟨p, st, mem, aw, σ⟩ f = some s) :
+    ∃ s', Machine.binary ⟨p', st', mem, aw, σ⟩ f = some s' ∧
+      StepRel R (p + 1) (p' + 1) x s s' := by
   obtain ⟨ψ₂, rfl, rfl⟩ := Entry.binary_eq_some hpost
   obtain ⟨a, b, t, t', rfl, rfl, ht⟩ := hrel.word_word_cons
   cases he
-  exact ⟨.next ⟨p' + 1, f a b :: t', mem, σ⟩, rfl, .next rfl (.cons rfl ht)⟩
+  exact ⟨.next ⟨p' + 1, f a b :: t', mem, aw, σ⟩, rfl, .next rfl (.cons rfl ht)⟩
 
 /-- An opcode from one word to one word in two runs. -/
 theorem unary_rel {f : Nat → Nat} (hpost : Entry.unary ψ = some x)
-    (hrel : StackRel R ψ st st') (he : Machine.unary ⟨p, st, mem, σ⟩ f = some s) :
-    ∃ s', Machine.unary ⟨p', st', mem, σ⟩ f = some s' ∧ StepRel R (p + 1) (p' + 1) x s s' := by
+    (hrel : StackRel R ψ st st') (he : Machine.unary ⟨p, st, mem, aw, σ⟩ f = some s) :
+    ∃ s', Machine.unary ⟨p', st', mem, aw, σ⟩ f = some s' ∧
+      StepRel R (p + 1) (p' + 1) x s s' := by
   obtain ⟨ψ₁, rfl, rfl⟩ := Entry.unary_eq_some hpost
   obtain ⟨a, t, t', rfl, rfl, ht⟩ := hrel.word_cons
   cases he
-  exact ⟨.next ⟨p' + 1, f a :: t', mem, σ⟩, rfl, .next rfl (.cons rfl ht)⟩
+  exact ⟨.next ⟨p' + 1, f a :: t', mem, aw, σ⟩, rfl, .next rfl (.cons rfl ht)⟩
+
+/-- Typed opcodes have the same gas bound on related stacks. -/
+theorem gasBound_rel {o : Opcode} (hpost : evmPlainPost o ψ = some x)
+    (hrel : StackRel R ψ st st') : o.gasBound aw st' = o.gasBound aw st := by
+  cases o with
+  | mload =>
+      obtain ⟨ψ₁, rfl, rfl⟩ := Entry.unary_eq_some hpost
+      obtain ⟨a, t, t', rfl, rfl, _⟩ := hrel.word_cons
+      rfl
+  | mstore =>
+      obtain ⟨ψ₂, rfl, rfl⟩ := Entry.takeTwo_eq_some hpost
+      obtain ⟨a, b, t, t', rfl, rfl, _⟩ := hrel.word_word_cons
+      rfl
+  | ret =>
+      obtain ⟨ψ₂, rfl, rfl⟩ := Entry.endTwo_eq_some hpost
+      obtain ⟨a, b, t, t', rfl, rfl, _⟩ := hrel.word_word_cons
+      rfl
+  | stop | add | mul | sub | div | mod | lt | gt | eq | iszero | callvalue | calldataload
+  | calldatasize | pop | sload | sstore | jump | jumpi | jumpdest | push0 | push _ _ | dup _
+  | swap _ | revert => rfl
 
 /-- An opcode with a type, other than `JUMP`, has related results in two runs with related
-stacks, the same memory, and the same storage. -/
+stacks, the same memory, active-words count, and storage. -/
 theorem exec_rel {o : Opcode} (hj : o ≠ .jump) (hpost : evmPlainPost o ψ = some x)
-    (hrel : StackRel R ψ st st') (he : Machine.exec cd code ⟨p, st, mem, σ⟩ o = some s) :
-    ∃ s', Machine.exec cd code' ⟨p', st', mem, σ⟩ o = some s' ∧
+    (hrel : StackRel R ψ st st') (he : Machine.exec cd code ⟨p, st, mem, aw, σ⟩ o = some s) :
+    ∃ s', Machine.exec cd code' ⟨p', st', mem, aw, σ⟩ o = some s' ∧
       StepRel R (p + 1) (p' + 1) x s s' := by
   cases o with
   | stop =>
@@ -625,18 +649,34 @@ theorem exec_rel {o : Opcode} (hj : o ≠ .jump) (hpost : evmPlainPost o ψ = so
       cases hrel with
       | @cons _ _ _ _ t t' _ ht =>
           cases he
-          exact ⟨.next ⟨p' + 1, t', mem, σ⟩, rfl, .next rfl ht⟩
+          exact ⟨.next ⟨p' + 1, t', mem, aw, σ⟩, rfl, .next rfl ht⟩
+  | mload =>
+      obtain ⟨ψ₁, rfl, rfl⟩ := Entry.unary_eq_some hpost
+      obtain ⟨a, t, t', rfl, rfl, ht⟩ := hrel.word_cons
+      have he' : (if a % 32 = 0 then
+          some (Step.next ⟨p + 1, memRead mem (a / 32) :: t, mem, maxNat aw (a / 32 + 1), σ⟩)
+        else none) = some s := he
+      by_cases ha : a % 32 = 0
+      · rw [if_pos ha] at he'
+        cases he'
+        refine ⟨.next ⟨p' + 1, memRead mem (a / 32) :: t', mem, maxNat aw (a / 32 + 1), σ⟩,
+          ?_, .next rfl (.cons rfl ht)⟩
+        show (if a % 32 = 0 then _ else none) = _
+        rw [if_pos ha]
+      · rw [if_neg ha] at he'
+        cases he'
   | mstore =>
       obtain ⟨ψ₂, rfl, rfl⟩ := Entry.takeTwo_eq_some hpost
       obtain ⟨a, b, t, t', rfl, rfl, ht⟩ := hrel.word_word_cons
-      have he' : (if a = 32 * mem.length then
-          some (Step.next ⟨p + 1, t, mem ++ [b], σ⟩) else none) = some s := he
-      by_cases ha : a = 32 * mem.length
+      have he' : (if a % 32 = 0 then
+          some (Step.next ⟨p + 1, t, memWrite mem (a / 32) b, maxNat aw (a / 32 + 1), σ⟩)
+        else none) = some s := he
+      by_cases ha : a % 32 = 0
       · rw [if_pos ha] at he'
         cases he'
-        refine ⟨.next ⟨p' + 1, t', mem ++ [b], σ⟩, ?_, .next rfl ht⟩
-        show (if a = 32 * mem.length then
-          some (Step.next ⟨p' + 1, t', mem ++ [b], σ⟩) else none) = _
+        refine ⟨.next ⟨p' + 1, t', memWrite mem (a / 32) b, maxNat aw (a / 32 + 1), σ⟩,
+          ?_, .next rfl ht⟩
+        show (if a % 32 = 0 then _ else none) = _
         rw [if_pos ha]
       · rw [if_neg ha] at he'
         cases he'
@@ -644,45 +684,46 @@ theorem exec_rel {o : Opcode} (hj : o ≠ .jump) (hpost : evmPlainPost o ψ = so
       obtain ⟨ψ₂, rfl, rfl⟩ := Entry.takeTwo_eq_some hpost
       obtain ⟨k, v, t, t', rfl, rfl, ht⟩ := hrel.word_word_cons
       cases he
-      exact ⟨.next ⟨p' + 1, t', mem, fun j => if j = k then v else σ j⟩, rfl, .next rfl ht⟩
+      exact ⟨.next ⟨p' + 1, t', mem, aw, fun j => if j = k then v else σ j⟩, rfl, .next rfl ht⟩
   | jump => exact absurd rfl hj
   | jumpi | jumpdest => cases hpost
   | dup n =>
       obtain ⟨e, hn, rfl⟩ := Entry.dupAt_eq_some hpost
       obtain ⟨v, v', hv, hv', hr⟩ := hrel.nth hn
       have he' : (nth? st n.val).map
-          (fun v => Machine.advance ⟨p, st, mem, σ⟩ (v :: st)) = some s := he
+          (fun v => Machine.advance ⟨p, st, mem, aw, σ⟩ (v :: st)) = some s := he
       rw [hv] at he'
       cases he'
-      refine ⟨.next ⟨p' + 1, v' :: st', mem, σ⟩, ?_, .next rfl (.cons hr hrel)⟩
-      show (nth? st' n.val).map (fun v => Machine.advance ⟨p', st', mem, σ⟩ (v :: st')) = _
+      refine ⟨.next ⟨p' + 1, v' :: st', mem, aw, σ⟩, ?_, .next rfl (.cons hr hrel)⟩
+      show (nth? st' n.val).map (fun v => Machine.advance ⟨p', st', mem, aw, σ⟩ (v :: st')) = _
       rw [hv']
       rfl
   | swap n =>
       obtain ⟨ψ₁, hsw, rfl⟩ := Entry.swapAt_eq_some hpost
       obtain ⟨t, t', ht, ht', hrel₁⟩ := hrel.swap hsw
-      have he' : (exchange st n.val).map (Machine.advance ⟨p, st, mem, σ⟩) = some s := he
+      have he' : (exchange st n.val).map (Machine.advance ⟨p, st, mem, aw, σ⟩) = some s := he
       rw [ht] at he'
       cases he'
-      refine ⟨.next ⟨p' + 1, t', mem, σ⟩, ?_, .next rfl hrel₁⟩
-      show (exchange st' n.val).map (Machine.advance ⟨p', st', mem, σ⟩) = _
+      refine ⟨.next ⟨p' + 1, t', mem, aw, σ⟩, ?_, .next rfl hrel₁⟩
+      show (exchange st' n.val).map (Machine.advance ⟨p', st', mem, aw, σ⟩) = _
       rw [ht']
       rfl
   | ret =>
       obtain ⟨ψ₂, rfl, rfl⟩ := Entry.endTwo_eq_some hpost
       obtain ⟨a, b, t, t', rfl, rfl, _⟩ := hrel.word_word_cons
-      have he' : (if a = 0 then
-          if b = 32 * mem.length then some (Step.returned mem σ) else none
+      have he' : (if a % 32 = 0 then
+          if b % 32 = 0 then
+            some (Step.returned (memSlice mem (a / 32) (b / 32)) σ)
+          else none
         else none) = some s := he
-      by_cases ha : a = 0
+      by_cases ha : a % 32 = 0
       · rw [if_pos ha] at he'
-        by_cases hb : b = 32 * mem.length
+        by_cases hb : b % 32 = 0
         · rw [if_pos hb] at he'
           cases he'
-          refine ⟨.returned mem σ, ?_, .returned mem σ⟩
-          show (if a = 0 then
-              if b = 32 * mem.length then some (Step.returned mem σ) else none
-            else none) = _
+          refine ⟨.returned (memSlice mem (a / 32) (b / 32)) σ, ?_,
+            .returned (memSlice mem (a / 32) (b / 32)) σ⟩
+          show (if a % 32 = 0 then if b % 32 = 0 then _ else none else none) = _
           rw [if_pos ha, if_pos hb]
         · rw [if_neg hb] at he'
           cases he'
@@ -788,47 +829,47 @@ def RetRel (stackOf : L → List Entry) (addr addr' : L → Nat) (l' : List (Poi
   ∃ ℓ, ℓ ∈ binders l' ∧ stackOf ℓ = Entry.words k ∧ v = addr ℓ ∧ v' = addr' ℓ
 
 /-- The relation of a configuration of the run of `assembleAt addr l` to a configuration of
-the run of `assembleAt addr' l'`, with the same memory and the same storage. -/
+the run of `assembleAt addr' l'`, with the same memory, active-words count, and storage. -/
 inductive Sim (stackOf : L → List Entry) (addr addr' : L → Nat)
     (l l' : List (Point evmTarget L)) : Machine → Machine → Prop where
   /-- The two runs are before a point of their listings: the rest of `l'` is the rest of `l`
   without some jumps and binders, it has a type from the shape `ψ`, and the stacks are related
   at `ψ`. -/
   | boundary {a b a' b' : List (Point evmTarget L)} {ψ : List Entry} {p p' : Nat}
-      {st st' mem : List Nat} {σ : Nat → Nat} :
+      {st st' mem : List Nat} {aw : Nat} {σ : Nat → Nat} :
       l = a ++ b → l' = a' ++ b' → Elides b b' → listingPost stackOf b' (some ψ) ≠ none →
       StackRel (RetRel stackOf addr addr' l') ψ st st' →
       p = (assembleAt addr a).length → p' = (assembleAt addr' a').length →
-      Sim stackOf addr addr' l l' ⟨p, st, mem, σ⟩ ⟨p', st', mem, σ⟩
+      Sim stackOf addr addr' l l' ⟨p, st, mem, aw, σ⟩ ⟨p', st', mem, aw, σ⟩
   /-- The two runs are after the push of the address of a jump of the two listings, with
   stacks below the address related at the shape of the label. -/
   | goto {a b a' b' : List (Point evmTarget L)} {ℓ : L} {p p' : Nat} {st st' mem : List Nat}
-      {σ : Nat → Nat} :
+      {aw : Nat} {σ : Nat → Nat} :
       l = a ++ .jump .goto ℓ :: b → l' = a' ++ .jump .goto ℓ :: b' →
       StackRel (RetRel stackOf addr addr' l') (stackOf ℓ) st st' →
       p = (assembleAt addr a).length + 1 → p' = (assembleAt addr' a').length + 1 →
-      Sim stackOf addr addr' l l' ⟨p, addr ℓ :: st, mem, σ⟩ ⟨p', addr' ℓ :: st', mem, σ⟩
+      Sim stackOf addr addr' l l' ⟨p, addr ℓ :: st, mem, aw, σ⟩ ⟨p', addr' ℓ :: st', mem, aw, σ⟩
   /-- The two runs are after the push of the address of a jump on a flag of the two listings,
   with the same flag below the address and stacks below the flag related at the shape of the
   label. -/
   | iftrue {a b a' b' : List (Point evmTarget L)} {ℓ : L} {p p' flag : Nat}
-      {st st' mem : List Nat} {σ : Nat → Nat} :
+      {st st' mem : List Nat} {aw : Nat} {σ : Nat → Nat} :
       l = a ++ .jump .iftrue ℓ :: b → l' = a' ++ .jump .iftrue ℓ :: b' → Elides b b' →
       listingPost stackOf b' (some (stackOf ℓ)) ≠ none →
       StackRel (RetRel stackOf addr addr' l') (stackOf ℓ) st st' →
       p = (assembleAt addr a).length + 1 → p' = (assembleAt addr' a').length + 1 →
-      Sim stackOf addr addr' l l' ⟨p, addr ℓ :: flag :: st, mem, σ⟩
-        ⟨p', addr' ℓ :: flag :: st', mem, σ⟩
+      Sim stackOf addr addr' l l' ⟨p, addr ℓ :: flag :: st, mem, aw, σ⟩
+        ⟨p', addr' ℓ :: flag :: st', mem, aw, σ⟩
   /-- The first run is after the push of the address of a jump to the label of the next binder,
   and the listing `l'` does not have this jump: the second run is before the point of `l'`
   after it. -/
   | dropped {a b a' b' : List (Point evmTarget L)} {ℓ : L} {ψ : List Entry} {p p' : Nat}
-      {st st' mem : List Nat} {σ : Nat → Nat} :
+      {st st' mem : List Nat} {aw : Nat} {σ : Nat → Nat} :
       l = a ++ .jump .goto ℓ :: .label ℓ :: b → l' = a' ++ b' → Elides (.label ℓ :: b) b' →
       listingPost stackOf b' (some ψ) ≠ none →
       StackRel (RetRel stackOf addr addr' l') ψ st st' →
       p = (assembleAt addr a).length + 1 → p' = (assembleAt addr' a').length →
-      Sim stackOf addr addr' l l' ⟨p, addr ℓ :: st, mem, σ⟩ ⟨p', st', mem, σ⟩
+      Sim stackOf addr addr' l l' ⟨p, addr ℓ :: st, mem, aw, σ⟩ ⟨p', st', mem, aw, σ⟩
 
 /-- The result `s` of a step of the first run from `m` has its part in the second run from
 `m'`: no step, with the next configuration of the first run related to `m'`; one step with the
@@ -865,16 +906,16 @@ structure Elision (stackOf : L → List Entry) (addr addr' : L → Nat)
 
 variable {stackOf : L → List Entry} {addr addr' : L → Nat} {l l' : List (Point evmTarget L)}
   {cd : CallData} {a b a' b' : List (Point evmTarget L)} {ℓ : L} {ψ : List Entry}
-  {p p' : Nat} {st st' mem : List Nat} {σ : Nat → Nat} {s : Step}
+  {p p' : Nat} {st st' mem : List Nat} {aw : Nat} {σ : Nat → Nat} {s : Step}
 
 /-- A step of the first run to a configuration that is related to the configuration of the
 second run. -/
 theorem Follows.of_stay {m₁ : Machine} {o : Opcode} {m' : Machine}
     (ho : nth? (assembleAt addr l) p = some o)
-    (he : Machine.exec cd (assembleAt addr l) ⟨p, st, mem, σ⟩ o = some (.next m₁))
+    (he : Machine.exec cd (assembleAt addr l) ⟨p, st, mem, aw, σ⟩ o = some (.next m₁))
     (hsim : Sim stackOf addr addr' l l' m₁ m')
-    (hs : Machine.step cd (assembleAt addr l) ⟨p, st, mem, σ⟩ = some s) :
-    Follows stackOf addr addr' l l' cd ⟨p, st, mem, σ⟩ m' s := by
+    (hs : Machine.step cd (assembleAt addr l) ⟨p, st, mem, aw, σ⟩ = some s) :
+    Follows stackOf addr addr' l l' cd ⟨p, st, mem, aw, σ⟩ m' s := by
   obtain ⟨rfl, _⟩ := Machine.step_next ho he hs
   exact .stay hsim
 
@@ -882,13 +923,13 @@ theorem Follows.of_stay {m₁ : Machine} {o : Opcode} {m' : Machine}
 configurations with the same number of words. -/
 theorem Follows.of_next {m₁ m₁' : Machine} {o o' : Opcode}
     (ho : nth? (assembleAt addr l) p = some o) (ho' : nth? (assembleAt addr' l') p' = some o')
-    (hgas : o'.gasBound mem.length = o.gasBound mem.length)
-    (he : Machine.exec cd (assembleAt addr l) ⟨p, st, mem, σ⟩ o = some (.next m₁))
-    (he' : Machine.exec cd (assembleAt addr' l') ⟨p', st', mem, σ⟩ o' = some (.next m₁'))
+    (hgas : o'.gasBound aw st' = o.gasBound aw st)
+    (he : Machine.exec cd (assembleAt addr l) ⟨p, st, mem, aw, σ⟩ o = some (.next m₁))
+    (he' : Machine.exec cd (assembleAt addr' l') ⟨p', st', mem, aw, σ⟩ o' = some (.next m₁'))
     (hlen : m₁'.stack.length = m₁.stack.length)
     (hsim : Sim stackOf addr addr' l l' m₁ m₁')
-    (hs : Machine.step cd (assembleAt addr l) ⟨p, st, mem, σ⟩ = some s) :
-    Follows stackOf addr addr' l l' cd ⟨p, st, mem, σ⟩ ⟨p', st', mem, σ⟩ s := by
+    (hs : Machine.step cd (assembleAt addr l) ⟨p, st, mem, aw, σ⟩ = some s) :
+    Follows stackOf addr addr' l l' cd ⟨p, st, mem, aw, σ⟩ ⟨p', st', mem, aw, σ⟩ s := by
   obtain ⟨rfl, hl⟩ := Machine.step_next ho he hs
   refine .next (Machine.step_of_next ho' he' (hlen ▸ hl)) ?_ hsim
   rw [Machine.gasBound_of_nth ho', Machine.gasBound_of_nth ho, hgas]
@@ -897,10 +938,10 @@ theorem Follows.of_next {m₁ m₁' : Machine} {o o' : Opcode}
 theorem Follows.label (hl : l = a ++ .label ℓ :: b) (hl' : l' = a' ++ .label ℓ :: b')
     (he : Elides b b') (htyped : listingPost stackOf (.label ℓ :: b') (some ψ) ≠ none)
     (hrel : StackRel (RetRel stackOf addr addr' l') ψ st st')
-    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, σ⟩ =
+    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, aw, σ⟩ =
       some s) :
-    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, σ⟩
-      ⟨(assembleAt addr' a').length, st', mem, σ⟩ s :=
+    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, aw, σ⟩
+      ⟨(assembleAt addr' a').length, st', mem, aw, σ⟩ s :=
   Follows.of_next (CodeAt.head (o := .jumpdest) (frag := []) (codeAt_point addr hl))
     (CodeAt.head (o := .jumpdest) (frag := []) (codeAt_point addr' hl')) rfl
     Machine.exec_jumpdest Machine.exec_jumpdest hrel.length_eq
@@ -914,10 +955,10 @@ theorem Follows.label (hl : l = a ++ .label ℓ :: b) (hl' : l' = a' ++ .label �
 theorem Follows.dropLabel (hl : l = a ++ .label ℓ :: b) (hl' : l' = a' ++ b')
     (he : Elides b b') (htyped : listingPost stackOf b' (some ψ) ≠ none)
     (hrel : StackRel (RetRel stackOf addr addr' l') ψ st st')
-    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, σ⟩ =
+    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, aw, σ⟩ =
       some s) :
-    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, σ⟩
-      ⟨(assembleAt addr' a').length, st', mem, σ⟩ s :=
+    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, aw, σ⟩
+      ⟨(assembleAt addr' a').length, st', mem, aw, σ⟩ s :=
   Follows.of_stay (CodeAt.head (o := .jumpdest) (frag := []) (codeAt_point addr hl))
     Machine.exec_jumpdest
     (.boundary (a := a ++ [Point.label ℓ]) (hl.trans (append_cons_eq ..)) hl' he htyped hrel
@@ -936,11 +977,11 @@ theorem address_lt (hℓ : ℓ ∈ binders l') : addr ℓ < 2 ^ 16 ∧ addr' ℓ
 
 /-- The addresses of a label that `l'` binds are valid targets of a jump in the two programs,
 and the two runs at these targets with stacks related at the shape of the label are related. -/
-theorem lands (hℓ : ℓ ∈ binders l') (mem : List Nat) (σ : Nat → Nat) {t t' : List Nat}
+theorem lands (hℓ : ℓ ∈ binders l') (mem : List Nat) (aw : Nat) (σ : Nat → Nat) {t t' : List Nat}
     (hrel : StackRel (RetRel stackOf addr addr' l') (stackOf ℓ) t t') :
     ∃ k k', jumpTarget (assembleAt addr l) (addr ℓ) = some k ∧
       jumpTarget (assembleAt addr' l') (addr' ℓ) = some k' ∧
-      Sim stackOf addr addr' l l' ⟨k, t, mem, σ⟩ ⟨k', t', mem, σ⟩ := by
+      Sim stackOf addr addr' l l' ⟨k, t, mem, aw, σ⟩ ⟨k', t', mem, aw, σ⟩ := by
   obtain ⟨a', b', hl'⟩ := exists_binder hℓ
   obtain ⟨a, b, hl, he⟩ := E.elides.split_binder hl'
   obtain ⟨x, hx⟩ := E.typed
@@ -953,9 +994,10 @@ theorem step_jump (hℓ : ℓ ∈ binders l') {t t' : List Nat}
     (ho : nth? (assembleAt addr l) p = some .jump)
     (ho' : nth? (assembleAt addr' l') p' = some .jump)
     (hrel : StackRel (RetRel stackOf addr addr' l') (stackOf ℓ) t t')
-    (hs : Machine.step cd (assembleAt addr l) ⟨p, addr ℓ :: t, mem, σ⟩ = some s) :
-    Follows stackOf addr addr' l l' cd ⟨p, addr ℓ :: t, mem, σ⟩ ⟨p', addr' ℓ :: t', mem, σ⟩ s := by
-  obtain ⟨k, k', hk, hk', hsim⟩ := E.lands hℓ mem σ hrel
+    (hs : Machine.step cd (assembleAt addr l) ⟨p, addr ℓ :: t, mem, aw, σ⟩ = some s) :
+    Follows stackOf addr addr' l l' cd ⟨p, addr ℓ :: t, mem, aw, σ⟩
+      ⟨p', addr' ℓ :: t', mem, aw, σ⟩ s := by
+  obtain ⟨k, k', hk, hk', hsim⟩ := E.lands hℓ mem aw σ hrel
   exact Follows.of_next ho ho' rfl (Machine.exec_jump hk) (Machine.exec_jump hk')
     hrel.length_eq hsim hs
 
@@ -966,10 +1008,10 @@ theorem step_plain {o : Opcode} {q : Point evmTarget L} {x : Option (List Entry)
     (hl : l = a ++ q :: b) (hl' : l' = a' ++ q :: b') (he : Elides b b')
     (hpost : evmPlainPost o ψ = some x) (htyped : listingPost stackOf b' x ≠ none)
     (hrel : StackRel (RetRel stackOf addr addr' l') ψ st st')
-    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, σ⟩ =
+    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, aw, σ⟩ =
       some s) :
-    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, σ⟩
-      ⟨(assembleAt addr' a').length, st', mem, σ⟩ s := by
+    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, aw, σ⟩
+      ⟨(assembleAt addr' a').length, st', mem, aw, σ⟩ s := by
   have ho : nth? (assembleAt addr l) (assembleAt addr a).length = some o :=
     CodeAt.head (frag := []) (hout addr ▸ codeAt_point addr hl)
   have ho' : nth? (assembleAt addr' l') (assembleAt addr' a').length = some o :=
@@ -985,7 +1027,7 @@ theorem step_plain {o : Opcode} {q : Point evmTarget L} {x : Option (List Entry)
         exact E.step_jump hℓ ho ho' ht hs
   · rw [Machine.step_eq_of_nth ho] at hs
     cases hexec : Machine.exec cd (assembleAt addr l)
-        ⟨(assembleAt addr a).length, st, mem, σ⟩ o with
+        ⟨(assembleAt addr a).length, st, mem, aw, σ⟩ o with
     | none =>
         rw [hexec] at hs
         cases hs
@@ -995,13 +1037,14 @@ theorem step_plain {o : Opcode} {q : Point evmTarget L} {x : Option (List Entry)
           (p' := (assembleAt addr' a').length) hj hpost hrel hexec
         obtain ⟨s', hb', hrel₁⟩ := hrel₀.bounded hs
         have hstep : Machine.step cd (assembleAt addr' l')
-            ⟨(assembleAt addr' a').length, st', mem, σ⟩ = some s' := by
+            ⟨(assembleAt addr' a').length, st', mem, aw, σ⟩ = some s' := by
           rw [Machine.step_eq_of_nth ho', hexec']
           exact hb'
         have hgas : Machine.gasBound (assembleAt addr' l')
-              ⟨(assembleAt addr' a').length, st', mem, σ⟩ =
-            Machine.gasBound (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, σ⟩ := by
+              ⟨(assembleAt addr' a').length, st', mem, aw, σ⟩ =
+            Machine.gasBound (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, aw, σ⟩ := by
           rw [Machine.gasBound_of_nth ho', Machine.gasBound_of_nth ho]
+          exact gasBound_rel hpost hrel
         cases hrel₁ with
         | next hx hrel₂ =>
             exact .next hstep hgas
@@ -1019,10 +1062,10 @@ theorem step_plain {o : Opcode} {q : Point evmTarget L} {x : Option (List Entry)
 /-- A step of the first run at the push of the address of a jump of the two listings. -/
 theorem step_goto (hl : l = a ++ .jump .goto ℓ :: b) (hl' : l' = a' ++ .jump .goto ℓ :: b')
     (hrel : StackRel (RetRel stackOf addr addr' l') (stackOf ℓ) st st')
-    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, σ⟩ =
+    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, aw, σ⟩ =
       some s) :
-    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, σ⟩
-      ⟨(assembleAt addr' a').length, st', mem, σ⟩ s := by
+    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, aw, σ⟩
+      ⟨(assembleAt addr' a').length, st', mem, aw, σ⟩ s := by
   have hℓ : ℓ ∈ binders l' := E.closed ℓ (by rw [hl']; exact mem_references_jump a' _ ℓ b')
   obtain ⟨ha, ha'⟩ := E.address_lt hℓ
   exact Follows.of_next
@@ -1037,10 +1080,10 @@ theorem step_iftrue (hl : l = a ++ .jump .iftrue ℓ :: b)
     (hl' : l' = a' ++ .jump .iftrue ℓ :: b') (he : Elides b b')
     (htyped : listingPost stackOf b' (some (stackOf ℓ)) ≠ none)
     (hrel : StackRel (RetRel stackOf addr addr' l') (.word :: stackOf ℓ) st st')
-    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, σ⟩ =
+    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, aw, σ⟩ =
       some s) :
-    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, σ⟩
-      ⟨(assembleAt addr' a').length, st', mem, σ⟩ s := by
+    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, aw, σ⟩
+      ⟨(assembleAt addr' a').length, st', mem, aw, σ⟩ s := by
   have hℓ : ℓ ∈ binders l' := E.closed ℓ (by rw [hl']; exact mem_references_jump a' _ ℓ b')
   obtain ⟨ha, ha'⟩ := E.address_lt hℓ
   obtain ⟨flag, t, t', rfl, rfl, ht⟩ := hrel.word_cons
@@ -1056,10 +1099,10 @@ theorem step_pushLabel (hl : l = a ++ .jump .pushLabel ℓ :: b)
     (hwords : stackOf ℓ = Entry.words (stackOf ℓ).length)
     (htyped : listingPost stackOf b' (some (.ret (stackOf ℓ).length :: ψ)) ≠ none)
     (hrel : StackRel (RetRel stackOf addr addr' l') ψ st st')
-    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, σ⟩ =
+    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, aw, σ⟩ =
       some s) :
-    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, σ⟩
-      ⟨(assembleAt addr' a').length, st', mem, σ⟩ s := by
+    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, aw, σ⟩
+      ⟨(assembleAt addr' a').length, st', mem, aw, σ⟩ s := by
   have hℓ : ℓ ∈ binders l' := E.closed ℓ (by rw [hl']; exact mem_references_jump a' _ ℓ b')
   obtain ⟨ha, ha'⟩ := E.address_lt hℓ
   have hret : RetRel stackOf addr addr' l' (stackOf ℓ).length (addr ℓ) (addr' ℓ) :=
@@ -1080,10 +1123,10 @@ theorem step_pushLabel (hl : l = a ++ .jump .pushLabel ℓ :: b)
 theorem step_dropGoto (hl : l = a ++ .jump .goto ℓ :: .label ℓ :: b) (hl' : l' = a' ++ b')
     (he : Elides (.label ℓ :: b) b') (htyped : listingPost stackOf b' (some ψ) ≠ none)
     (hrel : StackRel (RetRel stackOf addr addr' l') ψ st st')
-    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, σ⟩ =
+    (hs : Machine.step cd (assembleAt addr l) ⟨(assembleAt addr a).length, st, mem, aw, σ⟩ =
       some s) :
-    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, σ⟩
-      ⟨(assembleAt addr' a').length, st', mem, σ⟩ s :=
+    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length, st, mem, aw, σ⟩
+      ⟨(assembleAt addr' a').length, st', mem, aw, σ⟩ s :=
   Follows.of_stay
     (CodeAt.head (o := pushAddress (addr ℓ)) (frag := [.jump]) (codeAt_point addr hl))
     (Machine.exec_pushAddress
@@ -1095,9 +1138,9 @@ theorem step_goto_jump (hl : l = a ++ .jump .goto ℓ :: b)
     (hl' : l' = a' ++ .jump .goto ℓ :: b')
     (hrel : StackRel (RetRel stackOf addr addr' l') (stackOf ℓ) st st')
     (hs : Machine.step cd (assembleAt addr l)
-      ⟨(assembleAt addr a).length + 1, addr ℓ :: st, mem, σ⟩ = some s) :
-    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length + 1, addr ℓ :: st, mem, σ⟩
-      ⟨(assembleAt addr' a').length + 1, addr' ℓ :: st', mem, σ⟩ s :=
+      ⟨(assembleAt addr a).length + 1, addr ℓ :: st, mem, aw, σ⟩ = some s) :
+    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length + 1, addr ℓ :: st, mem, aw, σ⟩
+      ⟨(assembleAt addr' a').length + 1, addr' ℓ :: st', mem, aw, σ⟩ s :=
   E.step_jump (E.closed ℓ (by rw [hl']; exact mem_references_jump a' _ ℓ b'))
     (CodeAt.head (frag := [])
       (CodeAt.tail (o := pushAddress (addr ℓ)) (codeAt_point addr hl)))
@@ -1111,10 +1154,10 @@ theorem step_iftrue_jump {flag : Nat} (hl : l = a ++ .jump .iftrue ℓ :: b)
     (htyped : listingPost stackOf b' (some (stackOf ℓ)) ≠ none)
     (hrel : StackRel (RetRel stackOf addr addr' l') (stackOf ℓ) st st')
     (hs : Machine.step cd (assembleAt addr l)
-      ⟨(assembleAt addr a).length + 1, addr ℓ :: flag :: st, mem, σ⟩ = some s) :
+      ⟨(assembleAt addr a).length + 1, addr ℓ :: flag :: st, mem, aw, σ⟩ = some s) :
     Follows stackOf addr addr' l l' cd
-      ⟨(assembleAt addr a).length + 1, addr ℓ :: flag :: st, mem, σ⟩
-      ⟨(assembleAt addr' a').length + 1, addr' ℓ :: flag :: st', mem, σ⟩ s := by
+      ⟨(assembleAt addr a).length + 1, addr ℓ :: flag :: st, mem, aw, σ⟩
+      ⟨(assembleAt addr' a').length + 1, addr' ℓ :: flag :: st', mem, aw, σ⟩ s := by
   have ho : nth? (assembleAt addr l) ((assembleAt addr a).length + 1) = some .jumpi :=
     CodeAt.head (frag := []) (CodeAt.tail (o := pushAddress (addr ℓ)) (codeAt_point addr hl))
   have ho' : nth? (assembleAt addr' l') ((assembleAt addr' a').length + 1) = some .jumpi :=
@@ -1131,7 +1174,7 @@ theorem step_iftrue_jump {flag : Nat} (hl : l = a ++ .jump .iftrue ℓ :: b)
         (length_assembleAt_snoc addr' a' (.jump .iftrue ℓ)).symm) hs
   · have hℓ : ℓ ∈ binders l' :=
       E.closed ℓ (by rw [hl']; exact mem_references_jump a' _ ℓ b')
-    obtain ⟨k, k', hk, hk', hsim⟩ := E.lands hℓ mem σ hrel
+    obtain ⟨k, k', hk, hk', hsim⟩ := E.lands hℓ mem aw σ hrel
     exact Follows.of_next ho ho' rfl (Machine.exec_jumpi_taken hk hflag)
       (Machine.exec_jumpi_taken hk' hflag) hrel.length_eq hsim hs
 
@@ -1141,9 +1184,9 @@ theorem step_dropGoto_jump (hl : l = a ++ .jump .goto ℓ :: .label ℓ :: b)
     (htyped : listingPost stackOf b' (some ψ) ≠ none)
     (hrel : StackRel (RetRel stackOf addr addr' l') ψ st st')
     (hs : Machine.step cd (assembleAt addr l)
-      ⟨(assembleAt addr a).length + 1, addr ℓ :: st, mem, σ⟩ = some s) :
-    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length + 1, addr ℓ :: st, mem, σ⟩
-      ⟨(assembleAt addr' a').length, st', mem, σ⟩ s :=
+      ⟨(assembleAt addr a).length + 1, addr ℓ :: st, mem, aw, σ⟩ = some s) :
+    Follows stackOf addr addr' l l' cd ⟨(assembleAt addr a).length + 1, addr ℓ :: st, mem, aw, σ⟩
+      ⟨(assembleAt addr' a').length, st', mem, aw, σ⟩ s :=
   have hl₁ : l = (a ++ [.jump .goto ℓ]) ++ .label ℓ :: b := hl.trans (append_cons_eq ..)
   Follows.of_stay
     (CodeAt.head (frag := []) (CodeAt.tail (o := pushAddress (addr ℓ)) (codeAt_point addr hl)))
@@ -1238,10 +1281,10 @@ theorem ends {L : Type} [DecidableEq L] {stackOf : L → List Entry}
     (hclosed : ∀ ℓ ∈ references l', ℓ ∈ binders l')
     {ψ₂ : List Entry} {st : List Nat}
     (hshape : wellShaped stackOf (Entry.words st.length) ψ₂ l' = true)
-    {cd : CallData} {mem : List Nat} {σ : Nat → Nat} {g : Nat}
+    {cd : CallData} {mem : List Nat} {aw : Nat} {σ : Nat → Nat} {g : Nat}
     {r : Option (List Nat × (Nat → Nat))}
-    (h : Machine.Ends cd (assemble l) ⟨0, st, mem, σ⟩ g r) :
-    ∃ g', g' ≤ g ∧ Machine.Ends cd (assemble l') ⟨0, st, mem, σ⟩ g' r := by
+    (h : Machine.Ends cd (assemble l) ⟨0, st, mem, aw, σ⟩ g r) :
+    ∃ g', g' ≤ g ∧ Machine.Ends cd (assemble l') ⟨0, st, mem, aw, σ⟩ g' r := by
   have htyped : listingPost stackOf l' (some (Entry.words st.length)) ≠ none :=
     listingPost_of_wellShaped hshape
   have E : Elision stackOf (fun ℓ => labelOffset ℓ 0 l) (fun ℓ => labelOffset ℓ 0 l') l l' :=
@@ -1266,11 +1309,11 @@ theorem fallthrough_ends {L : Type} [DecidableEq L] {stackOf : L → List Entry}
     {ψ₂ : List Entry} {st : List Nat}
     (hshape : wellShaped stackOf (Entry.words st.length) ψ₂ (pre ++ fallthrough l ++ post) =
       true)
-    {cd : CallData} {mem : List Nat} {σ : Nat → Nat} {g : Nat}
+    {cd : CallData} {mem : List Nat} {aw : Nat} {σ : Nat → Nat} {g : Nat}
     {r : Option (List Nat × (Nat → Nat))}
-    (h : Machine.Ends cd (assemble (pre ++ l ++ post)) ⟨0, st, mem, σ⟩ g r) :
+    (h : Machine.Ends cd (assemble (pre ++ l ++ post)) ⟨0, st, mem, aw, σ⟩ g r) :
     ∃ g', g' ≤ g ∧
-      Machine.Ends cd (assemble (pre ++ fallthrough l ++ post)) ⟨0, st, mem, σ⟩ g' r :=
+      Machine.Ends cd (assemble (pre ++ fallthrough l ++ post)) ⟨0, st, mem, aw, σ⟩ g' r :=
   (Elides.append pre (elides_fallthrough l) post).ends hnodup hsize hclosed hshape h
 
 end Sonatina

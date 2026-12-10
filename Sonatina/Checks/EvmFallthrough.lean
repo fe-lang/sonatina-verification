@@ -165,7 +165,7 @@ def after (w : WiringDiagram evmSig) : List Opcode :=
 gas, and the returned words or `none` for a revert. -/
 def runOf (code : List Opcode) (fuel : Nat) (args : List Nat) (σ : Nat → Nat) :
     Option (Nat × Option (List Nat)) :=
-  (Machine.run ⟨0, 0, fun _ => 0⟩ code fuel ⟨0, args, [], σ⟩).map fun p => (p.1, p.2.map (·.1))
+  (Machine.run ⟨0, 0, fun _ => 0⟩ code fuel ⟨0, args, [], 0, σ⟩).map fun p => (p.1, p.2.map (·.1))
 
 example : before sumLoop = Sonatina.Checks.EvmLower.program sumLoop := rfl
 
@@ -208,10 +208,10 @@ example : runOf (after storeUpdate) 400 [3, 7] (storage 5 [1, 2, 3]) = some (32,
 
 /-- A run of the code of the loop that ends is a run of its code after the pass with the same
 end and a bound of the gas that is not larger. -/
-example {cd : CallData} {n : Nat} {mem : List Nat} {σ : Nat → Nat} {g : Nat}
+example {cd : CallData} {n : Nat} {mem : List Nat} {aw : Nat} {σ : Nat → Nat} {g : Nat}
     {r : Option (List Nat × (Nat → Nat))}
-    (h : Machine.Ends cd (before sumLoop) ⟨0, [n], mem, σ⟩ g r) :
-    ∃ g', g' ≤ g ∧ Machine.Ends cd (after sumLoop) ⟨0, [n], mem, σ⟩ g' r :=
+    (h : Machine.Ends cd (before sumLoop) ⟨0, [n], mem, aw, σ⟩ g r) :
+    ∃ g', g' ≤ g ∧ Machine.Ends cd (after sumLoop) ⟨0, [n], mem, aw, σ⟩ g' r :=
   have hshape : wellShaped (T := evmTarget) Prod.snd (Entry.words 1) []
       ([] ++ fallthrough (listing sumLoop) ++ epilogue) = true := by decide +kernel
   fallthrough_ends (pre := []) (by decide +kernel) (by decide +kernel) (by decide +kernel)
@@ -219,10 +219,10 @@ example {cd : CallData} {n : Nat} {mem : List Nat} {σ : Nat → Nat} {g : Nat}
 
 /-- A run of the code of the shared addition that ends is a run of its code after the pass
 with the same end and a bound of the gas that is not larger. -/
-example {cd : CallData} {c n : Nat} {mem : List Nat} {σ : Nat → Nat} {g : Nat}
+example {cd : CallData} {c n : Nat} {mem : List Nat} {aw : Nat} {σ : Nat → Nat} {g : Nat}
     {r : Option (List Nat × (Nat → Nat))}
-    (h : Machine.Ends cd (before sharedAdd) ⟨0, [c, n], mem, σ⟩ g r) :
-    ∃ g', g' ≤ g ∧ Machine.Ends cd (after sharedAdd) ⟨0, [c, n], mem, σ⟩ g' r :=
+    (h : Machine.Ends cd (before sharedAdd) ⟨0, [c, n], mem, aw, σ⟩ g r) :
+    ∃ g', g' ≤ g ∧ Machine.Ends cd (after sharedAdd) ⟨0, [c, n], mem, aw, σ⟩ g' r :=
   have hshape : wellShaped (T := evmTarget) Prod.snd (Entry.words 2) []
       ([] ++ fallthrough (listing sharedAdd) ++ epilogue) = true := by decide +kernel
   fallthrough_ends (pre := []) (by decide +kernel) (by decide +kernel) (by decide +kernel)

@@ -316,6 +316,25 @@ arguments above them. The stack after the code has the variables, the first vari
 def loadVars (params locals : Nat) : List Opcode :=
   List.replicate locals .push0 ++ loadArgs params
 
+/-- Store spilled call arguments `start, start + 1, ..., start + count - 1` (`start ≥ 12`) into
+spill memory slots `start - 12, ...`. -/
+def storeSpillArgs (start : Nat) : Nat → List Opcode
+  | 0 => []
+  | count + 1 =>
+      pushWord (4 + 32 * start) :: .calldataload :: pushWord (32 * (start - 12)) :: .mstore ::
+        storeSpillArgs (start + 1) count
+
+/-- Entry variable loading under spill budget `K`: for `K = 0`, identical to `loadVars`; for
+`K > 0`, stores spilled arguments `12 .. params - 1` into spill slots `0 .. params - 13` (spilled
+locals start at `0` in fresh EVM memory) and pushes the first `min 12 (params + locals)` variables
+onto the stack. -/
+def loadVarsK (K params locals : Nat) : List Opcode :=
+  if K = 0 then loadVars params locals
+  else
+    let stkP := EvmLower.minNat 12 params
+    let stkL := EvmLower.minNat 12 (params + locals) - stkP
+    storeSpillArgs 12 (params - 12) ++ loadVars stkP stkL
+
 /-! ### The opcodes of the exit -/
 
 /-- `DUP(r + 1)`, the copy of the word `r` of the stack, for `r` below 16. -/
@@ -341,6 +360,40 @@ when a variable is not a word of the stack or is not in the reach of `DUP16`. -/
 def returnVars (outs : Nat) (rets : List Nat) : Option (List Opcode) :=
   if rets.all (fun r => decide (r < outs ∧ r < 16)) = true then some (returnOps rets) else none
 
+/-- Fetch variable `r` onto the stack under spill budget `K`: `DUP(r + 1)` when `K = 0` or
+`r < 12`, and `PUSH (32 * (r - 12)); MLOAD` when `K > 0` and `r ≥ 12`. -/
+def fetchVarK (K r : Nat) : List Opcode :=
+  if K = 0 ∨ r < 12 then [dupVar r]
+  else [pushWord (32 * (r - 12)), .mload]
+
+/-- Write the returned variables `rets` into consecutive memory slots starting at `j` under spill
+budget `K`. -/
+def storeVarsK (K : Nat) : Nat → List Nat → List Opcode
+  | _, [] => []
+  | j, r :: rs =>
+      fetchVarK K r ++ [pushWord (32 * j), .mstore] ++ storeVarsK K (j + 1) rs
+
+/-- Return opcodes under spill budget `K`: for `K = 0`, identical to `returnOps rets`; for
+`K > 0`, writes returned words into `[K, K + rets.length)` (disjoint from spill slots `[0, K)`)
+and executes `RETURN (32 * K) (32 * rets.length)`. -/
+def returnOpsK (K : Nat) (rets : List Nat) : List Opcode :=
+  if K = 0 then returnOps rets
+  else
+    match rets with
+    | [] => [.stop]
+    | _ :: _ => storeVarsK K K rets ++ [pushWord (32 * rets.length), pushWord (32 * K), .ret]
+
+/-- Checked return opcodes under spill budget `K`: for `K = 0`, identical to `returnVars`; for
+`K > 0`, permits any `r < outs` provided spilled outputs fit in `K` and return offsets fit in a
+word. -/
+def returnVarsK (K outs : Nat) (rets : List Nat) : Option (List Opcode) :=
+  if K = 0 then returnVars outs rets
+  else if rets.all (fun r => decide (r < outs)) = true ∧
+      outs - EvmLower.minNat 12 outs ≤ K ∧
+      32 * (K + rets.length) < wordMod then
+    some (returnOpsK K rets)
+  else none
+
 /-- The revert with no data. -/
 def revertCode : List Opcode :=
   [.push0, .push0, .revert]
@@ -362,6 +415,27 @@ theorem returnVars_eq_some {outs : Nat} {rets : List Nat} {c : List Opcode}
     exact ⟨fun r hr => of_decide_eq_true (List.all_eq_true.mp hall r hr), rfl⟩
   · cases h
 
+/-- Properties of `returnVarsK K outs rets = some c` for `K > 0`. -/
+theorem returnVarsK_eq_some {K outs : Nat} {rets : List Nat} {c : List Opcode}
+    (h : returnVarsK K outs rets = some c) :
+    c = returnOpsK K rets ∧
+      (K = 0 → ∀ r ∈ rets, r < outs ∧ r < 16) ∧
+      (K ≠ 0 → (∀ r ∈ rets, r < outs) ∧ outs - EvmLower.minNat 12 outs ≤ K ∧
+        32 * (K + rets.length) < wordMod) := by
+  unfold returnVarsK at h
+  by_cases h0 : K = 0
+  · subst h0
+    rw [if_pos rfl] at h
+    obtain ⟨hr, rfl⟩ := returnVars_eq_some h
+    exact ⟨rfl, fun _ => hr, fun hne => absurd rfl hne⟩
+  · rw [if_neg h0] at h
+    split at h
+    · next hcond =>
+      cases h
+      exact ⟨rfl, fun h0' => absurd h0' h0,
+        fun _ => ⟨fun r hr => of_decide_eq_true (List.all_eq_true.mp hcond.1 r hr), hcond.2⟩⟩
+    · cases h
+
 /-! ### The listings around the code of a diagram -/
 
 /-- The label of the revert of the code around a diagram, on the empty stack. -/
@@ -374,10 +448,20 @@ def codePrefix (params locals : Nat) : List (Point evmTarget EvmLabel) :=
   EvmLower.plainPoints (sizeTest params) ++
     .jump .iftrue revertLabel :: EvmLower.plainPoints (loadVars params locals)
 
+/-- Spill-budgeted listing before the code of a diagram (`K = 0` equals `codePrefix`). -/
+def codePrefixK (K params locals : Nat) : List (Point evmTarget EvmLabel) :=
+  EvmLower.plainPoints (sizeTest params) ++
+    .jump .iftrue revertLabel :: EvmLower.plainPoints (loadVarsK K params locals)
+
 /-- The listing after the code of a diagram with `outs` output words: the exit that returns the
 variables `rets`, the binder of `revertLabel`, and the revert. -/
 def codeSuffix (outs : Nat) (rets : List Nat) : Option (List (Point evmTarget EvmLabel)) :=
   (returnVars outs rets).map fun c =>
+    EvmLower.plainPoints c ++ .label revertLabel :: EvmLower.plainPoints revertCode
+
+/-- Spill-budgeted listing after the code of a diagram (`K = 0` equals `codeSuffix`). -/
+def codeSuffixK (K outs : Nat) (rets : List Nat) : Option (List (Point evmTarget EvmLabel)) :=
+  (returnVarsK K outs rets).map fun c =>
     EvmLower.plainPoints c ++ .label revertLabel :: EvmLower.plainPoints revertCode
 
 /-- The size of the listing of the write of words to the memory is at least their number. -/
@@ -388,6 +472,25 @@ private theorem length_le_listingSize_storeVars : ∀ (rets : List Nat) (j : Nat
     have ih := length_le_listingSize_storeVars rs (j + 1)
     show rs.length + 1 ≤ ((dupVar r).width + 1) + ((pushWord (32 * j)).size +
       (Opcode.mstore.size + listingSize (EvmLower.plainPoints (storeVars (j + 1) rs))))
+    omega
+
+/-- The size of the listing of `storeVarsK` is at least `rets.length`. -/
+private theorem plainPoints_append (a b : List Opcode) :
+    EvmLower.plainPoints (a ++ b) = EvmLower.plainPoints a ++ EvmLower.plainPoints b :=
+  List.map_append
+
+private theorem length_le_listingSize_storeVarsK (K : Nat) : ∀ (rets : List Nat) (j : Nat),
+    rets.length ≤ listingSize (EvmLower.plainPoints (storeVarsK K j rets))
+  | [], _ => Nat.zero_le _
+  | r :: rs, j => by
+    have ih := length_le_listingSize_storeVarsK K rs (j + 1)
+    change rs.length + 1 ≤
+      listingSize (EvmLower.plainPoints (fetchVarK K r ++ [pushWord (32 * j), .mstore] ++
+        storeVarsK K (j + 1) rs))
+    rw [plainPoints_append, plainPoints_append, listingSize_append, listingSize_append]
+    have hm : 1 ≤ listingSize (EvmLower.plainPoints [pushWord (32 * j), Opcode.mstore]) := by
+      show 1 ≤ (pushWord (32 * j)).size + (1 + 0)
+      omega
     omega
 
 /-- The size of the suffix is at least the number of the returned variables. -/
@@ -406,6 +509,76 @@ theorem length_le_listingSize_codeSuffix {outs : Nat} {rets : List Nat}
         (storeVars 0 (r :: rs) ++ [pushWord (32 * (r :: rs).length), .push0, .ret]))
     rw [List.map_append, listingSize_append]
     exact Nat.le_trans (length_le_listingSize_storeVars (r :: rs) 0) (Nat.le_add_right _ _)
+
+/-- The size of `codeSuffixK` is at least the number of the returned variables. -/
+theorem length_le_listingSize_codeSuffixK {K outs : Nat} {rets : List Nat}
+    {s : List (Point evmTarget EvmLabel)} (h : codeSuffixK K outs rets = some s) :
+    rets.length ≤ listingSize s := by
+  by_cases h0 : K = 0
+  · subst h0
+    exact length_le_listingSize_codeSuffix h
+  · obtain ⟨c, hc, rfl⟩ := eq_some_of_map h
+    obtain ⟨rfl, _, _⟩ := returnVarsK_eq_some hc
+    rw [listingSize_append]
+    refine Nat.le_trans ?_ (Nat.le_add_right _ _)
+    unfold returnOpsK
+    rw [if_neg h0]
+    cases rets with
+    | nil => exact Nat.zero_le _
+    | cons r rs =>
+      show (r :: rs).length ≤ listingSize (T := evmTarget) (L := EvmLabel)
+        (List.map (fun o => Point.plain o)
+          (storeVarsK K K (r :: rs) ++ [pushWord (32 * (r :: rs).length), pushWord (32 * K), .ret]))
+      rw [List.map_append, listingSize_append]
+      exact Nat.le_trans (length_le_listingSize_storeVarsK K (r :: rs) K) (Nat.le_add_right _ _)
+
+/-- The size of `loadArgs n` is at least `n`. -/
+private theorem le_listingSize_loadArgs : ∀ n : Nat,
+    n ≤ listingSize (EvmLower.plainPoints (loadArgs n))
+  | 0 => Nat.zero_le _
+  | n + 1 => by
+    have ih := le_listingSize_loadArgs n
+    show n + 1 ≤ (pushWord (4 + 32 * n)).size + (1 + listingSize (EvmLower.plainPoints (loadArgs n)))
+    omega
+
+/-- The size of `storeSpillArgs start count` is at least `count`. -/
+private theorem le_listingSize_storeSpillArgs : ∀ (start count : Nat),
+    count ≤ listingSize (EvmLower.plainPoints (storeSpillArgs start count))
+  | _, 0 => Nat.zero_le _
+  | start, count + 1 => by
+    have ih := le_listingSize_storeSpillArgs (start + 1) count
+    show count + 1 ≤ (pushWord (4 + 32 * start)).size +
+      (1 + ((pushWord (32 * (start - 12))).size +
+        (1 + listingSize (EvmLower.plainPoints (storeSpillArgs (start + 1) count)))))
+    omega
+
+/-- The size of `codePrefixK K params locals` is at least `params`. -/
+theorem params_le_listingSize_codePrefixK (K params locals : Nat) :
+    params ≤ listingSize (codePrefixK K params locals) := by
+  unfold codePrefixK
+  rw [listingSize_append]
+  refine Nat.le_trans ?_ (Nat.le_add_left _ _)
+  show params ≤ 4 + listingSize (EvmLower.plainPoints (loadVarsK K params locals))
+  refine Nat.le_trans ?_ (Nat.le_add_left _ 4)
+  unfold loadVarsK
+  by_cases h0 : K = 0
+  · rw [if_pos h0]
+    show params ≤ listingSize (T := evmTarget) (L := EvmLabel)
+      (List.map (fun o => Point.plain o) (List.replicate locals .push0 ++ loadArgs params))
+    rw [List.map_append, listingSize_append]
+    exact Nat.le_trans (le_listingSize_loadArgs params) (Nat.le_add_left _ _)
+  · rw [if_neg h0]
+    change params ≤ listingSize (EvmLower.plainPoints
+      (storeSpillArgs 12 (params - 12) ++
+        (List.replicate (EvmLower.minNat 12 (params + locals) - EvmLower.minNat 12 params) .push0 ++
+          loadArgs (EvmLower.minNat 12 params))))
+    rw [plainPoints_append, plainPoints_append, listingSize_append, listingSize_append]
+    have h1 := le_listingSize_storeSpillArgs 12 (params - 12)
+    have h2 := le_listingSize_loadArgs (EvmLower.minNat 12 params)
+    have hsum : params ≤ (params - 12) + EvmLower.minNat 12 params := by
+      unfold EvmLower.minNat
+      split <;> omega
+    omega
 
 /-! ### The typed code around a body -/
 
@@ -466,6 +639,23 @@ def wrapCode (params locals outs : Nat) (rets : List Nat)
         (Bytecode.straight? (T := evmTarget) (Entry.words outs) [] rc).bind fun ret =>
           (Bytecode.straight? (T := evmTarget) [] [] revertCode).map fun rev =>
             frameCode test load body ret rev
+
+/-- Spill-budgeted closed bytecode of a call around a closed body from `outerStk K (params + locals)`
+stack-resident input words to `outerStk K outs` stack-resident output words (`K = 0` equals
+`wrapCode`). -/
+def wrapCodeK (K params locals outs : Nat) (rets : List Nat)
+    (body : Bytecode (L := EvmLabel) evmTarget Prod.snd
+      (Entry.words (EvmLower.outerStk K (params + locals)))
+      (Entry.words (EvmLower.outerStk K outs)) ⟨[], []⟩) :
+    Option (Bytecode (L := EvmLabel) evmTarget Prod.snd [] [] ⟨[], []⟩) :=
+  (Bytecode.straight? (T := evmTarget) [] [Entry.word] (sizeTest params)).bind fun test =>
+    (Bytecode.straight? (T := evmTarget) [] (Entry.words (EvmLower.outerStk K (params + locals)))
+        (loadVarsK K params locals)).bind fun load =>
+      (returnVarsK K outs rets).bind fun rc =>
+        (Bytecode.straight? (T := evmTarget) (Entry.words (EvmLower.outerStk K outs)) [] rc).bind
+          fun ret =>
+            (Bytecode.straight? (T := evmTarget) [] [] revertCode).map fun rev =>
+              frameCode test load body ret rev
 
 /-! ### The types of the opcodes of the entry -/
 
@@ -552,6 +742,52 @@ private theorem loadVars_entryOp (params locals : Nat) (o : Opcode)
     exact entryOp_of_next fun _ => rfl
   · exact loadArgs_entryOp params o h
 
+/-- `MSTORE` is an opcode of the entry (pops two words, continues). -/
+private theorem mstore_entryOp : EntryOp .mstore := fun ψ => by
+  cases ψ with
+  | nil => exact ⟨(fun h => nomatch h), (fun _ h => nomatch h)⟩
+  | cons a t =>
+    cases a with
+    | ret _ => exact ⟨(fun h => nomatch h), (fun _ h => nomatch h)⟩
+    | word =>
+      cases t with
+      | nil => exact ⟨(fun h => nomatch h), (fun _ h => nomatch h)⟩
+      | cons b t' =>
+        cases b with
+        | ret _ => exact ⟨(fun h => nomatch h), (fun _ h => nomatch h)⟩
+        | word =>
+          refine ⟨(fun h => nomatch h), fun ψ' hp hb => ?_⟩
+          cases hp
+          simp only [List.length_cons] at hb
+          omega
+
+/-- Each opcode of `storeSpillArgs` is an opcode of the entry. -/
+private theorem storeSpillArgs_entryOp : ∀ (start count : Nat) (o : Opcode),
+    o ∈ storeSpillArgs start count → EntryOp o
+  | _, 0, _, h => nomatch h
+  | start, count + 1, o, h => by
+    rcases List.mem_cons.mp h with rfl | h
+    · exact entryOp_of_next (plainPost_pushWord _)
+    · rcases List.mem_cons.mp h with rfl | h
+      · exact fun ψ => ⟨unary_continues ψ, fun ψ' hp hb => (unary_length hp).symm ▸ hb⟩
+      · rcases List.mem_cons.mp h with rfl | h
+        · exact entryOp_of_next (plainPost_pushWord _)
+        · rcases List.mem_cons.mp h with rfl | h
+          · exact mstore_entryOp
+          · exact storeSpillArgs_entryOp (start + 1) count o h
+
+/-- Each opcode of `loadVarsK` is an opcode of the entry. -/
+private theorem loadVarsK_entryOp (K params locals : Nat) (o : Opcode)
+    (h : o ∈ loadVarsK K params locals) : EntryOp o := by
+  unfold loadVarsK at h
+  by_cases h0 : K = 0
+  · rw [if_pos h0] at h
+    exact loadVars_entryOp params locals o h
+  · rw [if_neg h0] at h
+    rcases List.mem_append.mp h with h | h
+    · exact storeSpillArgs_entryOp 12 (params - 12) o h
+    · exact loadVars_entryOp _ _ o h
+
 /-- The shape after the size test, from the empty stack: one word. -/
 private theorem listingPost_sizeTest (params : Nat) :
     listingPost (L := EvmLabel) Prod.snd (EvmLower.plainPoints (sizeTest params)) (some []) =
@@ -576,6 +812,20 @@ private theorem listingPost_loadVars {params locals : Nat}
   · exact hp
   · exact absurd hp (listingPost_plain_continues _
       (fun o ho ψ => (loadVars_entryOp params locals o ho ψ).1) _)
+
+/-- The shape after `loadVarsK`, from the empty stack, when its code has a typed form. -/
+private theorem listingPost_loadVarsK {K params locals : Nat}
+    {load : Bytecode (L := EvmLabel) evmTarget Prod.snd []
+      (Entry.words (EvmLower.outerStk K (params + locals))) ⟨[], []⟩}
+    (h : Bytecode.straight? (T := evmTarget) []
+      (Entry.words (EvmLower.outerStk K (params + locals)))
+      (loadVarsK K params locals) = some load) :
+    listingPost (L := EvmLabel) Prod.snd (EvmLower.plainPoints (loadVarsK K params locals))
+      (some []) = some (some (Entry.words (EvmLower.outerStk K (params + locals)))) := by
+  rcases listingPost_straight? _ _ _ _ h with hp | hp
+  · exact hp
+  · exact absurd hp (listingPost_plain_continues _
+      (fun o ho ψ => (loadVarsK_entryOp K params locals o ho ψ).1) _)
 
 section Wrap
 
@@ -686,6 +936,101 @@ theorem wrapCode_bounds (h : wrapCode params locals outs rets body = some b) :
 
 end Wrap
 
+section WrapK
+
+variable {K params locals outs : Nat} {rets : List Nat}
+  {body : Bytecode (L := EvmLabel) evmTarget Prod.snd
+    (Entry.words (EvmLower.outerStk K (params + locals)))
+    (Entry.words (EvmLower.outerStk K outs)) ⟨[], []⟩}
+  {b : Bytecode (L := EvmLabel) evmTarget Prod.snd [] [] ⟨[], []⟩}
+
+/-- The parts of the bytecode of `wrapCodeK`. -/
+private theorem wrapCodeK_eq_some (h : wrapCodeK K params locals outs rets body = some b) :
+    ∃ (test : Bytecode (L := EvmLabel) evmTarget Prod.snd [] [Entry.word] ⟨[], []⟩)
+      (load : Bytecode (L := EvmLabel) evmTarget Prod.snd []
+        (Entry.words (EvmLower.outerStk K (params + locals))) ⟨[], []⟩)
+      (rc : List Opcode)
+      (ret : Bytecode (L := EvmLabel) evmTarget Prod.snd
+        (Entry.words (EvmLower.outerStk K outs)) [] ⟨[], []⟩)
+      (rev : Bytecode (L := EvmLabel) evmTarget Prod.snd [] [] ⟨[], []⟩),
+      Bytecode.straight? (T := evmTarget) [] [Entry.word] (sizeTest params) = some test ∧
+        Bytecode.straight? (T := evmTarget) []
+          (Entry.words (EvmLower.outerStk K (params + locals)))
+          (loadVarsK K params locals) = some load ∧
+        returnVarsK K outs rets = some rc ∧
+        Bytecode.straight? (T := evmTarget) (Entry.words (EvmLower.outerStk K outs)) [] rc =
+          some ret ∧
+        Bytecode.straight? (T := evmTarget) [] [] revertCode = some rev ∧
+        b = frameCode test load body ret rev := by
+  obtain ⟨test, htest, h⟩ := eq_some_of_bind h
+  obtain ⟨load, hload, h⟩ := eq_some_of_bind h
+  obtain ⟨rc, hrc, h⟩ := eq_some_of_bind h
+  obtain ⟨ret, hret, h⟩ := eq_some_of_bind h
+  obtain ⟨rev, hrev, h⟩ := eq_some_of_map h
+  exact ⟨test, load, rc, ret, rev, htest, hload, hrc, hret, hrev, h.symm⟩
+
+/-- The listing of the bytecode of `wrapCodeK`: `codePrefixK`, `body.listing`, and `codeSuffixK`. -/
+theorem listing_wrapCodeK (h : wrapCodeK K params locals outs rets body = some b) :
+    ∃ s, codeSuffixK K outs rets = some s ∧
+      b.listing = codePrefixK K params locals ++ body.listing ++ s := by
+  obtain ⟨test, load, rc, ret, rev, htest, hload, hrc, hret, hrev, rfl⟩ := wrapCodeK_eq_some h
+  refine ⟨EvmLower.plainPoints rc ++ .label revertLabel :: EvmLower.plainPoints revertCode,
+    ?_, ?_⟩
+  · unfold codeSuffixK
+    rw [hrc]
+    rfl
+  · rw [listing_frameCode, Bytecode.listing_straight? _ _ _ _ htest,
+      Bytecode.listing_straight? _ _ _ _ hload, Bytecode.listing_straight? _ _ _ _ hret,
+      Bytecode.listing_straight? _ _ _ _ hrev]
+    rfl
+
+/-- The listing of `wrapCodeK` is well-shaped from the empty stack. -/
+theorem wellShaped_wrapCodeK (h : wrapCodeK K params locals outs rets body = some b)
+    (hbody : listingPost Prod.snd body.listing
+      (some (Entry.words (EvmLower.outerStk K (params + locals)))) =
+      some (some (Entry.words (EvmLower.outerStk K outs)))) :
+    wellShaped Prod.snd [] [] b.listing = true := by
+  obtain ⟨test, load, rc, ret, rev, htest, hload, hrc, hret, hrev, rfl⟩ := wrapCodeK_eq_some h
+  have hjump : listingPost (T := evmTarget) (L := EvmLabel) Prod.snd
+      (.jump EvmJump.iftrue revertLabel :: EvmLower.plainPoints (loadVarsK K params locals))
+      (some [Entry.word]) = some (some (Entry.words (EvmLower.outerStk K (params + locals)))) :=
+    listingPost_loadVarsK hload
+  have hend : ∀ ψ : Option (List Entry), ψ = some [] ∨ ψ = none →
+      listingPost (L := EvmLabel) Prod.snd
+        (.label revertLabel :: EvmLower.plainPoints revertCode) ψ = some none := by
+    intro ψ hψ
+    rcases hψ with rfl | rfl <;> rfl
+  apply wellShaped_of_post_none
+  rw [listing_frameCode, Bytecode.listing_straight? _ _ _ _ htest,
+    Bytecode.listing_straight? _ _ _ _ hload, Bytecode.listing_straight? _ _ _ _ hret,
+    Bytecode.listing_straight? _ _ _ _ hrev]
+  refine (listingPost_append_of (T := evmTarget)
+    (ψ' := some (Entry.words (EvmLower.outerStk K outs))) ?_).trans ?_
+  · refine (listingPost_append_of (T := evmTarget)
+      (ψ' := some (Entry.words (EvmLower.outerStk K (params + locals)))) ?_).trans hbody
+    exact (listingPost_append_of (listingPost_sizeTest params)).trans hjump
+  · rcases listingPost_straight? _ _ _ _ hret with hp | hp
+    · exact (listingPost_append_of hp).trans (hend _ (.inl rfl))
+    · exact (listingPost_append_of hp).trans (hend _ (.inr rfl))
+
+/-- Stack-depth bounds of `wrapCodeK`. -/
+theorem wrapCodeK_bounds (h : wrapCodeK K params locals outs rets body = some b) :
+    EvmLower.outerStk K (params + locals) ≤ 1024 ∧
+      (rets ≠ [] → EvmLower.outerStk K outs + 2 ≤ 1024) := by
+  by_cases h0 : K = 0
+  · subst h0
+    exact wrapCode_bounds h
+  · constructor
+    · unfold EvmLower.outerStk EvmLower.minNat
+      rw [if_neg h0]
+      split <;> omega
+    · intro _
+      unfold EvmLower.outerStk EvmLower.minNat
+      rw [if_neg h0]
+      split <;> omega
+
+end WrapK
+
 /-! ### The machine code of a diagram -/
 
 section Diagram
@@ -693,13 +1038,15 @@ section Diagram
 variable {Ty Eff : Type} {S : Signature Ty Eff}
 
 /-- The listing of a lowered diagram ends with the binder of a label, and it has the type from
-the words of the input case of the diagram to the words of its output case. -/
+the stack-resident input words to the stack-resident output words. -/
 private theorem lowerDiagram_shape {ops : OpCode S} {w : WiringDiagram S}
     {l : List (Point evmTarget EvmLabel)} (h : lowerDiagram ops w = some l) :
+    let K := EvmLower.diagramSpillSlots w
     (∃ a ℓ, l = a ++ [.label ℓ]) ∧
-      wellShaped Prod.snd (Entry.words (w.outerIn.portCount 0))
-        (Entry.words (w.outerOut.portCount 0)) l = true := by
+      wellShaped Prod.snd (Entry.words (EvmLower.outerStk K (w.outerIn.portCount 0)))
+        (Entry.words (EvmLower.outerStk K (w.outerOut.portCount 0))) l = true := by
   unfold lowerDiagram at h
+  dsimp only at h
   split at h
   · split at h
     · cases h
@@ -719,12 +1066,13 @@ private theorem lowerDiagram_shape {ops : OpCode S} {w : WiringDiagram S}
         · cases h
   · cases h
 
-/-- Control comes to the end of the listing of a lowered diagram with the words of the output
-case, from the words of the input case. -/
+/-- Control comes to the end of the listing of a lowered diagram with the stack-resident output
+words, from the stack-resident input words. -/
 private theorem listingPost_lowerDiagram {ops : OpCode S} {w : WiringDiagram S}
     {l : List (Point evmTarget EvmLabel)} (h : lowerDiagram ops w = some l) :
-    listingPost Prod.snd l (some (Entry.words (w.outerIn.portCount 0))) =
-      some (some (Entry.words (w.outerOut.portCount 0))) := by
+    let K := EvmLower.diagramSpillSlots w
+    listingPost Prod.snd l (some (Entry.words (EvmLower.outerStk K (w.outerIn.portCount 0)))) =
+      some (some (Entry.words (EvmLower.outerStk K (w.outerOut.portCount 0)))) := by
   obtain ⟨⟨a, ℓ, hl⟩, hw⟩ := lowerDiagram_shape h
   rcases listingPost_of_wellShaped hw with hp | hp
   · exact hp
@@ -738,27 +1086,29 @@ def fallthroughBody (ins outs : Nat) (l : List (Point evmTarget EvmLabel)) :
   Bytecode.closedOf (T := evmTarget) (L := EvmLabel) Prod.snd (Entry.words ins)
     (Entry.words outs) (fallthrough l)
 
-/-- The closed typed form of the listing with fallthrough of a diagram, from `ins` words to
-the words of the output case of the diagram. -/
+/-- The closed typed form of the listing with fallthrough of a diagram, from `ins` stack-resident
+input words to the stack-resident output words of the diagram. -/
 def diagramBody (ops : OpCode S) (ins : Nat) (w : WiringDiagram S) :
     Option (Bytecode (L := EvmLabel) evmTarget Prod.snd (Entry.words ins)
-      (Entry.words (w.outerOut.portCount 0)) ⟨[], []⟩) :=
-  (lowerDiagram ops w).bind (fallthroughBody ins (w.outerOut.portCount 0))
+      (Entry.words (EvmLower.outerStk (EvmLower.diagramSpillSlots w) (w.outerOut.portCount 0)))
+      ⟨[], []⟩) :=
+  (lowerDiagram ops w).bind
+    (fallthroughBody ins (EvmLower.outerStk (EvmLower.diagramSpillSlots w) (w.outerOut.portCount 0)))
 
 /-- The closed bytecode with no names of a call around a diagram whose input case has the
-`params + locals` variables: the test that the size of the prefix, the listing of the diagram,
-and the suffix is below `2 ^ 16`, the closed typed form of the listing with fallthrough,
-`wrapCode` around it with the returned variables `rets` of its output words, and the form with
-no names. -/
+`params + locals` variables: uses spill budget `K := diagramSpillSlots w` (`K = 0` emits the
+unspilled stack-only framing). -/
 def diagramBytecode (ops : OpCode S) (params locals : Nat) (rets : List Nat)
     (w : WiringDiagram S) :
     Option (Bytecode evmTarget (id : List Entry → List Entry) [] [] ⟨[], []⟩) :=
+  let K := EvmLower.diagramSpillSlots w
   if w.outerIn.portCount 0 = params + locals then
     (lowerDiagram ops w).bind fun l =>
-      (codeSuffix (w.outerOut.portCount 0) rets).bind fun s =>
-        if listingSize (codePrefix params locals ++ l ++ s) < 2 ^ 16 then
-          (fallthroughBody (params + locals) (w.outerOut.portCount 0) l).bind fun body =>
-            (wrapCode params locals (w.outerOut.portCount 0) rets body).bind fun b =>
+      (codeSuffixK K (w.outerOut.portCount 0) rets).bind fun s =>
+        if listingSize (codePrefixK K params locals ++ l ++ s) < 2 ^ 16 then
+          (fallthroughBody (EvmLower.outerStk K (params + locals))
+              (EvmLower.outerStk K (w.outerOut.portCount 0)) l).bind fun body =>
+            (wrapCodeK K params locals (w.outerOut.portCount 0) rets body).bind fun b =>
               b.nameless?
         else none
   else none
@@ -771,27 +1121,28 @@ def compileDiagram (ops : OpCode S) (params locals : Nat) (rets : List Nat)
 /-- The typed body of a diagram is the typed body of its listing. -/
 theorem diagramBody_eq_some {ops : OpCode S} {ins : Nat} {w : WiringDiagram S}
     {body : Bytecode (L := EvmLabel) evmTarget Prod.snd (Entry.words ins)
-      (Entry.words (w.outerOut.portCount 0)) ⟨[], []⟩}
+      (Entry.words (EvmLower.outerStk (EvmLower.diagramSpillSlots w) (w.outerOut.portCount 0)))
+      ⟨[], []⟩}
     (h : diagramBody ops ins w = some body) :
     ∃ l, lowerDiagram ops w = some l ∧ body.listing = fallthrough l := by
   obtain ⟨l, hl, hbody⟩ := eq_some_of_bind h
   exact ⟨l, hl, Bytecode.listing_closedOf hbody⟩
 
 /-- The machine code of a call around a diagram is `assemble` of the prefix, the listing of the
-diagram with fallthrough, and the suffix. The input case of the diagram has the variables of
-the entry. This listing binds no label two times and has a type from the empty stack, and the
-size of the prefix, the listing of the diagram, and the suffix is below `2 ^ 16`. -/
+diagram with fallthrough, and the suffix. -/
 theorem compileDiagram_eq_some {ops : OpCode S} {params locals : Nat} {rets : List Nat}
     {w : WiringDiagram S} {code : List Opcode}
     (h : compileDiagram ops params locals rets w = some code) :
+    let K := EvmLower.diagramSpillSlots w
     ∃ l s, w.outerIn.portCount 0 = params + locals ∧ lowerDiagram ops w = some l ∧
-      codeSuffix (w.outerOut.portCount 0) rets = some s ∧
-      code = assemble (codePrefix params locals ++ fallthrough l ++ s) ∧
-      (binders (codePrefix params locals ++ fallthrough l ++ s)).Nodup ∧
-      listingSize (codePrefix params locals ++ l ++ s) < 2 ^ 16 ∧
-      wellShaped Prod.snd [] [] (codePrefix params locals ++ fallthrough l ++ s) = true := by
+      codeSuffixK K (w.outerOut.portCount 0) rets = some s ∧
+      code = assemble (codePrefixK K params locals ++ fallthrough l ++ s) ∧
+      (binders (codePrefixK K params locals ++ fallthrough l ++ s)).Nodup ∧
+      listingSize (codePrefixK K params locals ++ l ++ s) < 2 ^ 16 ∧
+      wellShaped Prod.snd [] [] (codePrefixK K params locals ++ fallthrough l ++ s) = true := by
   obtain ⟨n, hn, rfl⟩ := eq_some_of_map h
   unfold diagramBytecode at hn
+  dsimp only at hn
   split at hn
   · next hin =>
     obtain ⟨l, hl, hn⟩ := eq_some_of_bind hn
@@ -801,11 +1152,11 @@ theorem compileDiagram_eq_some {ops : OpCode S} {params locals : Nat} {rets : Li
       obtain ⟨body, hbody, hn⟩ := eq_some_of_bind hn
       obtain ⟨b, hb, hn⟩ := eq_some_of_bind hn
       have hlist : body.listing = fallthrough l := Bytecode.listing_closedOf hbody
-      obtain ⟨s', hs', hbl⟩ := listing_wrapCode hb
+      obtain ⟨s', hs', hbl⟩ := listing_wrapCodeK hb
       cases hs.symm.trans hs'
       have hpost := listingPost_lowerDiagram hl
       rw [hin] at hpost
-      have hshape := wellShaped_wrapCode hb (by
+      have hshape := wellShaped_wrapCodeK hb (by
         rw [hlist]
         exact listingPost_fallthrough hpost)
       rw [hlist] at hbl
@@ -816,16 +1167,17 @@ theorem compileDiagram_eq_some {ops : OpCode S} {params locals : Nat} {rets : Li
     · cases hn
   · cases hn
 
-/-- The stack of the code of a call around a diagram has at most 1024 words: the variables at
-the entry, and the two words above the output words at the return of a variable. The number
-of the returned variables is below `2 ^ 16`. -/
+/-- Stack-depth and return-count bounds for a compiled diagram. -/
 theorem compileDiagram_bounds {ops : OpCode S} {params locals : Nat} {rets : List Nat}
     {w : WiringDiagram S} {code : List Opcode}
     (h : compileDiagram ops params locals rets w = some code) :
-    params + locals ≤ 1024 ∧ (rets ≠ [] → w.outerOut.portCount 0 + 2 ≤ 1024) ∧
+    let K := EvmLower.diagramSpillSlots w
+    EvmLower.outerStk K (params + locals) ≤ 1024 ∧
+      (rets ≠ [] → EvmLower.outerStk K (w.outerOut.portCount 0) + 2 ≤ 1024) ∧
       rets.length < 2 ^ 16 := by
   obtain ⟨n, hn, _⟩ := eq_some_of_map h
   unfold diagramBytecode at hn
+  dsimp only at hn
   split at hn
   · obtain ⟨l, _, hn⟩ := eq_some_of_bind hn
     obtain ⟨s, hs, hn⟩ := eq_some_of_bind hn
@@ -833,10 +1185,10 @@ theorem compileDiagram_bounds {ops : OpCode S} {params locals : Nat} {rets : Lis
     · next hsize =>
       obtain ⟨body, _, hn⟩ := eq_some_of_bind hn
       obtain ⟨b, hb, _⟩ := eq_some_of_bind hn
-      obtain ⟨h₁, h₂⟩ := wrapCode_bounds hb
+      obtain ⟨h₁, h₂⟩ := wrapCodeK_bounds hb
       rw [listingSize_append] at hsize
       exact ⟨h₁, h₂, Nat.lt_of_le_of_lt
-        (Nat.le_trans (length_le_listingSize_codeSuffix hs) (Nat.le_add_left _ _)) hsize⟩
+        (Nat.le_trans (length_le_listingSize_codeSuffixK hs) (Nat.le_add_left _ _)) hsize⟩
     · cases hn
   · cases hn
 
@@ -908,19 +1260,21 @@ theorem compileFunction_eq_bind (f : MiniStele.SFun) :
     · rw [if_neg hout, if_neg hout]
       rfl
 
-/-- The machine code of a function is `assemble` of the prefix, the listing with fallthrough of
-the diagram of its body, and the suffix. The input case and the output case of the diagram
-have the variables of the function. This listing binds no label two times and has a type from
-the empty stack, and the size of the prefix, the listing of the diagram, and the suffix is
-below `2 ^ 16`. -/
+/-- The machine code of a function is `assemble` of its spill-budgeted prefix, the listing with
+fallthrough of the diagram of its body, and its spill-budgeted suffix. -/
 theorem compileFunction_eq_some {f : MiniStele.SFun} {code : List Opcode}
     (h : compileFunction f = some code) :
     ∃ w l s, MiniStele.lower f.vars f.body = some w ∧ w.outerIn.portCount 0 = f.vars ∧
       w.outerOut.portCount 0 = f.vars ∧ lowerDiagram evmOpCode w = some l ∧
-      functionSuffix f = some s ∧ code = assemble (functionPrefix f ++ fallthrough l ++ s) ∧
-      (binders (functionPrefix f ++ fallthrough l ++ s)).Nodup ∧
-      listingSize (functionPrefix f ++ l ++ s) < 2 ^ 16 ∧
-      wellShaped Prod.snd [] [] (functionPrefix f ++ fallthrough l ++ s) = true := by
+      codeSuffixK (EvmLower.diagramSpillSlots w) f.vars f.rets = some s ∧
+      code = assemble (codePrefixK (EvmLower.diagramSpillSlots w) f.params f.locals ++
+        fallthrough l ++ s) ∧
+      (binders (codePrefixK (EvmLower.diagramSpillSlots w) f.params f.locals ++
+        fallthrough l ++ s)).Nodup ∧
+      listingSize (codePrefixK (EvmLower.diagramSpillSlots w) f.params f.locals ++ l ++ s) <
+        2 ^ 16 ∧
+      wellShaped Prod.snd [] [] (codePrefixK (EvmLower.diagramSpillSlots w) f.params f.locals ++
+        fallthrough l ++ s) = true := by
   rw [compileFunction_eq_bind] at h
   obtain ⟨w, hw, h⟩ := eq_some_of_bind h
   split at h
@@ -930,18 +1284,19 @@ theorem compileFunction_eq_some {f : MiniStele.SFun} {code : List Opcode}
     exact ⟨w, l, s, hw, hin, hout, hl, hs, rest⟩
   · cases h
 
-/-- The stack of the code of a call of a function has at most 1024 words: its variables, and
-the two words above them at the return of a variable. The number of the returned variables is
-below `2 ^ 16`. -/
+/-- Stack-depth and return-count bounds for a compiled function. -/
 theorem compileFunction_bounds {f : MiniStele.SFun} {code : List Opcode}
     (h : compileFunction f = some code) :
-    f.vars ≤ 1024 ∧ (f.rets ≠ [] → f.vars + 2 ≤ 1024) ∧ f.rets.length < 2 ^ 16 := by
+    ∃ w, MiniStele.lower f.vars f.body = some w ∧
+      EvmLower.outerStk (EvmLower.diagramSpillSlots w) f.vars ≤ 1024 ∧
+      (f.rets ≠ [] → EvmLower.outerStk (EvmLower.diagramSpillSlots w) f.vars + 2 ≤ 1024) ∧
+      f.rets.length < 2 ^ 16 := by
   rw [compileFunction_eq_bind] at h
-  obtain ⟨w, _, h⟩ := eq_some_of_bind h
+  obtain ⟨w, hw, h⟩ := eq_some_of_bind h
   split at h
   · next hout =>
     obtain ⟨h₁, h₂, h₃⟩ := compileDiagram_bounds h
-    exact ⟨h₁, fun hne => hout ▸ h₂ hne, h₃⟩
+    exact ⟨w, hw, h₁, fun hne => hout ▸ h₂ hne, h₃⟩
   · cases h
 
 end Sonatina

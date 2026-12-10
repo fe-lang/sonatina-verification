@@ -274,6 +274,266 @@ theorem wordsBytes_append (ws : List UInt256) (w : UInt256) :
     wordsBytes (ws ++ [w]) = wordsBytes ws ++ w.toByteArray := by
   simp [wordsBytes, List.foldl_append]
 
+theorem zero_toByteArray_eq_zeroes32_clean :
+    UInt256.toByteArray (⟨0⟩ : UInt256) = ByteArray.zeroes 32 := by
+  apply ByteArray.ext
+  apply Array.toList_inj.mp
+  unfold UInt256.toByteArray BE
+  simp only [ByteArray.toList_data_append, byteArray_zeroes_toList,
+    toBytesBigEndian, Function.comp, List.toList_data_toByteArray, list_toByteArray_size]
+  have h0 : toBytes' (⟨0⟩ : UInt256).toNat = [] := by
+    rw [show (⟨0⟩ : UInt256).toNat = 0 from rfl]
+    simp [toBytes']
+  rw [h0]
+  simp
+
+theorem zeroes_add (a b : Nat) :
+    ByteArray.zeroes a ++ ByteArray.zeroes b = ByteArray.zeroes (a + b) := by
+  apply ByteArray.ext
+  apply Array.toList_inj.mp
+  rw [ByteArray.data_append, Array.toList_append,
+    byteArray_zeroes_toList, byteArray_zeroes_toList, byteArray_zeroes_toList,
+    List.replicate_add]
+
+theorem empty_append_byteArray (b : ByteArray) : ByteArray.empty ++ b = b := by
+  apply ByteArray.ext
+  rw [ByteArray.data_append]
+  exact Array.empty_append
+
+theorem byteArray_append_empty (b : ByteArray) : b ++ ByteArray.empty = b := by
+  apply ByteArray.ext
+  rw [ByteArray.data_append]
+  exact Array.append_empty
+
+theorem wordsBytes_foldl_append (ws : List UInt256) (b : ByteArray) :
+    ws.foldl (fun acc w => acc ++ w.toByteArray) b = b ++ wordsBytes ws := by
+  induction ws generalizing b with
+  | nil => exact (byteArray_append_empty b).symm
+  | cons w ws ih =>
+      unfold wordsBytes
+      rw [List.foldl_cons, List.foldl_cons, ih, ih, empty_append_byteArray,
+        ByteArray.append_assoc]
+
+theorem wordsBytes_append_list (xs ys : List UInt256) :
+    wordsBytes (xs ++ ys) = wordsBytes xs ++ wordsBytes ys := by
+  unfold wordsBytes
+  rw [List.foldl_append, wordsBytes_foldl_append]
+  rfl
+
+theorem wordsBytes_singleton (w : UInt256) : wordsBytes [w] = w.toByteArray := by
+  unfold wordsBytes
+  simp only [List.foldl_cons, List.foldl_nil]
+  exact empty_append_byteArray w.toByteArray
+
+theorem wordsBytes_replicate_zero : ∀ k : Nat,
+    wordsBytes (List.replicate k (⟨0⟩ : UInt256)) = ByteArray.zeroes (32 * k)
+  | 0 => (zeroes_zero rfl).symm
+  | k + 1 => by
+      rw [List.replicate_succ, show (⟨0⟩ : UInt256) :: List.replicate k ⟨0⟩ =
+        [⟨0⟩] ++ List.replicate k ⟨0⟩ from rfl, wordsBytes_append_list, wordsBytes_singleton,
+        zero_toByteArray_eq_zeroes32_clean, wordsBytes_replicate_zero k, zeroes_add,
+        show 32 + 32 * k = 32 * (k + 1) by omega]
+
+theorem wordsBytes_extract_window (ws : List UInt256) (off len : Nat)
+    (h : off + len ≤ ws.length) :
+    (wordsBytes ws).extract (32 * off) (32 * (off + len)) =
+      wordsBytes ((ws.drop off).take len) := by
+  have hsplit : ws = (ws.take off ++ (ws.drop off).take len) ++ ws.drop (off + len) := by
+    rw [List.append_assoc, ← List.drop_drop, List.take_append_drop, List.take_append_drop]
+  have hszA : (wordsBytes (ws.take off)).size = 32 * off := by
+    rw [size_wordsBytes, List.length_take]; omega
+  have hszB : (wordsBytes ((ws.drop off).take len)).size = 32 * len := by
+    rw [size_wordsBytes, List.length_take, List.length_drop]; omega
+  conv => lhs; arg 1; rw [hsplit]
+  rw [wordsBytes_append_list, wordsBytes_append_list,
+    show 32 * (off + len) = (wordsBytes (ws.take off)).size +
+      (wordsBytes ((ws.drop off).take len)).size by rw [hszA, hszB]; omega,
+    show 32 * off = (wordsBytes (ws.take off)).size by rw [hszA],
+    extract_append_left _ _ _ _ (by rw [ByteArray.size_append]),
+    extract_append_right]
+
+theorem write_sparse_eq (mem : ByteArray) (off : Nat) (w : UInt256)
+    (hoff : mem.size ≤ off) :
+    w.toByteArray.write 0 mem off 32 =
+      mem ++ ByteArray.zeroes (off - mem.size) ++ w.toByteArray := by
+  have hsz : w.toByteArray.data.size = 32 := w.toByteArrayWithSizeProof.2
+  have hpz : (ByteArray.zeroes (off - mem.size)).data.size = off - mem.size :=
+    ByteArray_zeroes_size _
+  apply ByteArray.ext
+  unfold ByteArray.write
+  rw [if_neg (by decide : ¬ ((32 : Nat) = 0)),
+    if_neg (show ¬ (0 ≥ w.toByteArray.size) from by rw [toByteArray_size]; omega)]
+  simp only [ByteArray.data_copySlice, ByteArray.data_append]
+  have hdsz : (mem.data ++ (ByteArray.zeroes (off - mem.size)).data).size = off := by
+    rw [Array.size_append, hpz]
+    change mem.size + (off - mem.size) = off
+    omega
+  rw [toByteArray_size, show min 32 (32 - 0) = 32 from rfl,
+    show min mem.size (off + 32) - (off + 32) = 0 by omega,
+    show (ByteArray.zeroes 0).data = (#[] : Array UInt8) from by
+      rw [zeroes_zero (n := 0) rfl]; rfl,
+    Array.append_empty,
+    Array.extract_eq_self_of_le (by rw [hdsz]),
+    Array.extract_eq_self_of_le (show w.toByteArray.data.size ≤ 0 + (32 + 0) by rw [hsz]),
+    Array.extract_eq_empty_of_le (by rw [hdsz]; omega), Array.append_empty]
+
+/-- Random-access write to a list of `UInt256` words, zero-padding gaps. -/
+def wsWrite (ws : List UInt256) (i : Nat) (w : UInt256) : List UInt256 :=
+  if i < ws.length then ws.set i w
+  else ws ++ List.replicate (i - ws.length) ⟨0⟩ ++ [w]
+
+theorem wsWrite_map (ws : List UInt256) (i : Nat) (w : UInt256) :
+    (wsWrite ws i w).map UInt256.toNat = memWrite (ws.map UInt256.toNat) i w.toNat := by
+  unfold wsWrite memWrite
+  rw [List.length_map]
+  split_ifs with h
+  · rw [List.map_set]
+  · simp [List.map_append, List.map_replicate]
+
+theorem length_memWrite (mem : List Nat) (i v : Nat) :
+    (memWrite mem i v).length = maxNat mem.length (i + 1) := by
+  unfold memWrite maxNat
+  split_ifs <;> simp <;> omega
+
+theorem list_set_eq_take_drop {α : Type} : ∀ (xs : List α) (i : Nat) (v : α), i < xs.length →
+    xs.set i v = xs.take i ++ [v] ++ xs.drop (i + 1)
+  | [], _, _, h => by simp at h
+  | _ :: xs, 0, v, _ => rfl
+  | x :: xs, i + 1, v, h => by
+      simp only [List.set_cons_succ, List.take_succ_cons, List.drop_succ_cons, List.cons_append]
+      exact congrArg (x :: ·) (list_set_eq_take_drop xs i v (Nat.lt_of_succ_lt_succ h))
+
+theorem wordsBytes_wsWrite (ws : List UInt256) (i : Nat) (w : UInt256) :
+    wordsBytes (wsWrite ws i w) = w.toByteArray.write 0 (wordsBytes ws) (32 * i) 32 := by
+  unfold wsWrite
+  by_cases hi : i < ws.length
+  · rw [if_pos hi,
+      write_eq_gen w.toByteArray (wordsBytes ws) (32 * i) 32 (by decide)
+        (by rw [toByteArray_size]) (by rw [size_wordsBytes]; omega)]
+    have hpre : (wordsBytes ws).extract 0 (32 * i) = wordsBytes (ws.take i) := by
+      have h := wordsBytes_extract_window ws 0 i (by omega)
+      simpa using h
+    have hpost : (wordsBytes ws).extract (32 * i + 32) (wordsBytes ws).size =
+        wordsBytes (ws.drop (i + 1)) := by
+      have h := wordsBytes_extract_window ws (i + 1) (ws.length - (i + 1)) (by omega)
+      rw [size_wordsBytes, show 32 * i + 32 = 32 * (i + 1) by omega,
+        show 32 * ws.length = 32 * (i + 1 + (ws.length - (i + 1))) by omega, h]
+      rw [List.take_of_length_le (Nat.le_of_eq List.length_drop)]
+    rw [hpre, toByteArray_extract_all, hpost, ← wordsBytes_singleton w,
+      ← wordsBytes_append_list, ← wordsBytes_append_list, list_set_eq_take_drop ws i w hi]
+  · rw [if_neg hi, write_sparse_eq (wordsBytes ws) (32 * i) w (by rw [size_wordsBytes]; omega),
+      size_wordsBytes, show 32 * i - 32 * ws.length = 32 * (i - ws.length) by omega,
+      ← wordsBytes_replicate_zero, ← wordsBytes_append_list, ← wordsBytes_append]
+
+/-- Slice of `len` `UInt256` words from word offset `off`, zero-padded past `ws.length`. -/
+def wsSlice (ws : List UInt256) (off : Nat) : Nat → List UInt256
+  | 0 => []
+  | len + 1 => (nth? ws off).getD ⟨0⟩ :: wsSlice ws (off + 1) len
+
+theorem nth?_map_getD (ws : List UInt256) (i : Nat) :
+    ((nth? ws i).getD ⟨0⟩).toNat = memRead (ws.map UInt256.toNat) i := by
+  unfold memRead nthD
+  rw [nth?_eq_getElem?, nth?_eq_getElem?, List.getElem?_map]
+  cases h : ws[i]? <;> rfl
+
+theorem wsSlice_map (ws : List UInt256) (off len : Nat) :
+    (wsSlice ws off len).map UInt256.toNat = memSlice (ws.map UInt256.toNat) off len := by
+  induction len generalizing off with
+  | zero => rfl
+  | succ len ih =>
+      simp only [wsSlice, memSlice, List.map_cons, nth?_map_getD, ih]
+
+theorem take_drop_succ_cons {α : Type} (xs : List α) (off n : Nat)
+    (hoff : off < xs.length) :
+    (xs.drop off).take (n + 1) = (nth? xs off).getD (xs[off]) :: (xs.drop (off + 1)).take n := by
+  rw [nth?_eq_getElem?, List.getElem?_eq_getElem hoff, Option.getD_some,
+    List.drop_eq_getElem_cons hoff, List.take_succ_cons]
+
+theorem wsSlice_eq_take_drop (ws : List UInt256) (off len : Nat) :
+    wsSlice ws off len =
+      (ws.drop off).take (min len (ws.length - off)) ++
+        List.replicate (len - min len (ws.length - off)) ⟨0⟩ := by
+  induction len generalizing off with
+  | zero => simp [wsSlice]
+  | succ len ih =>
+      unfold wsSlice
+      rw [ih (off + 1)]
+      by_cases hoff : off < ws.length
+      · have hmin : min (len + 1) (ws.length - off) = min len (ws.length - (off + 1)) + 1 := by
+          omega
+        rw [hmin, show len + 1 - (min len (ws.length - (off + 1)) + 1) =
+            len - min len (ws.length - (off + 1)) by omega,
+          take_drop_succ_cons ws off _ hoff, List.cons_append]
+        have hget : (nth? ws off).getD ⟨0⟩ = (nth? ws off).getD ws[off] := by
+          rw [nth?_eq_getElem?, List.getElem?_eq_getElem hoff]; rfl
+        rw [hget]
+      · have hnone : nth? ws off = none := by
+          rw [nth?_eq_getElem?, List.getElem?_eq_none (by omega)]
+        rw [hnone, Option.getD_none,
+          show ws.length - off = 0 by omega, show ws.length - (off + 1) = 0 by omega]
+        simp [List.replicate_succ]
+
+theorem wordsBytes_wsSlice (ws : List UInt256) (off len : Nat) :
+    wordsBytes (wsSlice ws off len) = (wordsBytes ws).readWithPadding (32 * off) (32 * len) := by
+  by_cases hlen : len = 0
+  · subst hlen
+    simp [wsSlice, wordsBytes, byteArray_readWithPadding_zero]
+  · rw [wsSlice_eq_take_drop, wordsBytes_append_list, wordsBytes_replicate_zero]
+    unfold ByteArray.readWithPadding ByteArray.readWithoutPadding
+    by_cases hoff : off < ws.length
+    · have hnotge : ¬ (32 * off ≥ (wordsBytes ws).size) := by
+        rw [size_wordsBytes]; omega
+      rw [if_neg hnotge]
+      dsimp only
+      set avail := min len (ws.length - off)
+      have havail_le : off + avail ≤ ws.length := by omega
+      have hex : (wordsBytes ws).extract (32 * off)
+            (32 * off + min (32 * len) (wordsBytes ws).size) =
+          (wordsBytes ws).extract (32 * off) (32 * (off + avail)) := by
+        apply ByteArray.ext
+        rw [ByteArray.data_extract, ByteArray.data_extract]
+        apply Array.toList_inj.mp
+        rw [Array.toList_extract, Array.toList_extract, List.extract_eq_take_drop,
+          List.extract_eq_take_drop]
+        have hlen_drop : ((wordsBytes ws).data.toList.drop (32 * off)).length =
+            32 * (ws.length - off) := by
+          rw [List.length_drop, Array.length_toList]
+          change (wordsBytes ws).size - 32 * off = _
+          rw [size_wordsBytes]; omega
+        by_cases hle : len ≤ ws.length - off
+        · have hav : avail = len := by omega
+          have hmin : min (32 * len) (wordsBytes ws).size = 32 * len := by
+            rw [size_wordsBytes]; omega
+          rw [hav, hmin, show 32 * (off + len) - 32 * off = 32 * len by omega,
+            show 32 * off + 32 * len - 32 * off = 32 * len by omega]
+        · have hav : avail = ws.length - off := by omega
+          have hge1 : ((wordsBytes ws).data.toList.drop (32 * off)).length ≤
+              32 * off + min (32 * len) (wordsBytes ws).size - 32 * off := by
+            rw [hlen_drop, size_wordsBytes]; omega
+          have hge2 : ((wordsBytes ws).data.toList.drop (32 * off)).length ≤
+              32 * (off + avail) - 32 * off := by
+            rw [hlen_drop, hav]; omega
+          rw [List.take_of_length_le hge1, List.take_of_length_le hge2]
+      rw [hex, wordsBytes_extract_window ws off avail havail_le, size_wordsBytes,
+        List.length_take, List.length_drop,
+        show min avail (ws.length - off) = avail by omega,
+        show 32 * len - 32 * avail = 32 * (len - avail) by omega]
+    · have hge : 32 * off ≥ (wordsBytes ws).size := by
+        rw [size_wordsBytes]; omega
+      rw [if_pos hge]
+      have h0 : ws.length - off = 0 := by omega
+      simp only [h0, Nat.min_zero, List.take_zero, Nat.sub_zero]
+      show ByteArray.empty ++ ByteArray.zeroes (32 * len) = _
+      rw [empty_append_byteArray, empty_append_byteArray]
+      simp [ByteArray.size]
+
+theorem wordsBytes_readWord (ws : List UInt256) (i : Nat) (hi : i < ws.length) :
+    (wordsBytes ws).readWithPadding (32 * i) 32 = ws[i].toByteArray := by
+  have h := wordsBytes_wsSlice ws i 1
+  simp only [Nat.mul_one, wsSlice, nth?_eq_getElem?, List.getElem?_eq_getElem hi,
+    Option.getD_some, wordsBytes_singleton] at h
+  exact h.symm
+
 /-- The data of a call in an execution environment of the EVM: the value of the call, the size
 of its data, and the word of the 32 bytes of the data from each position. -/
 def callDataOf (I : ExecutionEnv) : CallData where
@@ -293,7 +553,8 @@ structure Represents (I : ExecutionEnv) (code : List Opcode) (m : Machine) (s : 
   depth : s.machineState.stack.length ≤ 1024
   memory : ∃ ws : List UInt256,
     m.memory = ws.map UInt256.toNat ∧ s.machineState.memory = wordsBytes ws
-  activeWords : s.machineState.activeWords.toNat = m.memory.length
+  memLeActive : m.memory.length ≤ m.activeWords
+  activeWords : s.machineState.activeWords.toNat = m.activeWords
   accountAt : ∃ acc, s.accountMap.get? I.codeOwner = some acc
   storageAt : ∀ k : UInt256, m.storage k.toNat
     = ((s.accountMap.get? I.codeOwner).option (⟨0⟩ : UInt256)
@@ -361,7 +622,7 @@ theorem stepsTo_frame {I : ExecutionEnv} {code : List Opcode} {m : Machine} {s :
     (hlen : stack'.length ≤ 1024)
     (hx : Xstep (D_J (codeBytes code) 0) s
       = (if s.machineState.gasAvailable.toNat < cost then .error .OutOfGass else .ok (s', .none)))
-    (hcost : 1 ≤ cost) (hbound : cost ≤ o.gasBound m.memory.length)
+    (hcost : 1 ≤ cost) (hbound : cost ≤ o.gasBound m.activeWords m.stack)
     (hgas : s'.machineState.gasAvailable = s.machineState.gasAvailable.subNat cost)
     (henv : s'.executionEnv = s.executionEnv) (hacc : s'.accountMap = s.accountMap)
     (hmem : s'.machineState.memory = s.machineState.memory)
@@ -379,6 +640,7 @@ theorem stepsTo_frame {I : ExecutionEnv} {code : List Opcode} {m : Machine} {s :
         stack := hstk
         depth := by rw [hstk, List.length_map] at hlen; exact hlen
         memory := by rw [hmem]; exact hr.memory
+        memLeActive := hr.memLeActive
         activeWords := by rw [haw]; exact hr.activeWords
         accountAt := by rw [hacc]; exact hr.accountAt
         storageAt := by rw [hacc]; exact hr.storageAt }
@@ -390,7 +652,7 @@ theorem stepsTo_next {I : ExecutionEnv} {code : List Opcode} {m : Machine} {s : 
     (hlen : stack'.length ≤ 1024)
     (hx : Xstep (D_J (codeBytes code) 0) s
       = (if s.machineState.gasAvailable.toNat < cost then .error .OutOfGass else .ok (s', .none)))
-    (hcost : 1 ≤ cost) (hbound : cost ≤ o.gasBound m.memory.length)
+    (hcost : 1 ≤ cost) (hbound : cost ≤ o.gasBound m.activeWords m.stack)
     (hgas : s'.machineState.gasAvailable = s.machineState.gasAvailable.subNat cost)
     (henv : s'.executionEnv = s.executionEnv) (hacc : s'.accountMap = s.accountMap)
     (hmem : s'.machineState.memory = s.machineState.memory)
@@ -427,7 +689,7 @@ theorem binary_stepsTo {I : ExecutionEnv} {code : List Opcode} {m m' : Machine} 
       Xstep (D_J (codeBytes code) 0) s
         = (if s.machineState.gasAvailable.toNat < cost then .error .OutOfGass
            else .ok (st s (g a b) t, .none)))
-    (hcost : 1 ≤ cost) (hbound : cost ≤ o.gasBound m.memory.length)
+    (hcost : 1 ≤ cost) (hbound : cost ≤ o.gasBound m.activeWords m.stack)
     (hst : ∀ v t, st s v t = { s with machineState := { s.machineState with
       pc := s.machineState.pc + ⟨1⟩, stack := v :: t,
       execLength := s.machineState.execLength + 1,
@@ -739,26 +1001,104 @@ theorem step_next {I : ExecutionEnv} {code : List Opcode} {m m' : Machine} {s : 
       · exact fun a g v t hs hov => swap14_xstep hr.bytes rfl hdec hs (by simpa using hov)
       · exact fun a g v t hs hov => swap15_xstep hr.bytes rfl hdec hs (by simpa using hov)
       · exact fun a g v t hs hov => swap16_xstep hr.bytes rfl hdec hs (by simpa using hov)
+  | mload =>
+      obtain ⟨a', t', hstk, ha, hm'⟩ := Machine.mload_eq_some he
+      cases hm'
+      obtain ⟨a, t, hs, rfl, rfl⟩ := stack_one (hstk.symm.trans hr.stack)
+      obtain ⟨ws, hws, hmem⟩ := hr.memory
+      have halt := toNat_lt_wordMod a
+      have hawlt : m.activeWords < wordMod := by
+        rw [← hr.activeWords]; exact toNat_lt_wordMod _
+      have hM : MachineState.M s.machineState.activeWords.toNat a.toNat 32
+          = maxNat m.activeWords (a.toNat / 32 + 1) := by
+        show max _ ((a.toNat + 32 + 31) / 32) = _
+        rw [hr.activeWords]
+        unfold maxNat
+        split_ifs <;> omega
+      have hMlt : maxNat m.activeWords (a.toNat / 32 + 1) < wordMod := by
+        have h32 : 32 < wordMod := by decide
+        unfold maxNat; split_ifs <;> omega
+      have haw : (UInt256.ofNat (MachineState.M s.machineState.activeWords.toNat a.toNat 32)).toNat
+          = maxNat m.activeWords (a.toNat / 32 + 1) := by
+        rw [hM, toNat_ofNat, wrap256, Nat.mod_eq_of_lt hMlt]
+      have hexp : memoryExpansionCost s .MLOAD
+          = memoryGas (maxNat m.activeWords (a.toNat / 32 + 1)) - memoryGas m.activeWords := by
+        show Cₘ (UInt256.ofNat (MachineState.M s.machineState.activeWords.toNat
+            s.machineState.stack[0]!.toNat 32)) - Cₘ s.machineState.activeWords = _
+        rw [hs]
+        show Cₘ (UInt256.ofNat (MachineState.M s.machineState.activeWords.toNat a.toNat 32))
+          - Cₘ s.machineState.activeWords = _
+        unfold Cₘ
+        rw [haw, hr.activeWords]
+        rfl
+      have hval : (if a.toNat ≥ s.machineState.memory.size then (⟨0⟩ : UInt256)
+          else UInt256.ofNat (fromByteArrayBigEndian
+            (s.machineState.memory.readWithPadding a.toNat 32))).toNat
+          = memRead m.memory (a.toNat / 32) := by
+        rw [hmem, hws]
+        by_cases hi : a.toNat / 32 < ws.length
+        · have h32a : a.toNat = 32 * (a.toNat / 32) := by omega
+          have hlt : a.toNat < (wordsBytes ws).size := by rw [size_wordsBytes]; omega
+          have hread : (wordsBytes ws).readWithPadding a.toNat 32 = ws[a.toNat / 32].toByteArray := by
+            conv => lhs; arg 2; rw [h32a]
+            exact wordsBytes_readWord ws (a.toNat / 32) hi
+          rw [mloadWordValue_of_readWithPadding hlt hread]
+          unfold memRead nthD
+          rw [nth?_eq_getElem?, List.getElem?_map, List.getElem?_eq_getElem hi]
+          rfl
+        · have hge : a.toNat ≥ (wordsBytes ws).size := by rw [size_wordsBytes]; omega
+          rw [if_pos hge]
+          unfold memRead nthD
+          rw [nth?_eq_getElem?, List.getElem?_map, List.getElem?_eq_none (by omega)]
+          rfl
+      refine ⟨memoryExpansionCost s .MLOAD + 3, memoryExpansionCost s .MLOAD + 3,
+        stMLoad s a t, mload_xstep hr.bytes rfl hdec hs (by simpa using hlen), by omega,
+        Nat.le_refl _, ?_, ?_, ?_⟩
+      · unfold Machine.gasBound
+        rw [ho, hstk, hexp]
+        show _ ≤ 3 + _
+        omega
+      · show (s.machineState.gasAvailable.subNat (memoryExpansionCost s .MLOAD)).subNat 3 = _
+        rw [Sat256.subNat_sub_add_of_sub_sub]
+      · exact
+          { env := rfl
+            codeEq := hr.codeEq
+            write := hr.write
+            pc := pc_add hsize ho hr.pc
+            stack := by
+              show memRead m.memory (a.toNat / 32) :: t.map UInt256.toNat = _
+              rw [stMLoad, List.map_cons, hval]
+            depth := by simpa using hlen
+            memory := ⟨ws, hws, hmem⟩
+            memLeActive := by
+              dsimp only
+              have := hr.memLeActive
+              unfold maxNat; split_ifs <;> omega
+            activeWords := haw
+            accountAt := hr.accountAt
+            storageAt := hr.storageAt }
   | mstore =>
       obtain ⟨a', b', t', hstk, ha, hm'⟩ := Machine.mstore_eq_some he
       cases hm'
       obtain ⟨a, b, t, hs, rfl, rfl, rfl⟩ := stack_two (hstk.symm.trans hr.stack)
       obtain ⟨ws, hws, hmem⟩ := hr.memory
-      have hn : m.memory.length = ws.length := by rw [hws, List.length_map]
-      have hsz : s.machineState.memory.size = a.toNat := by
-        rw [hmem, size_wordsBytes, ha, hn]
-      have h2 : 2 < wordMod := by decide
       have halt := toNat_lt_wordMod a
+      have hawlt : m.activeWords < wordMod := by
+        rw [← hr.activeWords]; exact toNat_lt_wordMod _
       have hM : MachineState.M s.machineState.activeWords.toNat a.toNat 32
-          = m.memory.length + 1 := by
+          = maxNat m.activeWords (a.toNat / 32 + 1) := by
         show max _ ((a.toNat + 32 + 31) / 32) = _
-        rw [hr.activeWords, ha]
-        omega
+        rw [hr.activeWords]
+        unfold maxNat
+        split_ifs <;> omega
+      have hMlt : maxNat m.activeWords (a.toNat / 32 + 1) < wordMod := by
+        have h32 : 32 < wordMod := by decide
+        unfold maxNat; split_ifs <;> omega
       have haw : (UInt256.ofNat (MachineState.M s.machineState.activeWords.toNat a.toNat 32)).toNat
-          = m.memory.length + 1 := by
-        rw [hM, toNat_ofNat, wrap256, Nat.mod_eq_of_lt (by omega)]
+          = maxNat m.activeWords (a.toNat / 32 + 1) := by
+        rw [hM, toNat_ofNat, wrap256, Nat.mod_eq_of_lt hMlt]
       have hexp : memoryExpansionCost s .MSTORE
-          = memoryGas (m.memory.length + 1) - memoryGas m.memory.length := by
+          = memoryGas (maxNat m.activeWords (a.toNat / 32 + 1)) - memoryGas m.activeWords := by
         show Cₘ (UInt256.ofNat (MachineState.M s.machineState.activeWords.toNat
             s.machineState.stack[0]!.toNat 32)) - Cₘ s.machineState.activeWords = _
         rw [hs]
@@ -771,7 +1111,7 @@ theorem step_next {I : ExecutionEnv} {code : List Opcode} {m m' : Machine} {s : 
         stMStore s a b t, mstore_xstep hr.bytes rfl hdec hs (by simpa using hlen), by omega,
         Nat.le_refl _, ?_, ?_, ?_⟩
       · unfold Machine.gasBound
-        rw [ho, hexp]
+        rw [ho, hstk, hexp]
         show _ ≤ 3 + _
         omega
       · show (s.machineState.gasAvailable.subNat (memoryExpansionCost s .MSTORE)).subNat 3 = _
@@ -783,17 +1123,16 @@ theorem step_next {I : ExecutionEnv} {code : List Opcode} {m m' : Machine} {s : 
             pc := pc_add hsize ho hr.pc
             stack := rfl
             depth := by simpa using hlen
-            memory := ⟨ws ++ [b], by simp [hws], by
+            memory := ⟨wsWrite ws (a.toNat / 32) b, by rw [wsWrite_map, hws], by
               show b.toByteArray.write 0 s.machineState.memory a.toNat 32 = _
-              rw [wordsBytes_append, ← hsz,
-                write_at_end_eq _ _ 32 (by decide) (by rw [toByteArray_size]),
-                toByteArray_extract_all, hmem]⟩
-            activeWords := by
-              show (UInt256.ofNat
-                  (MachineState.M s.machineState.activeWords.toNat a.toNat 32)).toNat
-                = (m.memory ++ [b.toNat]).length
-              rw [haw, List.length_append]
-              rfl
+              rw [hmem, wordsBytes_wsWrite]
+              congr 1; omega⟩
+            memLeActive := by
+              dsimp only
+              rw [length_memWrite]
+              have := hr.memLeActive
+              unfold maxNat; split_ifs <;> omega
+            activeWords := haw
             accountAt := hr.accountAt
             storageAt := hr.storageAt }
   | sstore =>
@@ -817,6 +1156,7 @@ theorem step_next {I : ExecutionEnv} {code : List Opcode} {m m' : Machine} {s : 
             stack := rfl
             depth := by simpa using hlen
             memory := hr.memory
+            memLeActive := hr.memLeActive
             activeWords := hr.activeWords
             accountAt := sstoreAccountMap_get?_owner_some_of_some _ _ k v hacc
             storageAt := fun j => by
@@ -864,36 +1204,52 @@ theorem step_returned {I : ExecutionEnv} {code : List Opcode} {m : Machine} {s :
     cases hm'
     obtain ⟨a, b, t, hs, rfl, rfl, rfl⟩ := stack_two (hstk.symm.trans hr.stack)
     obtain ⟨ws, hws, hmem⟩ := hr.memory
-    have hn : m.memory.length = ws.length := by rw [hws, List.length_map]
     have hdepth : t.length ≤ 1024 := by
       have := hr.depth; rw [hs] at this; simp at this; omega
-    have hM : MachineState.M s.machineState.activeWords.toNat a.toNat b.toNat
-        = s.machineState.activeWords.toNat := by
-      rw [ha, hb', hr.activeWords]
-      unfold MachineState.M
-      split
-      · rfl
-      · omega
-    have hexp : memoryExpansionCost s .RETURN = 0 := by
+    have hbound : memoryExpansionCost s .RETURN ≤ m.gasBound code := by
+      unfold Machine.gasBound
+      rw [ho, hstk]
       show Cₘ (UInt256.ofNat (MachineState.M s.machineState.activeWords.toNat
           s.machineState.stack[0]!.toNat s.machineState.stack[1]!.toNat))
-        - Cₘ s.machineState.activeWords = _
+        - Cₘ s.machineState.activeWords ≤ _
       rw [hs]
       show Cₘ (UInt256.ofNat (MachineState.M s.machineState.activeWords.toNat a.toNat b.toNat))
-        - Cₘ s.machineState.activeWords = _
-      rw [hM, u256_ofNat_toNat, Nat.sub_self]
+        - Cₘ s.machineState.activeWords ≤
+        if b.toNat = 0 then 0
+        else memoryGas (maxNat m.activeWords (a.toNat / 32 + b.toNat / 32))
+          - memoryGas m.activeWords
+      by_cases hb0 : b.toNat = 0
+      · rw [if_pos hb0, hb0]
+        show Cₘ (UInt256.ofNat s.machineState.activeWords.toNat) - Cₘ s.machineState.activeWords ≤ 0
+        rw [u256_ofNat_toNat, Nat.sub_self]
+      · rw [if_neg hb0]
+        have halt := toNat_lt_wordMod a
+        have hblt := toNat_lt_wordMod b
+        have hawlt : m.activeWords < wordMod := by
+          rw [← hr.activeWords]; exact toNat_lt_wordMod _
+        have hM : MachineState.M s.machineState.activeWords.toNat a.toNat b.toNat =
+            maxNat m.activeWords (a.toNat / 32 + b.toNat / 32) := by
+          unfold MachineState.M
+          split
+          · omega
+          · rw [hr.activeWords]
+            unfold maxNat; split_ifs <;> omega
+        have hMlt : maxNat m.activeWords (a.toNat / 32 + b.toNat / 32) < wordMod := by
+          unfold maxNat; split_ifs <;> omega
+        have haw : (UInt256.ofNat
+            (MachineState.M s.machineState.activeWords.toNat a.toNat b.toNat)).toNat =
+            maxNat m.activeWords (a.toNat / 32 + b.toNat / 32) := by
+          rw [hM, toNat_ofNat, wrap256, Nat.mod_eq_of_lt hMlt]
+        unfold Cₘ
+        rw [haw, hr.activeWords]
+        exact Nat.le_refl _
     refine ⟨memoryExpansionCost s .RETURN, stReturn s a b t, _,
-      return_xstep hr.bytes rfl hdec hs hdepth, by rw [hexp]; exact Nat.zero_le _,
-      ⟨ws, hws, ?_⟩, hr.storageAt⟩
-    rw [ha, hb', hmem]
-    by_cases h0 : ws.length = 0
-    · rw [hn, h0]
-      have : ws = [] := List.eq_nil_of_length_eq_zero h0
-      subst this
-      exact byteArray_readWithPadding_zero _ _
-    · rw [readWithPadding_eq_extract_unbounded _ _ _ (by omega)
-          (by rw [size_wordsBytes]; omega), hn, Nat.zero_add, ← size_wordsBytes,
-        byteArray_extract_self]
+      return_xstep hr.bytes rfl hdec hs hdepth, hbound,
+      ⟨wsSlice ws (a.toNat / 32) (b.toNat / 32), by rw [hws, wsSlice_map], ?_⟩, hr.storageAt⟩
+    rw [hmem]
+    conv => lhs; arg 2; rw [show a.toNat = 32 * (a.toNat / 32) by omega]
+    conv => lhs; arg 3; rw [show b.toNat = 32 * (b.toNat / 32) by omega]
+    exact (wordsBytes_wsSlice ws (a.toNat / 32) (b.toNat / 32)).symm
 
 /-- A step of the machine that ends the run with a revert is a step of the EVM that ends the
 run with a revert and no output. -/
@@ -1065,7 +1421,7 @@ def storageOf (σ : AccountMap) (a : AccountAddress) : Nat → Nat :=
 /-- The first configuration of the run of a call: the first opcode, no words on the stack, no
 words in the memory, and the storage of the account of the contract. -/
 def entry (σ : AccountMap) (I : ExecutionEnv) : Machine :=
-  { pc := 0, stack := [], memory := [], storage := storageOf σ I.codeOwner }
+  { pc := 0, stack := [], memory := [], activeWords := 0, storage := storageOf σ I.codeOwner }
 
 /-- The first state of the code execution function `Ξ` is at the first configuration of the
 run. -/
@@ -1083,6 +1439,7 @@ theorem represents_initState {code : List Opcode} {σ σ₀ : AccountMap} {g : S
   stack := rfl
   depth := Nat.zero_le _
   memory := ⟨[], rfl, rfl⟩
+  memLeActive := Nat.le_refl 0
   activeWords := rfl
   accountAt := hacc
   storageAt := fun k => by

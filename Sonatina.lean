@@ -46,6 +46,7 @@ import Sonatina.EvmLowerEquations
 import Sonatina.EvmPushWord
 import Sonatina.EvmStackRun
 import Sonatina.EvmPositions
+import Sonatina.EvmSpill
 import Sonatina.EvmLowerSound
 import Sonatina.EvmLowerContract
 import Sonatina.EvmVerifiedOperations
@@ -83,6 +84,7 @@ import Sonatina.Checks.EvmMachine
 import Sonatina.Checks.Label
 import Sonatina.Checks.Bytecode
 import Sonatina.Checks.EvmLower
+import Sonatina.Checks.EvmSpill
 import Sonatina.Checks.EvmLowerSim
 import Sonatina.Checks.EvmLowerContract
 import Sonatina.Checks.EvmFallthrough

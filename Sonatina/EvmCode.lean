@@ -36,6 +36,7 @@ inductive Opcode where
   | calldataload
   | calldatasize
   | pop
+  | mload
   | mstore
   | sload
   | sstore
@@ -73,6 +74,7 @@ def byte : Opcode → UInt8
   | .calldataload => 0x35
   | .calldatasize => 0x36
   | .pop => 0x50
+  | .mload => 0x51
   | .mstore => 0x52
   | .sload => 0x54
   | .sstore => 0x55
@@ -102,6 +104,7 @@ def width : Opcode → Nat
   | .calldataload => 0
   | .calldatasize => 0
   | .pop => 0
+  | .mload => 0
   | .mstore => 0
   | .sload => 0
   | .sstore => 0
@@ -131,6 +134,7 @@ def value : Opcode → Nat
   | .calldataload => 0
   | .calldatasize => 0
   | .pop => 0
+  | .mload => 0
   | .mstore => 0
   | .sload => 0
   | .sstore => 0

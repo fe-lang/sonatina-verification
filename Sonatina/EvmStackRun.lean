@@ -108,48 +108,47 @@ private theorem length_gather_eq (st : List Nat) :
 
 /-! ### The step of an opcode on the stack -/
 
-/-- The step of an opcode on the stack and the memory, from its step on the machine with no
-program: a next configuration in the bound of the stack gives the stack and the memory of the
-configuration. -/
-def EvmState.pureStep_next {cd : CallData} {o : Opcode} {st mem : List Nat} {m' : Machine}
-    (he : (⟨0, st, mem, fun _ => 0⟩ : Machine).exec cd [] o ≡ some (.next m'))
+/-- The step of an opcode on the stack, from its step on the machine with no program: a next
+configuration in the bound of the stack gives the stack of the configuration. -/
+def EvmState.pureStep_next {cd : CallData} {o : Opcode} {st : List Nat} {m' : Machine}
+    (he : (⟨0, st, [], 0, fun _ => 0⟩ : Machine).exec cd [] o ≡ some (.next m'))
     (hb : m'.stack.length ≤ 1024) :
-    EvmState.pureStep cd o (st, mem) ≡ .inr (.inr (none, (m'.stack, m'.memory))) :=
+    EvmState.pureStep cd o st ≡ .inr (.inr (none, m'.stack)) :=
   Identity.cong
     (fun r : Option Step =>
       (match r with
         | none => .inl .fault
-        | some (.next m) => .inr (.inr (none, (m.stack, m.memory)))
+        | some (.next m) => .inr (.inr (none, m.stack))
         | some (.returned d _) => .inr (.inl d)
         | some .reverted => .inl .stop : EvmState.Pure (Option Nat)))
     ((Identity.cong (fun r : Option Step => r.bind Machine.bounded) he).trans (iteTrue _ hb))
 
 /-! ### Runs -/
 
-/-- The opcodes `c` take the stack `st` to the stack `st'` with the memory `mem`: each opcode
-has no use of the storage and no address, and its step keeps the memory. -/
-inductive StackRun (cd : CallData) (mem : List Nat) :
+/-- The opcodes `c` take the stack `st` to the stack `st'`: each opcode has no use of memory or
+storage and no address. -/
+inductive StackRun (cd : CallData) :
     List Opcode → List Nat → List Nat → Type
   /-- The run of no opcode keeps the stack. -/
-  | nil (st : List Nat) : StackRun cd mem [] st st
+  | nil (st : List Nat) : StackRun cd [] st st
   /-- The step of an opcode from `st` to `st'`, and a run of the next opcodes from `st'`. -/
   | cons {o : Opcode} {c : List Opcode} {st st' st'' : List Nat} : o.kind ≡ .other →
-      EvmState.pureStep cd o (st, mem) ≡ .inr (.inr (none, (st', mem))) →
-      StackRun cd mem c st' st'' → StackRun cd mem (o :: c) st st''
+      EvmState.pureStep cd o st ≡ .inr (.inr (none, st')) →
+      StackRun cd c st' st'' → StackRun cd (o :: c) st st''
 
 namespace StackRun
 
-variable {cd : CallData} {mem : List Nat}
+variable {cd : CallData}
 
 /-- The number of the steps of a run. -/
-def length {c : List Opcode} {st st' : List Nat} : StackRun cd mem c st st' → Nat
+def length {c : List Opcode} {st st' : List Nat} : StackRun cd c st st' → Nat
   | .nil _ => 0
   | .cons _ _ r => r.length + 1
 
 /-- Two runs in sequence. -/
 def append {st : List Nat} {c c' : List Opcode} {st' st'' : List Nat}
-    (h : StackRun cd mem c st st') (h' : StackRun cd mem c' st' st'') :
-    StackRun cd mem (c ++ c') st st'' :=
+    (h : StackRun cd c st st') (h' : StackRun cd c' st' st'') :
+    StackRun cd (c ++ c') st st'' :=
   match h, h' with
   | .nil _, h' => h'
   | .cons hk hs r, h' => .cons hk hs (r.append h')
@@ -158,47 +157,47 @@ variable {st : List Nat}
 
 /-- The run of one opcode, from its step. -/
 def one {o : Opcode} {st' : List Nat} (hk : o.kind ≡ .other)
-    (hs : EvmState.pureStep cd o (st, mem) ≡ .inr (.inr (none, (st', mem)))) :
-    StackRun cd mem [o] st st' :=
+    (hs : EvmState.pureStep cd o st ≡ .inr (.inr (none, st'))) :
+    StackRun cd [o] st st' :=
   .cons hk hs (.nil st')
 
 /-- `DUP` of the word `n` of the stack. -/
 def dup (n : Fin 16) {v : Nat} (hv : nth? st n.val = some v) (hb : st.length + 1 ≤ 1024) :
-    StackRun cd mem [.dup n] st (v :: st) :=
+    StackRun cd [.dup n] st (v :: st) :=
   one .refl
-    (EvmState.pureStep_next (m' := ⟨0 + 1, v :: st, mem, fun _ => 0⟩)
+    (EvmState.pureStep_next (m' := ⟨0 + 1, v :: st, [], 0, fun _ => 0⟩)
       (Identity.cong
         (fun o : Option Nat =>
-          o.map fun w => Machine.advance ⟨0, st, mem, fun _ => 0⟩ (w :: st))
+          o.map fun w => Machine.advance ⟨0, st, [], 0, fun _ => 0⟩ (w :: st))
         (Identity.ofEq hv))
       hb)
 
 /-- `SWAP` of the first word with the word `n + 1` of the stack. -/
 def swap (n : Fin 16) {st' : List Nat} (hx : exchange st n.val = some st')
-    (hb : st'.length ≤ 1024) : StackRun cd mem [.swap n] st st' :=
+    (hb : st'.length ≤ 1024) : StackRun cd [.swap n] st st' :=
   one .refl
-    (EvmState.pureStep_next (m' := ⟨0 + 1, st', mem, fun _ => 0⟩)
+    (EvmState.pureStep_next (m' := ⟨0 + 1, st', [], 0, fun _ => 0⟩)
       (Identity.cong
-        (fun o : Option (List Nat) => o.map (Machine.advance ⟨0, st, mem, fun _ => 0⟩))
+        (fun o : Option (List Nat) => o.map (Machine.advance ⟨0, st, [], 0, fun _ => 0⟩))
         (Identity.ofEq hx))
       hb)
 
 /-- `POP`. -/
-def pop {a : Nat} (hb : st.length ≤ 1024) : StackRun cd mem [.pop] (a :: st) st :=
-  one .refl (EvmState.pureStep_next (m' := ⟨0 + 1, st, mem, fun _ => 0⟩) .refl hb)
+def pop {a : Nat} (hb : st.length ≤ 1024) : StackRun cd [.pop] (a :: st) st :=
+  one .refl (EvmState.pureStep_next (m' := ⟨0 + 1, st, [], 0, fun _ => 0⟩) .refl hb)
 
 /-- A run of the opcodes of `code` from the stack `st` to the stack `st'` when `code` has a
 value, and no data when it has none. -/
-def OfCode (cd : CallData) (mem : List Nat) (code : Option (List Opcode))
+def OfCode (cd : CallData) (code : Option (List Opcode))
     (st st' : List Nat) : Type :=
   match code with
-  | some c => StackRun cd mem c st st'
+  | some c => StackRun cd c st st'
   | none => Unit
 
 /-- The run of the opcodes `c`, from a run of a code with the value `c`. -/
 def ofCode {code : Option (List Opcode)} {c : List Opcode} {st' : List Nat}
-    (h : code = some c) (r : OfCode cd mem code st st') : StackRun cd mem c st st' :=
-  Eq.rec (motive := fun o _ => OfCode cd mem o st st') r h
+    (h : code = some c) (r : OfCode cd code st st') : StackRun cd c st st' :=
+  Eq.rec (motive := fun o _ => OfCode cd o st st') r h
 
 end StackRun
 
@@ -206,7 +205,7 @@ end StackRun
 
 section Shuffle
 
-variable {cd : CallData} {mem st rest : List Nat}
+variable {cd : CallData} {st rest : List Nat}
 
 private theorem maxNat_ge_left (a b : Nat) : a ≤ maxNat a b := by
   unfold maxNat
@@ -290,7 +289,7 @@ private theorem stepSym_len {o : Opcode} {cur cur' : List Nat}
       | some _ => rw [hnth] at h; cases h; rfl
   | swap k => exact length_exchange_eq h
   | stop | add | mul | sub | div | mod | lt | gt | eq | iszero | callvalue | calldataload
-  | calldatasize | mstore | sload | sstore | jump | jumpi | jumpdest | push0 | push _ _
+  | calldatasize | mload | mstore | sload | sstore | jump | jumpi | jumpdest | push0 | push _ _
   | ret | revert => cases h
 
 private theorem peakSym_ge : ∀ (ops : List Opcode) (d : Nat), d ≤ peakSym ops d
@@ -301,7 +300,7 @@ private theorem peakSym_ge : ∀ (ops : List Opcode) (d : Nat), d ≤ peakSym op
 `gather st cur ++ rest`. -/
 private def stepSymRun (o : Opcode) (cur cur' : List Nat)
     (hstep : stepSym o cur = some cur') (hcur' : cur'.length + rest.length ≤ 1024) :
-    StackRun cd mem [o] (gather st cur ++ rest) (gather st cur' ++ rest) :=
+    StackRun cd [o] (gather st cur ++ rest) (gather st cur' ++ rest) :=
   match o, hstep with
   | .pop, h =>
       match cur, h with
@@ -314,7 +313,7 @@ private def stepSymRun (o : Opcode) (cur cur' : List Nat)
                 (congrArg (· + rest.length) (length_gather_eq st t))))
               (hEq ▸ hcur')
           Eq.rec (motive := fun x _ =>
-            StackRun cd mem [.pop] (nthD st a 0 :: (gather st t ++ rest)) (gather st x ++ rest))
+            StackRun cd [.pop] (nthD st a 0 :: (gather st t ++ rest)) (gather st x ++ rest))
             (StackRun.pop (a := nthD st a 0) hb) hEq
   | .dup k, h =>
       match hnth : nth? cur k.val with
@@ -331,7 +330,7 @@ private def stepSymRun (o : Opcode) (cur cur' : List Nat)
                   (congrArg (· + rest.length) (length_gather_eq st cur)))))
               (Nat.le_trans (Nat.le_of_eq (Nat.succ_add cur.length rest.length).symm) hcurLen)
           Eq.rec (motive := fun x _ =>
-            StackRun cd mem [.dup k] (gather st cur ++ rest) (gather st x ++ rest))
+            StackRun cd [.dup k] (gather st cur ++ rest) (gather st x ++ rest))
             (StackRun.dup k (nth?_gather_append st rest cur k.val idx hnth) hb) hEq
   | .swap k, h =>
       have hx := exchange_gather_append st rest cur k.val cur' h
@@ -354,6 +353,7 @@ private def stepSymRun (o : Opcode) (cur cur' : List Nat)
   | .callvalue, h => False.elim (by cases h)
   | .calldataload, h => False.elim (by cases h)
   | .calldatasize, h => False.elim (by cases h)
+  | .mload, h => False.elim (by cases h)
   | .mstore, h => False.elim (by cases h)
   | .sload, h => False.elim (by cases h)
   | .sstore, h => False.elim (by cases h)
@@ -371,9 +371,9 @@ def runSymStackRun :
     (ops : List Opcode) → (cur dst : List Nat) →
     runSym ops cur = some dst →
     peakSym ops cur.length + rest.length ≤ 1024 →
-    StackRun cd mem ops (gather st cur ++ rest) (gather st dst ++ rest)
+    StackRun cd ops (gather st cur ++ rest) (gather st dst ++ rest)
   | [], cur, dst, h, _ =>
-      Eq.rec (motive := fun x _ => StackRun cd mem [] (gather st cur ++ rest) (gather st x ++ rest))
+      Eq.rec (motive := fun x _ => StackRun cd [] (gather st cur ++ rest) (gather st x ++ rest))
         (StackRun.nil (gather st cur ++ rest)) (Option.some.inj h)
   | o :: ops, cur, dst, h, hpeak =>
       match hstep : stepSym o cur with
@@ -392,7 +392,7 @@ def runSymStackRun :
 
 /-- The run of a `POP` for each word of `old`. The stack has at most 1024 words. -/
 def popsRun : (old : List Nat) → (old ++ rest).length ≤ 1024 →
-    StackRun cd mem (List.replicate old.length Opcode.pop) (old ++ rest) rest
+    StackRun cd (List.replicate old.length Opcode.pop) (old ++ rest) rest
   | [], _ => StackRun.nil rest
   | s :: old, hb =>
     (StackRun.pop (st := old ++ rest) (a := s) (Nat.le_of_succ_le hb)).append
@@ -400,14 +400,14 @@ def popsRun : (old : List Nat) → (old ++ rest).length ≤ 1024 →
 
 /-- A `POP` for each word removes the words. -/
 def pops_stackRun (old : List Nat) (hb : old.length + rest.length ≤ 1024) :
-    StackRun cd mem (List.replicate old.length Opcode.pop) (old ++ rest) rest :=
+    StackRun cd (List.replicate old.length Opcode.pop) (old ++ rest) rest :=
   popsRun old (Nat.le_trans (Nat.le_of_eq (length_append_add old rest)) hb)
 
 /-- Validation step of `shuffle` for a synthesized opcode option `mo`. -/
 private def shuffleSynthRun (st rest srcs : List Nat)
     (hb : st.length + srcs.length + rest.length ≤ 1024) :
     (mo : Option (List Opcode)) →
-    StackRun.OfCode cd mem
+    StackRun.OfCode cd
       (match mo with
         | none => none
         | some ops =>
@@ -418,35 +418,35 @@ private def shuffleSynthRun (st rest srcs : List Nat)
       (st ++ rest) (gather st srcs ++ rest)
   | none => ()
   | some ops =>
-      iteElim (fun code => StackRun.OfCode cd mem code (st ++ rest) (gather st srcs ++ rest)) _
+      iteElim (fun code => StackRun.OfCode cd code (st ++ rest) (gather st srcs ++ rest)) _
         (fun hrun =>
-          iteElim (fun code => StackRun.OfCode cd mem code (st ++ rest) (gather st srcs ++ rest)) _
+          iteElim (fun code => StackRun.OfCode cd code (st ++ rest) (gather st srcs ++ rest)) _
             (fun hpk =>
               have hpeak : peakSym ops (List.range st.length).length + rest.length ≤ 1024 :=
                 (length_range_eq st.length).symm ▸
                   Nat.le_trans (Nat.add_le_add_right hpk rest.length) hb
               Identity.transport
-                (fun top : List Nat => StackRun cd mem ops (top ++ rest) (gather st srcs ++ rest))
+                (fun top : List Nat => StackRun cd ops (top ++ rest) (gather st srcs ++ rest))
                 (gatherRange st)
                 (runSymStackRun ops (List.range st.length) srcs hrun hpeak))
             (fun _ => ()))
         (fun _ => ())
 
 /-- The run of the code `shuffle st.length srcs`: the top words `st` become the words
-`gather st srcs`, and the words `rest` below them and the memory stay as they are. -/
+`gather st srcs`, and the words `rest` below them stay as they are. -/
 def shuffleRun (st rest : List Nat) (srcs : List Nat)
     (hb : st.length + srcs.length + rest.length ≤ 1024) :
-    StackRun.OfCode cd mem (shuffle st.length srcs) (st ++ rest) (gather st srcs ++ rest) :=
-  iteElim (fun code => StackRun.OfCode cd mem code (st ++ rest) (gather st srcs ++ rest)) _
+    StackRun.OfCode cd (shuffle st.length srcs) (st ++ rest) (gather st srcs ++ rest) :=
+  iteElim (fun code => StackRun.OfCode cd code (st ++ rest) (gather st srcs ++ rest)) _
     (fun hid =>
       Identity.transport
-        (fun top : List Nat => StackRun cd mem [] (st ++ rest) (top ++ rest))
+        (fun top : List Nat => StackRun cd [] (st ++ rest) (top ++ rest))
         ((Identity.cong (gather st)
             (Dec.path (decideEq srcs (List.range st.length)) (Identity.ofEq hid))).trans
           (gatherRange st)).symm
         (StackRun.nil (st ++ rest)))
     (fun _ =>
-      iteElim (fun code => StackRun.OfCode cd mem code (st ++ rest) (gather st srcs ++ rest)) _
+      iteElim (fun code => StackRun.OfCode cd code (st ++ rest) (gather st srcs ++ rest)) _
         (fun _ =>
           match srcs, hb with
           | [], hb => popsRun st (Nat.le_trans (Nat.le_of_eq (length_append_add st rest)) hb)
@@ -456,11 +456,11 @@ def shuffleRun (st rest : List Nat) (srcs : List Nat)
 end Shuffle
 
 /-- The run of the shuffle: the top `n` words `st` become the words `gather st srcs`, and the
-words below them and the memory stay as they are. -/
-def shuffle_stackRun {cd : CallData} {mem st rest : List Nat} {n : Nat} {srcs : List Nat}
+words below them stay as they are. -/
+def shuffle_stackRun {cd : CallData} {st rest : List Nat} {n : Nat} {srcs : List Nat}
     {frag : List Opcode} (h : shuffle n srcs = some frag) (hst : st.length = n)
     (hb : n + srcs.length + rest.length ≤ 1024) :
-    StackRun cd mem frag (st ++ rest) (gather st srcs ++ rest) :=
+    StackRun cd frag (st ++ rest) (gather st srcs ++ rest) :=
   StackRun.ofCode (hst ▸ h) (shuffleRun st rest srcs (hst ▸ hb))
 
 /-! ### Binders and references of a listing -/
@@ -538,70 +538,69 @@ def firstAtOfMem {L : Type} (addr : L → Nat) {ℓ : L} {ℓs : List L} (hℓ :
 
 section Steps
 
-variable {cd : CallData} {st mem : List Nat} {h : Heap Nat Nat}
+variable {cd : CallData} {st : List Nat} {r : EvmRes}
 
-/-- The step of an opcode with no use of the storage and no address keeps the heap. -/
+/-- The step of an opcode with no use of memory or storage and no address keeps the resource. -/
 def evmSemantics_plain_other {o : Opcode} (hk : o.kind ≡ .other)
-    (x : List Nat × List Nat) :
-    (evmSemantics cd).plain o (x, h) ≡ keepResource h (EvmState.pureStep cd o x) :=
+    (st : List Nat) :
+    (evmSemantics cd).plain o (st, r) ≡ keepResource r (EvmState.pureStep cd o st) :=
   Identity.transport
     (fun u : OpcodeKind =>
-      EvmState.stepOf cd o u (x, h) ≡ keepResource h (EvmState.pureStep cd o x))
+      EvmState.stepOf cd o u (st, r) ≡ keepResource r (EvmState.pureStep cd o st))
     hk.symm .refl
 
-/-- An opcode with no use of the storage and no address goes to the next stack and memory of
-the machine, with the same heap. -/
+/-- An opcode with no use of memory or storage and no address goes to the next stack of the
+machine, with the same resource. -/
 def evmSemantics_plain_next {o : Opcode} (hk : o.kind ≡ .other) {m : Machine}
-    (he : (⟨0, st, mem, fun _ => 0⟩ : Machine).exec cd [] o ≡ some (.next m))
+    (he : (⟨0, st, [], 0, fun _ => 0⟩ : Machine).exec cd [] o ≡ some (.next m))
     (hb : m.stack.length ≤ 1024) :
-    (evmSemantics cd).plain o ((st, mem), h) ≡ .inr (none, ((m.stack, m.memory), h)) :=
-  (evmSemantics_plain_other hk (st, mem)).trans
-    (Identity.cong (keepResource h) (EvmState.pureStep_next he hb))
+    (evmSemantics cd).plain o (st, r) ≡ .inr (none, (m.stack, r)) :=
+  (evmSemantics_plain_other hk st).trans
+    (Identity.cong (keepResource r) (EvmState.pureStep_next he hb))
 
-/-- A step of the stack keeps the heap. -/
+/-- A step of the stack keeps the resource. -/
 def evmSemantics_plain_pure {o : Opcode} (hk : o.kind ≡ .other) {st' : List Nat}
-    (hs : EvmState.pureStep cd o (st, mem) ≡ .inr (.inr (none, (st', mem)))) :
-    (evmSemantics cd).plain o ((st, mem), h) ≡ .inr (none, ((st', mem), h)) :=
-  (evmSemantics_plain_other hk (st, mem)).trans (Identity.cong (keepResource h) hs)
+    (hs : EvmState.pureStep cd o st ≡ .inr (.inr (none, st'))) :
+    (evmSemantics cd).plain o (st, r) ≡ .inr (none, (st', r)) :=
+  (evmSemantics_plain_other hk st).trans (Identity.cong (keepResource r) hs)
 
 /-- A jump to a label. -/
 def evmSemantics_goto (a : Nat) (hb : st.length + 1 ≤ 1024) :
-    (evmSemantics cd).jump .goto a ((st, mem), h) ≡ .inr (true, ((st, mem), h)) :=
-  Identity.cong (keepResource h)
-    (iteTrue (a := (.inr (.inr (true, (st, mem))) : EvmState.Pure Bool)) _ hb)
+    (evmSemantics cd).jump .goto a (st, r) ≡ .inr (true, (st, r)) :=
+  Identity.cong (keepResource r)
+    (iteTrue (a := (.inr (.inr (true, st)) : EvmState.Pure Bool)) _ hb)
 
 /-- A jump on a flag that is not zero. -/
 def evmSemantics_iftrue_taken (a : Nat) {flag : Nat} (hflag : flag ≠ 0)
     (hb : st.length + 2 ≤ 1024) :
-    (evmSemantics cd).jump .iftrue a ((flag :: st, mem), h) ≡ .inr (true, ((st, mem), h)) :=
-  Identity.cong (keepResource h)
+    (evmSemantics cd).jump .iftrue a (flag :: st, r) ≡ .inr (true, (st, r)) :=
+  Identity.cong (keepResource r)
     ((iteTrue (b := (.inl Halt.fault : EvmState.Pure Bool)) _ hb).trans
-      (iteFalse (b := (.inr (.inr (true, (st, mem))) : EvmState.Pure Bool)) _ hflag))
+      (iteFalse (b := (.inr (.inr (true, st)) : EvmState.Pure Bool)) _ hflag))
 
 /-- A jump on the flag zero goes on. -/
 def evmSemantics_iftrue_skipped (a : Nat) (hb : st.length + 2 ≤ 1024) :
-    (evmSemantics cd).jump .iftrue a ((0 :: st, mem), h) ≡ .inr (false, ((st, mem), h)) :=
-  Identity.cong (keepResource h)
-    (iteTrue (a := (.inr (.inr (false, (st, mem))) : EvmState.Pure Bool)) _ hb)
+    (evmSemantics cd).jump .iftrue a (0 :: st, r) ≡ .inr (false, (st, r)) :=
+  Identity.cong (keepResource r)
+    (iteTrue (a := (.inr (.inr (false, st)) : EvmState.Pure Bool)) _ hb)
 
 /-- The push of the address of a label below `2 ^ 16`. -/
 def evmSemantics_pushLabel {a : Nat} (ha : a < 2 ^ 16) (hb : st.length + 1 ≤ 1024) :
-    (evmSemantics cd).jump .pushLabel a ((st, mem), h) ≡
-      .inr (false, ((a :: st, mem), h)) :=
-  Identity.cong (keepResource h)
+    (evmSemantics cd).jump .pushLabel a (st, r) ≡ .inr (false, (a :: st, r)) :=
+  Identity.cong (keepResource r)
     ((iteTrue (b := (.inl Halt.fault : EvmState.Pure Bool)) _ hb).trans
       (Identity.cong
-        (fun w : Nat => (.inr (.inr (false, (w :: st, mem))) : EvmState.Pure Bool))
+        (fun w : Nat => (.inr (.inr (false, w :: st)) : EvmState.Pure Bool))
         (modSmall a (256 ^ (1 + 1)) ha)))
 
 /-- A `JUMP` leaves to the address on the stack. -/
 def evmSemantics_leave (a : Nat) :
-    (evmSemantics cd).plain .jump ((a :: st, mem), h) ≡ .inr (some a, ((st, mem), h)) :=
+    (evmSemantics cd).plain .jump (a :: st, r) ≡ .inr (some a, (st, r)) :=
   .refl
 
 /-- A `REVERT` of no bytes stops the run. -/
 def evmSemantics_revert (a : Nat) :
-    (evmSemantics cd).plain .revert ((a :: 0 :: st, mem), h) ≡ .inl (.inl .stop) :=
+    (evmSemantics cd).plain .revert (a :: 0 :: st, r) ≡ .inl (.inl .stop) :=
   .refl
 
 end Steps

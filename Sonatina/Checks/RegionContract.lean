@@ -164,17 +164,17 @@ private def slForm : TypedForm evmOpCode slDiag where
 /-- Composed 3-layer EVM compiler pipeline via `VerifiedImpl.trans`:
 Layer 1 (`Region`) → Layer 2 (`WiringDiagram`) → Layer 2 (`share`) → Layer 3 (`Bytecode`). -/
 def evmRegionPipeline (cfg : LowerCfg evmSig) (lowerFuel shareFuel : Nat)
-    (L : Layout) (F : Heap Nat Nat → Type) (mem : List Nat)
+    (L : Layout) (F MemF : Heap Nat Nat → Type) (mh₀ : Heap Nat Nat)
     (addr : EvmLabel → Nat) (cd : CallData) :
     VerifiedImpl
       (Region.runSpec (evmOpSem cd.callvalue) evmAsBool cfg.pick wordOf (L.Framed F)
         (Region.LowerCond cfg lowerFuel
-          (fun a => LowerCond evmOpCode (evmOpSem cd.callvalue) wordOf (L.Framed F) addr cd
-            (a.mapDiagram (WiringDiagram.share shareFuel)))))
+          (fun a => LowerCond evmOpCode (evmOpSem cd.callvalue) wordOf (L.Framed F) MemF mh₀
+            addr cd (a.mapDiagram (WiringDiagram.share shareFuel)))))
       (Bytecode.runSpec (L := EvmLabel) (T := evmTarget) (stackOf := Prod.snd) addr
         (evmSemantics cd)) :=
   (Region.lowerRegionVerified cfg lowerFuel (EvmLower.evmOpSem_outArity cd.callvalue)).trans
-    (evmShareThenLower shareFuel L F mem addr cd)
+    (evmShareThenLower shareFuel L F MemF mh₀ addr cd)
 
 private def runVerifiedFree {addr : EvmLabel → Nat} {cd : CallData}
     {Post : Halt ⊕ (List Nat × Heap Nat Nat) → Type} :
@@ -201,7 +201,8 @@ private def slCall (n : Nat) : Region.RunCall evmSig EvmVal EvmPart (Heap Nat Na
 
 private def slDiagramCond (n : Nat) :
     LowerCond evmOpCode (evmOpSem 0) wordOf (emptyLayout.Framed (fun h => h ≡ PRSA.unit))
-      slAddr zeroCD ⟨slDiag, 0, [word n], emptyState, PRSA.unit⟩ where
+      (fun h => h ≡ PRSA.unit) PRSA.unit slAddr zeroCD
+      ⟨slDiag, 0, [word n], emptyState, PRSA.unit⟩ where
   form := slForm
   closed := slClosed
   bound := slBound
@@ -209,6 +210,9 @@ private def slDiagramCond (n : Nat) :
   opsSound := evmOpCode_sound_boxes (L := emptyLayout) (F := fun h => h ≡ PRSA.unit) rfl slCovers zeroCD
   inCaseZero := Identity.refl
   argCount := rfl
+  initSpill := []
+  initSpillLen := rfl
+  memPre := emptySpillStar PRSA.unit
 
 private theorem slShareSelf : WiringDiagram.share 4 slDiag = slDiag := by
   have h := slSharedEq
@@ -218,7 +222,7 @@ private theorem slShareSelf : WiringDiagram.share 4 slDiag = slDiag := by
 private def slCond (n : Nat) :
     Region.LowerCond slCfg 3
       (fun a => LowerCond evmOpCode (evmOpSem 0) wordOf (emptyLayout.Framed (fun h => h ≡ PRSA.unit))
-        slAddr zeroCD (a.mapDiagram (WiringDiagram.share 4)))
+        (fun h => h ≡ PRSA.unit) PRSA.unit slAddr zeroCD (a.mapDiagram (WiringDiagram.share 4)))
       (slCall n) where
   diagram := slDiag
   lowers := Identity.ofEq slRegLowered
@@ -226,7 +230,7 @@ private def slCond (n : Nat) :
   diagramCond :=
     Identity.transport
       (fun w => LowerCond evmOpCode (evmOpSem 0) wordOf (emptyLayout.Framed (fun h => h ≡ PRSA.unit))
-        slAddr zeroCD ⟨w, 0, [word n], emptyState, PRSA.unit⟩)
+        (fun h => h ≡ PRSA.unit) PRSA.unit slAddr zeroCD ⟨w, 0, [word n], emptyState, PRSA.unit⟩)
       (Identity.ofEq slShareSelf.symm)
       (slDiagramCond n)
 
@@ -238,11 +242,11 @@ def sl3LayerCheck (n : Nat) : Option (Option (List Nat × Option Nat)) :=
         (emptyLayout.Framed (fun h => h ≡ PRSA.unit))
         (Region.LowerCond slCfg 3
           (fun a => LowerCond evmOpCode (evmOpSem 0) wordOf (emptyLayout.Framed (fun h => h ≡ PRSA.unit))
-            slAddr zeroCD (a.mapDiagram (WiringDiagram.share 4))))
+            (fun h => h ≡ PRSA.unit) PRSA.unit slAddr zeroCD (a.mapDiagram (WiringDiagram.share 4))))
         (slCall n) :=
       ⟨found.1, ⟨3, found.2⟩, emptyFramed, slCond n⟩
-    let ev := (evmRegionPipeline slCfg 3 4 emptyLayout (fun h => h ≡ PRSA.unit) [] slAddr zeroCD).verification
-      (slCall n) pre
+    let ev := (evmRegionPipeline slCfg 3 4 emptyLayout (fun h => h ≡ PRSA.unit)
+      (fun h => h ≡ PRSA.unit) PRSA.unit slAddr zeroCD).verification (slCall n) pre
     let out := runVerifiedFree ev
     extractRegionMatch out.2
 

@@ -44,132 +44,137 @@ abbrev slot5 : Layout.Access lay := .slot 5 .here
 
 section
 
-variable (cd : CallData) (mem : List Nat) (t : State EvmPart) (w v : Nat)
+variable (cd : CallData) (mh : Heap Nat Nat) (t : State EvmPart) (w v : Nat)
 
-/-- A frame with the word `w` at the key `7`. -/
-abbrev HasCell (r : Heap Nat Nat) : Type := r 7 ≡ some w
+/-- A frame with memory `mh` and the word `w` at the storage key `7`. -/
+abbrev HasCell (r : EvmRes) : Type := (r.1 ≡ mh) × (r.2 7 ≡ some w)
 
 /-- The conjunction of the condition of a stack at the state `t` and the predicate, at the whole
-storage. -/
+resource. -/
 def startPre (st : List Nat) :
-    PRSA.Star (fun r₁ => VerifiedOp.holds lay mem (.at st t) ((st, mem), r₁)) (HasCell w)
-      (whole t w) :=
-  { left := part t, right := one 7 w, px := (Identity.refl, EvmSeparation.holds t),
-    sep := wholeSep t w, qx := Heap.singleSelf 7 w }
+    PRSA.Star (fun r₁ => VerifiedOp.holds lay (.at st t) (st, r₁)) (HasCell mh w)
+      (mh, whole t w) :=
+  { left := (PRSA.unit, part t), right := (mh, one 7 w),
+    px := (Identity.refl, Identity.refl, EvmSeparation.holds t),
+    sep := (PRSA.idLeft mh, wholeSep t w), qx := (Identity.refl, Heap.singleSelf 7 w) }
 
 /-- Verified bytecode with no stop, with a frame of the predicate. -/
 abbrev Starred (ψ₁ : List Entry) (P : VerifiedOp.Assn) (ψ₂ : List Entry) (Q : VerifiedOp.Assn) :
     Type :=
   VerifiedBytecode (Prod.snd : EvmLabel → List Entry) addr (evmSemantics cd)
-    (starHolds (VerifiedOp.holds lay mem) (HasCell w)) specOf (starStop NoStop (HasCell w))
+    (starHolds (VerifiedOp.holds lay) (HasCell mh w)) specOf (starStop NoStop (HasCell mh w))
     (ψ₁, P) (ψ₂, Q) ⟨[], []⟩
 
 /-- The frame rule at the predicate. -/
 def starred {ψ₁ ψ₂ : List Entry} {P Q : VerifiedOp.Assn}
-    (c : VerifiedOp.Code lay cd mem NoStop specOf addr ψ₁ P ψ₂ Q) : Starred cd mem w ψ₁ P ψ₂ Q :=
-  VerifiedBytecode.star (HasCell w) (evmSemanticsLocal cd) (fun _ h _ => h) c
+    (c : VerifiedOp.Code lay cd NoStop specOf addr ψ₁ P ψ₂ Q) : Starred cd mh w ψ₁ P ψ₂ Q :=
+  VerifiedBytecode.star (HasCell mh w) (evmSemanticsLocal cd) (fun _ h _ => h) c
 
 /-! ### 1. The write of a slot, the read of an index, and a constant -/
 
 /-- The write of the word `v` at the slot `5`. -/
 def storeCode :
-    VerifiedOp.Code lay cd mem NoStop specOf addr [.word] (.at [v] t) []
+    VerifiedOp.Code lay cd NoStop specOf addr [.word] (.at [v] t) []
       (.at [] (slot5.write t v)) :=
-  VerifiedOp.store lay cd mem NoStop specOf addr slot5 v (by decide) (by decide) (by decide)
+  VerifiedOp.store lay cd NoStop specOf addr slot5 v (by decide) (by decide) (by decide)
 
 example :
-    (VerifiedBytecode.plain (storeCode cd mem t v)).listing =
+    (VerifiedBytecode.plain (storeCode cd t v)).listing =
       [.plain (.push ⟨0, by decide⟩ 5), .plain .sstore] := rfl
 
 example :
-    VerifiedBytecode.plain (starred cd mem w (storeCode cd mem t v)) ≡
-      VerifiedBytecode.plain (storeCode cd mem t v) := by
+    VerifiedBytecode.plain (starred cd mh w (storeCode cd t v)) ≡
+      VerifiedBytecode.plain (storeCode cd t v) := by
   kernel_rfl
 
-/-- The evidence of the end of the run of the write on the whole storage. -/
+/-- The evidence of the end of the run of the write on the whole resource. -/
 def storeEnded :
-    PRSA.Star (fun r₁ => VerifiedOp.holds lay mem (.at [] (slot5.write t v)) (([], mem), r₁))
-      (HasCell w) (PMap.set (whole t w) 5 v) := by
-  kernel_exact Fragment.found (VerifiedBytecode.sound (starred cd mem w (storeCode cd mem t v)))
-    (VerifiedBytecode.runner 2 (starred cd mem w (storeCode cd mem t v)))
-    (none, (([v], mem), whole t w)) (startPre mem t w [v])
+    PRSA.Star (fun r₁ => VerifiedOp.holds lay (.at [] (slot5.write t v)) ([], r₁))
+      (HasCell mh w) (mh, PMap.set (whole t w) 5 v) := by
+  kernel_exact Fragment.found (VerifiedBytecode.sound (starred cd mh w (storeCode cd t v)))
+    (VerifiedBytecode.runner 2 (starred cd mh w (storeCode cd t v)))
+    (none, ([v], (mh, whole t w))) (startPre mh t w [v])
 
-example : (storeEnded cd mem t w v).left ≡ PMap.set (part t) 5 v := by kernel_rfl
+example : (storeEnded cd mh t w v).left.2 ≡ PMap.set (part t) 5 v := by kernel_rfl
 
-example : (storeEnded cd mem t w v).right ≡ one 7 w := by kernel_rfl
+example : (storeEnded cd mh t w v).right.1 ≡ mh := by kernel_rfl
 
-example : (storeEnded cd mem t w v).left 5 ≡ some v := by kernel_rfl
+example : (storeEnded cd mh t w v).right.2 ≡ one 7 w := by kernel_rfl
 
-example : (storeEnded cd mem t w v).left 6 ≡ some (t (.slot 6)) := by kernel_rfl
+example : (storeEnded cd mh t w v).left.2 5 ≡ some v := by kernel_rfl
 
-example : (storeEnded cd mem t w v).left 7 ≡ none := by kernel_rfl
+example : (storeEnded cd mh t w v).left.2 6 ≡ some (t (.slot 6)) := by kernel_rfl
 
-/-- The identity of the last stack and memory. -/
-def storeState : (([] : List Nat), mem) ≡ ([], mem) := by
-  kernel_exact (storeEnded cd mem t w v).px.1
+example : (storeEnded cd mh t w v).left.2 7 ≡ none := by kernel_rfl
 
-example : storeState cd mem t w v ≡ .refl := by kernel_rfl
+/-- The identity of the last stack. -/
+def storeState : ([] : List Nat) ≡ [] := by
+  kernel_exact (storeEnded cd mh t w v).px.1
+
+example : storeState cd mh t w v ≡ .refl := by kernel_rfl
 
 /-- The evidence of the predicate at the frame of the last storage. -/
-def storeFrame : some w ≡ some w := by kernel_exact (storeEnded cd mem t w v).qx
+def storeFrame : some w ≡ some w := by kernel_exact (storeEnded cd mh t w v).qx.2
 
-example : storeFrame cd mem t w v ≡ .refl := by kernel_rfl
+example : storeFrame cd mh t w v ≡ .refl := by kernel_rfl
 
 /-- The read of the index `1` of the array. -/
 def loadCode :
-    VerifiedOp.Code lay cd mem NoStop specOf addr [.word] (.at [1] t) [.word]
+    VerifiedOp.Code lay cd NoStop specOf addr [.word] (.at [1] t) [.word]
       (.at [t (.array 10 2) 1] t) :=
-  VerifiedOp.loadIndex lay cd mem NoStop specOf addr 10 2 1 .here .here (by decide) (by decide)
+  VerifiedOp.loadIndex lay cd NoStop specOf addr 10 2 1 .here .here (by decide) (by decide)
     (by decide) (by decide)
 
 example :
-    (VerifiedBytecode.plain (loadCode cd mem t)).listing =
+    (VerifiedBytecode.plain (loadCode cd t)).listing =
       [.plain (.push ⟨0, by decide⟩ 10), .plain .add, .plain .sload] := rfl
 
-/-- The evidence of the end of the run of the read on the whole storage. -/
+/-- The evidence of the end of the run of the read on the whole resource. -/
 def loadEnded :
     PRSA.Star
-      (fun r₁ => VerifiedOp.holds lay mem (.at [t (.array 10 2) 1] t)
-        (([t (.array 10 2) 1], mem), r₁))
-      (HasCell w) (whole t w) := by
-  kernel_exact Fragment.found (VerifiedBytecode.sound (starred cd mem w (loadCode cd mem t)))
-    (VerifiedBytecode.runner 2 (starred cd mem w (loadCode cd mem t)))
-    (none, (([1], mem), whole t w)) (startPre mem t w [1])
+      (fun r₁ => VerifiedOp.holds lay (.at [t (.array 10 2) 1] t)
+        ([t (.array 10 2) 1], r₁))
+      (HasCell mh w) (mh, whole t w) := by
+  kernel_exact Fragment.found (VerifiedBytecode.sound (starred cd mh w (loadCode cd t)))
+    (VerifiedBytecode.runner 2 (starred cd mh w (loadCode cd t)))
+    (none, ([1], (mh, whole t w))) (startPre mh t w [1])
 
-example : (loadEnded cd mem t w).left ≡ part t := by kernel_rfl
+example : (loadEnded cd mh t w).left.2 ≡ part t := by kernel_rfl
 
-example : (loadEnded cd mem t w).right ≡ one 7 w := by kernel_rfl
+example : (loadEnded cd mh t w).right.1 ≡ mh := by kernel_rfl
 
-/-- The identity of the last stack and memory. -/
-def loadState : ([t (.array 10 2) 1], mem) ≡ ([t (.array 10 2) 1], mem) := by
-  kernel_exact (loadEnded cd mem t w).px.1
+example : (loadEnded cd mh t w).right.2 ≡ one 7 w := by kernel_rfl
 
-example : loadState cd mem t w ≡ .refl := by kernel_rfl
+/-- The identity of the last stack. -/
+def loadState : [t (.array 10 2) 1] ≡ [t (.array 10 2) 1] := by
+  kernel_exact (loadEnded cd mh t w).px.1
+
+example : loadState cd mh t w ≡ .refl := by kernel_rfl
 
 /-- The constant `300`: a `PUSH` of two bytes. -/
 def constCode :
-    VerifiedOp.Code lay cd mem NoStop specOf addr [] (.at [] t) [.word] (.at [300] t) :=
-  VerifiedOp.const lay cd mem NoStop specOf addr 300 (by decide) (by decide) (by decide)
+    VerifiedOp.Code lay cd NoStop specOf addr [] (.at [] t) [.word] (.at [300] t) :=
+  VerifiedOp.const lay cd NoStop specOf addr 300 (by decide) (by decide) (by decide)
 
 example :
-    (VerifiedBytecode.plain (constCode cd mem t)).listing =
+    (VerifiedBytecode.plain (constCode cd t)).listing =
       [.plain (.push ⟨1, by decide⟩ 300)] := rfl
 
-/-- The evidence of the end of the run of the constant on the whole storage. -/
+/-- The evidence of the end of the run of the constant on the whole resource. -/
 def constEnded :
-    PRSA.Star (fun r₁ => VerifiedOp.holds lay mem (.at [300] t) (([300], mem), r₁))
-      (HasCell w) (whole t w) := by
-  kernel_exact Fragment.found (VerifiedBytecode.sound (starred cd mem w (constCode cd mem t)))
-    (VerifiedBytecode.runner 2 (starred cd mem w (constCode cd mem t)))
-    (none, (([], mem), whole t w)) (startPre mem t w [])
+    PRSA.Star (fun r₁ => VerifiedOp.holds lay (.at [300] t) ([300], r₁))
+      (HasCell mh w) (mh, whole t w) := by
+  kernel_exact Fragment.found (VerifiedBytecode.sound (starred cd mh w (constCode cd t)))
+    (VerifiedBytecode.runner 2 (starred cd mh w (constCode cd t)))
+    (none, ([], (mh, whole t w))) (startPre mh t w [])
 
-example : (constEnded cd mem t w).left ≡ part t := by kernel_rfl
+example : (constEnded cd mh t w).left.2 ≡ part t := by kernel_rfl
 
-/-- The identity of the last stack and memory. -/
-def constState : ([300], mem) ≡ ([300], mem) := by
-  kernel_exact (constEnded cd mem t w).px.1
+/-- The identity of the last stack. -/
+def constState : [300] ≡ [300] := by
+  kernel_exact (constEnded cd mh t w).px.1
 
-example : constState cd mem t w ≡ .refl := by kernel_rfl
+example : constState cd mh t w ≡ .refl := by kernel_rfl
 
 /-- The identity of the word of a `PUSH` of the least width and its value, at two closed
 values. -/
@@ -181,20 +186,20 @@ example : VerifiedOp.pushedWord (2 ^ 256 - 1) (by decide) ≡ .refl := by kernel
 
 /-- The verified bytecode of a revert, with the condition of a revert at a stop. -/
 def failCode :
-    VerifiedOp.Code lay cd mem VerifiedOp.Reverts specOf addr [] (.at [] t) [] .never :=
-  VerifiedOp.fail lay cd mem VerifiedOp.Reverts specOf addr .refl [] (by decide) (by decide)
+    VerifiedOp.Code lay cd VerifiedOp.Reverts specOf addr [] (.at [] t) [] .never :=
+  VerifiedOp.fail lay cd VerifiedOp.Reverts specOf addr .refl [] (by decide) (by decide)
 
 example :
-    (VerifiedBytecode.plain (failCode cd mem t)).listing =
+    (VerifiedBytecode.plain (failCode cd t)).listing =
       [.plain .push0, .plain .push0, .plain .revert] := rfl
 
 /-- The evidence of the stop of the run of the revert on the storage of the layout. -/
 def failStopped : (Sum.inl Halt.stop : EvmStop) ≡ .inl Halt.stop := by
-  kernel_exact Fragment.found (VerifiedBytecode.sound (failCode cd mem t))
-    (VerifiedBytecode.runner 2 (failCode cd mem t)) (none, (([], mem), part t))
-    (Identity.refl, EvmSeparation.holds t)
+  kernel_exact Fragment.found (VerifiedBytecode.sound (failCode cd t))
+    (VerifiedBytecode.runner 2 (failCode cd t)) (none, ([], (PRSA.unit, part t)))
+    (Identity.refl, Identity.refl, EvmSeparation.holds t)
 
-example : failStopped cd mem t ≡ .refl := by kernel_rfl
+example : failStopped cd t ≡ .refl := by kernel_rfl
 
 end
 

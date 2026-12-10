@@ -133,7 +133,7 @@ of a call with the argument words `args`: the first opcode, no word on the stack
 in the memory. The result is the bound of the gas of the run, with the returned words or with
 `none` for a revert. -/
 def machineRun (code : List Opcode) (args : List Nat) : Option (Nat × Option (List Nat)) :=
-  (Machine.run (call 0 args) code 1000 ⟨0, [], [], fun _ => 0⟩).map fun p =>
+  (Machine.run (call 0 args) code 1000 ⟨0, [], [], 0, fun _ => 0⟩).map fun p =>
     (p.1, p.2.map fun r => r.1)
 
 /-- The number of the steps at the opcode `o` in a run of the machine with at most `n` steps,
@@ -151,8 +151,8 @@ def stepsAt (o : Opcode) (cd : CallData) (code : List Opcode) : Nat → Machine 
 /-- The number of the `JUMP` opcodes and the number of the `JUMPI` opcodes that the run of
 `machineRun` executes. -/
 def jumpsRun (code : List Opcode) (args : List Nat) : Option (Nat × Nat) :=
-  (stepsAt .jump (call 0 args) code 1000 ⟨0, [], [], fun _ => 0⟩).bind fun jumps =>
-    (stepsAt .jumpi (call 0 args) code 1000 ⟨0, [], [], fun _ => 0⟩).map fun jumpis =>
+  (stepsAt .jump (call 0 args) code 1000 ⟨0, [], [], 0, fun _ => 0⟩).bind fun jumps =>
+    (stepsAt .jumpi (call 0 args) code 1000 ⟨0, [], [], 0, fun _ => 0⟩).map fun jumpis =>
       (jumps, jumpis)
 
 /-- The number of the `JUMP` opcodes of a program after an opcode with no value: the jumps

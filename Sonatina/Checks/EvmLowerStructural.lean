@@ -90,17 +90,18 @@ abbrev difference (b : Nat) : Nat := wrap256 (wrap256 (b + b) + wordMod - b)
 
 section
 
-variable (cd : CallData) (c b : Nat) (mem : List Nat) (h : Heap Nat Nat) (σ : Nat → Nat)
+variable (cd : CallData) (c b : Nat) (mh h : Heap Nat Nat) (mem : List Nat) (aw : Nat)
+  (σ : Nat → Nat)
 
 /-- A true condition: the first arm calls the shared code, and the return leaves to the label
 after the bypass case `0`. -/
-example : runOf (listing sharedAdd) cd 8 (([c + 1, b], mem), h) ≡
-    some (some (.inr (([product b], mem), h))) := by
+example : runOf (listing sharedAdd) cd 8 ([c + 1, b], (mh, h)) ≡
+    some (some (.inr ([product b], (mh, h)))) := by
   kernel_rfl
 
 /-- A false condition: the return leaves to the label after the bypass case `1`. -/
-example : runOf (listing sharedAdd) cd 8 (([0, b], mem), h) ≡
-    some (some (.inr (([difference b], mem), h))) := by
+example : runOf (listing sharedAdd) cd 8 ([0, b], (mh, h)) ≡
+    some (some (.inr ([difference b], (mh, h)))) := by
   kernel_rfl
 
 /-! ### 3. The run of the machine -/
@@ -110,32 +111,36 @@ example : pcAfter addr (listing sharedAdd) = 37 ∧ code.length = 37 := by decid
 
 /-- The machine reaches the end of the machine code from a true condition. -/
 theorem reaches_product :
-    AtPc cd code ⟨0, [c + 1, b], mem, σ⟩ (pcAfter addr (listing sharedAdd))
-      (([product b], mem), Heap.total σ) := by
-  kernel_exact listing_adequate (cd := cd) typed_eq (by decide +kernel) (by decide +kernel)
-    (([c + 1, b], mem), Heap.total σ) (Heap.total_total σ) (show (2 : Nat) ≤ 1024 by decide) 8
+    AtPc cd code ⟨0, [c + 1, b], mem, aw, σ⟩ (pcAfter addr (listing sharedAdd))
+      ([product b], (Heap.total (fun i => memRead mem i), Heap.total σ)) := by
+  kernel_exact listing_adequate (cd := cd) (aw := aw) typed_eq (by decide +kernel) (by decide +kernel)
+    ([c + 1, b], (Heap.total (fun i => memRead mem i), Heap.total σ))
+    (fun _ => rfl) (Heap.total_total σ) (show (2 : Nat) ≤ 1024 by decide) 8
 
 /-- The machine reaches the end of the machine code from a false condition. -/
 theorem reaches_difference :
-    AtPc cd code ⟨0, [0, b], mem, σ⟩ (pcAfter addr (listing sharedAdd))
-      (([difference b], mem), Heap.total σ) := by
-  kernel_exact listing_adequate (cd := cd) typed_eq (by decide +kernel) (by decide +kernel)
-    (([0, b], mem), Heap.total σ) (Heap.total_total σ) (show (2 : Nat) ≤ 1024 by decide) 8
+    AtPc cd code ⟨0, [0, b], mem, aw, σ⟩ (pcAfter addr (listing sharedAdd))
+      ([difference b], (Heap.total (fun i => memRead mem i), Heap.total σ)) := by
+  kernel_exact listing_adequate (cd := cd) (aw := aw) typed_eq (by decide +kernel) (by decide +kernel)
+    ([0, b], (Heap.total (fun i => memRead mem i), Heap.total σ))
+    (fun _ => rfl) (Heap.total_total σ) (show (2 : Nat) ≤ 1024 by decide) 8
 
 /-- The run of the machine with a true condition: the stack at the end has the product, and the
 storage is the storage of the start. -/
 theorem goes_product :
-    Machine.Goes cd code ⟨0, [c + 1, b], mem, σ⟩ ⟨37, [product b], mem, σ⟩ := by
-  obtain ⟨σ', hT, hg, _⟩ := reaches_product cd c b mem σ
+    ∃ mem' aw', Machine.Goes cd code ⟨0, [c + 1, b], mem, aw, σ⟩
+      ⟨37, [product b], mem', aw', σ⟩ := by
+  obtain ⟨mem', aw', σ', _, hT, hg, _⟩ := reaches_product cd c b mem aw σ
   rw [hT.unique (Heap.total_total σ)] at hg
-  exact hg
+  exact ⟨mem', aw', hg⟩
 
 /-- The run of the machine with a false condition: the stack at the end has the difference. -/
 theorem goes_difference :
-    Machine.Goes cd code ⟨0, [0, b], mem, σ⟩ ⟨37, [difference b], mem, σ⟩ := by
-  obtain ⟨σ', hT, hg, _⟩ := reaches_difference cd b mem σ
+    ∃ mem' aw', Machine.Goes cd code ⟨0, [0, b], mem, aw, σ⟩
+      ⟨37, [difference b], mem', aw', σ⟩ := by
+  obtain ⟨mem', aw', σ', _, hT, hg, _⟩ := reaches_difference cd b mem aw σ
   rw [hT.unique (Heap.total_total σ)] at hg
-  exact hg
+  exact ⟨mem', aw', hg⟩
 
 /-! ### 4. Negative check -/
 
@@ -151,7 +156,7 @@ example : assemble ((listing sharedAdd).map plainReturn) = code := by decide +ke
 
 /-- The listing with a plain `JUMP` for the return has a closed typed form, and the `JUMP` has
 no step in the structural semantics. -/
-example : runOf ((listing sharedAdd).map plainReturn) cd 8 (([c + 1, b], mem), h) ≡
+example : runOf ((listing sharedAdd).map plainReturn) cd 8 ([c + 1, b], (mh, h)) ≡
     some (some (.inl (.inl .fault))) := by
   kernel_rfl
 

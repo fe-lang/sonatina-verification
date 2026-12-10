@@ -27,11 +27,11 @@ open WiringDiagram (RunCall RunPre Matches End share)
 
 /-! ### 1. Symbolic check of the composed implementation -/
 
-example (fuel : Nat) (L : Layout) (F : Heap Nat Nat → Type) (mem : List Nat)
+example (fuel : Nat) (L : Layout) (F MemF : Heap Nat Nat → Type) (mh₀ : Heap Nat Nat)
     (addr : EvmLabel → Nat) (cd : CallData)
     (a : RunCall evmSig EvmVal EvmPart (Heap Nat Nat)) :
-    (evmShareThenLower fuel L F mem addr cd).impl a ≡
-      (lowerImpl evmOpCode wordOf mem (a.mapDiagram (share fuel))).bind Free.pure :=
+    (evmShareThenLower fuel L F MemF mh₀ addr cd).impl a ≡
+      (lowerImpl evmOpCode wordOf mh₀ (a.mapDiagram (share fuel))).bind Free.pure :=
   .refl
 
 /-! ### 2. Shared helpers for concrete contract checks -/
@@ -131,7 +131,7 @@ private def slCall (n : Nat) : RunCall evmSig EvmVal EvmPart (Heap Nat Nat) :=
 
 private def slCond (n : Nat) :
     LowerCond evmOpCode (evmOpSem 0) wordOf (emptyLayout.Framed (fun h => h ≡ PRSA.unit))
-      slAddr zeroCD (slCall n) where
+      (fun h => h ≡ PRSA.unit) PRSA.unit slAddr zeroCD (slCall n) where
   form := slForm
   closed := slClosed
   bound := slBound
@@ -139,13 +139,16 @@ private def slCond (n : Nat) :
   opsSound := evmOpCode_sound_boxes (L := emptyLayout) (F := fun h => h ≡ PRSA.unit) rfl slCovers zeroCD
   inCaseZero := .refl
   argCount := rfl
+  initSpill := []
+  initSpillLen := rfl
+  memPre := emptySpillStar PRSA.unit
 
 private def slSharedCond (n : Nat) :
     LowerCond evmOpCode (evmOpSem 0) wordOf (emptyLayout.Framed (fun h => h ≡ PRSA.unit))
-      slAddr zeroCD ((slCall n).mapDiagram (share 4)) :=
+      (fun h => h ≡ PRSA.unit) PRSA.unit slAddr zeroCD ((slCall n).mapDiagram (share 4)) :=
   Identity.transport
     (fun w => LowerCond evmOpCode (evmOpSem 0) wordOf (emptyLayout.Framed (fun h => h ≡ PRSA.unit))
-      slAddr zeroCD ⟨w, 0, [word n], emptyState, PRSA.unit⟩)
+      (fun h => h ≡ PRSA.unit) PRSA.unit slAddr zeroCD ⟨w, 0, [word n], emptyState, PRSA.unit⟩)
     (Identity.ofEq sumLoopSharedEq.symm)
     (slCond n)
 
@@ -154,11 +157,11 @@ def slVerifiedCheck (n : Nat) : Option (Option (Nat × List Nat × Option Nat)) 
     ⟨.box 0 0 0, [word n], emptyState⟩).map fun found =>
     let pre : RunPre (evmOpSem 0) evmAsBool (emptyLayout.Framed (fun h => h ≡ PRSA.unit))
         (LowerCond evmOpCode (evmOpSem 0) wordOf (emptyLayout.Framed (fun h => h ≡ PRSA.unit))
-          slAddr zeroCD)
+          (fun h => h ≡ PRSA.unit) PRSA.unit slAddr zeroCD)
         (slCall n) :=
       ⟨⟨.box 0 0 0, [word n], emptyState⟩, .refl, found.1, found.2, emptyFramed, slCond n⟩
-    let ev := (evmLowerVerified emptyLayout (fun h => h ≡ PRSA.unit) [] slAddr zeroCD).verification
-      (slCall n) pre
+    let ev := (evmLowerVerified emptyLayout (fun h => h ≡ PRSA.unit) (fun h => h ≡ PRSA.unit)
+      PRSA.unit slAddr zeroCD).verification (slCall n) pre
     let out := runVerifiedFree ev
     extractMatch out.2
 
@@ -167,12 +170,12 @@ def slShareThenLowerCheck (n : Nat) : Option (Option (Nat × List Nat × Option 
     ⟨.box 0 0 0, [word n], emptyState⟩).map fun found =>
     let pre : RunPre (evmOpSem 0) evmAsBool (emptyLayout.Framed (fun h => h ≡ PRSA.unit))
         (fun a => LowerCond evmOpCode (evmOpSem 0) wordOf
-          (emptyLayout.Framed (fun h => h ≡ PRSA.unit)) slAddr zeroCD
-          (a.mapDiagram (share 4)))
+          (emptyLayout.Framed (fun h => h ≡ PRSA.unit)) (fun h => h ≡ PRSA.unit) PRSA.unit
+          slAddr zeroCD (a.mapDiagram (share 4)))
         (slCall n) :=
       ⟨⟨.box 0 0 0, [word n], emptyState⟩, .refl, found.1, found.2, emptyFramed, slSharedCond n⟩
-    let ev := (evmShareThenLower 4 emptyLayout (fun h => h ≡ PRSA.unit) [] slAddr zeroCD).verification
-      (slCall n) pre
+    let ev := (evmShareThenLower 4 emptyLayout (fun h => h ≡ PRSA.unit) (fun h => h ≡ PRSA.unit)
+      PRSA.unit slAddr zeroCD).verification (slCall n) pre
     let out := runVerifiedFree ev
     extractMatch out.2
 
@@ -241,7 +244,7 @@ private def taCall (flag a b : Nat) : RunCall evmSig EvmVal EvmPart (Heap Nat Na
 
 private def taSharedCond (flag a b : Nat) :
     LowerCond evmOpCode (evmOpSem 0) wordOf (emptyLayout.Framed (fun h => h ≡ PRSA.unit))
-      taAddr zeroCD ((taCall flag a b).mapDiagram (share 4)) where
+      (fun h => h ≡ PRSA.unit) PRSA.unit taAddr zeroCD ((taCall flag a b).mapDiagram (share 4)) where
   form := taForm
   closed := taClosed
   bound := taBound
@@ -249,19 +252,22 @@ private def taSharedCond (flag a b : Nat) :
   opsSound := evmOpCode_sound_boxes (L := emptyLayout) (F := fun h => h ≡ PRSA.unit) rfl taCovers zeroCD
   inCaseZero := .refl
   argCount := rfl
+  initSpill := []
+  initSpillLen := rfl
+  memPre := emptySpillStar PRSA.unit
 
 def taShareThenLowerCheck (flag a b : Nat) : Option (Option (Nat × List Nat × Option Nat)) :=
   (WiringDiagram.runner (evmOpSem 0) evmAsBool twoAdds 10
     ⟨.box 0 0 0, [word a, word b, word flag], emptyState⟩).map fun found =>
     let pre : RunPre (evmOpSem 0) evmAsBool (emptyLayout.Framed (fun h => h ≡ PRSA.unit))
         (fun c => LowerCond evmOpCode (evmOpSem 0) wordOf
-          (emptyLayout.Framed (fun h => h ≡ PRSA.unit)) taAddr zeroCD
-          (c.mapDiagram (share 4)))
+          (emptyLayout.Framed (fun h => h ≡ PRSA.unit)) (fun h => h ≡ PRSA.unit) PRSA.unit
+          taAddr zeroCD (c.mapDiagram (share 4)))
         (taCall flag a b) :=
       ⟨⟨.box 0 0 0, [word a, word b, word flag], emptyState⟩, .refl, found.1, found.2, emptyFramed,
         taSharedCond flag a b⟩
-    let ev := (evmShareThenLower 4 emptyLayout (fun h => h ≡ PRSA.unit) [] taAddr zeroCD).verification
-      (taCall flag a b) pre
+    let ev := (evmShareThenLower 4 emptyLayout (fun h => h ≡ PRSA.unit) (fun h => h ≡ PRSA.unit)
+      PRSA.unit taAddr zeroCD).verification (taCall flag a b) pre
     let out := runVerifiedFree ev
     extractMatch out.2
 
@@ -276,6 +282,14 @@ example : taShareThenLowerCheck 1 5 7 ≡ some (some (0, [12], none)) := by kern
 /-- info: 'Sonatina.EvmLower.decode' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.EvmLower.decode
+
+/-- info: 'Sonatina.EvmLower.initState' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.EvmLower.initState
+
+/-- info: 'Sonatina.EvmLower.emptySpillStar' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.EvmLower.emptySpillStar
 
 /-- info: 'Sonatina.EvmLower.lowerImpl' does not depend on any axioms -/
 #guard_msgs in

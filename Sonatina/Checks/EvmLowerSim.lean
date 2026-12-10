@@ -64,7 +64,7 @@ end GoesLaws
 section PositionsLaws
 
 variable {ψ₁ ψ₂ : List Entry} {K : Intf EvmLabel} {b : Bytecode evmTarget Prod.snd ψ₁ ψ₂ K}
-  {addr : EvmLabel → Nat} {cd : CallData} {mem : List Nat} {h : Heap Nat Nat}
+  {addr : EvmLabel → Nat} {cd : CallData} {mh h : Heap Nat Nat} {r : EvmRes}
   {before f : List (Point evmTarget EvmLabel)} {L : Layout} {F : Heap Nat Nat → Type}
   {s : State EvmPart}
 
@@ -73,7 +73,7 @@ example : State.set_eq_self s (.slot 3) (.slot 3) ≡ .refl := .refl
 example : State.set_eq_self s (.slot 3) (.array 0 4) ≡ .refl := .refl
 
 example {st : List Nat} (hP : PointsAt b.listing before (plainPoints [] ++ f)) :
-    hP.goes_stackRun (addr := addr) (h := h) (StackRun.nil (cd := cd) (mem := mem) st) ≡
+    hP.goes_stackRun (addr := addr) (r := r) (StackRun.nil (cd := cd) st) ≡
       Bytecode.Goes.refl _ :=
   .refl
 
@@ -88,9 +88,9 @@ example (closed : K.imp = []) (hn : (binders b.listing).Nodup) {ψ : List Entry}
     (hdepth : [word 1, word 2].length + evmOpCode.extra EvmOp.add + ([] : List Nat).length ≤
       1024) :
     ((sound_binary (cd := cd) (L := L) (F := F) (o := EvmOp.add) (op := Opcode.add)
-        (f := fun a b => wrap256 (a + b)) rfl rfl .refl rfl .refl (fun _ _ _ _ => .refl)
+        (f := fun a b => wrap256 (a + b)) rfl rfl .refl rfl .refl (fun _ _ _ => .refl)
         rfl).ok (addr := addr) (args := [word 1, word 2]) (outs := [word 3]) (s' := s)
-        (rest := []) (mem := mem) closed hn hP .refl hrel hdepth).1 ≡ h :=
+        (rest := []) (mh := mh) closed hn hP .refl hrel hdepth).2.1 ≡ h :=
   .refl
 
 example (closed : K.imp = []) (hn : (binders b.listing).Nodup) {ψ : List Entry}
@@ -99,9 +99,9 @@ example (closed : K.imp = []) (hn : (binders b.listing).Nodup) {ψ : List Entry}
     (hdepth : [word 1, word 2].length + evmOpCode.extra EvmOp.add + ([] : List Nat).length ≤
       1024) :
     ((sound_binary (cd := cd) (L := L) (F := F) (o := EvmOp.add) (op := Opcode.add)
-        (f := fun a b => wrap256 (a + b)) rfl rfl .refl rfl .refl (fun _ _ _ _ => .refl)
+        (f := fun a b => wrap256 (a + b)) rfl rfl .refl rfl .refl (fun _ _ _ => .refl)
         rfl).ok (addr := addr) (args := [word 1, word 2]) (outs := [word 3]) (s' := s)
-        (rest := []) (mem := mem) closed hn hP .refl hrel hdepth).2.1 ≡ hrel :=
+        (rest := []) (mh := mh) closed hn hP .refl hrel hdepth).2.2.2.1 ≡ hrel :=
   .refl
 
 example (closed : K.imp = []) (hn : (binders b.listing).Nodup) {ψ : List Entry}
@@ -110,9 +110,9 @@ example (closed : K.imp = []) (hn : (binders b.listing).Nodup) {ψ : List Entry}
     (hdepth : [word 1, word 2].length + evmOpCode.extra EvmOp.add + ([] : List Nat).length ≤
       1024) :
     ((sound_binary (cd := cd) (L := L) (F := F) (o := EvmOp.add) (op := Opcode.add)
-        (f := fun a b => wrap256 (a + b)) rfl rfl .refl rfl .refl (fun _ _ _ _ => .refl)
+        (f := fun a b => wrap256 (a + b)) rfl rfl .refl rfl .refl (fun _ _ _ => .refl)
         rfl).ok (addr := addr) (args := [word 1, word 2]) (outs := [word 3]) (s' := s)
-        (rest := []) (mem := mem) closed hn hP .refl hrel hdepth).2.2 ≡
+        (rest := []) (mh := mh) closed hn hP .refl hrel hdepth).2.2.2.2 ≡
       Bytecode.Goes.trans (Bytecode.goes_plain hP.head .refl) (Bytecode.Goes.refl _) :=
   .refl
 
@@ -124,22 +124,25 @@ variable {Ty Eff : Type} [DecidableEq Eff] {S : Signature Ty Eff} {Val : Ty → 
   {Part : Eff → Type} {sem : OpSem S Val Part} {asBool : Tagged Val → Option Bool}
   {enc : Tagged Val → Nat} {Rel : State Part → Heap Nat Nat → Type} {cd : CallData}
   {ops : OpCode S} {w : WiringDiagram S} {addr : EvmLabel → Nat} {ψ₁ ψ₂ : List Entry}
-  {K : Intf EvmLabel} {b : Bytecode evmTarget Prod.snd ψ₁ ψ₂ K} {mem : List Nat}
-  {h : Heap Nat Nat}
+  {K : Intf EvmLabel} {b : Bytecode evmTarget Prod.snd ψ₁ ψ₂ K} {mh h : Heap Nat Nat}
+  {r : EvmRes}
 
 example (ctx : BoxesAt ops w addr b) :
     (ctx.landing_split (d := .exit 0)
-      (lg := ⟨exitLabel w, 0, w.outerOut.portCount 0, none⟩) rfl).1 ≡ ctx.exit.1 :=
+      (lg := ⟨exitLabel w, 0, w.outerOut.portCount 0,
+        outerStk (diagramSpillSlots w) (w.outerOut.portCount 0), none⟩) rfl).1 ≡ ctx.exit.1 :=
   .refl
 
 example (closed : K.imp = []) (hn : (binders b.listing).Nodup) {label : EvmLabel}
-    {bypass ins : Nat} {before a : List (Point evmTarget EvmLabel)}
+    {bypass ins stkSize : Nat} {before a : List (Point evmTarget EvmLabel)}
     (hP : PointsAt b.listing before [Point.jump EvmJump.goto label])
     (hℓ : ∃ c, b.listing = a ++ .label label :: c) {vals : List (Tagged Val)}
-    (hlen : vals.length = bypass + ins) (hb : vals.length + 2 ≤ 1024)
-    (hb' : ((vals.drop bypass ++ vals.take bypass).map enc).length + 1 ≤ 1024) :
-    Landing.jump_goes (enc := enc) (addr := addr) (cd := cd) (mem := mem) (h := h)
-        (lg := ⟨label, bypass, ins, none⟩) closed hn rfl hP hℓ (fun _ hr => nomatch hr) hlen hb ≡
+    (hlen : vals.length = bypass + ins) (hstkLe : stkSize ≤ bypass + ins)
+    (hb : stkSize + 2 ≤ 1024)
+    (hb' : (((vals.drop bypass ++ vals.take bypass).map enc).take stkSize).length + 1 ≤ 1024) :
+    Landing.jump_goes (enc := enc) (addr := addr) (cd := cd) (r := r)
+        (lg := ⟨label, bypass, ins, stkSize, none⟩) closed hn rfl hP hℓ (fun _ hr => nomatch hr)
+        hlen hstkLe (fun _ hr => nomatch hr) hb ≡
       hP.goes_goto closed hn hℓ hb' :=
   .refl
 
@@ -152,18 +155,23 @@ example (closed : K.imp = []) (hn : (binders b.listing).Nodup) {ℓ label : EvmL
     (hb : ([x] ++ Y).length + 2 ≤ 1024) (hb₁ : (x :: Y).length + 1 ≤ 1024)
     (hb₂ : (x :: addr ℓ :: Y).length ≤ 1024) (hb₃ : (x :: addr ℓ :: Y).length + 1 ≤ 1024)
     (hx : exchange (addr ℓ :: x :: Y) 0 = some (x :: addr ℓ :: Y)) :
-    PointsAt.goes_sharedJump (cd := cd) (mem := mem) (h := h) (X := [x])
+    PointsAt.goes_sharedJump (cd := cd) (r := r) (X := [x])
         (sw := [Opcode.swap ⟨0, hlt⟩]) hP closed hn rfl hℓ ha hb ≡
       (hP.goes_pushLabel ha hb₁).trans
         ((hP.tail.goes_swap ⟨0, hlt⟩ hx hb₂).trans (hP.tail.tail.goes_goto closed hn hℓ hb₃)) :=
   .refl
 
-example (ctx : BoxesAt ops w addr b) {tc : List (Point evmTarget EvmLabel)}
-    (ht : transfer w 0 1 ⟨.exit 0, [0]⟩ = some tc) (hP : PointsAt b.listing [] tc)
+example {t : Ty} (ctx : BoxesAt ops ⟨[[t]], [[t]], [], [], []⟩ addr b)
+    {tc : List (Point evmTarget EvmLabel)}
+    (ht : transfer (⟨[[t]], [[t]], [], [], []⟩ : WiringDiagram S) 0 1 1 ⟨.exit 0, [0]⟩ = some tc)
+    (hP : PointsAt b.listing [] tc)
     {v : Tagged Val} {s : State Part} (hrel : Rel s h) :
-    (ctx.transfer_sim (enc := enc) (cd := cd) (mem := mem) (byp := []) (outs := [v])
-        (d := .exit 0) (vals := [v]) ht hP rfl rfl rfl hrel).1 ≡
-      Chain.start b (ctx.exit.1.length + 1) (([enc v], mem), h) :=
+    (ctx.transfer_sim (enc := enc) (cd := cd) (MemF := fun m => m ≡ mh) (mh := mh)
+        (spill := []) (byp := []) (outs := [v]) (d := .exit 0) (vals := [v])
+        ht hP rfl rfl rfl rfl .refl (emptySpillStar mh) hrel).1 ≡
+      Chain.start b (ctx.exit.1.length + 1)
+        (landingStack enc addr ⟨exitLabel (⟨[[t]], [[t]], [], [], []⟩ : WiringDiagram S), 0, 1, 1, none⟩ [v],
+          (mh, h)) :=
   .refl
 
 example {l : List (Point evmTarget EvmLabel)} (hl : lowerDiagram ops w = some l)
@@ -196,19 +204,19 @@ private theorem bound_of_rest {rest : List Nat} (hr : rest.length ≤ 1000) (k :
     (hk : k + 1000 ≤ 1024) : k + rest.length ≤ 1024 :=
   Nat.le_trans (Nat.add_le_add_left hr k) hk
 
-def exchangeTopRun (cd : CallData) (mem : List Nat) (a b : Nat) (rest : List Nat)
+def exchangeTopRun (cd : CallData) (a b : Nat) (rest : List Nat)
     (hr : rest.length ≤ 1000) :
-    StackRun cd mem exchangeTopCode ([a, b] ++ rest) (gather [a, b] [1, 0] ++ rest) :=
+    StackRun cd exchangeTopCode ([a, b] ++ rest) (gather [a, b] [1, 0] ++ rest) :=
   shuffle_stackRun shuffle_exchangeTop rfl (bound_of_rest hr 4 (by decide))
 
-def keepTopRun (cd : CallData) (mem : List Nat) (a b : Nat) (rest : List Nat)
+def keepTopRun (cd : CallData) (a b : Nat) (rest : List Nat)
     (hr : rest.length ≤ 1000) :
-    StackRun cd mem [] ([a, b] ++ rest) (gather [a, b] [0, 1] ++ rest) :=
+    StackRun cd [] ([a, b] ++ rest) (gather [a, b] [0, 1] ++ rest) :=
   shuffle_stackRun (n := 2) (srcs := [0, 1]) rfl rfl (bound_of_rest hr 4 (by decide))
 
-def dropTopRun (cd : CallData) (mem : List Nat) (a b : Nat) (rest : List Nat)
+def dropTopRun (cd : CallData) (a b : Nat) (rest : List Nat)
     (hr : rest.length ≤ 1000) :
-    StackRun cd mem [.pop, .pop] ([a, b] ++ rest) (gather [a, b] [] ++ rest) :=
+    StackRun cd [.pop, .pop] ([a, b] ++ rest) (gather [a, b] [] ++ rest) :=
   shuffle_stackRun (n := 2) (srcs := []) rfl rfl (bound_of_rest hr 2 (by decide))
 
 private def spreadCode : List Opcode :=
@@ -217,9 +225,9 @@ private def spreadCode : List Opcode :=
 private theorem shuffle_spread : shuffle 8 [7, 2, 2, 0, 1, 3, 3, 6, 5, 4, 0, 7] = some spreadCode := by
   kernel_rfl
 
-def spreadRun (cd : CallData) (mem : List Nat) (a b c d e f g k : Nat) (rest : List Nat)
+def spreadRun (cd : CallData) (a b c d e f g k : Nat) (rest : List Nat)
     (hr : rest.length ≤ 1000) :
-    StackRun cd mem spreadCode ([a, b, c, d, e, f, g, k] ++ rest)
+    StackRun cd spreadCode ([a, b, c, d, e, f, g, k] ++ rest)
       (gather [a, b, c, d, e, f, g, k] [7, 2, 2, 0, 1, 3, 3, 6, 5, 4, 0, 7] ++ rest) :=
   shuffle_stackRun shuffle_spread rfl (bound_of_rest hr 20 (by decide))
 
@@ -232,10 +240,10 @@ private def rev16Code : List Opcode :=
 private theorem shuffle_rev16 : shuffle 16 rev16Srcs = some rev16Code := by
   kernel_rfl
 
-def rev16Run (cd : CallData) (mem : List Nat)
+def rev16Run (cd : CallData)
     (w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 : Nat)
     (rest : List Nat) (hr : rest.length ≤ 992) :
-    StackRun cd mem rev16Code
+    StackRun cd rev16Code
       ([w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] ++ rest)
       (gather [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] rev16Srcs ++
         rest) :=
@@ -250,10 +258,10 @@ private def dropDup16Code : List Opcode :=
 private theorem shuffle_dropDup16 : shuffle 16 dropDup16Srcs = some dropDup16Code := by
   kernel_rfl
 
-def dropDup16Run (cd : CallData) (mem : List Nat)
+def dropDup16Run (cd : CallData)
     (w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 : Nat)
     (rest : List Nat) (hr : rest.length ≤ 992) :
-    StackRun cd mem dropDup16Code
+    StackRun cd dropDup16Code
       ([w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] ++ rest)
       (gather [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15]
         dropDup16Srcs ++ rest) :=
@@ -261,38 +269,38 @@ def dropDup16Run (cd : CallData) (mem : List Nat)
 
 section StackShuffleExamples
 
-variable (cd : CallData) (mem : List Nat) (a b c d e f g k : Nat) (rest : List Nat)
+variable (cd : CallData) (a b c d e f g k : Nat) (rest : List Nat)
   (hr : rest.length ≤ 1000)
 
 set_option smartUnfolding false in
-example : (exchangeTopRun cd mem a b rest hr).length ≡ 1 := by kernel_rfl
+example : (exchangeTopRun cd a b rest hr).length ≡ 1 := by kernel_rfl
 
 set_option smartUnfolding false in
-example : (keepTopRun cd mem a b rest hr).length ≡ 0 := by kernel_rfl
+example : (keepTopRun cd a b rest hr).length ≡ 0 := by kernel_rfl
 
 set_option smartUnfolding false in
-example : (dropTopRun cd mem a b rest hr).length ≡ 2 := by kernel_rfl
+example : (dropTopRun cd a b rest hr).length ≡ 2 := by kernel_rfl
 
 set_option smartUnfolding false in
 example :
-    exchangeTopRun cd mem a b [] (Nat.zero_le _) ≡
+    exchangeTopRun cd a b [] (Nat.zero_le _) ≡
       .cons (st' := [b, a]) .refl .refl (.nil _) := by
   kernel_rfl
 
 set_option smartUnfolding false in
-example : (spreadRun cd mem a b c d e f g k rest hr).length ≡ 11 := by kernel_rfl
+example : (spreadRun cd a b c d e f g k rest hr).length ≡ 11 := by kernel_rfl
 
 set_option smartUnfolding false in
 example (w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 : Nat)
     (rest : List Nat) (hr : rest.length ≤ 992) :
-    (rev16Run cd mem w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 rest hr).length ≡
+    (rev16Run cd w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 rest hr).length ≡
       22 := by
   kernel_rfl
 
 set_option smartUnfolding false in
 example (w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 : Nat)
     (rest : List Nat) (hr : rest.length ≤ 992) :
-    (dropDup16Run cd mem w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 rest hr).length ≡
+    (dropDup16Run cd w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 rest hr).length ≡
       4 := by
   kernel_rfl
 
@@ -338,7 +346,7 @@ example : slListing.length = 27 := by decide +kernel
 example : slListing = slEntryCode ++ (slBoxesCode ++ [.label (exitLabel sumLoop)]) := by kernel_rfl
 example : slBoxesCode = slBranchParts.1 ++ slBranchParts.2.1 ++ slBranchParts.2.2.1 := by kernel_rfl
 example : slEntryRoute = ⟨.box 0 0 0, [0]⟩ := by kernel_rfl
-example : slEntryParts.1 = ⟨boxLabel 0 0 1, 1, 0, none⟩ := by kernel_rfl
+example : slEntryParts.1 = ⟨boxLabel 0 0 1, 1, 0, 1, none⟩ := by kernel_rfl
 example : slEntryCode = plainPoints slEntryParts.2.1 ++ slEntryParts.2.2.1 := by kernel_rfl
 
 /-! ### 4. Forward simulation kernel checks (`oneAddDiagram` & `sharedBranchDiagram`) -/
@@ -390,13 +398,13 @@ private def chainSteps {I : Type} {R : I → I → Intf EvmLabel → Type}
       run
 
 /-- Extracts the exit code, output stack, and framed heap value at key `0` from `Ends`. -/
-private def checkEnds {K : Intf EvmLabel} {e : End EvmVal EvmPart}
+private def checkEnds {w : WiringDiagram evmSig} {K : Intf EvmLabel} {e : End EvmVal EvmPart}
     {y : Response EvmState EvmStop K}
-    (ends : Ends wordOf (emptyLayout.Framed (fun h => h ≡ PRSA.unit)) [] e y) :
+    (ends : Ends w wordOf (emptyLayout.Framed (fun h => h ≡ PRSA.unit)) (fun h => h ≡ PRSA.unit) e y) :
     Option (Nat × List Nat × Option Nat) :=
   match e, ends with
   | .inl _, _ => none
-  | .inr out, ⟨_, _, _, framed⟩ => some (out.1, out.2.1.map wordOf, framed.right 0)
+  | .inr out, ⟨_, _, _, _, _, _, _, _, _, framed⟩ => some (out.1, out.2.1.map wordOf, framed.right 0)
 
 /-! #### Single-box framed `ADD`: full `Fragment.chain` (`Chain.toChain`) elimination -/
 
@@ -433,10 +441,11 @@ def oaChainCheck (a b : Nat) : Option (Nat × Option (Nat × List Nat × Option 
   (WiringDiagram.runner (evmOpSem 0) evmAsBool oneAddDiagram 10
     ⟨.box 0 0 0, [word a, word b], emptyState⟩).map fun found =>
     let res := lowerDiagram_run (cd := zeroCD) (b := oaCode) (addr := oaAddr)
-      (Rel := emptyLayout.Framed (fun h => h ≡ PRSA.unit)) (mem := [])
+      (Rel := emptyLayout.Framed (fun h => h ≡ PRSA.unit)) (MemF := fun h => h ≡ PRSA.unit)
+      (spill := []) (mh₀ := PRSA.unit)
       oaLowered oaListingEq oaClosed oaBound oaInj evmAsBool_wordOf (EvmLower.evmOpSem_outArity 0)
       (evmOpCode_sound_boxes (L := emptyLayout) (F := fun h => h ≡ PRSA.unit) rfl oaCovers zeroCD)
-      (inVals := [word a, word b]) rfl .refl found.2 emptyFramed
+      (inVals := [word a, word b]) rfl rfl .refl (emptySpillStar PRSA.unit) .refl found.2 emptyFramed
     (chainSteps oaCode res.2.1, checkEnds res.2.2)
 
 set_option smartUnfolding false in
@@ -499,15 +508,18 @@ private theorem sbHexit :
   sbListingEq.trans ((lowerDiagram_eq_some sbLowered).2.2.2.2.1.trans (list_append_assoc _ _ _).symm)
 private def sbSim :=
   sbCtx.stepSim (enc := wordOf) (Rel := emptyLayout.Framed (fun h => h ≡ PRSA.unit))
-    (cd := zeroCD) (mem := []) sbHexit evmAsBool_wordOf (EvmLower.evmOpSem_outArity 0)
+    (cd := zeroCD) (MemF := fun h => h ≡ PRSA.unit) sbHexit evmAsBool_wordOf
+    (EvmLower.evmOpSem_outArity 0)
     (evmOpCode_sound_boxes (L := emptyLayout) (F := fun h => h ≡ PRSA.unit) rfl sbCovers zeroCD)
 
 def sbLoopStats (flag a b : Nat) : Option (Nat × Option (Nat × List Nat × Option Nat)) :=
   (WiringDiagram.runner (evmOpSem 0) evmAsBool sharedBranchDiagram 10
     ⟨.box 0 0 0, [word a, word b, word flag], emptyState⟩).map fun found =>
     let ent := lowerDiagram_entry_sim (enc := wordOf)
-      (Rel := emptyLayout.Framed (fun h => h ≡ PRSA.unit)) (cd := zeroCD) (mem := [])
-      sbLowered sbListingEq sbCtx (inVals := [word flag, word a, word b]) rfl rfl rfl emptyFramed
+      (Rel := emptyLayout.Framed (fun h => h ≡ PRSA.unit)) (cd := zeroCD)
+      (MemF := fun h => h ≡ PRSA.unit) (spill := []) (mh₀ := PRSA.unit)
+      sbLowered sbListingEq sbCtx (inVals := [word flag, word a, word b]) rfl rfl rfl rfl .refl
+      (emptySpillStar PRSA.unit) emptyFramed
     let body := sbSim.run found.2 ent.1 ent.2.2
     let loop := Loop.afterSteps ent.2.1 body.2.1
     (loop.length, checkEnds body.2.2)
@@ -742,9 +754,21 @@ example : sbLoopStats 1 5 3 ≡ some (20, some (0, [14], none)) := by kernel_rfl
 #guard_msgs in
 #print axioms Sonatina.lowerDiagram_run
 
-/-- info: 'Sonatina.lowerDiagram_inputs_le' does not depend on any axioms -/
+/-- info: 'Sonatina.lowerDiagram_entry_stk_le' does not depend on any axioms -/
 #guard_msgs in
-#print axioms Sonatina.lowerDiagram_inputs_le
+#print axioms Sonatina.lowerDiagram_entry_stk_le
+
+/-- info: 'Sonatina.outerStk_le' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.outerStk_le
+
+/-- info: 'Sonatina.outerInSpill_le_spillSlots' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.outerInSpill_le_spillSlots
+
+/-- info: 'Sonatina.outerOutSpill_le_spillSlots' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.outerOutSpill_le_spillSlots
 
 /-- info: 'Sonatina.Checks.EvmLowerSim.exchangeTopRun' does not depend on any axioms -/
 #guard_msgs in

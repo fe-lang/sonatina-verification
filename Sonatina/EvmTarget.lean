@@ -159,6 +159,7 @@ def evmPlainPost : Opcode → List Entry → Option (Option (List Entry))
   | .calldataload, ψ => Entry.unary ψ
   | .calldatasize, ψ => Entry.next (.word :: ψ)
   | .pop, ψ => Entry.takeAny ψ
+  | .mload, ψ => Entry.unary ψ
   | .mstore, ψ => Entry.takeTwo ψ
   | .sload, ψ => Entry.unary ψ
   | .sstore, ψ => Entry.takeTwo ψ

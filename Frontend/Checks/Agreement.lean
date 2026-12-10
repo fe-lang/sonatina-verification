@@ -67,13 +67,20 @@ def wordsOf : List Stele.Value → Option (List Nat)
   | .int (.ofNat k) :: rest => (wordsOf rest).map (k :: ·)
   | _ :: _ => none
 
-/-- The observation of the run of a transition by the interpreter of Stele. -/
-def interpret (name : String) (fuel cv : Nat) (args slots : List Nat) : Observation :=
-  match findTransition demo.transitions name with
+/-- The configuration of the interpreter for `wideContract`. -/
+def wideConfig : Stele.Config :=
+  { storageBackend := solidityStorage! [wideContract.structs] [wideContract.storage]
+    externalABI := Stele.defaultExternalCallABI
+    selfDeployment := fun code _ => some code }
+
+/-- The observation of the run of a transition of a contract by the interpreter of Stele. -/
+def interpretIn (c : Stele.ContractDecl) (cfg : Stele.Config) (name : String)
+    (fuel cv : Nat) (args slots : List Nat) : Observation :=
+  match findTransition c.transitions name with
   | none => .rejected (.noTransition name)
   | some t =>
-      let frame : Stele.Frame := { contract := demo, locals := localsOf t.params args }
-      match (Stele.Interp.execFuncBody fuel oracle () config frame (machine cv slots) t.body).1
+      let frame : Stele.Frame := { contract := c, locals := localsOf t.params args }
+      match (Stele.Interp.execFuncBody fuel oracle () cfg frame (machine cv slots) t.body).1
         with
       | .result (.returned _ state' values) =>
           match wordsOf (values.getD []) with
@@ -83,9 +90,21 @@ def interpret (name : String) (fuel cv : Nat) (args slots : List Nat) : Observat
       | .outOfFuel => .limit
       | _ => .rejected .statement
 
+/-- The observation of the run of a transition of `demo` by the interpreter of Stele. -/
+def interpret (name : String) (fuel cv : Nat) (args slots : List Nat) : Observation :=
+  interpretIn demo config name fuel cv args slots
+
+/-- The observation of the run of a transition of `wideContract` by the interpreter of Stele. -/
+def interpretWide (name : String) (fuel cv : Nat) (args slots : List Nat) : Observation :=
+  interpretIn wideContract wideConfig name fuel cv args slots
+
 /-- The two observations of one transition are equal. -/
 def agree (name : String) (cv : Nat) (args slots : List Nat) : Bool :=
   observe name 64 cv args slots == interpret name 4096 cv args slots
+
+/-- The two observations of one transition of `wideContract` are equal. -/
+def agreeWide (name : String) (cv : Nat) (args slots : List Nat) : Bool :=
+  observeIn wideContract name 64 cv args slots == interpretWide name 4096 cv args slots
 
 -- Arithmetic under casts, a write of storage, and a read of storage.
 #guard agree "update" 0 [3, 4] [10, 0]
@@ -129,5 +148,12 @@ def agree (name : String) (cv : Nat) (args slots : List Nat) : Bool :=
 -- Declarations in blocks.
 #guard agree "blocks" 0 [0] []
 #guard agree "blocks" 0 [5] []
+
+-- 20-variable `wideContract.compute`: both branches, loop, storage, deep return, and reverts.
+#guard agreeWide "compute" 0 [2, 3, 4, 5, 1, 3] [100, 0]
+#guard agreeWide "compute" 0 [2, 3, 4, 5, 0, 2] [10, 99]
+#guard agreeWide "compute" 0 [1, 2, 3, 4, 1, 0] [5, 7]
+#guard agreeWide "compute" 0 [2, 3, 4, 0, 1, 3] [100, 0]
+#guard agreeWide "compute" 1 [2, 3, 4, 5, 1, 3] [100, 0]
 
 end Frontend.Checks

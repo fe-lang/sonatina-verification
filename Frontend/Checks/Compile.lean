@@ -10,8 +10,9 @@ The contract is `demo`.
   of its opcodes and of its bytes (`sizeOf`), and the layout of the storage of the contract.
 - A transition out of the fragment has the reason of the translation.
 - A function has no code when the layout does not have its storage, when the storage does not
-  end below `2 ^ 256`, and when a returned variable is out of the reach of `DUP16`
-  (`compileWith`).
+  end below `2 ^ 256`, and when a returned variable is out of range (`compileWith`).
+- Functions with more than 16 live variables (`deep`, and the 20-variable `wideContract.compute`)
+  compile through boundary-window spilling.
 
 These checks are compiled observations.
 -/
@@ -75,6 +76,10 @@ def store : SFun :=
 def deep : SFun :=
   { params := 0, locals := 17, body := .skip, rets := [16] }
 
+/-- Seventeen variables, with an out-of-range return index `17`. -/
+def outOfRange : SFun :=
+  { params := 0, locals := 17, body := .skip, rets := [17] }
+
 -- A layout with the slot of the function, and a layout without it.
 #guard (reasonOf (compileWith store [("total", .slot 0)])).isNone
 #guard reasonOf (compileWith store [("total", .slot 1)]) == some .uncovered
@@ -83,7 +88,15 @@ def deep : SFun :=
 #guard reasonOf (compileWith store [("total", .slot 0), ("cells", .array 1 (2 ^ 256 - 1))])
   == some .storageSize
 
--- A returned variable out of the reach of `DUP16`.
-#guard reasonOf (compileWith deep []) == some .noCode
+-- Seventeen variables with a deep return (`x₁₆`) compiles via boundary-window spilling.
+#guard (reasonOf (compileWith deep [])).isNone
+
+-- An out-of-range returned variable has no machine code.
+#guard reasonOf (compileWith outOfRange []) == some .noCode
+
+-- The 20-variable `wideContract.compute` compiles with boundary-window spilling.
+#guard match compileTransition wideContract "compute" with
+  | .ok c => (c.code.length, (encode c.code).length) = (1897, 2957)
+  | .error _ => false
 
 end Frontend.Checks

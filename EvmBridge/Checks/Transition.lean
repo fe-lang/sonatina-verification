@@ -30,7 +30,7 @@ set_option autoImplicit false
 
 namespace Sonatina.Checks.EvmBridge
 
-open Frontend.Checks (demo interpret observe)
+open Frontend.Checks (demo wideContract interpret interpretWide observe observeIn)
 
 /-- The opcodes of the machine code of a transition of the contract. -/
 def codeOf (name : String) : Option (List Opcode) :=
@@ -170,6 +170,56 @@ words. -/
 #guard transitionRun "update" 1000000 0 [3] [10, 0] = some (.reverted 26)
 #guard transitionRun "update" 1000000 0 [] [10, 0] = some (.reverted 26)
 #guard transitionRun "sum" 1000000 0 [] [] = some (.reverted 26)
+
+/-! ### A 20-variable Stele contract (`wideContract.compute`) with boundary-window spilling
+
+`wideContract.compute` has `20` live variables (`6` parameters and `14` locals), exercising
+spilled arithmetic, `require`, `if`/`else`, `while`, two storage slots (`total`, `last`), and a
+deep return variable (`var 19`) alongside a shallow one (`var 6`). -/
+
+/-- The compiled opcodes of `wideContract.compute`. -/
+def wideComputeCode : Option (List Opcode) :=
+  match Frontend.compileTransition wideContract "compute" with
+  | .ok c => some c.code
+  | .error _ => none
+
+/-- The run of `Ξ`, the EquiVM Stele interpreter, and MiniStele agree on compiled `code` of
+`wideContract.compute`. -/
+def agreesWideCode (code : List Opcode) (cv : Nat) (args slots : List Nat) : Bool :=
+  match evmRun code 1000000 cv args slots with
+  | .returned _ words after =>
+      interpretWide "compute" 4096 cv args slots == .returned words after
+        && observeIn wideContract "compute" 64 cv args slots == .returned words after
+  | .reverted _ =>
+      interpretWide "compute" 4096 cv args slots == .reverted
+        && observeIn wideContract "compute" 64 cv args slots == .reverted
+  | .outOfGas => false
+  | .other => false
+
+-- Compile `wideContract.compute` once and check size, triple agreement (`Ξ`, EquiVM `interpret`,
+-- MiniStele `observe`), exact gas / one-unit-less out-of-gas, unowned storage framing, reverts,
+-- and short calldata.
+#guard match wideComputeCode with
+  | none => false
+  | some code =>
+      code.length == 1897 && (encode code).length == 2957
+      && agreesWideCode code 0 [2, 3, 4, 5, 1, 3] [100, 0]
+      && agreesWideCode code 0 [2, 3, 4, 5, 0, 2] [10, 99]
+      && agreesWideCode code 0 [1, 2, 3, 4, 1, 0] [5, 7]
+      && agreesWideCode code 0 [2, 3, 4, 0, 1, 3] [100, 0]
+      && agreesWideCode code 1 [2, 3, 4, 5, 1, 3] [100, 0]
+      && evmRun code 1000000 0 [2, 3, 4, 5, 1, 3] [100, 0] == .returned 33838 [176, 3] [250, 50]
+      && evmRun code 33838 0 [2, 3, 4, 5, 1, 3] [100, 0] == .returned 33838 [176, 3] [250, 50]
+      && evmRun code 33837 0 [2, 3, 4, 5, 1, 3] [100, 0] == .outOfGas
+      && evmRun code 1000000 0 [2, 3, 4, 5, 0, 2] [10, 99] == .returned 15855 [78, 3] [62, 26]
+      && evmRun code 15855 0 [2, 3, 4, 5, 0, 2] [10, 99] == .returned 15855 [78, 3] [62, 26]
+      && evmRun code 15854 0 [2, 3, 4, 5, 0, 2] [10, 99] == .outOfGas
+      && evmRun code 1000000 0 [1, 2, 3, 4, 1, 0] [5, 7] == .returned 11300 [14, 2] [5, 34]
+      && evmRun code 1000000 0 [2, 3, 4, 5, 1, 3] [100, 0, 77, 88] ==
+          .returned 33838 [176, 3] [250, 50, 77, 88]
+      && evmRun code 1000000 0 [2, 3, 4, 0, 1, 3] [100, 0] == .reverted 240
+      && evmRun code 1000000 1 [2, 3, 4, 5, 1, 3] [100, 0] == .reverted 192
+      && evmRun code 1000000 0 [2, 3, 4, 5, 1] [100, 0] == .reverted 26
 
 /-! ### Axioms -/
 

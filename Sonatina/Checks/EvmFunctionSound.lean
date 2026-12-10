@@ -67,7 +67,7 @@ example {cd : CallData} {σ : Nat → Nat} {store store' : Store} {out : List Na
     (hexec : deposit.Exec cd.callvalue (cd.args 1) store (some (out, store')))
     (hrel : layout.Rel (stateOf store) σ) :
     ∃ σ' g, layout.Rel (stateOf store') σ' ∧ (∀ k, ¬ layout.Owns k → σ' k = σ k) ∧
-      Machine.Ends cd depositCode ⟨0, [], [], σ⟩ g (some (out, σ')) :=
+      Machine.Ends cd depositCode ⟨0, [], [], 0, σ⟩ g (some (out, σ')) :=
   compileFunction_returns depositCode_eq (by decide +kernel) (by decide +kernel) hlong hexec
     hrel
 
@@ -76,7 +76,7 @@ example {cd : CallData} {σ : Nat → Nat} {store store' : Store} {out : List Na
     (hlong : ¬ wrap256 cd.size < 36)
     (hexec : deposit.Exec cd.callvalue (cd.args 1) store (some (out, store')))
     (hrel : layout.Rel (stateOf store) σ) :
-    ∃ σ' g, σ' 5 = σ 5 ∧ Machine.Ends cd depositCode ⟨0, [], [], σ⟩ g (some (out, σ')) := by
+    ∃ σ' g, σ' 5 = σ 5 ∧ Machine.Ends cd depositCode ⟨0, [], [], 0, σ⟩ g (some (out, σ')) := by
   obtain ⟨σ', g, _, hframe, hg⟩ := compileFunction_returns depositCode_eq
     (L := layout) (by decide +kernel) (by decide +kernel) hlong hexec hrel
   exact ⟨σ', g, hframe 5 (by unfold Layout.Owns; decide), hg⟩
@@ -86,13 +86,13 @@ example {cd : CallData} {σ : Nat → Nat} {store : Store}
     (hlong : ¬ wrap256 cd.size < 36)
     (hexec : deposit.Exec cd.callvalue (cd.args 1) store none)
     (hrel : layout.Rel (stateOf store) σ) :
-    ∃ g, Machine.Ends cd depositCode ⟨0, [], [], σ⟩ g none :=
+    ∃ g, Machine.Ends cd depositCode ⟨0, [], [], 0, σ⟩ g none :=
   compileFunction_reverts depositCode_eq (by decide +kernel) (by decide +kernel) hlong hexec
     hrel
 
 /-- A call of `depositCode` with less than 36 bytes of data reverts. -/
 example {cd : CallData} (hshort : wrap256 cd.size < 36) (σ : Nat → Nat) :
-    ∃ g, Machine.Ends cd depositCode ⟨0, [], [], σ⟩ g none :=
+    ∃ g, Machine.Ends cd depositCode ⟨0, [], [], 0, σ⟩ g none :=
   compileFunction_short depositCode_eq hshort σ
 
 /-- The machine code of the call with two arguments around `addWords`, which returns the
@@ -111,7 +111,7 @@ example {cd : CallData} {σ : Nat → Nat} {inVals outVals : List (Tagged EvmVal
     {st st' : State EvmPart} (hlong : ¬ wrap256 cd.size < 68)
     (hin : inVals.map wordOf = cd.args 2) (hout : outVals.length = 1)
     (hruns : addWords.Runs (evmOpSem cd.callvalue) evmAsBool 0 inVals st 0 outVals st') :
-    ∃ σ' g, (∀ k, σ' k = σ k) ∧ Machine.Ends cd addWordsCode ⟨0, [], [], σ⟩ g
+    ∃ σ' g, (∀ k, σ' k = σ k) ∧ Machine.Ends cd addWordsCode ⟨0, [], [], 0, σ⟩ g
       (some ([nthD (outVals.map wordOf) 0 0], σ')) := by
   obtain ⟨σ', g, _, hframe, hg⟩ := compileDiagram_returns (L := ⟨[], []⟩) (σ := σ)
     addWordsCode_eq (by decide +kernel) (by decide +kernel) hlong

@@ -176,13 +176,13 @@ theorem label_at {ℓ : EvmLabel} (h : Placed addr code before (.label ℓ :: f)
 
 section Runs
 
-variable {cd : CallData} {st : List Nat} {mem : List Nat} {σ : Nat → Nat}
+variable {cd : CallData} {st : List Nat} {mem : List Nat} {aw : Nat} {σ : Nat → Nat}
 
 /-- A placed jump to a label goes to the index after the `JUMPDEST` of the label. -/
 theorem goes_goto {ℓ : EvmLabel} {k : Nat} (h : Placed addr code before (.jump .goto ℓ :: f))
     (ha : addr ℓ < 2 ^ 16) (hk : jumpTarget code (addr ℓ) = some k)
     (hb : st.length + 1 ≤ 1024) :
-    Machine.Goes cd code ⟨pcAfter addr before, st, mem, σ⟩ ⟨k + 1, st, mem, σ⟩ :=
+    Machine.Goes cd code ⟨pcAfter addr before, st, mem, aw, σ⟩ ⟨k + 1, st, mem, aw, σ⟩ :=
   Machine.goes_goto
     (CodeAt.left (a := [pushAddress (addr ℓ), .jump]) (b := assembleAt addr f) h.codeAt) ha hk hb
 
@@ -191,7 +191,8 @@ label. -/
 theorem goes_iftrue_taken {ℓ : EvmLabel} {k flag : Nat}
     (h : Placed addr code before (.jump .iftrue ℓ :: f)) (ha : addr ℓ < 2 ^ 16)
     (hk : jumpTarget code (addr ℓ) = some k) (hflag : flag ≠ 0) (hb : st.length + 2 ≤ 1024) :
-    Machine.Goes cd code ⟨pcAfter addr before, flag :: st, mem, σ⟩ ⟨k + 1, st, mem, σ⟩ :=
+    Machine.Goes cd code ⟨pcAfter addr before, flag :: st, mem, aw, σ⟩
+      ⟨k + 1, st, mem, aw, σ⟩ :=
   Machine.goes_iftrue_taken
     (CodeAt.left (a := [pushAddress (addr ℓ), .jumpi]) (b := assembleAt addr f) h.codeAt)
     ha hk hflag hb
@@ -200,8 +201,8 @@ theorem goes_iftrue_taken {ℓ : EvmLabel} {k flag : Nat}
 theorem goes_iftrue_skipped {ℓ : EvmLabel}
     (h : Placed addr code before (.jump .iftrue ℓ :: f)) (ha : addr ℓ < 2 ^ 16)
     (hb : st.length + 2 ≤ 1024) :
-    Machine.Goes cd code ⟨pcAfter addr before, 0 :: st, mem, σ⟩
-      ⟨pcAfter addr (before ++ [.jump .iftrue ℓ]), st, mem, σ⟩ := by
+    Machine.Goes cd code ⟨pcAfter addr before, 0 :: st, mem, aw, σ⟩
+      ⟨pcAfter addr (before ++ [.jump .iftrue ℓ]), st, mem, aw, σ⟩ := by
   rw [pcAfter_append]
   exact Machine.goes_iftrue_skipped
     (CodeAt.left (a := [pushAddress (addr ℓ), .jumpi]) (b := assembleAt addr f) h.codeAt) ha hb
@@ -209,8 +210,8 @@ theorem goes_iftrue_skipped {ℓ : EvmLabel}
 /-- A placed push of a label puts the address of the label on the stack. -/
 theorem goes_pushLabel {ℓ : EvmLabel} (h : Placed addr code before (.jump .pushLabel ℓ :: f))
     (ha : addr ℓ < 2 ^ 16) (hb : st.length + 1 ≤ 1024) :
-    Machine.Goes cd code ⟨pcAfter addr before, st, mem, σ⟩
-      ⟨pcAfter addr (before ++ [.jump .pushLabel ℓ]), addr ℓ :: st, mem, σ⟩ := by
+    Machine.Goes cd code ⟨pcAfter addr before, st, mem, aw, σ⟩
+      ⟨pcAfter addr (before ++ [.jump .pushLabel ℓ]), addr ℓ :: st, mem, aw, σ⟩ := by
   rw [pcAfter_append]
   exact Machine.goes_pushAddress
     (CodeAt.head (o := pushAddress (addr ℓ)) (frag := assembleAt addr f) h.codeAt) ha hb

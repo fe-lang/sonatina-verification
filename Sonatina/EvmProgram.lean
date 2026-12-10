@@ -157,28 +157,28 @@ theorem Goes.step {m m' : Machine} {o : Opcode} (ho : nth? code m.pc = some o)
 
 section Opcodes
 
-variable {p : Nat} {st : List Nat} {mem : List Nat} {σ : Nat → Nat}
+variable {p : Nat} {st : List Nat} {mem : List Nat} {aw : Nat} {σ : Nat → Nat}
 
 /-- `PUSH` of a value in `w + 1` bytes. -/
 theorem goes_push (w : Fin 32) (v : Nat) (ho : nth? code p = some (.push w v))
     (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, st, mem, σ⟩ ⟨p + 1, v % 256 ^ (w.val + 1) :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, st, mem, aw, σ⟩ ⟨p + 1, v % 256 ^ (w.val + 1) :: st, mem, aw, σ⟩ :=
   Goes.step ho rfl hb
 
 /-- `PUSH0`. -/
 theorem goes_push0 (ho : nth? code p = some .push0) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, st, mem, σ⟩ ⟨p + 1, 0 :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, st, mem, aw, σ⟩ ⟨p + 1, 0 :: st, mem, aw, σ⟩ :=
   Goes.step ho rfl hb
 
 /-- `CALLVALUE`: the word of the value of the call. -/
 theorem goes_callvalue (ho : nth? code p = some .callvalue) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, st, mem, σ⟩ ⟨p + 1, wrap256 cd.callvalue :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, st, mem, aw, σ⟩ ⟨p + 1, wrap256 cd.callvalue :: st, mem, aw, σ⟩ :=
   Goes.step ho rfl hb
 
 /-- `DUP` of the word `n` of the stack. -/
 theorem goes_dup (n : Fin 16) {v : Nat} (ho : nth? code p = some (.dup n))
     (hv : nth? st n.val = some v) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, st, mem, σ⟩ ⟨p + 1, v :: st, mem, σ⟩ := by
+    Goes cd code ⟨p, st, mem, aw, σ⟩ ⟨p + 1, v :: st, mem, aw, σ⟩ := by
   refine Goes.step ho ?_ hb
   show (nth? st n.val).map _ = _
   rw [hv]
@@ -187,7 +187,7 @@ theorem goes_dup (n : Fin 16) {v : Nat} (ho : nth? code p = some (.dup n))
 /-- `SWAP` of the first word with the word `n + 1` of the stack. -/
 theorem goes_swap (n : Fin 16) {st' : List Nat} (ho : nth? code p = some (.swap n))
     (hx : exchange st n.val = some st') (hb : st'.length ≤ 1024) :
-    Goes cd code ⟨p, st, mem, σ⟩ ⟨p + 1, st', mem, σ⟩ := by
+    Goes cd code ⟨p, st, mem, aw, σ⟩ ⟨p + 1, st', mem, aw, σ⟩ := by
   refine Goes.step ho ?_ hb
   show (exchange st n.val).map _ = _
   rw [hx]
@@ -195,109 +195,138 @@ theorem goes_swap (n : Fin 16) {st' : List Nat} (ho : nth? code p = some (.swap 
 
 /-- `POP`. -/
 theorem goes_pop {a : Nat} (ho : nth? code p = some .pop) (hb : st.length ≤ 1024) :
-    Goes cd code ⟨p, a :: st, mem, σ⟩ ⟨p + 1, st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: st, mem, aw, σ⟩ ⟨p + 1, st, mem, aw, σ⟩ :=
   Goes.step ho rfl hb
 
 /-- The step of an opcode from two words to one word. -/
 theorem goes_binary {o : Opcode} {f : Nat → Nat → Nat} {a b : Nat}
     (ho : nth? code p = some o) (hf : ∀ m : Machine, m.exec cd code o = m.binary f)
     (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, a :: b :: st, mem, σ⟩ ⟨p + 1, f a b :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: b :: st, mem, aw, σ⟩ ⟨p + 1, f a b :: st, mem, aw, σ⟩ :=
   Goes.step ho (by rw [hf]; rfl) hb
 
 /-- The step of an opcode from one word to one word. -/
 theorem goes_unary {o : Opcode} {f : Nat → Nat} {a : Nat}
     (ho : nth? code p = some o) (hf : ∀ m : Machine, m.exec cd code o = m.unary f)
     (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, a :: st, mem, σ⟩ ⟨p + 1, f a :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: st, mem, aw, σ⟩ ⟨p + 1, f a :: st, mem, aw, σ⟩ :=
   Goes.step ho (by rw [hf]; rfl) hb
 
 /-- `ADD`: the sum modulo `2 ^ 256`. -/
 theorem goes_add {a b : Nat} (ho : nth? code p = some .add) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, a :: b :: st, mem, σ⟩ ⟨p + 1, wrap256 (a + b) :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: b :: st, mem, aw, σ⟩ ⟨p + 1, wrap256 (a + b) :: st, mem, aw, σ⟩ :=
   goes_binary ho (fun _ => rfl) hb
 
 /-- `MUL`: the product modulo `2 ^ 256`. -/
 theorem goes_mul {a b : Nat} (ho : nth? code p = some .mul) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, a :: b :: st, mem, σ⟩ ⟨p + 1, wrap256 (a * b) :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: b :: st, mem, aw, σ⟩ ⟨p + 1, wrap256 (a * b) :: st, mem, aw, σ⟩ :=
   goes_binary ho (fun _ => rfl) hb
 
 /-- `SUB`: the first word less the second, modulo `2 ^ 256`. -/
 theorem goes_sub {a b : Nat} (ho : nth? code p = some .sub) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, a :: b :: st, mem, σ⟩ ⟨p + 1, wrap256 (a + wordMod - b) :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: b :: st, mem, aw, σ⟩
+      ⟨p + 1, wrap256 (a + wordMod - b) :: st, mem, aw, σ⟩ :=
   goes_binary ho (fun _ => rfl) hb
 
 /-- `DIV`: the quotient of the first word by the second, and `0` at the divisor `0`. -/
 theorem goes_div {a b : Nat} (ho : nth? code p = some .div) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, a :: b :: st, mem, σ⟩ ⟨p + 1, a / b :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: b :: st, mem, aw, σ⟩ ⟨p + 1, a / b :: st, mem, aw, σ⟩ :=
   goes_binary ho (fun _ => rfl) hb
 
 /-- `MOD`: the remainder of the first word by the second, and `0` at the divisor `0`. -/
 theorem goes_mod {a b : Nat} (ho : nth? code p = some .mod) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, a :: b :: st, mem, σ⟩
-      ⟨p + 1, (if b = 0 then 0 else a % b) :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: b :: st, mem, aw, σ⟩
+      ⟨p + 1, (if b = 0 then 0 else a % b) :: st, mem, aw, σ⟩ :=
   goes_binary ho (fun _ => rfl) hb
 
 /-- `LT`: `1` when the first word is below the second, and `0` when it is not. -/
 theorem goes_lt {a b : Nat} (ho : nth? code p = some .lt) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, a :: b :: st, mem, σ⟩ ⟨p + 1, (if a < b then 1 else 0) :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: b :: st, mem, aw, σ⟩
+      ⟨p + 1, (if a < b then 1 else 0) :: st, mem, aw, σ⟩ :=
   goes_binary ho (fun _ => rfl) hb
 
 /-- `GT`: `1` when the second word is below the first, and `0` when it is not. -/
 theorem goes_gt {a b : Nat} (ho : nth? code p = some .gt) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, a :: b :: st, mem, σ⟩ ⟨p + 1, (if b < a then 1 else 0) :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: b :: st, mem, aw, σ⟩
+      ⟨p + 1, (if b < a then 1 else 0) :: st, mem, aw, σ⟩ :=
   goes_binary ho (fun _ => rfl) hb
 
 /-- `EQ`: `1` when the two words are equal, and `0` when they are not. -/
 theorem goes_eq {a b : Nat} (ho : nth? code p = some .eq) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, a :: b :: st, mem, σ⟩ ⟨p + 1, (if a = b then 1 else 0) :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: b :: st, mem, aw, σ⟩
+      ⟨p + 1, (if a = b then 1 else 0) :: st, mem, aw, σ⟩ :=
   goes_binary ho (fun _ => rfl) hb
 
 /-- `ISZERO`: `1` at the word `0`, and `0` at each other word. -/
 theorem goes_iszero {a : Nat} (ho : nth? code p = some .iszero) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, a :: st, mem, σ⟩ ⟨p + 1, (if a = 0 then 1 else 0) :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: st, mem, aw, σ⟩
+      ⟨p + 1, (if a = 0 then 1 else 0) :: st, mem, aw, σ⟩ :=
   goes_unary ho (fun _ => rfl) hb
 
 /-- `CALLDATASIZE`: the word of the size of the data of the call. -/
 theorem goes_calldatasize (ho : nth? code p = some .calldatasize)
     (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, st, mem, σ⟩ ⟨p + 1, wrap256 cd.size :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, st, mem, aw, σ⟩ ⟨p + 1, wrap256 cd.size :: st, mem, aw, σ⟩ :=
   Goes.step ho rfl hb
 
 /-- `CALLDATALOAD`: the word of the data of the call at the position on the stack. -/
 theorem goes_calldataload {a : Nat} (ho : nth? code p = some .calldataload)
     (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, a :: st, mem, σ⟩ ⟨p + 1, wrap256 (cd.word a) :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: st, mem, aw, σ⟩ ⟨p + 1, wrap256 (cd.word a) :: st, mem, aw, σ⟩ :=
   goes_unary ho (fun _ => rfl) hb
+
+/-- `MLOAD`: the word at word-aligned slot `i`. -/
+theorem goes_mload {i : Nat} (ho : nth? code p = some .mload) (hb : st.length + 1 ≤ 1024) :
+    Goes cd code ⟨p, 32 * i :: st, mem, aw, σ⟩
+      ⟨p + 1, memRead mem i :: st, mem, maxNat aw (i + 1), σ⟩ := by
+  refine Goes.step ho ?_ hb
+  show (if (32 * i) % 32 = 0 then
+    some (Step.next ⟨p + 1, memRead mem ((32 * i) / 32) :: st, mem,
+      maxNat aw ((32 * i) / 32 + 1), σ⟩) else none) = _
+  rw [if_pos (Nat.mul_mod_right 32 i), Nat.mul_div_cancel_left i (by decide)]
+
+/-- `MSTORE` of a word at word-aligned slot `i`. -/
+theorem goes_mstore_at {i b : Nat} (ho : nth? code p = some .mstore) (hb : st.length ≤ 1024) :
+    Goes cd code ⟨p, 32 * i :: b :: st, mem, aw, σ⟩
+      ⟨p + 1, st, memWrite mem i b, maxNat aw (i + 1), σ⟩ := by
+  refine Goes.step ho ?_ hb
+  show (if (32 * i) % 32 = 0 then
+    some (Step.next ⟨p + 1, st, memWrite mem ((32 * i) / 32) b,
+      maxNat aw ((32 * i) / 32 + 1), σ⟩) else none) = _
+  rw [if_pos (Nat.mul_mod_right 32 i), Nat.mul_div_cancel_left i (by decide)]
 
 /-- `MSTORE` of a word at the end of the memory. -/
 theorem goes_mstore {b : Nat} (ho : nth? code p = some .mstore) (hb : st.length ≤ 1024) :
-    Goes cd code ⟨p, 32 * mem.length :: b :: st, mem, σ⟩ ⟨p + 1, st, mem ++ [b], σ⟩ := by
-  refine Goes.step ho ?_ hb
-  show (if 32 * mem.length = 32 * mem.length then _ else _) = _
-  rw [if_pos rfl]
+    Goes cd code ⟨p, 32 * mem.length :: b :: st, mem, aw, σ⟩
+      ⟨p + 1, st, mem ++ [b], maxNat aw (mem.length + 1), σ⟩ := by
+  have h := goes_mstore_at (cd := cd) (code := code) (p := p) (st := st) (mem := mem) (aw := aw)
+    (σ := σ) (i := mem.length) (b := b) ho hb
+  have hw : memWrite mem mem.length b = mem ++ [b] := by
+    unfold memWrite
+    rw [if_neg (Nat.lt_irrefl mem.length), Nat.sub_self, List.replicate_zero, List.append_nil]
+  rwa [hw] at h
 
 /-- `SLOAD`: the word of the storage at the key on the stack. -/
 theorem goes_sload {k : Nat} (ho : nth? code p = some .sload) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, k :: st, mem, σ⟩ ⟨p + 1, σ k :: st, mem, σ⟩ :=
+    Goes cd code ⟨p, k :: st, mem, aw, σ⟩ ⟨p + 1, σ k :: st, mem, aw, σ⟩ :=
   Goes.step ho rfl hb
 
 /-- `SSTORE`: the write of the second word of the stack at the key on top of the stack. -/
 theorem goes_sstore {k v : Nat} (ho : nth? code p = some .sstore) (hb : st.length ≤ 1024) :
-    Goes cd code ⟨p, k :: v :: st, mem, σ⟩
-      ⟨p + 1, st, mem, fun j => if j = k then v else σ j⟩ :=
+    Goes cd code ⟨p, k :: v :: st, mem, aw, σ⟩
+      ⟨p + 1, st, mem, aw, fun j => if j = k then v else σ j⟩ :=
   Goes.step ho rfl hb
 
 /-- `JUMPDEST`: a step with no effect. -/
 theorem goes_jumpdest (ho : nth? code p = some .jumpdest) (hb : st.length ≤ 1024) :
-    Goes cd code ⟨p, st, mem, σ⟩ ⟨p + 1, st, mem, σ⟩ :=
+    Goes cd code ⟨p, st, mem, aw, σ⟩ ⟨p + 1, st, mem, aw, σ⟩ :=
   Goes.step ho rfl hb
 
 /-- A `JUMP` to an address on the stack, with the step of the `JUMPDEST` at the address. -/
 theorem goes_jump {a k : Nat} (ho : nth? code p = some .jump)
     (hk : jumpTarget code a = some k) (hb : st.length ≤ 1024) :
-    Goes cd code ⟨p, a :: st, mem, σ⟩ ⟨k + 1, st, mem, σ⟩ := by
-  have hjump : Goes cd code ⟨p, a :: st, mem, σ⟩ ⟨k, st, mem, σ⟩ := by
+    Goes cd code ⟨p, a :: st, mem, aw, σ⟩ ⟨k + 1, st, mem, aw, σ⟩ := by
+  have hjump : Goes cd code ⟨p, a :: st, mem, aw, σ⟩ ⟨k, st, mem, aw, σ⟩ := by
     refine Goes.step ho ?_ hb
     show (jumpTarget code a).map _ = _
     rw [hk]
@@ -307,8 +336,8 @@ theorem goes_jump {a k : Nat} (ho : nth? code p = some .jump)
 /-- A `JUMPI` on a flag that is not zero, with the step of the `JUMPDEST` at the address. -/
 theorem goes_jumpi_taken {a k flag : Nat} (ho : nth? code p = some .jumpi)
     (hk : jumpTarget code a = some k) (hflag : flag ≠ 0) (hb : st.length ≤ 1024) :
-    Goes cd code ⟨p, a :: flag :: st, mem, σ⟩ ⟨k + 1, st, mem, σ⟩ := by
-  have hjump : Goes cd code ⟨p, a :: flag :: st, mem, σ⟩ ⟨k, st, mem, σ⟩ := by
+    Goes cd code ⟨p, a :: flag :: st, mem, aw, σ⟩ ⟨k + 1, st, mem, aw, σ⟩ := by
+  have hjump : Goes cd code ⟨p, a :: flag :: st, mem, aw, σ⟩ ⟨k, st, mem, aw, σ⟩ := by
     refine Goes.step ho ?_ hb
     show (if flag = 0 then _ else (jumpTarget code a).map _) = _
     rw [if_neg hflag, hk]
@@ -318,22 +347,22 @@ theorem goes_jumpi_taken {a k flag : Nat} (ho : nth? code p = some .jumpi)
 /-- A `JUMPI` on the flag zero. -/
 theorem goes_jumpi_skipped {a : Nat} (ho : nth? code p = some .jumpi)
     (hb : st.length ≤ 1024) :
-    Goes cd code ⟨p, a :: 0 :: st, mem, σ⟩ ⟨p + 1, st, mem, σ⟩ :=
+    Goes cd code ⟨p, a :: 0 :: st, mem, aw, σ⟩ ⟨p + 1, st, mem, aw, σ⟩ :=
   Goes.step ho rfl hb
 
 /-- The push of an address below `2 ^ 16`. -/
 theorem goes_pushAddress {a : Nat} (ho : nth? code p = some (pushAddress a))
     (ha : a < 2 ^ 16) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, st, mem, σ⟩ ⟨p + 1, a :: st, mem, σ⟩ := by
+    Goes cd code ⟨p, st, mem, aw, σ⟩ ⟨p + 1, a :: st, mem, aw, σ⟩ := by
   have hmod : a % 256 ^ (1 + 1) = a := Nat.mod_eq_of_lt (Nat.lt_of_lt_of_eq ha (by decide))
   refine Goes.step ho ?_ hb
-  show some (Step.next ⟨p + 1, a % 256 ^ (1 + 1) :: st, mem, σ⟩) = _
+  show some (Step.next ⟨p + 1, a % 256 ^ (1 + 1) :: st, mem, aw, σ⟩) = _
   rw [hmod]
 
 /-- The push of an address and a `JUMP`, with the step of the `JUMPDEST` at the address. -/
 theorem goes_goto {a k : Nat} (hc : CodeAt code p [pushAddress a, .jump]) (ha : a < 2 ^ 16)
     (hk : jumpTarget code a = some k) (hb : st.length + 1 ≤ 1024) :
-    Goes cd code ⟨p, st, mem, σ⟩ ⟨k + 1, st, mem, σ⟩ :=
+    Goes cd code ⟨p, st, mem, aw, σ⟩ ⟨k + 1, st, mem, aw, σ⟩ :=
   (goes_pushAddress hc.head ha hb).trans
     (goes_jump hc.tail.head hk (Nat.le_of_succ_le hb))
 
@@ -342,49 +371,71 @@ theorem goes_goto {a k : Nat} (hc : CodeAt code p [pushAddress a, .jump]) (ha : 
 theorem goes_iftrue_taken {a k flag : Nat} (hc : CodeAt code p [pushAddress a, .jumpi])
     (ha : a < 2 ^ 16) (hk : jumpTarget code a = some k) (hflag : flag ≠ 0)
     (hb : st.length + 2 ≤ 1024) :
-    Goes cd code ⟨p, flag :: st, mem, σ⟩ ⟨k + 1, st, mem, σ⟩ :=
+    Goes cd code ⟨p, flag :: st, mem, aw, σ⟩ ⟨k + 1, st, mem, aw, σ⟩ :=
   (goes_pushAddress (st := flag :: st) hc.head ha hb).trans
     (goes_jumpi_taken hc.tail.head hk hflag (Nat.le_of_succ_le (Nat.le_of_succ_le hb)))
 
 /-- The push of an address and a `JUMPI` on the flag zero. -/
 theorem goes_iftrue_skipped {a : Nat} (hc : CodeAt code p [pushAddress a, .jumpi])
     (ha : a < 2 ^ 16) (hb : st.length + 2 ≤ 1024) :
-    Goes cd code ⟨p, 0 :: st, mem, σ⟩ ⟨p + 2, st, mem, σ⟩ :=
+    Goes cd code ⟨p, 0 :: st, mem, aw, σ⟩ ⟨p + 2, st, mem, aw, σ⟩ :=
   (goes_pushAddress (st := 0 :: st) hc.head ha hb).trans
     (goes_jumpi_skipped hc.tail.head (Nat.le_of_succ_le (Nat.le_of_succ_le hb)))
 
 /-- `STOP` ends the run with no words and the storage. -/
 theorem ends_stop (ho : nth? code p = some .stop) :
-    ∃ g, Ends cd code ⟨p, st, mem, σ⟩ g (some ([], σ)) := by
+    ∃ g, Ends cd code ⟨p, st, mem, aw, σ⟩ g (some ([], σ)) := by
   refine ⟨_, .returned ?_⟩
   unfold Machine.step
-  rw [show nth? code (Machine.mk p st mem σ).pc = some Opcode.stop from ho]
+  rw [show nth? code (Machine.mk p st mem aw σ).pc = some Opcode.stop from ho]
   rfl
+
+/-- `RETURN` of a word-aligned memory slice ends the run with these words and the storage. -/
+theorem ends_return_slice {off len : Nat} (ho : nth? code p = some .ret) :
+    ∃ g, Ends cd code ⟨p, 32 * off :: 32 * len :: st, mem, aw, σ⟩ g
+      (some (memSlice mem off len, σ)) := by
+  refine ⟨_, .returned ?_⟩
+  unfold Machine.step
+  rw [show nth? code (Machine.mk p (32 * off :: 32 * len :: st) mem aw σ).pc = some Opcode.ret
+    from ho]
+  show (Option.bind (if (32 * off) % 32 = 0 then
+    if (32 * len) % 32 = 0 then
+      some (Step.returned (memSlice mem ((32 * off) / 32) ((32 * len) / 32)) σ)
+    else none else none) bounded) = _
+  rw [if_pos (Nat.mul_mod_right 32 off), if_pos (Nat.mul_mod_right 32 len),
+    Nat.mul_div_cancel_left off (by decide), Nat.mul_div_cancel_left len (by decide)]
+  rfl
+
+private theorem memSlice_cons_shift (x : Nat) (xs : List Nat) :
+    ∀ (n k : Nat), memSlice (x :: xs) (k + 1) n = memSlice xs k n
+  | 0, _ => rfl
+  | n + 1, k => congrArg (memRead xs k :: ·) (memSlice_cons_shift x xs n (k + 1))
+
+private theorem memSlice_full : ∀ (mem : List Nat), memSlice mem 0 mem.length = mem
+  | [] => rfl
+  | x :: xs => by
+      show x :: memSlice (x :: xs) 1 xs.length = x :: xs
+      rw [memSlice_cons_shift x xs xs.length 0]
+      exact congrArg (x :: ·) (memSlice_full xs)
 
 /-- `RETURN` of all the words of the memory ends the run with these words and the storage. -/
 theorem ends_return (ho : nth? code p = some .ret) :
-    ∃ g, Ends cd code ⟨p, 0 :: 32 * mem.length :: st, mem, σ⟩ g (some (mem, σ)) := by
-  refine ⟨_, .returned ?_⟩
-  unfold Machine.step
-  rw [show nth? code (Machine.mk p (0 :: 32 * mem.length :: st) mem σ).pc = some Opcode.ret
-    from ho]
-  show (Option.bind (if (0 : Nat) = 0 then
-    (if 32 * mem.length = 32 * mem.length then some (Step.returned mem σ) else none)
-    else none) bounded) = _
-  rw [if_pos rfl, if_pos rfl]
-  rfl
+    ∃ g, Ends cd code ⟨p, 0 :: 32 * mem.length :: st, mem, aw, σ⟩ g (some (mem, σ)) := by
+  have h := ends_return_slice (cd := cd) (code := code) (p := p) (st := st) (mem := mem)
+    (aw := aw) (σ := σ) (off := 0) (len := mem.length) ho
+  rwa [memSlice_full mem] at h
 
 /-- `REVERT` with no data ends the run with a revert. -/
 theorem ends_revert {a : Nat} (ho : nth? code p = some .revert) :
-    ∃ g, Ends cd code ⟨p, a :: 0 :: st, mem, σ⟩ g none := by
+    ∃ g, Ends cd code ⟨p, a :: 0 :: st, mem, aw, σ⟩ g none := by
   refine ⟨_, .reverted ?_⟩
   unfold Machine.step
-  rw [show nth? code (Machine.mk p (a :: 0 :: st) mem σ).pc = some Opcode.revert from ho]
+  rw [show nth? code (Machine.mk p (a :: 0 :: st) mem aw σ).pc = some Opcode.revert from ho]
   rfl
 
 /-- Two `PUSH0` and a `REVERT` end the run with a revert. -/
 theorem ends_push0_revert (hc : CodeAt code p [.push0, .push0, .revert])
-    (hb : st.length + 2 ≤ 1024) : ∃ g, Ends cd code ⟨p, st, mem, σ⟩ g none :=
+    (hb : st.length + 2 ≤ 1024) : ∃ g, Ends cd code ⟨p, st, mem, aw, σ⟩ g none :=
   ((goes_push0 hc.head (Nat.le_of_succ_le hb)).trans (goes_push0 hc.tail.head hb)).ends
     (ends_revert hc.tail.tail.head)
 
@@ -413,9 +464,6 @@ def swapOpcode (i : Nat) : Option Opcode :=
   if h : i < 16 then some (.swap ⟨i, h⟩) else none
 
 /-! #### Symbolic stack evaluator and in-place shuffle synthesis -/
-
-/-- The maximum of two natural numbers. -/
-def maxNat (a b : Nat) : Nat := if a ≤ b then b else a
 
 set_option backward.match.sparseCases false in
 /-- Symbolic step of `POP`, `DUP`, or `SWAP` on a stack of source indices. -/
@@ -668,5 +716,223 @@ theorem swapOpcode_eq_some {i : Nat} {d : Opcode} (h : swapOpcode i = some d) :
     cases h
     exact ⟨hi, rfl⟩
   · cases h
+
+/-! ### Pushing words of minimal width -/
+
+/-- The number of the bytes of a value less one, at most `fuel`. -/
+def byteWidth : Nat → Nat → Nat
+  | 0, _ => 0
+  | fuel + 1, v => if v < 256 then 0 else byteWidth fuel (v / 256) + 1
+
+/-- The `PUSH` of a value with the least width: `PUSH0` for `0`, and `PUSH32` for a value of
+more than 31 bytes. -/
+def pushWord (v : Nat) : Opcode :=
+  if v = 0 then .push0 else .push ⟨byteWidth 31 v % 32, Nat.mod_lt _ (by decide)⟩ v
+
+/-! ### Symbolic spill-slot evaluator and boundary-window spill shuffle -/
+
+/-- Symbolic word tracked by the memory-aware stack-shuffle evaluator: either an index into the
+initial logical value vector or a literal word. -/
+inductive SymWord where
+  | src (idx : Nat)
+  | lit (val : Nat)
+  deriving DecidableEq
+
+/-- Concrete evaluation of a symbolic word against the initial logical vector `srcAll`. -/
+def SymWord.eval (srcAll : List Nat) : SymWord → Nat
+  | .src i => nthD srcAll i 0
+  | .lit v => v
+
+/-- Polymorphic stack exchange of the top element with the element at index `k` below it. -/
+def exchangeList {α : Type} : List α → Nat → Option (List α)
+  | [], _ => none
+  | a :: t, k => (nth? t k).map fun b => b :: t.set k a
+
+set_option backward.match.sparseCases false in
+/-- Symbolic step of a spill-shuffle opcode (`POP`, `DUP`, `SWAP`, `PUSH0`, `PUSH`, `MLOAD`,
+`MSTORE`) on `(symStk, symMem)` with `K` spill slots. -/
+def stepMemSym (K : Nat) (o : Opcode) (s : List SymWord × List (Option SymWord)) :
+    Option (List SymWord × List (Option SymWord)) :=
+  match o with
+  | .pop =>
+      match s.1 with
+      | _ :: t => some (t, s.2)
+      | [] => none
+  | .dup k =>
+      (nth? s.1 k.val).map fun w => (w :: s.1, s.2)
+  | .swap k =>
+      (exchangeList s.1 k.val).map fun stk' => (stk', s.2)
+  | .push0 => some (.lit 0 :: s.1, s.2)
+  | .push w v => some (.lit (v % 256 ^ (w.val + 1)) :: s.1, s.2)
+  | .mload =>
+      match s.1 with
+      | .lit a :: t =>
+          if a % 32 = 0 ∧ a / 32 < K then
+            match nth? s.2 (a / 32) with
+            | some (some w) => some (w :: t, s.2)
+            | some none => none
+            | none => none
+          else none
+      | [] => none
+      | .src _ :: _ => none
+  | .mstore =>
+      match s.1 with
+      | [] => none
+      | .src _ :: _ => none
+      | [.lit _] => none
+      | .lit a :: w :: t =>
+          if a % 32 = 0 ∧ a / 32 < K then
+            some (t, s.2.set (a / 32) (some w))
+          else none
+  | _ => none
+
+/-- Symbolic execution of a spill-shuffle opcode sequence on `(symStk, symMem)`. -/
+def runMemSym (K : Nat) : List Opcode → List SymWord × List (Option SymWord) →
+    Option (List SymWord × List (Option SymWord))
+  | [], s => some s
+  | o :: ops, s =>
+      match stepMemSym K o s with
+      | none => none
+      | some s' => runMemSym K ops s'
+
+set_option backward.match.sparseCases false in
+/-- Stack depth after one spill-shuffle opcode from depth `d`. -/
+def nextMemDepth (o : Opcode) (d : Nat) : Nat :=
+  match o with
+  | .pop => d - 1
+  | .dup _ => d + 1
+  | .push0 => d + 1
+  | .push _ _ => d + 1
+  | .mstore => d - 2
+  | _ => d
+
+/-- Peak stack depth reached during a spill-shuffle opcode sequence from initial depth `d`. -/
+def peakMemSym : List Opcode → Nat → Nat
+  | [], d => d
+  | o :: ops, d => maxNat d (peakMemSym ops (nextMemDepth o d))
+
+/-- Initial symbolic stack `[.src start, ..., .src (start + n - 1)]`. -/
+def initSymStk : Nat → Nat → List SymWord
+  | _, 0 => []
+  | start, n + 1 => .src start :: initSymStk (start + 1) n
+
+/-- Initial symbolic spill memory of length `K`: slots `0 .. nMem - 1` hold
+`some (.src (nStk + j))`, remaining slots hold `none`. -/
+def initSymMem : Nat → Nat → Nat → List (Option SymWord)
+  | 0, _, _ => []
+  | K + 1, nStk, 0 => none :: initSymMem K nStk 0
+  | K + 1, nStk, nMem + 1 => some (.src nStk) :: initSymMem K (nStk + 1) nMem
+
+private def memNat (v : Nat) : List Nat → Bool
+  | [] => false
+  | x :: xs => if x == v then true else memNat v xs
+
+private def filterNat (p : Nat → Bool) : List Nat → List Nat
+  | [] => []
+  | x :: xs => if p x then x :: filterNat p xs else filterNat p xs
+
+private def dedupNat : List Nat → List Nat → List Nat
+  | _, [] => []
+  | seen, x :: xs =>
+      if memNat x seen then dedupNat seen xs else x :: dedupNat (x :: seen) xs
+
+private def posInNat (v : Nat) : Nat → List Nat → Nat
+  | _, [] => 0
+  | i, x :: xs => if x == v then i else posInNat v (i + 1) xs
+
+private def pushSrcOps (nStk src : Nat) : Option (List Opcode) :=
+  if src < nStk then
+    (dupOpcode src).map fun o => [o]
+  else
+    some [pushWord (32 * (src - nStk)), .mload]
+
+/-- Split destination spill slots into direct writes (`j ≥ nMem`) and overlapped dirty writes
+(`j < nMem` and `src ≠ nStk + j`). Clean slots (`j < nMem ∧ src = nStk + j`) emit no code. -/
+private def splitDirty (nStk nMem : Nat) : Nat → List Nat → List (Nat × Nat) × List (Nat × Nat)
+  | _, [] => ([], [])
+  | j, src :: rest =>
+      let pair := splitDirty nStk nMem (j + 1) rest
+      if j < nMem then
+        if src == nStk + j then pair else (pair.1, (j, src) :: pair.2)
+      else
+        ((j, src) :: pair.1, pair.2)
+
+private def emitDirect (nStk : Nat) : List (Nat × Nat) → Option (List Opcode)
+  | [] => some []
+  | (j, src) :: rest =>
+      match pushSrcOps nStk src with
+      | none => none
+      | some p =>
+          match emitDirect nStk rest with
+          | none => none
+          | some c => some (p ++ [pushWord (32 * j), .mstore] ++ c)
+
+private def emitStage (nStk stageBase : Nat) : Nat → List (Nat × Nat) → Option (List Opcode)
+  | _, [] => some []
+  | k, (_, src) :: rest =>
+      match pushSrcOps nStk src with
+      | none => none
+      | some p =>
+          match emitStage nStk stageBase (k + 1) rest with
+          | none => none
+          | some c => some (p ++ [pushWord (32 * (stageBase + k)), .mstore] ++ c)
+
+private def emitLoadMem (nStk : Nat) : List Nat → List Opcode
+  | [] => []
+  | src :: rest => emitLoadMem nStk rest ++ [pushWord (32 * (src - nStk)), .mload]
+
+private def emitCommit (stageBase : Nat) : Nat → List (Nat × Nat) → List Opcode
+  | _, [] => []
+  | k, (j, _) :: rest =>
+      [pushWord (32 * (stageBase + k)), .mload, pushWord (32 * j), .mstore] ++
+        emitCommit stageBase (k + 1) rest
+
+/-- Synthesize a 3-phase spill-aware transfer from `(nStk, nMem)` to `(dstStkIdxs, dstMemIdxs)`:
+stage/write dirty spill slots, build the destination stack, and commit staged spill slots. -/
+def synthSpillShuffle (nStk nMem : Nat) (dstStkIdxs dstMemIdxs : List Nat) :
+    Option (List Opcode) :=
+  let pair := splitDirty nStk nMem 0 dstMemIdxs
+  let stageBase := maxNat nMem dstMemIdxs.length
+  match emitDirect nStk pair.1 with
+  | none => none
+  | some cDir =>
+      match emitStage nStk stageBase 0 pair.2 with
+      | none => none
+      | some cStage =>
+          let keepStk := dedupNat [] (filterNat (fun i => decide (i < nStk)) dstStkIdxs)
+          let needMem := dedupNat [] (filterNat (fun i => decide (nStk ≤ i)) dstStkIdxs)
+          let loadedStk := needMem ++ keepStk
+          let c2b := emitLoadMem nStk needMem
+          let c3 := emitCommit stageBase 0 pair.2
+          match needMem with
+          | [] =>
+              match shuffle nStk dstStkIdxs with
+              | none => none
+              | some c2 => some (cDir ++ cStage ++ c2 ++ c3)
+          | _ :: _ =>
+              match shuffle nStk keepStk with
+              | none => none
+              | some c2a =>
+                  match shuffle loadedStk.length
+                    (dstStkIdxs.map (fun i => posInNat i 0 loadedStk)) with
+                  | none => none
+                  | some c2c => some (cDir ++ cStage ++ c2a ++ c2b ++ c2c ++ c3)
+
+/-- Validated spill-aware transfer over `K` spill slots: synthesizes opcodes with
+`synthSpillShuffle` and validates them with `runMemSym` and `peakMemSym ≤ 1024`. -/
+def spillShuffle (K nStk nMem : Nat) (dstStkIdxs dstMemIdxs : List Nat) : Option (List Opcode) :=
+  if nMem ≤ K ∧ dstMemIdxs.length ≤ K then
+    match synthSpillShuffle nStk nMem dstStkIdxs dstMemIdxs with
+    | none => none
+    | some ops =>
+        match runMemSym K ops (initSymStk 0 nStk, initSymMem K nStk nMem) with
+        | none => none
+        | some (stk₁, mem₁) =>
+            if stk₁ = dstStkIdxs.map .src ∧
+               mem₁.take dstMemIdxs.length = dstMemIdxs.map (fun i => some (.src i)) ∧
+               peakMemSym ops nStk ≤ 1024 then
+              some ops
+            else none
+  else none
 
 end Sonatina
