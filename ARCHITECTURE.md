@@ -35,7 +35,7 @@ Related documents:
 - [docs/roadmap.md](docs/roadmap.md) — milestone status (`M1`–`M6` complete, `M7` active) and the `M8`–`M12` programme.
 - [docs/API.md](docs/API.md) — `Prelude` foundations (`Identity`, `PRSA`, `Container`, `DepPoly`, `FreeDep`, `Frame`, `Loop`).
 - [docs/optimizations.md](docs/optimizations.md) — VSDG, polynomial, separation-logic, and EVM optimization design.
-- [NOTES.md](NOTES.md) — research observations (`N1`–`N8`) and Lawrence / Stele / EVM source contracts.
+- [docs/citation.md](docs/citation.md) — full bibliography, pinned external packages, and source SHA-256 provenance.
 - [AGENTS.md](AGENTS.md) — constructivity rules, Lean 4 playbook, and verification workflow.
 
 ---
@@ -123,6 +123,43 @@ Q.in + Σᵢ (Mᵢ × Pᵢ.out)  ──►  Q.out + Σᵢ (Mᵢ × Pᵢ.in) + 1
   dynamic gas vs. static bytecode size under EIP-170's 24 KB limit, including
   post-fallthrough and spill costs) and validated constructively by
   `Plan.verify`, `swapAdjacentRun`, `homCheck`, and `Bytecode.ofListing`.
+
+- **The four products (not implicitly identified):** polynomial coproduct `+`
+  combines control alternatives; port tensor `⊗` places values beside one
+  another (whiskering keeps bypass context); discrete-case polynomial product
+  `×` pairs bypass cases with box cases (`M × P`); and polynomial substitution
+  `∘` composes functors. The `+` notation inherited by `Int(Poly_★)` does not
+  make it cocartesian.
+
+### Design invariants (`N1`–`N6`)
+
+Six compiler-theory observations govern the translation from Layer 1 to Layer 3:
+
+- **N1 (Whole-component scheduling hides admissible schedules):** Composing
+  `(A; B)` and independent `C` as indivisible blocks omits `A C B`. Schedules
+  must be derived from source dependencies, not an expression grammar
+  (`Sonatina.Checks.M1`, `Sonatina.Checks.ScheduleCongruence`).
+- **N2 (A retained value is not a retained control distinction):** A polynomial
+  route chooses its destination case from its source case, never from data
+  values. Sharing a box across incompatible continuations (Lawrence Fig. 5.7)
+  requires an explicit `Para_×` bypass case / return tag, extra test, or static
+  duplication (`Sonatina.Certify.untagged_four_op_obstruction`).
+- **N3 (Equal final stores can conceal an invalid transformation):** Moving a
+  state read `h` past a state-writing predicate `P` can preserve final store
+  while altering the returned value. Sharing laws must guard on operation
+  effects and observe returned values (`Sonatina.Proceduralize`,
+  `Sonatina.Checks.M2`).
+- **N4 (Exact resolution of silent routing needs finite control, not finite
+  data):** Finite control bounds silent-routing cycles by the number of cases
+  regardless of data types, requiring no fuel cutoff (`Sonatina.Wiring.PolyMap.traceExact`).
+- **N5 (Retained positions expose a storage obligation):** A bypass keeps a
+  value logically live, not physically allocated. Cost accounts must name their
+  machine model (register moves vs. EVM stack `DUP`/`SWAP`/spills;
+  `Sonatina.Cost`, `EvmBridge.Checks.Cost`).
+- **N6 (Data incidence and operation order are different information):** Pure
+  dependency incidence defines a family of admissible realizations; operation
+  order is one realization choice (`Sonatina.Schedule`,
+  `Sonatina.ScheduleCongruence`).
 
 ---
 

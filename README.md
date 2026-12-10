@@ -23,11 +23,12 @@ comparing sequential implementations.
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Three-layer IR design, dual-axis dependent separation logic, library boundaries, and guardrails |
 | [docs/roadmap.md](docs/roadmap.md) | Milestone status (`M1`–`M6` done, `M7` active) and post-M7 programme (`M8`–`M12`) |
-| [HANDOFF.md](HANDOFF.md) | Current checkpoint, milestone status, and locked-in design decisions |
+| [HANDOFF.md](HANDOFF.md) | Live checkpoint and locked-in implementation decisions |
 | [AGENTS.md](AGENTS.md) | Constructivity rules, library boundaries, Lean 4 performance traps, and verification workflow |
 | [docs/API.md](docs/API.md) | `Prelude` API overview and conventions |
 | [docs/optimizations.md](docs/optimizations.md) | Optimization design note: VSDG, polynomial, separation-logic, and EVM passes + certified search |
-| [NOTES.md](NOTES.md) | Research observations (`N1`–`N8`) and Lawrence / Stele / EVM source contracts |
+| [docs/citation.md](docs/citation.md) | Full bibliography, pinned external dependencies, and source PDF/TeX SHA-256 provenance |
+| [NOTES.md](NOTES.md) | Lawrence / Stele / EVM source-contract reference tables (pending inline docstring migration at M7.1 checkpoint) |
 
 ## Libraries
 
@@ -53,8 +54,8 @@ Detailed specifications and theorem lists live in each module's header docstring
 | `Wiring`, `Iteration`, `Trajectory`, `Control` | Layer 2 `Int(Poly_*)` + `Para_×` open wiring diagrams, exact trace, `ExitRel`/`ThetaRun`, relational runs (`Runs`/`Stops`), and control combinators |
 | `Schedule`, `Plan`, `Proceduralize`, `Certify` | Straight-line schedule certification, live-bypass + `∇` tail-sharing plans, demand-driven proceduralization, and direct Layer 2 symbolic verification (incl. `NOTES.md` N2) |
 | `Lowering`, `Sharing`, `Motion`, `LoopForms`, `Cost` | Region lowering (`lowerRegion`), certified diagram-homomorphism sharing/per-loop unfolding (`share`, `unpeel`, `unroll2`), Layer 1 code motion, Lawrence Figs. 5.8–5.10 realizations, and register/EVM cost models |
-| `LoopSimulation`, `DiagramRun`, `SharingRun`, `DiagramContract` | Simulations of loop bodies (`StepSim`, `StepSim.run` by `Loop.elim`, `refl`, `trans`); the runs of a diagram as `Prelude.Loop` of its step function (`step`, `Stepped`, `Run`, `runner`) with `Prop` bridges to `Trajectory` (`runs_iff_run`, `stops_iff_run`); homomorphisms as step simulations and the runs of `share`/`unpeel`/`unroll2` (`shareRun`, `unpeelRun`, `unroll2Run`); the run contract (`runSpec`) parametric in `(CVal, enc)`, `(CSt, Rel)`, and a call condition `Q`, with the passes as `VerifiedImpl`s (`shareVerified`, `unpeelVerified`, `unroll2Verified`, `shareThenUnpeel`) |
-| `ControlRun`, `RegionRun`, `RegionContract` | Constructive Layer 2 control-combinator runs (`DiagRun`, `wireRun`, `opBoxRun`, `branchRun`, `seqRun`, `iterateRun`, `condRun`), `Type`-valued Layer 1 RVSDG runs (`ThetaRunT := Prelude.Loop`, `RunAtT`, `RunT`, `runnerAtT`), `lowerRegionRun` forward simulation into Layer 2, `Free` bridge (`runAt1ToFree`), and target-independent Layer 1 → Layer 2 `VerifiedImpl` (`Region.runSpec`, `Region.lowerRegionVerified`, `Region.lowerThenShare`) composing end-to-end with Layer 2 and Layer 3 via `VerifiedImpl.trans` |
+| `LoopSimulation`, `DiagramRun`, `SharingRun`, `DiagramContract` | `StepSim` loop simulations, `Prelude.Loop` diagram runs (`DiagramRun`), homomorphism runs (`share`/`unpeel`/`unroll2`), and parametric `WiringDiagram.runSpec` `VerifiedImpl`s |
+| `ControlRun`, `RegionRun`, `RegionContract` | Constructive Layer 2 control runs, `Type`-valued Layer 1 RVSDG runs (`ThetaRunT := Prelude.Loop`), `lowerRegionRun` + `Free` bridge, and parametric `Region.runSpec` `VerifiedImpl`s composing via `VerifiedImpl.trans` |
 
 ### `Sonatina` — Constructive separation logic (`Prelude` `PRSA` + `Frame`)
 
@@ -72,8 +73,8 @@ Detailed specifications and theorem lists live in each module's header docstring
 | `Listing`, `Bytecode`, `ListingTypedForm` | Target signature (`Target`), listings with `Point.ret` return points, intrinsically typed co-contextual `Bytecode` (`IStar`), `ofListing`, erasure, and closed-only resolution |
 | `FragmentLink`, `VerifiedBytecode`, `BytecodeFrame`, `ChainPositions`, `BytecodePositions`, `BytecodeContract` | Open-fragment linking via `Prelude.Loop`, `VerifiedPoint`/`VerifiedBytecode`, state-framed bytecode (`VerifiedBytecode.star`), Bekić flattening (`Chain.toChain`), `Type`-valued position-level steps (`Chain.advance`, `Bytecode.Goes`, `VerifiedBytecode.goes_straight`), and the run contract of bytecode (`Bytecode.runSpec`) |
 | `EvmCode`, `EvmMachine`, `EvmTarget`, `EvmProgram`, `EvmLayout`, `EvmPlacement` | EVM opcodes (incl. `MLOAD`, random-access word-aligned `MSTORE`, slice `RETURN`)/encoding/jump targets, executable opcode machine with `activeWords` and exact gas bounds, `evmTarget` (incl. `evmRetPost`), in-place `shuffle` and spill-aware `spillShuffle` synthesizers, storage layout checks, and code placement |
-| `EvmStructural`, `EvmStructuralSound`, `EvmPushWord`, `EvmStackRun`, `EvmSpill`, `EvmPositions`, `EvmLayoutHeap`, `EvmVerifiedOperations`, `EvmOpCodeSound` | PC-free structural EVM semantics over a local product `PRSA` on `List Nat × (Heap Nat Nat × Heap Nat Nat)` (`evmSemanticsLocal`), `closed_adequate` to `EvmMachine`, axiom-free `PUSH` width arithmetic, `Type`-valued `StackRun` (`runSymStackRun`) and `MemStackRun` (`MemCells`, `spillShuffleRun`, `PointsAt.goes_spillShuffle`), `PointsAt.goes_*`, `Layout.Framed`, all 16 `Type`-valued `VerifiedOp`s over `Layout.Holds`, framed `Type`-valued `OpCode.Sound`, `evmLowerVerified`, `evmShareThenLower`, and machine projections |
-| `EvmLower`, `EvmLowerEquations`, `EvmLowerSound`, `EvmLowerContract` | Layer 2 → EVM listing lowering with `Para_×` `Point.ret` shared returns, boundary-window spilling (`K = 0` fast path for `maxLive ≤ 16`, `W = 12` window and `K = max 1 (2 * maxSpill)` spill slots for `maxLive > 16`), and `listingOk`; `PSigma`-valued lowering equations; zero-axiom `StepSim` forward simulation over framed spill memory (`StepView`, `BoxesAt.stepSim`, `lowerDiagram_run`, `EvmLower.Ends`); verified contract (`lowerVerified`, `LowerCond`, `lowerDiagramVerified`, `shareThenLower`); and `Prop` projections into `closed_adequate` |
+| `EvmStructural`, `EvmStructuralSound`, `EvmPushWord`, `EvmStackRun`, `EvmSpill`, `EvmPositions`, `EvmLayoutHeap`, `EvmVerifiedOperations`, `EvmOpCodeSound` | PC-free structural EVM semantics over product `PRSA` (`storage × memory`), `closed_adequate`, `PUSH` arithmetic, constructive `StackRun` & `MemStackRun` validators, all 16 `VerifiedOp`s over `Layout.Holds`, and framed `OpCode.Sound` |
+| `EvmLower`, `EvmLowerEquations`, `EvmLowerSound`, `EvmLowerContract` | Layer 2 → EVM lowering (`Para_×` `Point.ret`, boundary-window spilling `K = 0`/`W = 12`, `listingOk`), `PSigma` lowering equations, zero-axiom `StepSim` forward simulation, and `VerifiedImpl` contract (`evmLowerVerified`, `evmShareThenLower`) |
 | `EvmFallthrough`, `EvmFallthroughSound`, `EvmFunction`, `EvmFunctionSound` | Adjacent jump/label fallthrough elision with stack-typed gas-monotone simulation, and full calldata/spill/return/revert entry-exit wrapper (`compileFunction`, `compileDiagram`, `loadVarsK`, `returnVarsK`, `RETURN (32 * K) (32 * r)`) |
 
 ### `Sonatina` — MiniStele & `Checks/`
@@ -94,7 +95,7 @@ Detailed specifications and theorem lists live in each module's header docstring
 
 ## Status and archive
 
-Milestones `M1`–`M6` are complete and verified; see [HANDOFF.md](HANDOFF.md) for the milestone summary, locked-in design decisions, and post-M6 backlog.
+Milestones `M1`–`M6` are complete and verified (`M7` active); see [docs/roadmap.md](docs/roadmap.md) for the milestone programme (`M1`–`M12`) and [HANDOFF.md](HANDOFF.md) for the live checkpoint and locked-in decisions.
 
 The earlier ANF-based `Draft` / `Frontend` feasibility probe and prior design
 documents (`CONCEPT.md`, `PLAN.md`, `docs/DESIGN.md`, and
