@@ -91,7 +91,7 @@ Two modules are separate imports. `import Prelude` does not include them.
 lake build
 ```
 
-`lake build` checks the Prelude and its tests. The tests have seven modules.
+`lake build` builds all five default libraries (`Prelude`, `PreludeTests`, `Sonatina`, `Frontend`, and `EvmBridge`); `lake build Prelude PreludeTests` checks the Prelude and its seven test modules.
 [`PreludeTests.Prelude`](../PreludeTests/Prelude.lean) covers universe levels,
 dependent transport, kernel reduction of equality decisions, and indexed
 environments.

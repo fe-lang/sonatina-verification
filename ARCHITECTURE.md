@@ -25,7 +25,7 @@ Layer 3: Target Lowering     (Rouvoet co-contextual EVM bytecode → EVMLean / r
 
 [NOTES.md](NOTES.md) retains the research observations (`N1`–`N8`) and the
 concrete Lawrence (Figures 5.6, 5.7, §5.4) and Stele/EVM source contracts.
-[docs/API.md](docs/API.md) documents the frozen `Prelude` library.
+[docs/API.md](docs/API.md) documents the `Prelude` library.
 
 ---
 
@@ -197,12 +197,13 @@ conjunction `∗`, magic wand `−∗`, and a small-footprint Frame Rule):
   Semantic correctness proofs (`Layer 1 ⟶ Layer 2 ⟶ Layer 3` refinement,
   rewrite soundness, independent source semantics) live in **`Prop`** while
   the IR and passes are actively evolving.
-- **Compositional boundary lifting (required in M5).** `Prelude` stays frozen
-  during M1–M4. Once Layer 1–3 interfaces stabilize in M4, their internal pass
-  and machine boundaries **must** be lifted in **M5** into `Prelude`'s
-  constructive Aberlé `DepPoly`/`FreeDep`/`Machine` layer with small-footprint
-  separation framing (leaving only the Mathlib-bound `EvmBridge` / `EquiVM`
-  outer edges in `Prop`).
+- **Compositional boundary lifting (required in M5).** `Prelude` stayed frozen
+  during M1–M4 and was extended in M5 with `Prelude.Separation` (`PRSA`) and
+  `Prelude.Container.Frame`. Once Layer 1–3 interfaces stabilize in M4, their
+  internal pass and machine boundaries **must** be lifted in **M5** into
+  `Prelude`'s constructive Aberlé `DepPoly`/`FreeDep`/`Machine` layer with
+  small-footprint separation framing (leaving only the Mathlib-bound
+  `EvmBridge` / `EquiVM` outer edges in `Prop`).
 
 ---
 
@@ -254,7 +255,7 @@ stabilized boundaries into `Prelude`'s Aberlé layer:
    - Lift the stabilized **Layer 1 ↔ Layer 2** and **Layer 2 ↔ Layer 3
      (Rouvoet `Bytecode`)** refinement/safety contracts into composable
      `Prelude` `ImplDep`/`DepPoly` boundary specifications composed via
-     `ImplDep.comp` (keeping only the Mathlib-dependent `EvmBridge` / `EquiVM`
+     `ImplDep.trans` / `VerifiedImpl.trans` (keeping only the Mathlib-dependent `EvmBridge` / `EquiVM`
      outer edges in `Prop`).
 
 ---
