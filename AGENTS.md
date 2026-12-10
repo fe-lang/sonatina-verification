@@ -1,6 +1,7 @@
 # AGENTS.md
 
 Read these first before editing:
+- [AUDIT.md](AUDIT.md) — **ACTIVE REMEDIATION GATE** (M7+ is frozen until Stages `A0`–`A5` clear across code and docs and the 5-agent `audit-battery` skill in [.agents/skills/audit-battery/SKILL.md](.agents/skills/audit-battery/SKILL.md) / `.agents/agents/audit-*.md` passes with 0 P0 / 0 unresolved P1).
 - [HANDOFF.md](HANDOFF.md) — current checkpoint, locked-in design choices, and active work queue.
 - [ARCHITECTURE.md](ARCHITECTURE.md) — 3-layer IR architecture, dual-axis dependent separation logic, library boundaries, and guardrails.
 - [docs/roadmap.md](docs/roadmap.md) — milestone status (`M1`–`M6` complete, `M7` active) and post-M7 programme (`M8`–`M12`).

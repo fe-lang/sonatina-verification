@@ -21,6 +21,8 @@ comparing sequential implementations.
 
 | Document | Role |
 | --- | --- |
+| [AUDIT.md](AUDIT.md) | **Active remediation gate** (`A0`–`A5`) blocking M7+ progression until cleared and retired |
+| [.agents/skills/audit-battery/SKILL.md](.agents/skills/audit-battery/SKILL.md) | Reusable 5-agent adversarial auditor skill orchestrating `.agents/agents/audit-*.md` |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Three-layer IR design, dual-axis dependent separation logic, library boundaries, and guardrails |
 | [docs/roadmap.md](docs/roadmap.md) | Milestone status (`M1`–`M6` done, `M7` active) and post-M7 programme (`M8`–`M12`) |
 | [HANDOFF.md](HANDOFF.md) | Live checkpoint and locked-in implementation decisions |
