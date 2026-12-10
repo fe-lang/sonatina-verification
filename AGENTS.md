@@ -1,8 +1,9 @@
 # AGENTS.md
 
 Read these first before editing:
-- [HANDOFF.md](HANDOFF.md) — current checkpoint, locked-in design choices, and active M5 work queue.
-- [ARCHITECTURE.md](ARCHITECTURE.md) — 3-layer IR architecture, formalisms, milestones, and guardrails.
+- [HANDOFF.md](HANDOFF.md) — current checkpoint, locked-in design choices, and active work queue.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — 3-layer IR architecture, dual-axis dependent separation logic, library boundaries, and guardrails.
+- [docs/roadmap.md](docs/roadmap.md) — milestone status (`M1`–`M6` complete, `M7` active) and post-M7 programme (`M8`–`M12`).
 - [docs/API.md](docs/API.md) — `Prelude` API index (`Identity`, `PRSA`, `Container`, `DepPoly`, `FreeDep`, `ImplDep.trans`, `Frame`, `Loop`).
 - [README.md](README.md) — compact layer-grouped module map (details live in each module's header docstring).
 
@@ -12,7 +13,7 @@ Read these first before editing:
 
 1. **No axioms in `Prelude` or compiler code.** No declaration in `Prelude` (outside `Prelude.Axiom`), and no IR data structure, interpreter, analysis, lowering pass, or `Type`-valued verification in `Sonatina`/`Frontend`, may depend on any axiom or use `axiom`, `sorry`, `admit`, `native_decide`, `unsafe`, `partial`, `opaque`, or `noncomputable`. Thus `funext`, `propext`, `Quot.sound`, and `Classical.choice` are unavailable in `Prelude` and constructive compiler code.
 2. **Evidence consumed as data stays in `Type` and computes.** In `Prelude` and for data-carrying evidence (such as `PRSA`, `Frame`, `VerifiedBytecode`, `VerifiedOp`, `Chain.toChain`, `VerifiedImpl`), evidence lives in `Type` and a kernel check must eliminate the actual witness and close by `.refl` (with `set_option smartUnfolding false`, on arbitrary symbolic values where possible). Freedom from axioms alone does not show computation: an identity routed through `Prop` has no axiom and can fail to reduce.
-3. **Do not fake `Type`-valued boundaries by wrapping `Prop` proofs.** Never wrap `Prop` theorems in `PLift` or subtypes inside `VerifiedImpl` / `ImplDep` contracts — that drags `[propext, Classical.choice, Quot.sound]` into the contract. Only the outer `EvmBridge` / `EquiVM` boundary (and explicitly scoped `Prop` adequacy theorems such as `closed_adequate`) belong in `Prop`, still with zero `sorry` or `native_decide`.
+3. **Do not fake `Type`-valued boundaries or splice `Prop` passes into the compiler.** Never wrap `Prop` theorems in `PLift` or subtypes inside `VerifiedImpl` / `ImplDep` contracts — that drags `[propext, Classical.choice, Quot.sound]` into the contract. Internal compiler passes enter the pipeline as zero-axiom `Type`-valued `VerifiedImpl` or `VerifiedBytecode` transforms (separating untrusted search heuristics from zero-axiom constructive validators). Only outer target/frontend adequacy bridges (`EvmBridge`, `closed_adequate`, external `EquiVM` semantics) belong in `Prop`, with zero `sorry`, `native_decide`, or `Lean.ofReduceBool`.
 4. **No axiom as an assumption.** Extensionality or choice entering a computable declaration as a parameter, typeclass instance, quotient, or opaque constant has the effect of the axiom. Stay within the Idris2-translatable subset of Lean for `Prelude` and compiler code. (`Prelude.Axiom` is reserved solely for human authors.)
 
 This discipline applies to our declarations, not to tactics, the elaborator, or scripts (e.g., `Sonatina.KernelCompare` uses `Lean.Elab.Tactic`).
@@ -26,13 +27,14 @@ This discipline applies to our declarations, not to tactics, the elaborator, or 
 
 ## Lean 4 constructivity and performance playbook
 
-Hard-won pitfalls from M1–M5 — follow these proactively:
+Lean 4 pitfalls — follow these proactively:
 
 - **Module boilerplate & audits:** Put `set_option autoImplicit false` in every module. Every new module must be reachable from its library root and have `#guard_msgs in #print axioms ...` guards in its `Checks/` module. `scripts/audit.py` rejects a `#print axioms` with no `#guard_msgs in` and a module that no check module imports. Its bans on `axiom`, `unsafe`, `partial`, `opaque`, and `noncomputable` match the word at the start of a line outside comments and strings.
-- **Preventing `propext` / `Quot.sound` leaks in executable `def`s:**
+- **Preventing `propext` / `Quot.sound` / `Lean.ofReduceBool` leaks:**
   - Avoid catch-all pattern-match arms in axiom-free code, or set `set_option backward.match.sparseCases false` (especially when matching on `EquiVM` ASTs in `Frontend`).
   - Never write `2 ^ 256` in modules that import Mathlib (`Frontend`/`EvmBridge`); Mathlib's `Monoid.toPow` drags in `propext`. Import `Sonatina.Word` instead.
-  - Never use `simp`, `omega`, or core `Nat.div`/`Nat.mod` lemmas inside `Type`-valued constructions; use `Prelude.Identity`, structural recursion, and small local axiom-free lemmas (see `Sonatina.EvmPushWord`).
+  - Never use `simp`, `omega`, or core `Nat.div`/`Nat.mod` lemmas inside `Type`-valued constructions; use `Prelude.Identity`, structural recursion, `Sonatina.ListNat` (shared axiom-free list/`Nat`/`Nodup`/`Elem` lemmas), and small local axiom-free lemmas (see `Sonatina.EvmPushWord`).
+  - In `EvmBridge`, check `#print axioms` so external `EquiVM` lemmas proved with `native_decide` (e.g., `Reasoning.Memory.zero_toByteArray_eq_zeroes32`) never leak `Lean.ofReduceBool`. Note also that `ByteArray.zeroes` is globally `@[irreducible]` in `EquiVM`; rewrite via `ByteArray_zeroes_size` and `byteArray_zeroes_toList`.
   - `xs[i]?` in a statement, string concatenation, and `s!"…"` give `propext`. Use `Sonatina.nth?`, and give an error as data (an inductive type of reasons).
   - A recursion that Lean does not accept as structural compiles to well-founded recursion: the function is `@[irreducible]`, depends on `propext` and `Quot.sound`, and its `.refl` checks fail with no build error. The two causes met so far: a recursion through a list of a nested inductive type (write a `mutual` pair, one function on the element and one on the list), and an index that Lean promotes to a parameter passed after the colon (bind it before the colon). `#print` shows `_unary`; `termination_by structural x => x` gives the reason.
   - Core lemmas with `propext` (Lean 4.29): `List.append_assoc`, `List.append_nil`, `List.length_append`, `List.length_map`, `List.map_append`, `List.mem_cons`, `List.mem_append`, `List.nodup_cons`, `Nat.succ_ne_zero`, `Nat.add_sub_cancel`, `Nat.sub_add_cancel`, `Nat.add_mul`, `Nat.pow_one`, `Nat.pow_mul`, `Nat.mod_eq_of_lt`, `Nat.div_add_mod`, `Bool.and_eq_true`; with `Quot.sound` also: `List.all_eq_true`, `List.mem_map`, `List.nodup_append`, `List.mapM_cons`. Axiom-free: `Nat.le_trans`, `Nat.lt_of_lt_of_le`, `Nat.add_lt_add_left`, `Nat.succ_le_succ`, `Nat.mod_lt`, `Nat.mul_add`, `Nat.pow_succ`, `Nat.not_le_of_gt`, `Nat.zero_mod`, `if_pos`, `if_neg`. Run `#print axioms` on a core lemma before the first use; a list fact is a three-line structural recursion.
@@ -75,14 +77,14 @@ python3 scripts/profile_lean.py PATH.lean  # single-module elaboration vs kernel
 ```
 
 - **Every Lean run of something not yet built in its present state goes under the guard** (a new check, a prefix of a file, a build after a change of a statement). A run that explodes grows by about 350 MB per second with no heartbeat error. `timeout N lake env lean FILE` kills `lake` and leaves `lean` running; `lean -M` and `ulimit -v` do not cap memory on macOS. `scripts/profile_lean.py` starts `lean` in a session of its own, outside a caller's guard: profile only a file that already passed under the guard. Measured peaks at `-j 3`: `lake build Sonatina EvmBridge` after a change near the root 2.9 GB; one check module 0.3 to 0.6 GB.
-- **Scratch files outside the repository** do not see `lean-toolchain`, and a plain `lean` there makes elan download its default toolchain. Call the pinned binary (`~/.elan/toolchains/leanprover--lean4---v4.29.0/bin/lean --root=DIR`) with `LEAN_PATH` from `lake env printenv LEAN_PATH`. A scratch module imports another one after `lean --root=DIR -o DIR/out/M.olean DIR/M.lean` with `DIR/out` on `LEAN_PATH`. A scratch copy of a library module cannot be imported together with that module (the declarations clash): give the copy its own namespace or import only what the module imports.
+- **Scratch files outside the repository** do not see `lean-toolchain`, and a plain `lean` there makes elan download its default toolchain. Run them under the guard via `python3 scripts/guarded_build.py --lean FILE --root DIR --olean DIR/out/M.olean --max-gb 1.2` (which invokes the pinned toolchain with `LEAN_PATH` and `DIR/out`). A scratch copy of a library module cannot be imported together with that module (the declarations clash): give the copy its own namespace or import only what the module imports.
 - **Probe risky `Type`-level designs in scratch first** (with zero-axiom checks, negative tests, and wall/RSS measurements) before editing library modules.
 - **Find root causes of slow checks.** A check exceeding Lean's default limits has a cause in a construction; never raise limits or disable kernel checking.
 - **Edit and git hygiene:** Prefer targeted file edits over bulk scripts on tracked files. Several sessions can edit this working tree at one time: run `git status --short` before an edit of a shared file, read the file before writing it, and stage only your own changes. Never commit `.DS_Store` or `resources/`. Commit on `main` when asked; do not push to a remote unless asked.
 
 ## Design and reporting discipline
 
-- **Sonatina is a general IR.** Stele and the EVM are one frontend and one backend. A decision in Layers 1–2 stays parametric in the target (as the Layer 2 run contract is in `(CSt, Rel)`); a fit with Stele or the EVM is not a reason for an IR decision.
+- **Sonatina is a general IR.** Stele and the EVM are one frontend and one backend. A decision in Layers 1–2 stays parametric in the target (as `Region.runSpec` and `WiringDiagram.runSpec` are in `(CVal, enc, CSt, Rel, Q)`); a fit with Stele or the EVM is not a reason for an IR decision.
 - **Decisions that belong to the user:** a change of a representation, a limit of generality, an extension of `Prelude`, a change of a rule of this file. Report the question with the measured alternatives and wait; an open design question stops construction of the parts that depend on it. A decision under "Locked-in design decisions" in [HANDOFF.md](HANDOFF.md) is not reopened without asking.
 - **Measure each alternative before a decision** in the case that separates them, with content in the test case (a bound needs a real loop). Say of each claim of necessity, impossibility, or no use whether it was probed, and list what it depends on.
 - **One formulation.** A new framework replaces the mechanism it generalizes, and the change names what it deletes. Look in [docs/API.md](docs/API.md) for the `Prelude` form first (`DepPoly` pair of a plain part and its verification, `FreeDep`, `Loop`, `PRSA`), and build no bespoke structure where one exists. A stage is not complete with the plain part only.

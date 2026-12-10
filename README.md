@@ -21,7 +21,8 @@ comparing sequential implementations.
 
 | Document | Role |
 | --- | --- |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Three-layer IR design, reference formalisms, milestones (`M1`–`M5`), and guardrails |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Three-layer IR design, dual-axis dependent separation logic, library boundaries, and guardrails |
+| [docs/roadmap.md](docs/roadmap.md) | Milestone status (`M1`–`M6` done, `M7` active) and post-M7 programme (`M8`–`M12`) |
 | [HANDOFF.md](HANDOFF.md) | Current checkpoint, milestone status, and locked-in design decisions |
 | [AGENTS.md](AGENTS.md) | Constructivity rules, library boundaries, Lean 4 performance traps, and verification workflow |
 | [docs/API.md](docs/API.md) | `Prelude` API overview and conventions |

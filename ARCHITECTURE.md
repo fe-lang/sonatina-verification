@@ -1,284 +1,246 @@
 # Sonatina v2 Architecture
 
-Sonatina v2 is a compiler intermediate representation designed as a spiritual
-successor to Alan Lawrence's Value State Dependence Graph (VSDG, 2007), with
-`Stele → Sonatina IR → EVM` as its motivating pipeline.
+Sonatina v2 is a formally verified, multi-frontend, multi-backend compiler
+infrastructure designed as a spiritual successor to Alan Lawrence's Value State
+Dependence Graph (VSDG, 2007), targeting **Fe** and the Ethereum ecosystem
+(with **EVM** as the primary backend, **EquiVM** as a formal reasoning bridge
+and differential oracle, and secondary targets such as **RISC-V** to enforce
+target independence).
 
-Its central design decision is to **separate dependence structure from
-control-flow realizations** rather than forcing both into a single syntax:
+Its central design decision is to **separate unordered dependence structure from
+explicit control-flow realizations and target-level bytecode**, while unifying
+all three layers under one constructive, zero-axiom **dependent separation
+logic** in Lean 4:
 
 ```text
-Frontend (Stele)
-   │
+Frontends (Fe MIR / Sonatina v1 IR; EquiVM Stele oracle)
+   │   raw AST ingestion → certified entry into Layer 1
    ▼
-Layer 1: Dependence IR       (RVSDG + flat pure `select` + finite linear `Eff` tokens)
-   │   canonicalize, CSE/GVN, DCE, algebraic/state rewrites, demand & sharing analysis
-   │   sequentialization = Layer 1 ──► Layer 2 (cost-guided)
+Layer 1: Dependence IR       (RVSDG + flat pure `select` + linear `Eff` tokens + `γ`/`θ`/`λ` regions)
+   │   canonicalization, GVN/CSE, DCE, algebraic/global-state rewrites, storage promotion
+   │   sequentialization = Layer 1 ──► Layer 2 (cost-guided, constructively certified)
    ▼
-Layer 2: Realization IR      (`Int(Poly_*)` + `Para_×` open control-flow wiring)
-   │   explicit branch order, schedules, tail sharing (`∇`), bypass tags (`Para_×`), loop cuts
-   │   target cost comparison (register machine baseline; EVM stack model)
+Layer 2: Realization IR      (`Int(Poly_★)` + `Para_×` open control-flow wiring diagrams)
+   │   explicit schedules, branch order, tail sharing (`∇`), outlining (`Para_×`), loop cuts
+   │   target-aware multi-objective cost evaluation (gas vs. bytecode size)
    ▼
-Layer 3: Target Lowering     (Rouvoet co-contextual EVM bytecode → EVMLean / register machine)
-       physical layout assignment, merge coalescing, intrinsically typed jump/stack bytecode
+Layer 3: Target Lowering     (Rouvoet co-contextual `Bytecode` + `VerifiedBytecode` → target bytes)
+   │   stack/register allocation, verified memory spilling, trace layout, peepholes
+   │   closed bytecode (`K.imp = []`) resolved once at the outer target bridge
+   ▼
+Outer Target Bridge (`Prop`)  (EvmBridge → `EVMLean` `Ξ` / EquiVM `Reasoning`; secondary targets)
 ```
 
-[NOTES.md](NOTES.md) retains the research observations (`N1`–`N8`) and the
-concrete Lawrence (Figures 5.6, 5.7, §5.4) and Stele/EVM source contracts.
-[docs/API.md](docs/API.md) documents the `Prelude` library.
+Related documents:
+- [docs/roadmap.md](docs/roadmap.md) — milestone status (`M1`–`M6` complete, `M7` active) and the `M8`–`M12` programme.
+- [docs/API.md](docs/API.md) — `Prelude` foundations (`Identity`, `PRSA`, `Container`, `DepPoly`, `FreeDep`, `Frame`, `Loop`).
+- [docs/optimizations.md](docs/optimizations.md) — VSDG, polynomial, separation-logic, and EVM optimization design.
+- [NOTES.md](NOTES.md) — research observations (`N1`–`N8`) and Lawrence / Stele / EVM source contracts.
+- [AGENTS.md](AGENTS.md) — constructivity rules, Lean 4 playbook, and verification workflow.
 
 ---
 
-## How the reference formalisms fit
+## Foundational formalisms
 
-Each foundational paper owns a specific architectural role rather than
-competing to be the sole IR syntax:
+Each foundational theory owns a non-overlapping architectural role inside one
+unified constructive type theory (`Prelude`):
 
 | Reference | Role in Sonatina v2 |
 | --- | --- |
-| **Lawrence (2007)** | The compiler problem: VSDG/RVSDG dependence structure, pure demand & `γ`-ordering (Ch. 3), reuse vs. tail sharing (Ch. 5, Figs. 5.2, 5.6, 5.7), loop cuts (§5.4), and split state chunks (App. B.6). |
-| **Román–Sobociński (2025)** | Semantics inside every Layer 1 region: pure cartesian DAG + linear runtime wire(s) (`R`), centrality of pure operations, and algebraic global-state laws (`get-get`, `put-put`, `put-get`, `get-put`, `get-discard`). |
-| **Kondyrev–Spivak (2026)** | Layer 2 (`Int(Poly_*)` + `Para_×`): polynomial control/data boundaries `Σᵢ y^(Aᵢ)`, tail sharing (`∇`), reuse routing (backward port maps), stored continuations / branch tags (`Para_×` bypasses), traced loops, double-category boundary cells, and operational trajectories. |
-| **Aberlé (2026)** & **Reynolds (2002)** | Operational partial-state separation algebra (`(Σ, •, ε)`, separating conjunction `∗`, small-footprint framing `{P} op {Q} ⇒ {P ∗ R} op {Q ∗ R}`, and dynamic alias separation `i ↦ v₁ ∗ j ↦ v₂ ⇒ i ≠ j`); compositional verification at stabilized pass/module boundaries (`DepPoly`/`FreeDep`/`Machine`). |
-| **Rouvoet–Krebbers–Visser (2021)** | **Required Layer 3 EVM bytecode representation**: co-contextual nameless-label `Bytecode` (`K = (E, I)`, PRSA `K₁ • K₂ ≃ K`) enforcing stack-shape safety and valid `JUMPDEST` binding by construction (and optionally builder combinators over Layer 2)—**not** the internal representation of Layer 1. |
+| **Lawrence (2007)** & **Reissmann et al. (2020)** | Layer 1 RVSDG: unordered pure dependence DAGs, flat pure `select` demand recovery & `γ`-ordering (Ch. 3), reuse vs. tail sharing vs. stored-continuation outlining (Ch. 5), loop cuts (§5.4), and split linear state tokens (App. B.6–B.7). |
+| **Román–Sobociński (2025)** | Algebraic effect semantics inside Layer 1 regions: cartesian pure subgraphs, centrality of pure operations, and local global-state equations (`get-get`, `put-get`, `put-put`, `get-put`, `get-discard`). |
+| **Kondyrev–Spivak (2026)** | Layer 2 `Int(Poly_★)` + `Para_×`: polynomial boundaries `Σᵢ y^(Aᵢ)` (bridged to `Prelude.Container`), backward port maps (value reuse), forward case merges `∇` (tail sharing), bypass polynomials `Mᵢ` (`Para_×` stored continuations / outlining), traced loops, and boundary adaptations. |
+| **Aberlé (2026)** | Constructive program & pass verification in `Type`: polynomial interfaces (`Container`), interaction trees (`Free`), dependent-polynomial contracts (`DepPoly`), verified computations/implementations (`FreeDep`, `ImplDep`, `VerifiedImpl`) composed via `VerifiedImpl.trans`, machines (`Machine`), and `(code, proof)` pairs (`VerifiedBytecode`). |
+| **Rouvoet–Krebbers–Visser (2021)**, **Reynolds (2002)**, & **Tan–Appel (2006)** | Proof-relevant separation algebras (`Prelude.Separation.PRSA`, `∗`, `Stars`) unifying **all resource axes** — state tokens (`PMap`), dynamic storage & memory (`Heap`, `i ↦ v₁ ∗ j ↦ v₂ ⇒ i ≠ j`, product `PRSA`), and co-contextual label interfaces (`Intf L = (E, I)`, four-relation `Comp` over bags) — together with intrinsically typed `Bytecode` (`IStar Code`, `Target.RetTyped`), multi-entry/exit open fragments (`FragmentLink` via `Prelude.Loop`), Bekić flattening (`Chain.toChain`), and framed verified bytecode (`VerifiedBytecode.star`). |
 
 ---
 
 ## Layer 1: Dependence IR (RVSDG + flat pure `select`)
 
-Layer 1 represents what a program computes and what depends on what, without
-committing to an execution schedule for independent operations or an evaluation
-strategy for pure conditionals.
+Layer 1 represents data and effect dependencies without fixing an execution
+schedule for independent operations or an evaluation policy for pure
+conditionals.
 
-### Structure
-
-- **Regions.** Functions, effectful conditionals (`γ`-regions), and
-  tail-controlled loops (`θ`-regions) are structured hierarchical regions.
-  Every region has explicit typed input and output ports (values and linear
-  effect tokens).
-- **Unordered region bodies.** Inside each region, nodes form a concrete,
-  inspectable **directed acyclic graph** (node table / typed port references,
-  not an ordered ANF instruction list):
-  - **Pure operations** take and produce typed values (copyable and
-    discardable). Two independent pure nodes have no order between them.
-  - **Flat pure `select` nodes** (`select(p, a, b)`) sit directly inside the
-    DAG without creating a region boundary. Pure conditionals such as
-    Lawrence's Figures 3.1, 3.2, 5.6, and 5.7 therefore stay un-sequentialized
-    with no committed branch order, speculation, or duplication policy.
-  - **Effectful operations and `γ`/`θ` regions** thread a parameterized finite
-    set of **linear effect tokens** (`Eff : Type`).
-- **Why this split (RVSDG + flat `select` vs. pure flat VSDG).**
-  Making effectful `γ`-nodes and `θ`-loops structured regions makes dynamic
-  state linearity (`R × (A + B) ≅ (R × A) + (R × B)`), exception/revert
-  guarding (Lawrence App. B.7), and finite loop boundaries **local and
-  structural**, avoiding Lawrence's global `idom`/`ipdom`/`ste(t)` dominance
-  invariants (App. B.5). Keeping pure `select` flat in the DAG retains full
-  Ch. 3 demand recovery (`γ`-ordering) and Ch. 5 sharing/speculation freedom
-  on pure subgraphs.
-
-### Effects and state tokens
-
-- Layer 1 is parameterized by a finite effect-token type `Eff` (instantiated
-  with a single `State` token initially, and later with e.g. static storage
-  slots `Slot k`, `Memory`, and `Exit/Revert` per Lawrence App. B.6).
-- Each operation declares the subset of `Eff` tokens it consumes and produces
-  linearly. Operations touching disjoint tokens have no edge between them in
-  the DAG and reorder freely.
-- Any operation that may `revert`, trap, or diverge threads the `Exit` token,
-  preserving fault ordering (Lawrence App. B.6, fn. 3).
-- Within a single token, algebraic effect laws (Román–Sobociński global state)
-  apply locally. Dynamic alias-dependent reordering (e.g., `sstore(i, v)` vs.
-  `sload(j)` on a shared `Memory` or mapping token) is a guarded rewrite
-  justified by a semantic disjointness condition (`i ≠ j`).
-
-### Responsibilities of Layer 1
-
-- Canonicalization, GVN/CSE, dead-code elimination, algebraic simplification,
-  and local global-state rewrites.
-- Pure demand analysis and `γ`-ordering / proceduralization (lowering flat
-  pure `select` subgraphs into control decisions).
-- Region-level transforms: pure hoisting out of `γ`/`θ`, `γ`-splitting
-  (Lawrence Ch. 7), and loop-invariant motion.
+- **Hierarchical structured regions:** Functions (`λ`-regions in multi-function
+  modules), effectful conditionals (`γ`-regions), and tail-controlled loops
+  (`θ`-regions) have explicit typed value ports and linear effect tokens
+  (`Signature Ty Eff`, parametric in value types, operations, and finite effect
+  tokens, factored into composable dialects).
+- **Unordered region bodies with flat pure `select`:**
+  - Pure operations are copyable and discardable; independent pure nodes carry
+    no ordering edge.
+  - Pure conditionals (`select(p, a, b)`) remain flat inside the DAG so Ch. 3
+    demand recovery (`γ`-ordering) and Ch. 5 speculation/sharing stay open.
+  - Effectful operations and `γ`/`θ` regions thread their required subset of
+    linear `Eff` tokens. Operations on disjoint tokens have no edge between them
+    and commute freely under `Free.Congruence` up to `PRSA.Eqv`
+    (`Sonatina.ScheduleCongruence`).
+  - Operations that may trap, revert, or diverge thread an `Exit` token,
+    preserving fault order structurally.
+- **Constructive semantics & contracts:**
+  - Runs live in `Type` (`Region.RunAtT` / `Region.RunT`) using `Prelude.Loop`
+    for `θ`-loops (no clock or step index).
+  - Pass contracts (`Region.runSpec`) are parametric in `(CVal, enc, CSt, Rel, Q)`
+    so Layer 1 passes remain 100% frontend- and target-independent, composing
+    via `VerifiedImpl.trans` and `passVerifiedEqv` (up to pointwise `StateEqv`,
+    requiring no `funext`).
+- **Intrinsic scope & type indexing:** Unordered dependence does *not* require
+  untyped `Nat` tables. Flat stored-evidence indexing (`Prelude.Indexed`
+  `Elem`/`All` for typed ports and `PRSA` for linear `Eff` tokens — avoiding
+  both sequential ANF trees and generated dependent matchers) is the target
+  representation inside `Sonatina.Core`, with untrusted/frontend ASTs validated
+  at ingestion (probed in M8).
 
 ---
 
-## Layer 2: Realization IR (`Int(Poly_*)` + `Para_×`)
+## Layer 2: Realization IR (`Int(Poly_★)` + `Para_×`)
 
-Layer 2 represents an **explicit sequential realization** as an open
-control-flow wiring diagram over typed polynomial boundaries.
+Layer 2 represents an explicit sequential control-flow realization as a flat,
+finite, inspectable open wiring diagram over typed polynomial boundaries
+`P = Σᵢ y^(Aᵢ)`:
 
-### Structure
+```text
+Q.in + Σᵢ (Mᵢ × Pᵢ.out)  ──►  Q.out + Σᵢ (Mᵢ × Pᵢ.in) + 1
+```
 
-- **Polynomial boundaries.** A boundary `P = Σᵢ y^(Aᵢ)` is a finite list of
-  control cases `i`, each carrying a typed product of live value ports `Aᵢ`
-  (plus the active linear `Eff` tokens threaded along control).
-- **Wiring diagrams (`W` and `W'`).** Represented as concrete, finite,
-  inspectable routing tables—never nested separation-logic witnesses—mapping:
-  ```text
-  Q.in + Σᵢ (Mᵢ × Pᵢ.out)  ──►  Q.out + Σᵢ (Mᵢ × Pᵢ.in) + 1
-  ```
-  - **Backward port maps** express value copying, discarding, and routing
-    (reuse sharing).
-  - **Forward case maps and merge `∇`** express joins and **tail sharing**
-    (two paths with the same continuation entering one box/block).
-  - **Bypass polynomials `Mᵢ` (`Para_×`)** retain both live values and
-    control cases across a shared box—directly capturing **stored
-    continuations / return tags** (Lawrence §2.4.3, §5.1, Fig. 5.2(a)).
-  - **Trace on `Poly_*`** encodes feedback/loops directly, so unpeeling,
-    unrolling, and software pipelining (Lawrence §5.4) are distinct traced
-    wirings of the same Layer 1 `θ`-loop.
-  - **Double-category cells (`Int(Poly_*)`)** represent boundary adaptations
-    (e.g., coalescing or permuting live ports) and step-by-step operational
-    trajectories (`thm.operational`, `thm.adequacy`).
-
-### Sequentialization and cost modeling
-
-Sequentialization is the **pass from Layer 1 to Layer 2** (followed by optional
-Layer 2 realization rewrites). It separates:
-1. **Candidate generation / search** (heuristics, demand trees, sharing
-   partitions, vertex cover, or solver-assisted search),
-2. **Cost evaluation** on Layer 2 boundaries under an explicit machine model:
-   - *Register machine* (Lawrence's counts for Figs. 5.6 and 5.7: static ops,
-     dynamic ops per path, extra registers, moves, and bypass tags),
-   - *EVM stack machine* (gas, bytecode size, stack depth, `DUP`/`SWAP`
-     reach, and equal stack layouts at `∇` merges),
-3. **Semantic certification** that the selected Layer 2 realization refines
-   the Layer 1 RVSDG.
+- **Unified control & sharing:** Value reuse (backward port maps), tail sharing
+  (`∇` forward merges), stored-continuation outlining (`Para_×` bypass
+  polynomials `Mᵢ`), and loop cuts (`unpeel`, `unrollK`, software pipelining)
+  all inhabit one wiring representation rather than competing ad-hoc CFG passes.
+- **Constructive semantics & pass certification:**
+  - Diagram runs are `Prelude.Loop (Stepped ...)` in `Type` (`DiagramRun`).
+  - Layer 2 transformations (tail sharing, selective per-loop unfolding,
+    outlining) are certified uniformly via diagram homomorphisms / one-step
+    simulations (`StepSim` → `Loop.elim`, `SharingRun`), packaged as zero-axiom
+    `VerifiedImpl`s over `WiringDiagram.runSpec` (parametric in
+    `(CVal, enc, CSt, Rel, Q)`).
+  - Intrinsic typing via flat `Prelude.Container.Morphism` / `Fin`–`Elem`
+    routing tables eliminates `Option` plumbing and extrinsic `Aligned`/`argCount`
+    predicates while keeping diagrams flat and inspectable (probed in M8).
+- **Cost-guided sequentialization:** Untrusted search generates candidate Layer
+  1 schedules, demand realizations, sharing/outlining choices, and loop
+  unfoldings, scored under multi-objective target cost models (`OptObjective`:
+  dynamic gas vs. static bytecode size under EIP-170's 24 KB limit, including
+  post-fallthrough and spill costs) and validated constructively by
+  `Plan.verify`, `swapAdjacentRun`, `homCheck`, and `Bytecode.ofListing`.
 
 ---
 
-## Layer 3: Target Lowering
+## Layer 3: Target Lowering & Co-Contextual Bytecode
 
-Layer 3 lowers a chosen Layer 2 wiring diagram to target code (EVMLean
-bytecode or register-machine code):
-- Assigns concrete registers or EVM stack layouts to every polynomial boundary
-  case `Aᵢ`.
-- Inserts moves / `DUP` / `SWAP` / spills to reconcile layouts at `∇` merges
-  and `Para_×` bypass boundaries.
-- **Required EVM bytecode representation (Rouvoet–Krebbers–Visser 2021):**
-  Layer 2 `WiringDiagram`s lower into **intrinsically typed, co-contextual
-  nameless-label `Bytecode`** indexed by stack-shape transitions `⟨ψ₁ { ψ₂ ⟩`
-  and co-contextual label interfaces `K = (E, I)` (linear exports `E`, relevant
-  imports `I`) composed via the proof-relevant separation algebra
-  `K₁ • K₂ ≃ K` (`⊔`, `∪`, `Binds`), using separation-logic combinators
-  (`∗`, `Emp`, framing) to assemble jumps, `JUMPDEST`s, branches, loops, and
-  `Para_×` return labels without name capture or manual label tables.
-- Only **closed** bytecode (`K = ([], [])`) is resolved/serialized to raw EVM
-  bytes (`List UInt8`), guaranteeing by construction that every `JUMP`/`JUMPI`
-  resolves to a uniquely bound `JUMPDEST` with matching stack shape—no
-  `StackUnderflow`, `StackOverflow`, or `BadJumpDestination`, and gas
-  sufficiency for terminating runs (per
-  [NOTES.md](NOTES.md#stele-and-evm-failure-gas-and-loops))—and verified
-  against real `EVMLean` (`Ethereum.EVM.D_J`, `Xstep`, `X`).
+Layer 3 lowers a Layer 2 wiring diagram to target machine code through a
+target-parametric, intrinsically typed bytecode layer:
 
----
-
-## Semantics, separation logic, and verification discipline
-
-### Two-tier state semantics
-
-In the operational semantics, machine states form an explicit **partial-state
-separation algebra** `(Σ, •, ε)` (partial commutative monoid with separating
-conjunction `∗`, magic wand `−∗`, and a small-footprint Frame Rule):
-- **Static separation:** token-indexed partial footprints
-  `(e : Eff) → Option (Part e)` instantiate `(Σ, •, ε)`, so Layer 1 operations
-  touching disjoint static `Eff` tokens commute and frame automatically without
-  global-state boilerplate.
-- **Dynamic separation:** partial storage/memory maps (`Key ⇀ Val`) instantiate
-  `(Σ, •, ε)` under disjoint union, so `i ↦ v₁ ∗ j ↦ v₂` implies `i ≠ j` and
-  justifies guarded commutation rewrites (`sstore(i, v)` past `sload(j)`) on
-  shared coarse tokens (`Storage`/`Memory`).
-
-### Verification discipline
-
-- **Computable compiler, `Prop` proofs first.** Every IR data structure,
-  interpreter, analysis, sequentializer, and lowering pass is **constructive
-  and executable in `Type`** (axiom-free, no `partial`/`unsafe`/`sorry`).
-  Semantic correctness proofs (`Layer 1 ⟶ Layer 2 ⟶ Layer 3` refinement,
-  rewrite soundness, independent source semantics) live in **`Prop`** while
-  the IR and passes are actively evolving.
-- **Compositional boundary lifting (required in M5).** `Prelude` stayed frozen
-  during M1–M4 and was extended in M5 with `Prelude.Separation` (`PRSA`) and
-  `Prelude.Container.Frame`. Once Layer 1–3 interfaces stabilize in M4, their
-  internal pass and machine boundaries **must** be lifted in **M5** into
-  `Prelude`'s constructive Aberlé `DepPoly`/`FreeDep`/`Machine` layer with
-  small-footprint separation framing (leaving only the Mathlib-bound
-  `EvmBridge` / `EquiVM` outer edges in `Prop`).
+- **Target-parametric co-contextual `Bytecode` (Rouvoet–Krebbers–Visser 2021):**
+  - Parameterized by `Target` (instructions, stack/register transition types
+    `plainPost`/`jumpPost`/`retPost`, sizes, encoding).
+  - `Bytecode ψ₁ ψ₂ K` (`IStar Code`) is indexed by pre/post machine shapes and
+    co-contextual label interfaces `K = (E, I)` (linear exports `E`, relevant
+    imports `I`) composed over the bag-based four-relation `PRSA (Intf L)`.
+  - Dynamic returns from `Para_×` shared code use `Point.ret` / `Instr.ret` with
+    explicit return-label references typed by `Target.RetTyped`, ensuring every
+    dynamic jump target has a matching shape and a bound `JUMPDEST`.
+  - Only **closed** bytecode (`K.imp = []`) is resolved/serialized to bytes via
+    name erasure (`Bytecode.erase` → `Bytecode.resolve`), guaranteeing
+    stack/register and jump-destination safety by construction.
+- **Constructive structural semantics & dual-axis framing:**
+  - Open fragments link cyclically via `Prelude.Loop` (`FragmentLink`,
+    `Sound.link` — no clock/fuel), flattened to single-loop position execution
+    by one direction of the Bekić identity (`Chain.toChain`, zero axioms).
+  - `VerifiedBytecode` pairs typed bytecode with its verification in `Type`;
+    `VerifiedBytecode.star` applies `Prelude.Container.Frame` (`Framed.ofLocal`,
+    `LocalAt`) uniformly across every code point (plain, label, jump, return).
+- **EVM backend (`Backend.Evm`):**
+  - Product `PRSA` (`Heap Nat Nat × Heap Nat Nat`) separates contract storage
+    (`Layout.Holds L s ∗ F`) from word-aligned / region-framed memory
+    (`MemCells 0 spill ∗ MemF`, return buffer, and later dynamic linear memory /
+    Keccak scratch).
+  - In-place `DUP`/`SWAP`/`POP` stack-shuffle synthesis certified by `StackRun`;
+    arbitrary >16 live values handled by boundary-window / liveness-colored
+    spilling certified by `MemStackRun` (`K = 0` zero-overhead fast path when
+    `maxLive ≤ 16`).
+  - Layer 3 optimizations (fallthrough, loop-aware block reordering, jump
+    threading, dead-block removal, local peepholes) and entry/exit wrapping live
+    on `Bytecode.runSpec` / `VerifiedBytecode` (completed in M8), so
+    `closed_adequate` translates closed structural runs to concrete machine runs
+    **once** at the outer target bridge.
 
 ---
 
-## Milestones
+## Dual-axis dependent separation logic & verification architecture
 
-Milestones M1–M4 are gated on concrete compiler capabilities and `Prop`
-soundness proofs—not premature verification plumbing—followed by M5 lifting the
-stabilized boundaries into `Prelude`'s Aberlé layer:
+### 1. One constructive separation logic (`Prelude.Separation` + `Prelude.Container.Frame`)
+All resource reasoning uses `Prelude.PRSA` in `Type` (zero axioms, `.refl`-checked
+witness elimination on arbitrary symbolic values):
+- **State axis:** `PRSA.cell` + `PRSA.pi` yields `PMap` for static `Eff` tokens,
+  dynamic storage `Heap Nat Nat`, dynamic memory `Heap Nat Nat`, and their
+  product `PRSA`, with `DepPoly.frame`, `FreeDep.frame`, `ImplDep.frame`,
+  `Evidence.frame`, `Machine.Local`, `Loop.frame`, and Reynolds `Stars`/`Others`.
+  Disjointness `i ↦ v₁ ∗ j ↦ v₂ ⇒ i ≠ j` and `Free.Congruence` up to `PRSA.Eqv`
+  justify local commutation and schedule independence without `funext`.
+- **Control axis:** `PRSA (Intf L)` governs co-contextual label binding and
+  composition of `Bytecode` and `VerifiedBytecode`.
 
-1. **M1 — Core Layer 1 & Layer 2 + straight-line scheduling.**
-   Concrete RVSDG + `Int(Poly_*)` types, operational interpreters, and
-   scheduling of straight-line DAGs with linear `Eff` tokens.
-   *Exit check:* `A → B` with independent effectful `C` has **one** canonical
-   Layer 1 graph and emits all 3 valid schedules (`ABC`, `ACB`, `CAB`) as
-   sound Layer 2 wirings; disjoint `Eff` tokens reorder freely.
-2. **M2 — Pure `select` demand recovery & proceduralization.**
-   Represent **Lawrence Figures 3.1 and 3.2** as single un-sequentialized
-   Layer 1 graphs; implement demand-driven proceduralization (`Layer 1 → Layer 2`)
-   emitting speculative, duplicating, and call-by-need realizations with
-   soundness proofs.
-3. **M3 — Sharing, bypassing, and cost comparison.**
-   Represent **Lawrence Figures 5.2, 5.6, and 5.7** in Layer 1; produce all 5
-   native Figure 5.7 arrangements plus the `Para_×` bypass realization in
-   Layer 2; validate against Lawrence's register-machine cost table in
-   [NOTES.md](NOTES.md#figure-57-incompatible-sharing-opportunities-and-speculation)
-   and an EVM stack cost model.
-4. **M4 — Loops, separation-algebra semantics, Stele, and Rouvoet EVM slice.**
-   - `θ`-loop lowering to `Int(Poly_*)` trace covering **Lawrence Figures 5.8,
-     5.9, and 5.10** (rolled, unpeeled, unrolled, pipelined, and loop-invariant
-     hoisting).
-   - Explicit **partial-state separation algebra** `(Σ, •, ε)` + small-footprint
-     Frame Rule in `Sonatina/Semantics.lean` covering both static `Eff`
-     footprints and dynamic storage/mapping separation
-     (`i ↦ v₁ ∗ j ↦ v₂ ⇒ i ≠ j`).
-   - Small Stele subset with an **independent** big-step semantics proven sound
-     against Layer 1, bridged from the pinned `EquiVM` `Stele` AST.
-   - End-to-end Layer 2 → **Rouvoet–Krebbers–Visser co-contextual nameless-label
-     EVM `Bytecode`** (`K = (E, I)`, `K₁ • K₂ ≃ K`, intrinsic stack-shape and
-     `JUMPDEST` safety) → raw EVM bytes verified against real `EVMLean`
-     (`Ethereum.EVM.D_J`, `Xstep`, `X`), with cost comparison.
-5. **M5 — Compositional Aberlé `DepPoly`/`FreeDep`/`Machine` lifting & separation framing.**
-   - Connect `Signature` / `OpSem` / `Outcome` directly to
-     `Prelude.Container.runtime` and `Prelude.Container.Machine` (reusing
-     `Prelude` directly; no duplicate `Container`/`Free`/`DepPoly`/`Machine`
-     definitions in `Sonatina/`).
-   - Build a constructive, zero-axiom **small-footprint Frame combinator on
-     `Prelude`'s `DepPoly`** using the `PMap` partial-state separation algebra
-     (upgrading Aberlé's `DepPoly` from Hoare logic to separation logic).
-   - Lift the stabilized **Layer 1 ↔ Layer 2** and **Layer 2 ↔ Layer 3
-     (Rouvoet `Bytecode`)** refinement/safety contracts into composable
-     `Prelude` `ImplDep`/`DepPoly` boundary specifications composed via
-     `ImplDep.trans` / `VerifiedImpl.trans` (keeping only the Mathlib-dependent `EvmBridge` / `EquiVM`
-     outer edges in `Prop`).
+### 2. Untrusted search + zero-axiom constructive validators
+Optimization heuristics (schedulers, demand/sharing/unfolding search, stack &
+spill synthesizers, block layout, e-graphs) are **untrusted**. Every accepted
+transformation must pass a small, zero-axiom constructive validator producing
+`Type`-valued evidence (`passVerifiedEqv`, `swapAdjacentRun`, `Plan.verify`,
+`homCheck`/`SharingRun`, `StackRun`, `MemStackRun`, `Bytecode.ofListing`).
+
+### 3. Single `VerifiedImpl.trans` pipeline & strict `Prop` quarantine
+- **Internal pipeline (100% `Type`-valued, zero axioms):** Every compiler pass
+  enters the pipeline exclusively as a zero-axiom `VerifiedImpl` (or
+  `VerifiedBytecode` combinator) composing via `VerifiedImpl.trans`:
+  `Frontend → Layer 1 passes → Layer 1→2 → Layer 2 passes → Layer 2→3 → Layer 3 passes + wrapper`.
+- **Outer bridge (`Prop` quarantine):** Only the outer semantic adequacy and
+  external-VM bridges (`closed_adequate`, `EvmBridge` against `EVMLean` `Ξ` and
+  EquiVM `Reasoning`, and external frontend semantics bridges) live in `Prop` —
+  with **zero `sorry`, zero `native_decide`, and zero `Lean.ofReduceBool`**.
+- **Mechanical enforcement:** `scripts/audit.py` enforces zero forbidden
+  keywords/raised limits, strict library import walls, axiom-guard coverage, and
+  `Prop` quarantine; automated dependency checks verify that top-level
+  `EvmBridge` theorems transitively flow through the composed `VerifiedImpl`
+  pipeline, `VerifiedBytecode.star`, `Chain.toChain`, and `closed_adequate`.
 
 ---
 
-## Guardrails (explicit non-goals)
+## Library boundaries
 
-- **Do not encode Layer 1 as an ordered ANF/SSA tree with interchange proofs.**
-  Unordered dependence is structural in Layer 1, not recovered by rewriting.
-- **Do not embed Rouvoet `K₁ • K₂ ≃ K` splitting witnesses inside Layer 1.**
-  Layer 1 must remain flat and directly analyzable for CSE, demand analysis,
-  and sharing search.
-- **Do not bypass Rouvoet's co-contextual `Bytecode` in Layer 3 with an untyped
-  symbolic-label assembler.** Jump binding and stack-shape preservation at
-  every `JUMPDEST` / `JUMP` / `JUMPI` must be enforced intrinsically via
-  `K = (E, I)` and `K₁ • K₂ ≃ K` before byte serialization.
-- **Do not conflate static `Eff` token maps with a full partial-state
-  separation algebra.** Keep `(Σ, •, ε)` explicit in the semantics layer so
-  both static token framing and dynamic alias separation (`i ≠ j`) share the
-  same Frame Rule.
-- **Do not couple M1–M4 IR exploration to `Type`-valued run isomorphisms, and
-  do not phase out `Prelude`'s Aberlé layer.** Prove soundness in `Prop` during
-  M1–M4, then lift the stabilized Layer 1–3 boundaries to `Prelude`'s
-  `DepPoly`/`FreeDep`/`Machine` in M5; never duplicate `Prelude`'s container or
-  machine types in `Sonatina/`.
-- **Do not define a frontend's source contract via the emitted IR's runner.**
-  Source semantics must be independent of compilation.
+Target modular Lake package structure (enforced by `scripts/audit.py`; split
+completed in M8):
+
+| Library | Imports | Role & Axiom Policy |
+| --- | --- | --- |
+| `Prelude` | Lean `Init` only | Frozen constructive foundations (`Identity`, `PRSA`, `Container`, `DepPoly`, `FreeDep`, `Machine`, `Frame`, `Loop`). Zero axioms. |
+| `Sonatina.Core` | `Prelude` only | Frontend- and target-independent Layer 1, Layer 2, generic Layer 3 (`Bytecode`, `VerifiedBytecode`, `ChainPositions`), generic `PRSA` separation, and Pass SDK. Zero axioms on all executable defs and `VerifiedImpl`s. |
+| `Backend.Evm` (and secondary `Backend.*`) | `Prelude`, `Sonatina.Core` | Target opcodes, machine, product `PRSA`, lowering, shuffle/spill synthesizers + validators, layout/peepholes, and function/contract wrappers. Zero axioms on all executable defs and `VerifiedImpl`s. |
+| `Frontend.*` (`Stele`, future `Fe`) | `Prelude`, `Sonatina.Core`, frontend AST (`EquiVM` / Fe wire IR) | Independent source semantics and zero-axiom elaboration into Layer 1. |
+| `EvmBridge` | `Sonatina.Core`, `Backend.Evm`, `Frontend.*`, `EVMLean`, `EquiVM`, `Mathlib` | Outer `Prop` soundness theorems against real `Ethereum.EVM.Ξ`, multi-contract / substate framing, and `solc --via-ir` benchmarks. Zero `sorry` / `native_decide` / `Lean.ofReduceBool`. |
+
+---
+
+## Guardrails
+
+1. **No sequential ANF trees or `Comp` witnesses inside Layer 1.** Unordered
+   dependence is structural in Layer 1, not recovered by rewriting. Flat
+   intrinsic scope/type indexing (`Elem`/`All`/linear `Eff` `PRSA`) is
+   encouraged; baking execution order into Layer 1 is forbidden.
+2. **No untyped label assemblers bypassing Rouvoet `Bytecode` in Layer 3.**
+   Jump binding, stack/register shapes, and `Para_×` dynamic return targets
+   (`Target.RetTyped`) must be enforced intrinsically via `K = (E, I)` and
+   `K₁ • K₂ ≃ K` with `K.imp = []` before byte serialization.
+3. **No conventional `Prop` PC-simulations or `PLift`-wrapped `Prop` proofs
+   inside internal compiler passes.** Every internal pass enters the pipeline as
+   a zero-axiom `Type`-valued `VerifiedImpl` or `VerifiedBytecode` transform;
+   `closed_adequate` runs once at the outer target bridge.
+4. **No untrusted search inside the trusted proof burden.** Separate heuristic
+   candidate generation from small, zero-axiom constructive validators.
+5. **Keep `Sonatina.Core` strictly frontend- and target-independent.** Never
+   import `Mathlib`, `EquiVM`, `EVMLean`, EVM word assumptions, or
+   frontend-specific types into `Sonatina.Core`.
+6. **Keep source semantics independent of compilation.** Never define a
+   frontend's source contract via the emitted IR's runner.
+7. **Reuse `Prelude` directly.** Never duplicate `Identity`, `PRSA`, `Container`,
+   `DepPoly`, `FreeDep`, `Machine`, `Frame`, or `Loop` in compiler libraries,
+   and do not extend `Prelude` without explicit approval.
