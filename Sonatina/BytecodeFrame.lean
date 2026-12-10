@@ -19,7 +19,8 @@ of the end of the run: the stops are `E₀ ⊕ (H × R)`.
   at each condition.
 * `starHolds holds F` and `starStop Stop F` are the conditions with a frame of the predicate
   `F`: the separating conjunction of the condition and `F`. Verified bytecode of steps that are
-  local at each frame is verified bytecode with these conditions (`VerifiedBytecode.star`).
+  local at each frame is verified bytecode with these conditions (`VerifiedBytecode.star`),
+  with the same listing (`VerifiedBytecode.listing_star`).
 
 A step with no use of the resource is local (`keepResourceLocal`), and a step from the response
 of a call of a local machine on the resource is local (`afterCallLocal`). A condition of the
@@ -358,6 +359,17 @@ def VerifiedBytecode.star (F : R → Type) (loc : (s₂ : R) → sem.Local Bad s
     VerifiedBytecode stackOf addr sem (starHolds holds F) specOf (starStop Stop F) i k K :=
   IStar.map (S := VerifiedPoint stackOf addr sem (starHolds holds F) specOf (starStop Stop F))
     id (fun x => x.star F loc safe) b
+
+/-- The frame rule keeps the listing of verified bytecode. -/
+theorem VerifiedBytecode.listing_star (F : R → Type) (loc : (s₂ : R) → sem.Local Bad s₂)
+    (safe : (e : E₀) → Stop (.inl e) → Bad e → Empty) :
+    ∀ {i k : List T.Entry × A} {K : Intf L}
+      (v : VerifiedBytecode stackOf addr sem holds specOf Stop i k K),
+      Bytecode.listing (VerifiedBytecode.plain (VerifiedBytecode.star F loc safe v)) =
+        Bytecode.listing (VerifiedBytecode.plain v)
+  | _, _, _, .nil _ => rfl
+  | _, _, _, .cons x _ v =>
+    congrArg (x.code.point :: ·) (VerifiedBytecode.listing_star F loc safe v)
 
 end Points
 

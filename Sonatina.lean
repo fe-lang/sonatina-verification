@@ -31,7 +31,16 @@ import Sonatina.Bytecode
 import Sonatina.EvmTarget
 import Sonatina.EvmProgram
 import Sonatina.EvmLower
+import Sonatina.EvmLayout
+import Sonatina.EvmPlacement
+import Sonatina.EvmLowerEquations
+import Sonatina.EvmPushWord
+import Sonatina.EvmStackRun
+import Sonatina.EvmPositions
 import Sonatina.EvmLowerSound
+import Sonatina.EvmVerifiedOperations
+import Sonatina.EvmLayoutHeap
+import Sonatina.EvmOpCodeSound
 import Sonatina.EvmFallthrough
 import Sonatina.EvmFunction
 import Sonatina.EvmFallthroughSound
@@ -44,6 +53,9 @@ import Sonatina.EvmSeparation
 import Sonatina.KernelCompare
 import Sonatina.LabelRoute
 import Sonatina.FragmentLink
+import Sonatina.ChainPositions
+import Sonatina.BytecodePositions
+import Sonatina.ListingTypedForm
 import Sonatina.VerifiedBytecode
 import Sonatina.BytecodeFrame
 import Sonatina.EvmStructural
@@ -69,3 +81,4 @@ import Sonatina.Checks.BytecodeFrame
 import Sonatina.Checks.EvmStructural
 import Sonatina.Checks.EvmLowerStructural
 import Sonatina.Checks.EvmStorageFrame
+import Sonatina.Checks.EvmVerifiedOperations

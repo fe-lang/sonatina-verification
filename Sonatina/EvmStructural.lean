@@ -1,5 +1,6 @@
 import Sonatina.BytecodeFrame
 import Sonatina.EvmSeparation
+import Sonatina.EvmProgram
 
 /-!
 # The structural semantics of the EVM opcodes

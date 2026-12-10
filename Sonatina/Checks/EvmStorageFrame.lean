@@ -1,4 +1,5 @@
 import Sonatina.EvmStructural
+import Sonatina.EvmLower
 import Sonatina.Checks.EvmSeparation
 import Sonatina.KernelCompare
 

@@ -38,7 +38,8 @@ address of the label after the box and puts it below the inputs with one `SWAP`.
 Each label has a key and the shape of the stack at the label. `lowerDiagram` gives a listing
 only when the listing has a type from the words of the inputs to the words of the outputs
 (`wellShaped`), binds each key one time at most, binds each label that it has a reference to,
-binds no key of the code around a diagram (`BlockKey.outer`), and has a size below `2 ^ 16`.
+has each reference of a return point one time (`returnsDistinct`), binds no key of the code
+around a diagram (`BlockKey.outer`), and has a size below `2 ^ 16`.
 
 `evmOpCode` is the code of the operations of `evmSig`.
 
@@ -338,13 +339,23 @@ def lowerBox (ops : OpCode S) (w : WiringDiagram S) (i : Nat) (bspec : BoxSpec S
               | [] => opBoxCode ops w i o B routes
               | B' :: rest' => sharedBoxCode ops w i o B.length (B :: B' :: rest') routes
 
+/-- Each return point of a listing has each of its references one time. -/
+def returnsDistinct : List (Point evmTarget EvmLabel) → Bool
+  | [] => true
+  | .plain _ :: l => returnsDistinct l
+  | .jump _ _ :: l => returnsDistinct l
+  | .label _ :: l => returnsDistinct l
+  | .ret _ ℓs :: l => distinct ℓs && returnsDistinct l
+
 /-- The checks of a listing from the shape `ψ₁` to the shape `ψ₂`: it has a type, it binds each
-key one time at most, it binds each label that it has a reference to, it binds no key of the
-code around a diagram, and its size is below `2 ^ 16`. -/
+key one time at most, it binds each label that it has a reference to, each of its return points
+has each reference one time, it binds no key of the code around a diagram, and its size is
+below `2 ^ 16`. -/
 def listingOk (ψ₁ ψ₂ : List Entry) (l : List (Point evmTarget EvmLabel)) : Bool :=
   wellShaped Prod.snd ψ₁ ψ₂ l
     && distinct ((binders l).map Prod.fst)
     && (references l).all (fun ℓ => (binders l).contains ℓ)
+    && returnsDistinct l
     && (binders l).all (fun ℓ => !ℓ.1.isOuter)
     && decide (listingSize l < 2 ^ 16)
 

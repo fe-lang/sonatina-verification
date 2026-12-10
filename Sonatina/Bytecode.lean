@@ -556,9 +556,10 @@ def referenceRoute : {ψ₁ ψ₂ : List T.Entry} → {K : Intf L} →
       | .inr bound => .inr (c.point.binderAfter (Bytecode.listing b) bound)
 
 /-- A member of a list has a position. -/
-private theorem elem_of_mem {α : Type} {x : α} : ∀ {xs : List α}, x ∈ xs → Nonempty (Elem x xs)
+theorem _root_.Sonatina.elem_of_mem {α : Type} {x : α} :
+    ∀ {xs : List α}, x ∈ xs → Nonempty (Elem x xs)
   | _ :: _, .head _ => ⟨.here⟩
-  | _ :: _, .tail _ h => (elem_of_mem h).elim fun e => ⟨.there e⟩
+  | _ :: _, .tail _ h => (Sonatina.elem_of_mem h).elim fun e => ⟨.there e⟩
 
 /-- Each reference of the listing of a bytecode is an import of its interface or the label of
 a binder of the listing. -/

@@ -1,4 +1,4 @@
-import Sonatina.EvmLowerSound
+import Sonatina.EvmOpCodeSound
 import Sonatina.MiniSteleSound
 
 /-!
@@ -19,7 +19,8 @@ import Sonatina.MiniSteleSound
    `evmLower_stops_assemble` at the storage update, and the relation of a layout at the state
    of a storage of `Sonatina.MiniStele`.
 5. Axiom audit of the definitions of `Sonatina.EvmTarget`, `Sonatina.EvmProgram`,
-   `Sonatina.EvmLower`, and `Sonatina.EvmLowerSound`, and of the theorems of the lowering.
+   `Sonatina.EvmLower`, `Sonatina.EvmPlacement`, `Sonatina.EvmLowerSound`,
+   `Sonatina.EvmLayout`, and `Sonatina.EvmOpCodeSound`, and of the theorems of the lowering.
 
 The kernel compares the two sides of each equality.
 -/
@@ -551,6 +552,10 @@ example (L : Layout) (store : MiniStele.Store) (σ : Nat → Nat) :
 #guard_msgs in
 #print axioms Sonatina.EvmLower.lowerBox
 
+/-- info: 'Sonatina.EvmLower.returnsDistinct' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.EvmLower.returnsDistinct
+
 /-- info: 'Sonatina.EvmLower.listingOk' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.EvmLower.listingOk
@@ -575,7 +580,7 @@ example (L : Layout) (store : MiniStele.Store) (σ : Nat → Nat) :
 #guard_msgs in
 #print axioms Sonatina.evmOpCode
 
-/-! #### `Sonatina.EvmLowerSound` -/
+/-! #### `Sonatina.EvmPlacement` -/
 
 /-- info: 'Sonatina.pcAfter' does not depend on any axioms -/
 #guard_msgs in
@@ -584,6 +589,12 @@ example (L : Layout) (store : MiniStele.Store) (σ : Nat → Nat) :
 /-- info: 'Sonatina.Placed' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.Placed
+
+/-! #### `Sonatina.EvmLowerSound` -/
+
+/-- info: 'Sonatina.PointsAt' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.PointsAt
 
 /-- info: 'Sonatina.OpCode.Sound' does not depend on any axioms -/
 #guard_msgs in
@@ -601,9 +612,11 @@ example (L : Layout) (store : MiniStele.Store) (σ : Nat → Nat) :
 #guard_msgs in
 #print axioms Sonatina.Sim
 
-/-- info: 'Sonatina.BoxesPlaced' does not depend on any axioms -/
+/-- info: 'Sonatina.BoxesAt' does not depend on any axioms -/
 #guard_msgs in
-#print axioms Sonatina.BoxesPlaced
+#print axioms Sonatina.BoxesAt
+
+/-! #### `Sonatina.EvmLayout` and `Sonatina.EvmOpCodeSound` -/
 
 /-- info: 'Sonatina.Layout' does not depend on any axioms -/
 #guard_msgs in
@@ -645,15 +658,31 @@ example (L : Layout) (store : MiniStele.Store) (σ : Nat → Nat) :
 #guard_msgs in
 #print axioms Sonatina.Layout.Owns
 
-/-- info: 'Sonatina.Layout.RelFrom' does not depend on any axioms -/
+/-- info: 'Sonatina.Layout.Framed' does not depend on any axioms -/
 #guard_msgs in
-#print axioms Sonatina.Layout.RelFrom
+#print axioms Sonatina.Layout.Framed
 
 /-! #### The theorems of the lowering -/
 
 /-- info: 'Sonatina.shuffle_goes' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Sonatina.shuffle_goes
+
+/-- info: 'Sonatina.shuffle_stackRun' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Sonatina.shuffle_stackRun
+
+/-- info: 'Sonatina.lowerDiagram_typedForm' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Sonatina.lowerDiagram_typedForm
+
+/-- info: 'Sonatina.lowerDiagram_goes' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Sonatina.lowerDiagram_goes
+
+/-- info: 'Sonatina.lowerDiagram_goes_stop' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Sonatina.lowerDiagram_goes_stop
 
 /-- info: 'Sonatina.lowerDiagram_runs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

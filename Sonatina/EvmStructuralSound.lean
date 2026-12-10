@@ -1,4 +1,5 @@
 import Sonatina.EvmStructural
+import Sonatina.EvmPlacement
 
 /-!
 # The structural semantics of the EVM agrees with the machine
@@ -14,7 +15,7 @@ with a program counter (`Machine`) on a program where the listing of the bytecod
   reference is a configuration after the `JUMPDEST` of the label, and an end of the run is the
   end of the run of the machine. The proof is the rule of the link (`Fragment.Sound.link`) at
   each composition of the interfaces, with the opcode numbers as the conditions.
-* `closed_adequate`: for a bytecode with no import, placed at the start of a program, the
+* `closed_adequate`: for a bytecode with no import, placed in a program after a listing, the
   statement has no condition on the references. Each reference of a closed bytecode is the
   label of one of its binders (`Bytecode.references_closed`), and the binder of a placed
   listing is a valid target of a jump (`Placed.binder_target`).
@@ -574,20 +575,21 @@ theorem chain_adequate {stackOf : EvmLabel → List Entry} :
     rw [hl]
     exact SoundP.link σ h₁ h₂
 
-/-- A run of a bytecode with no import from its start, with the listing placed at the start of
-a program and a storage whose heap is the heap of the first state: an end of the run is the end
-of the run of the machine on the program, and a response at the end of the bytecode is a
-configuration that the machine reaches. -/
+/-- A run of a bytecode with no import from its start, with the listing placed in a program
+after the listing `before` and a storage whose heap is the heap of the first state: an end of
+the run is the end of the run of the machine from the first opcode of the listing, and a
+response at the end of the bytecode is a configuration that the machine reaches. -/
 theorem closed_adequate {stackOf : EvmLabel → List Entry} {ψ₁ ψ₂ : List Entry}
     (b : Bytecode evmTarget stackOf ψ₁ ψ₂ K) (closed : K.imp = [])
-    (hp : Placed addr code [] b.listing) (s : EvmState) {σ : Nat → Nat}
+    (before : List (Point evmTarget EvmLabel)) (hp : Placed addr code before b.listing)
+    (s : EvmState) {σ : Nat → Nat}
     (hT : Heap.Total s.2 σ) (hs : s.1.1.length ≤ 1024) (r : Response EvmState EvmStop K)
     (run : Bytecode.runs addr (evmSemantics cd) b (none, s) r) :
-    PostP cd addr code ⟨0, s.1.1, s.1.2, σ⟩ (pcAfter addr b.listing) r := by
-  have h := chain_adequate (cd := cd) (m₀ := ⟨0, s.1.1, s.1.2, σ⟩) b [] hp
-    (fun ℓ hℓ => hp.binder_target (b.references_closed closed hℓ)) (none, s) r
+    PostP cd addr code ⟨pcAfter addr before, s.1.1, s.1.2, σ⟩
+      (pcAfter addr (before ++ b.listing)) r :=
+  chain_adequate (cd := cd) (m₀ := ⟨pcAfter addr before, s.1.1, s.1.2, σ⟩) b before hp
+    (fun _ hℓ => hp.binder_target (b.references_closed closed hℓ)) (none, s) r
     ⟨σ, hT, Machine.Goes.refl _, hs⟩ run
-  rwa [List.nil_append] at h
 
 /-- The response of the run that the search finds, from the start of a bytecode with no import
 whose listing is placed at the start of a program, has the condition of the machine. -/
@@ -599,7 +601,7 @@ theorem runner_adequate {stackOf : EvmLabel → List Entry} {ψ₁ ψ₂ : List 
       (Bytecode.runner addr (evmSemantics cd) n b (none, s)) := by
   cases Bytecode.runner addr (evmSemantics cd) n b (none, s) with
   | none => exact trivial
-  | some r => exact closed_adequate b closed hp s hT hs r.1 r.2
+  | some r => exact closed_adequate b closed [] hp s hT hs r.1 r.2
 
 /-- The response of the run that the search finds on the closed typed form of a listing has the
 condition of the machine on the machine code of the listing, with each label at its offset in

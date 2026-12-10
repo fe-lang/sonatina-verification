@@ -713,8 +713,9 @@ private theorem lowerDiagram_shape {ops : OpCode S} {w : WiringDiagram S}
           have h₁ := (Bool.and_eq_true_iff.mp hok).1
           have h₂ := (Bool.and_eq_true_iff.mp h₁).1
           have h₃ := (Bool.and_eq_true_iff.mp h₂).1
+          have h₄ := (Bool.and_eq_true_iff.mp h₃).1
           exact ⟨⟨ec ++ bc, _, (List.append_assoc _ _ _).symm⟩,
-            (Bool.and_eq_true_iff.mp h₃).1⟩
+            (Bool.and_eq_true_iff.mp h₄).1⟩
         · cases h
   · cases h
 

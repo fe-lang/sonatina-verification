@@ -1,5 +1,5 @@
 import Sonatina.EvmFunction
-import Sonatina.EvmLowerSound
+import Sonatina.EvmOpCodeSound
 import Sonatina.EvmFallthroughSound
 
 /-!

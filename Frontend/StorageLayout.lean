@@ -1,5 +1,5 @@
 import Frontend.Stele
-import Sonatina.EvmLowerSound
+import Sonatina.EvmLayout
 
 /-!
 # The storage layout of a Stele contract
