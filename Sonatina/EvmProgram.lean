@@ -17,12 +17,11 @@ the run have a lemma for the end (`Machine.ends_stop`, `Machine.ends_return`,
   zero (`Machine.goes_iftrue_taken`, `Machine.goes_iftrue_skipped`);
 - two `PUSH0` and a `REVERT` (`Machine.ends_push0_revert`).
 
-`shuffle n srcs` is code of `DUP`, `SWAP`, and `POP` that replaces the top `n` words `st` of
-the stack by the words `gather st srcs`, the words of `st` at the indices `srcs`. The code
-copies each word of the result to the top of the stack, from the last to the first, and then
-removes the `n` words below the copies. Each `SWAP` and `POP` removes one word and moves the
-first copy to the end of the copies, so the code makes the copies in the order that `n` such
-moves bring to the order of the result. The run of the code is `shuffle_stackRun` of
+`shuffle n srcs` synthesizes in-place `DUP`, `SWAP`, and `POP` code that replaces the top `n`
+words `st` of the stack by the words `gather st srcs`, dropping dead/surplus words before
+duplicating so peak stack depth stays within `max n srcs.length` whenever all indices fit in
+`DUP16`/`SWAP16` reach, and validates the sequence with the symbolic stack evaluator `runSym`
+and peak tracker `peakSym`. The constructive run of the code is `shuffle_stackRun` of
 `Sonatina.EvmStackRun`.
 
 Reference: Wood, "Ethereum: A Secure Decentralised Generalised Transaction Ledger" (the
@@ -405,20 +404,6 @@ def rotateOnce {α : Type} : List α → List α
   | [] => []
   | x :: t => t ++ [x]
 
-/-- A list with its last element moved to its start. -/
-def unrotateOnce {α : Type} (xs : List α) : List α :=
-  (rotateOnce xs.reverse).reverse
-
-/-- A list after `n` moves of its first element to its end. -/
-def rotateBy {α : Type} : Nat → List α → List α
-  | 0, xs => xs
-  | n + 1, xs => rotateBy n (rotateOnce xs)
-
-/-- A list after `n` moves of its last element to its start. -/
-def unrotateBy {α : Type} : Nat → List α → List α
-  | 0, xs => xs
-  | n + 1, xs => unrotateOnce (unrotateBy n xs)
-
 /-- `DUP(i + 1)`, for `i` below 16. -/
 def dupOpcode (i : Nat) : Option Opcode :=
   if h : i < 16 then some (.dup ⟨i, h⟩) else none
@@ -427,40 +412,197 @@ def dupOpcode (i : Nat) : Option Opcode :=
 def swapOpcode (i : Nat) : Option Opcode :=
   if h : i < 16 then some (.swap ⟨i, h⟩) else none
 
-/-- Code that puts the words of a stack at the indices `ys` on top of the stack: a `DUP` for
-each index, from the last to the first. -/
-def copyCode : List Nat → Option (List Opcode)
-  | [] => some []
-  | y :: ys =>
-      match copyCode ys with
-      | none => none
-      | some c =>
-          match dupOpcode (y + ys.length) with
-          | none => none
-          | some d => some (c ++ [d])
+/-! #### Symbolic stack evaluator and in-place shuffle synthesis -/
 
-/-- Code that removes `n` words below the top words, with the `SWAP` `sw` of the number of the
-top words: each `SWAP` and `POP` removes one word and moves the first of the top words to
-their end. -/
-def removeCode (sw : Opcode) : Nat → List Opcode
-  | 0 => []
-  | n + 1 => sw :: .pop :: removeCode sw n
+/-- The maximum of two natural numbers. -/
+def maxNat (a b : Nat) : Nat := if a ≤ b then b else a
+
+set_option backward.match.sparseCases false in
+/-- Symbolic step of `POP`, `DUP`, or `SWAP` on a stack of source indices. -/
+def stepSym (o : Opcode) (cur : List Nat) : Option (List Nat) :=
+  match o with
+  | .pop =>
+      match cur with
+      | _ :: t => some t
+      | [] => none
+  | .dup k =>
+      (nth? cur k.val).map fun idx => idx :: cur
+  | .swap k =>
+      exchange cur k.val
+  | _ => none
+
+/-- Symbolic execution of a list of stack opcodes on a stack of source indices. -/
+def runSym : List Opcode → List Nat → Option (List Nat)
+  | [], cur => some cur
+  | o :: ops, cur =>
+      match stepSym o cur with
+      | none => none
+      | some cur' => runSym ops cur'
+
+set_option backward.match.sparseCases false in
+/-- Stack depth after one stack opcode from depth `d`. -/
+def nextDepth (o : Opcode) (d : Nat) : Nat :=
+  match o with
+  | .pop => d - 1
+  | .dup _ => d + 1
+  | _ => d
+
+/-- Peak stack depth reached during a sequence of stack opcodes from initial depth `d`. -/
+def peakSym : List Opcode → Nat → Nat
+  | [], d => d
+  | o :: ops, d => maxNat d (peakSym ops (nextDepth o d))
+
+/-- Number of occurrences of `v` in `xs`. -/
+private def countVal (v : Nat) : List Nat → Nat
+  | [] => 0
+  | x :: xs => (if x == v then 1 else 0) + countVal v xs
+
+/-- Element at bottom-relative index `b` (`0` = bottom, `xs.length - 1` = top). -/
+private def atBottom (xs : List Nat) (b : Nat) : Option Nat :=
+  if b < xs.length then nth? xs (xs.length - 1 - b) else none
+
+/-- First index `i < lim` (from top) in `xs` satisfying `p i x`. -/
+private def findIdxLim (p : Nat → Nat → Bool) (lim : Nat) : Nat → List Nat → Option Nat
+  | _, [] => none
+  | i, x :: xs =>
+      if i < lim then
+        if p i x then some i else findIdxLim p lim (i + 1) xs
+      else none
+
+/-- Best swap index `k` (`1 ≤ k ≤ 16`) for placing `topVal` into a misplaced target slot `b`,
+preferring a slot currently occupied by a surplus value so the next step pops it. -/
+private def findSwapForTop (cur dst : List Nat) (topVal : Nat) : Option Nat :=
+  let L := cur.length
+  let M := dst.length
+  let p1 (k v : Nat) : Bool :=
+    if k == 0 then false
+    else
+      let b := L - 1 - k
+      if b < M then
+        match atBottom dst b with
+        | some want => (want == topVal) && (v != topVal) && (countVal v dst < countVal v cur)
+        | none => false
+      else false
+  match findIdxLim p1 17 0 cur with
+  | some k => some k
+  | none =>
+      let p2 (k v : Nat) : Bool :=
+        if k == 0 then false
+        else
+          let b := L - 1 - k
+          if b < M then
+            match atBottom dst b with
+            | some want => (want == topVal) && (v != topVal)
+            | none => false
+          else false
+      findIdxLim p2 17 0 cur
+
+/-- Whether `cur[0]` already matches the target element at bottom slot `cur.length - 1`. -/
+private def topInPlace (cur dst : List Nat) : Bool :=
+  match cur with
+  | [] => false
+  | topVal :: _ =>
+      match atBottom dst (cur.length - 1) with
+      | some want => want == topVal
+      | none => false
+
+/-- Shallowest index `i < 16` in `cur` of an under-supplied value, preferring the value wanted
+at the new top slot `cur.length`. -/
+private def findDupIdx (cur dst : List Nat) : Option Nat :=
+  let exactTry : Option Nat :=
+    match atBottom dst cur.length with
+    | some want =>
+        if countVal want cur < countVal want dst then
+          findIdxLim (fun _ x => x == want) 16 0 cur
+        else none
+    | none => none
+  match exactTry with
+  | some idx => some idx
+  | none => findIdxLim (fun _ x => countVal x cur < countVal x dst) 16 0 cur
+
+/-- Buried surplus element at `1 ≤ k ≤ 16` to swap to top (preferring one misplaced in `dst`). -/
+private def findBuriedSurplus (cur dst : List Nat) : Option Nat :=
+  let L := cur.length
+  let pBad (k v : Nat) : Bool :=
+    if k == 0 then false
+    else if countVal v dst < countVal v cur then
+      let b := L - 1 - k
+      match atBottom dst b with
+      | some want => want != v
+      | none => true
+    else false
+  match findIdxLim pBad 17 0 cur with
+  | some k => some k
+  | none => findIdxLim (fun k v => (k != 0) && (countVal v dst < countVal v cur)) 17 0 cur
+
+/-- Any misplaced element at `1 ≤ k ≤ 16` distinct from `topVal`, to start a permutation cycle. -/
+private def findMisplaced (cur dst : List Nat) (topVal : Nat) : Option Nat :=
+  let L := cur.length
+  let p (k v : Nat) : Bool :=
+    if k == 0 || v == topVal then false
+    else
+      let b := L - 1 - k
+      match atBottom dst b with
+      | some want => want != v
+      | none => true
+  findIdxLim p 17 0 cur
+
+/-- One step of the surplus-first in-place stack-shuffle synthesizer. -/
+private def chooseShuffleStep (cur dst : List Nat) : Option Opcode :=
+  match cur with
+  | [] => none
+  | topVal :: _ =>
+      if countVal topVal dst < countVal topVal cur then
+        some .pop
+      else
+        let trySwap :=
+          if !topInPlace cur dst then findSwapForTop cur dst topVal else none
+        match trySwap with
+        | some k => swapOpcode (k - 1)
+        | none =>
+            match findBuriedSurplus cur dst with
+            | some k => swapOpcode (k - 1)
+            | none =>
+                match findDupIdx cur dst with
+                | some idx => dupOpcode idx
+                | none =>
+                    match findMisplaced cur dst topVal with
+                    | some k => swapOpcode (k - 1)
+                    | none => none
+
+/-- Fuel-bounded synthesis loop producing an in-place `DUP`/`SWAP`/`POP` sequence. -/
+private def synthShuffleLoop : Nat → List Nat → List Nat → List Opcode → Option (List Opcode)
+  | 0, _, _, _ => none
+  | fuel + 1, cur, dst, acc =>
+      if cur == dst then some acc.reverse
+      else
+        match chooseShuffleStep cur dst with
+        | none => none
+        | some op =>
+            match stepSym op cur with
+            | none => none
+            | some cur' => synthShuffleLoop fuel cur' dst (op :: acc)
+
+/-- In-place `DUP`/`SWAP`/`POP` synthesizer from `List.range n` to `srcs`. -/
+def synthShuffle (n : Nat) (srcs : List Nat) : Option (List Opcode) :=
+  synthShuffleLoop (4 * (n + srcs.length) + 16) (List.range n) srcs []
 
 /-- Code that replaces the top `n` words `st` of the stack by the words `gather st srcs`. The
-code is empty for the indices `0, …, n - 1`. There is no code when an index is not below `n`,
-or when a word is out of the reach of `DUP16` and `SWAP16`. -/
+code is empty for the indices `0, …, n - 1`, `n` `POP`s for `[]`, and otherwise an in-place
+synthesized sequence validated by `runSym` and bounded by `peakSym ops n ≤ n + srcs.length`. -/
 def shuffle (n : Nat) (srcs : List Nat) : Option (List Opcode) :=
   if srcs = List.range n then some []
   else if srcs.all (fun i => decide (i < n)) = true then
     match srcs with
     | [] => some (List.replicate n .pop)
-    | _ :: rest =>
-        match swapOpcode rest.length with
+    | _ :: _ =>
+        match synthShuffle n srcs with
         | none => none
-        | some sw =>
-            match copyCode (unrotateBy n srcs) with
-            | none => none
-            | some c => some (c ++ removeCode sw n)
+        | some ops =>
+            if runSym ops (List.range n) = some srcs then
+              if peakSym ops n ≤ n + srcs.length then some ops
+              else none
+            else none
   else none
 
 /-! #### Gathered words and rotations -/
@@ -493,73 +635,17 @@ theorem rotateOnce_map {α β : Type} (f : α → β) (xs : List α) :
   | nil => rfl
   | cons x t => simp [rotateOnce]
 
-/-- `n` moves of the first element to the end commute with a map. -/
-theorem rotateBy_map {α β : Type} (f : α → β) : ∀ (n : Nat) (xs : List α),
-    rotateBy n (xs.map f) = (rotateBy n xs).map f
-  | 0, _ => rfl
-  | n + 1, xs => by
-      show rotateBy n (rotateOnce (xs.map f)) = (rotateBy n (rotateOnce xs)).map f
-      rw [rotateOnce_map, rotateBy_map f n]
-
-/-- The move of the first element to the end is the inverse of the move of the last element to
-the start. -/
-theorem rotateOnce_unrotateOnce {α : Type} (xs : List α) :
-    rotateOnce (unrotateOnce xs) = xs := by
-  unfold unrotateOnce
-  cases h : xs.reverse with
-  | nil =>
-    have hx : xs = [] := by simpa using h
-    subst hx
-    rfl
-  | cons y t =>
-    have hx : xs = t.reverse ++ [y] := by
-      rw [← List.reverse_reverse xs, h, List.reverse_cons]
-    simp [rotateOnce, hx]
-
-/-- `n` moves of the first element to the end are the inverse of `n` moves of the last element
-to the start. -/
-theorem rotateBy_unrotateBy {α : Type} : ∀ (n : Nat) (xs : List α),
-    rotateBy n (unrotateBy n xs) = xs
-  | 0, _ => rfl
-  | n + 1, xs => by
-      show rotateBy n (rotateOnce (unrotateOnce (unrotateBy n xs))) = xs
-      rw [rotateOnce_unrotateOnce, rotateBy_unrotateBy n]
-
 /-- A move of the first element to the end keeps the elements. -/
 theorem mem_rotateOnce {α : Type} {x : α} {xs : List α} : x ∈ rotateOnce xs ↔ x ∈ xs := by
   cases xs with
   | nil => exact Iff.rfl
   | cons y t => simp [rotateOnce, or_comm]
 
-/-- `n` moves of the last element to the start keep the elements. -/
-theorem mem_unrotateBy {α : Type} {x : α} : ∀ {n : Nat} {xs : List α},
-    x ∈ unrotateBy n xs ↔ x ∈ xs
-  | 0, _ => Iff.rfl
-  | n + 1, xs => by
-      show x ∈ (rotateOnce (unrotateBy n xs).reverse).reverse ↔ x ∈ xs
-      rw [List.mem_reverse, mem_rotateOnce, List.mem_reverse, mem_unrotateBy]
-
 /-- A move of the first element to the end keeps the length. -/
 theorem length_rotateOnce {α : Type} (xs : List α) : (rotateOnce xs).length = xs.length := by
   cases xs with
   | nil => rfl
   | cons y t => simp [rotateOnce]
-
-/-- `n` moves of the last element to the start keep the length. -/
-theorem length_unrotateBy {α : Type} : ∀ (n : Nat) (xs : List α),
-    (unrotateBy n xs).length = xs.length
-  | 0, _ => rfl
-  | n + 1, xs => by
-      show (rotateOnce (unrotateBy n xs).reverse).reverse.length = xs.length
-      rw [List.length_reverse, length_rotateOnce, List.length_reverse, length_unrotateBy n]
-
-/-- The code that removes `n` words has `2 * n` opcodes. -/
-theorem length_removeCode (sw : Opcode) : ∀ n : Nat, (removeCode sw n).length = 2 * n
-  | 0 => rfl
-  | n + 1 => by
-      show (removeCode sw n).length + 1 + 1 = 2 * (n + 1)
-      rw [length_removeCode sw n]
-      omega
 
 /-! #### The opcodes of the code -/
 

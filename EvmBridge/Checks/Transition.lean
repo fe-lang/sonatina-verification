@@ -62,16 +62,16 @@ def agrees (name : String) (cv : Nat) (args slots : List Nat) : Bool :=
 
 /-! ### The machine codes -/
 
-#guard sizeOf "update" = some (121, 130)
-#guard sizeOf "larger" = some (111, 123)
-#guard sizeOf "sum" = some (201, 219)
-#guard sizeOf "guarded" = some (306, 328)
-#guard sizeOf "lazy" = some (281, 303)
-#guard sizeOf "choose" = some (159, 177)
-#guard sizeOf "put" = some (115, 134)
-#guard sizeOf "fill" = some (119, 140)
-#guard sizeOf "pay" = some (84, 93)
-#guard sizeOf "blocks" = some (217, 233)
+#guard sizeOf "update" = some (60, 69)
+#guard sizeOf "larger" = some (59, 71)
+#guard sizeOf "sum" = some (86, 104)
+#guard sizeOf "guarded" = some (127, 149)
+#guard sizeOf "lazy" = some (119, 141)
+#guard sizeOf "choose" = some (75, 93)
+#guard sizeOf "put" = some (69, 88)
+#guard sizeOf "fill" = some (71, 92)
+#guard sizeOf "pay" = some (46, 55)
+#guard sizeOf "blocks" = some (80, 96)
 
 -- The transitions out of the fragment.
 #guard sizeOf "unbounded" = none
@@ -132,37 +132,37 @@ words. -/
 
 -- A write of one slot.
 #guard transitionRun "update" 1000000 0 [3, 4] [10, 0, 0, 0, 0, 0, 77, 88] =
-  some (.returned 5411 [22] [25, 0, 0, 0, 0, 0, 77, 88])
+  some (.returned 5252 [22] [25, 0, 0, 0, 0, 0, 77, 88])
 
 -- A write of the last index of the array, at the key `4`, and of the slot at the key `5`.
 #guard transitionRun "put" 1000000 0 [3, 9] [1, 2, 3, 4, 5, 6] =
-  some (.returned 10392 [9] [1, 2, 3, 4, 9, 7])
+  some (.returned 10271 [9] [1, 2, 3, 4, 9, 7])
 #guard transitionRun "put" 1000000 0 [3, 9] [1, 2, 3, 4, 5, 6, 77, 88] =
-  some (.returned 10392 [9] [1, 2, 3, 4, 9, 7, 77, 88])
+  some (.returned 10271 [9] [1, 2, 3, 4, 9, 7, 77, 88])
 
 -- A write of each index of the array in a loop.
 #guard transitionRun "fill" 1000000 0 [4] [0, 7, 7, 7, 7, 0] =
-  some (.returned 20784 [] [0, 0, 1, 4, 9, 0])
+  some (.returned 20458 [] [0, 0, 1, 4, 9, 0])
 #guard transitionRun "fill" 1000000 0 [4] [0, 7, 7, 7, 7, 0, 77, 88] =
-  some (.returned 20784 [] [0, 0, 1, 4, 9, 0, 77, 88])
+  some (.returned 20458 [] [0, 0, 1, 4, 9, 0, 77, 88])
 
 /-! ### The gas of `Ξ` -/
 
 -- A read and a write of one slot.
-#guard transitionRun "update" 1000000 0 [3, 4] [10, 0] = some (.returned 5411 [22] [25, 0])
-#guard transitionRun "update" 5411 0 [3, 4] [10, 0] = some (.returned 5411 [22] [25, 0])
-#guard transitionRun "update" 5410 0 [3, 4] [10, 0] = some .outOfGas
+#guard transitionRun "update" 1000000 0 [3, 4] [10, 0] = some (.returned 5252 [22] [25, 0])
+#guard transitionRun "update" 5252 0 [3, 4] [10, 0] = some (.returned 5252 [22] [25, 0])
+#guard transitionRun "update" 5251 0 [3, 4] [10, 0] = some .outOfGas
 
 -- The value of the call in a slot with the word `0`.
-#guard transitionRun "pay" 1000000 9 [30] [0] = some (.returned 22321 [39, 2] [9])
-#guard transitionRun "pay" 22320 9 [30] [0] = some .outOfGas
+#guard transitionRun "pay" 1000000 9 [30] [0] = some (.returned 22221 [39, 2] [9])
+#guard transitionRun "pay" 22220 9 [30] [0] = some .outOfGas
 
 -- A loop of twenty rounds.
-#guard transitionRun "sum" 1000000 0 [20] [] = some (.returned 4075 [210] [])
-#guard transitionRun "sum" 4074 0 [20] [] = some .outOfGas
+#guard transitionRun "sum" 1000000 0 [20] [] = some (.returned 1656 [210] [])
+#guard transitionRun "sum" 1655 0 [20] [] = some .outOfGas
 
 -- The revert of the test of the value of the call.
-#guard transitionRun "update" 1000000 1 [3, 4] [10, 0] = some (.reverted 119)
+#guard transitionRun "update" 1000000 1 [3, 4] [10, 0] = some (.reverted 74)
 
 /-! ### Calls with short data -/
 

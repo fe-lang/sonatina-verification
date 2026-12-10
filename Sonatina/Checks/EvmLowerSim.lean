@@ -10,8 +10,8 @@ Kernel-checked witness elimination and `#print axioms` guards for `ListNat`,
 1. Symbolic `.refl` laws for `Bytecode.Goes`, `State.set_eq_self`, `OpSem.stepOutcome_ok`,
    `sound_binary`, `BoxesAt`, `Landing.jump_goes`, `PointsAt.goes_sharedJump`,
    `BoxesAt.transfer_sim`, and `stepView`.
-2. Stack shuffle witness elimination (`StackRun.length`) on symbolic stack words for 2-word
-   and 8-word shuffles.
+2. Stack shuffle witness elimination (`StackRun.length`) on symbolic stack words for 2-word,
+   8-word, and 16-word shuffles.
 3. Lowering equation data witnesses (`lowerDiagram_eq_some`, `concatCases_nth`,
    `transferAt_eq_some`, `transfer_eq_some`, `boxLanding_branch`, `boxLanding_op`) on `sumLoop`.
 4. Forward simulation (`BoxesAt.stepSim`, `lowerDiagram_loop`, `lowerDiagram_run`) in the
@@ -187,8 +187,7 @@ end SymbolicChecks
 section StackShuffleChecks
 
 private def exchangeTopCode : List Opcode :=
-  [.dup ⟨0, by decide⟩, .dup ⟨2, by decide⟩, .swap ⟨1, by decide⟩, .pop,
-    .swap ⟨1, by decide⟩, .pop]
+  [.swap ⟨0, by decide⟩]
 
 private theorem shuffle_exchangeTop : shuffle 2 [1, 0] = some exchangeTopCode :=
   rfl
@@ -224,13 +223,49 @@ def spreadRun (cd : CallData) (mem : List Nat) (a b c d e f g k : Nat) (rest : L
       (gather [a, b, c, d, e, f, g, k] [7, 2, 2, 0, 1, 3, 3, 6, 5, 4, 0, 7] ++ rest) :=
   shuffle_stackRun shuffle_spread rfl (bound_of_rest hr 20 (by decide))
 
+private def rev16Srcs : List Nat :=
+  [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+
+private def rev16Code : List Opcode :=
+  (shuffle 16 rev16Srcs).getD []
+
+private theorem shuffle_rev16 : shuffle 16 rev16Srcs = some rev16Code := by
+  kernel_rfl
+
+def rev16Run (cd : CallData) (mem : List Nat)
+    (w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 : Nat)
+    (rest : List Nat) (hr : rest.length ≤ 992) :
+    StackRun cd mem rev16Code
+      ([w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] ++ rest)
+      (gather [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] rev16Srcs ++
+        rest) :=
+  shuffle_stackRun shuffle_rev16 rfl (Nat.le_trans (Nat.add_le_add_left hr 32) (by decide))
+
+private def dropDup16Srcs : List Nat :=
+  [0, 15, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+
+private def dropDup16Code : List Opcode :=
+  (shuffle 16 dropDup16Srcs).getD []
+
+private theorem shuffle_dropDup16 : shuffle 16 dropDup16Srcs = some dropDup16Code := by
+  kernel_rfl
+
+def dropDup16Run (cd : CallData) (mem : List Nat)
+    (w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 : Nat)
+    (rest : List Nat) (hr : rest.length ≤ 992) :
+    StackRun cd mem dropDup16Code
+      ([w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] ++ rest)
+      (gather [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15]
+        dropDup16Srcs ++ rest) :=
+  shuffle_stackRun shuffle_dropDup16 rfl (Nat.le_trans (Nat.add_le_add_left hr 32) (by decide))
+
 section StackShuffleExamples
 
 variable (cd : CallData) (mem : List Nat) (a b c d e f g k : Nat) (rest : List Nat)
   (hr : rest.length ≤ 1000)
 
 set_option smartUnfolding false in
-example : (exchangeTopRun cd mem a b rest hr).length ≡ 6 := by kernel_rfl
+example : (exchangeTopRun cd mem a b rest hr).length ≡ 1 := by kernel_rfl
 
 set_option smartUnfolding false in
 example : (keepTopRun cd mem a b rest hr).length ≡ 0 := by kernel_rfl
@@ -241,16 +276,28 @@ example : (dropTopRun cd mem a b rest hr).length ≡ 2 := by kernel_rfl
 set_option smartUnfolding false in
 example :
     exchangeTopRun cd mem a b [] (Nat.zero_le _) ≡
-      .cons (st' := [a, a, b]) .refl .refl
-        (.cons (st' := [b, a, a, b]) .refl .refl
-          (.cons (st' := [a, a, b, b]) .refl .refl
-            (.cons (st' := [a, b, b]) .refl .refl
-              (.cons (st' := [b, b, a]) .refl .refl
-                (.cons (st' := [b, a]) .refl .refl (.nil _)))))) := by
+      .cons (st' := [b, a]) .refl .refl (.nil _) := by
   kernel_rfl
 
 set_option smartUnfolding false in
-example : (spreadRun cd mem a b c d e f g k rest hr).length ≡ 28 := by kernel_rfl
+example : (spreadRun cd mem a b c d e f g k rest hr).length ≡ 11 := by kernel_rfl
+
+set_option smartUnfolding false in
+example (w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 : Nat)
+    (rest : List Nat) (hr : rest.length ≤ 992) :
+    (rev16Run cd mem w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 rest hr).length ≡
+      22 := by
+  kernel_rfl
+
+set_option smartUnfolding false in
+example (w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 : Nat)
+    (rest : List Nat) (hr : rest.length ≤ 992) :
+    (dropDup16Run cd mem w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 rest hr).length ≡
+      4 := by
+  kernel_rfl
+
+example : peakSym rev16Code 16 = 16 := by decide +kernel
+example : peakSym dropDup16Code 16 = 16 := by decide +kernel
 
 end StackShuffleExamples
 
@@ -287,7 +334,7 @@ private def slEntryRoute : WireRoute := (transferAt_eq_some (lowerDiagram_eq_som
 private def slEntryParts :=
   transfer_eq_some (transferAt_eq_some (lowerDiagram_eq_some slLowered).2.2.1).2.2
 
-example : slListing.length = 60 := by decide +kernel
+example : slListing.length = 27 := by decide +kernel
 example : slListing = slEntryCode ++ (slBoxesCode ++ [.label (exitLabel sumLoop)]) := by kernel_rfl
 example : slBoxesCode = slBranchParts.1 ++ slBranchParts.2.1 ++ slBranchParts.2.2.1 := by kernel_rfl
 example : slEntryRoute = ⟨.box 0 0 0, [0]⟩ := by kernel_rfl
@@ -466,20 +513,20 @@ def sbLoopStats (flag a b : Nat) : Option (Nat × Option (Nat × List Nat × Opt
     (loop.length, checkEnds body.2.2)
 
 set_option smartUnfolding false in
-example : sbLoopStats 1 5 3 ≡ some (25, some (0, [13], none)) := by kernel_rfl
+example : sbLoopStats 1 5 3 ≡ some (20, some (0, [13], none)) := by kernel_rfl
 
 set_option smartUnfolding false in
-example : sbLoopStats 0 5 3 ≡ some (24, some (0, [5], none)) := by kernel_rfl
+example : sbLoopStats 0 5 3 ≡ some (18, some (0, [5], none)) := by kernel_rfl
 
 /--
 error: (kernel) declaration type mismatch, 'Sonatina.Checks.EvmLowerSim._example' has type
   Identity (sbLoopStats 1 5 3) (sbLoopStats 1 5 3)
 but it is expected to have type
-  Identity (sbLoopStats 1 5 3) (some (25, some (0, [14], none)))
+  Identity (sbLoopStats 1 5 3) (some (20, some (0, [14], none)))
 -/
 #guard_msgs in
 set_option smartUnfolding false in
-example : sbLoopStats 1 5 3 ≡ some (25, some (0, [14], none)) := by kernel_rfl
+example : sbLoopStats 1 5 3 ≡ some (20, some (0, [14], none)) := by kernel_rfl
 
 /-! ### 5. Axiom guards -/
 
@@ -568,6 +615,18 @@ example : sbLoopStats 1 5 3 ≡ some (25, some (0, [14], none)) := by kernel_rfl
 #print axioms Sonatina.VerifiedBytecode.goes_straight
 
 /-! #### `Sonatina.EvmStackRun` and `Sonatina.EvmLowerEquations` -/
+
+/-- info: 'Sonatina.runSymStackRun' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.runSymStackRun
+
+/-- info: 'Sonatina.popsRun' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.popsRun
+
+/-- info: 'Sonatina.pops_stackRun' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.pops_stackRun
 
 /-- info: 'Sonatina.shuffleRun' does not depend on any axioms -/
 #guard_msgs in
@@ -694,6 +753,14 @@ example : sbLoopStats 1 5 3 ≡ some (25, some (0, [14], none)) := by kernel_rfl
 /-- info: 'Sonatina.Checks.EvmLowerSim.spreadRun' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.Checks.EvmLowerSim.spreadRun
+
+/-- info: 'Sonatina.Checks.EvmLowerSim.rev16Run' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.Checks.EvmLowerSim.rev16Run
+
+/-- info: 'Sonatina.Checks.EvmLowerSim.dropDup16Run' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.Checks.EvmLowerSim.dropDup16Run
 
 /-- info: 'Sonatina.Checks.EvmLowerSim.oaChainCheck' does not depend on any axioms -/
 #guard_msgs in

@@ -106,7 +106,7 @@ example : runOf (listing sharedAdd) cd 8 (([0, b], mem), h) ≡
 /-! ### 3. The run of the machine -/
 
 /-- The opcode number at the end of the machine code. -/
-example : pcAfter addr (listing sharedAdd) = 43 ∧ code.length = 43 := by decide +kernel
+example : pcAfter addr (listing sharedAdd) = 37 ∧ code.length = 37 := by decide +kernel
 
 /-- The machine reaches the end of the machine code from a true condition. -/
 theorem reaches_product :
@@ -125,14 +125,14 @@ theorem reaches_difference :
 /-- The run of the machine with a true condition: the stack at the end has the product, and the
 storage is the storage of the start. -/
 theorem goes_product :
-    Machine.Goes cd code ⟨0, [c + 1, b], mem, σ⟩ ⟨43, [product b], mem, σ⟩ := by
+    Machine.Goes cd code ⟨0, [c + 1, b], mem, σ⟩ ⟨37, [product b], mem, σ⟩ := by
   obtain ⟨σ', hT, hg, _⟩ := reaches_product cd c b mem σ
   rw [hT.unique (Heap.total_total σ)] at hg
   exact hg
 
 /-- The run of the machine with a false condition: the stack at the end has the difference. -/
 theorem goes_difference :
-    Machine.Goes cd code ⟨0, [0, b], mem, σ⟩ ⟨43, [difference b], mem, σ⟩ := by
+    Machine.Goes cd code ⟨0, [0, b], mem, σ⟩ ⟨37, [difference b], mem, σ⟩ := by
   obtain ⟨σ', hT, hg, _⟩ := reaches_difference cd b mem σ
   rw [hT.unique (Heap.total_total σ)] at hg
   exact hg

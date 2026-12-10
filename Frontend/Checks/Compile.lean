@@ -40,21 +40,21 @@ def layoutOfTransition (name : String) : Option (List Nat × List (Nat × Nat)) 
   | .ok c => some (c.layout.slots, c.layout.arrays)
   | .error _ => none
 
-#guard sizeOf "update" = some (121, 130)
-#guard sizeOf "larger" = some (111, 123)
-#guard sizeOf "sum" = some (201, 219)
-#guard sizeOf "guarded" = some (306, 328)
-#guard sizeOf "lazy" = some (281, 303)
-#guard sizeOf "choose" = some (159, 177)
-#guard sizeOf "put" = some (115, 134)
-#guard sizeOf "fill" = some (119, 140)
-#guard sizeOf "pay" = some (84, 93)
-#guard sizeOf "blocks" = some (217, 233)
+#guard sizeOf "update" = some (60, 69)
+#guard sizeOf "larger" = some (59, 71)
+#guard sizeOf "sum" = some (86, 104)
+#guard sizeOf "guarded" = some (127, 149)
+#guard sizeOf "lazy" = some (119, 141)
+#guard sizeOf "choose" = some (75, 93)
+#guard sizeOf "put" = some (69, 88)
+#guard sizeOf "fill" = some (71, 92)
+#guard sizeOf "pay" = some (46, 55)
+#guard sizeOf "blocks" = some (80, 96)
 
 -- The bytes of a transition are the bytes of its opcodes.
 #guard (reasonOf (compileTransition demo "pay")).isNone
 #guard match transitionBytes demo "pay" with
-  | .ok bytes => bytes.length = 93
+  | .ok bytes => bytes.length = 55
   | .error _ => false
 
 -- The storage of the contract: `total` at the slot `0`, `cells` at the four slots from `1`,

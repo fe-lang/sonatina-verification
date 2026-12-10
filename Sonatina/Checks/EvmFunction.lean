@@ -116,14 +116,13 @@ example : functionSuffix mulAdd =
       .plain .ret, .label revertLabel, .plain .push0, .plain .push0, .plain .revert] :=
   rfl
 
-/-- The bytes of `mulAdd`. The first 15 bytes are the prefix, with the address `0x0035` of the
-revert. The next 31 bytes are the body, which has no `JUMP` and no `JUMPDEST`. The last 11
-bytes are the suffix, with the `JUMPDEST` of the revert at `0x35`. -/
+/-- The bytes of `mulAdd`. The first 15 bytes are the prefix, with the address `0x0021` of the
+revert. The next 11 bytes are the body, which has no `JUMP` and no `JUMPDEST`. The last 11
+bytes are the suffix, with the `JUMPDEST` of the revert at `0x21`. -/
 example : functionBytes mulAdd =
-    some [0x60, 0x44, 0x36, 0x10, 0x61, 0x00, 0x35, 0x57, 0x5f, 0x60, 0x24, 0x35, 0x60, 0x04,
-      0x35, 0x80, 0x82, 0x82, 0x84, 0x93, 0x50, 0x93, 0x50, 0x93, 0x50, 0x02, 0x80, 0x83, 0x83,
-      0x84, 0x93, 0x50, 0x93, 0x50, 0x93, 0x50, 0x01, 0x80, 0x83, 0x83, 0x92, 0x50, 0x92, 0x50,
-      0x92, 0x50, 0x82, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3, 0x5b, 0x5f, 0x5f, 0xfd] := by
+    some [0x60, 0x44, 0x36, 0x10, 0x61, 0x00, 0x21, 0x57, 0x5f, 0x60, 0x24, 0x35, 0x60, 0x04,
+      0x35, 0x90, 0x91, 0x50, 0x81, 0x81, 0x02, 0x81, 0x90, 0x01, 0x91, 0x90, 0x82, 0x5f, 0x52,
+      0x60, 0x20, 0x5f, 0xf3, 0x5b, 0x5f, 0x5f, 0xfd] := by
   decide +kernel
 
 /-! ### Runs -/
@@ -191,10 +190,10 @@ def report (code : Option (List Opcode)) (cs : List Call) : Option Report :=
 /-- The calls of `mulAdd`. -/
 def mulAddCalls : List Call := [call 0 [3, 4], call 0 [0, 0], call 0 [2 ^ 255, 2]]
 
-/-- The code of `mulAdd` has 51 opcodes and 57 bytes. Its runs are the runs of the function,
+/-- The code of `mulAdd` has 31 opcodes and 37 bytes. Its runs are the runs of the function,
 and the call with 67 bytes of data reverts. -/
 example : report (compileFunction mulAdd) (mulAddCalls ++ [short (call 0 [3, 4])]) =
-    some ⟨51, 57, mulAddCalls.map (sourceRun mulAdd) ++ [some none]⟩ := by
+    some ⟨31, 37, mulAddCalls.map (sourceRun mulAdd) ++ [some none]⟩ := by
   decide +kernel
 
 /-- The product wraps at `2 ^ 256`. -/
@@ -206,10 +205,10 @@ example : mulAddCalls.map (sourceRun mulAdd) =
 /-- The calls of `sumLoop`. -/
 def sumLoopCalls : List Call := [call 0 [4], call 0 [0], call 0 [10]]
 
-/-- The code of `sumLoop` has 87 opcodes and 104 bytes. Its runs are the runs of the
+/-- The code of `sumLoop` has 50 opcodes and 67 bytes. Its runs are the runs of the
 function, and the call with 35 bytes of data reverts. -/
 example : report (compileFunction sumLoop) (sumLoopCalls ++ [short (call 0 [4])]) =
-    some ⟨87, 104, sumLoopCalls.map (sourceRun sumLoop) ++ [some none]⟩ := by
+    some ⟨50, 67, sumLoopCalls.map (sourceRun sumLoop) ++ [some none]⟩ := by
   decide +kernel
 
 /-- The returned words are the sum and the counter at the end of the loop. -/
@@ -221,10 +220,10 @@ example : sumLoopCalls.map (sourceRun sumLoop) =
 /-- The calls of `deposit`, on the slot `0` with the word `5`. -/
 def depositCalls : List Call := [call 0 [42] 5, call 1 [42] 5]
 
-/-- The code of `deposit` has 42 opcodes and 48 bytes. Its runs are the runs of the function,
+/-- The code of `deposit` has 29 opcodes and 35 bytes. Its runs are the runs of the function,
 and the call with 35 bytes of data reverts. -/
 example : report (compileFunction deposit) (depositCalls ++ [short (call 0 [42] 5)]) =
-    some ⟨42, 48, depositCalls.map (sourceRun deposit) ++ [some none]⟩ := by
+    some ⟨29, 35, depositCalls.map (sourceRun deposit) ++ [some none]⟩ := by
   decide +kernel
 
 /-- The call with the value `0` writes the slot and returns no word, and the call with the
@@ -236,10 +235,10 @@ example : depositCalls.map (sourceRun deposit) =
 /-- The calls of `put`, on the array with the words `1`, `2`, `3`, `4`. -/
 def putCalls : List Call := [call 0 [3, 8] 0 [1, 2, 3, 4], call 0 [4, 8] 0 [1, 2, 3, 4]]
 
-/-- The code of `put` has 60 opcodes and 74 bytes. Its runs are the runs of the function, and
+/-- The code of `put` has 47 opcodes and 61 bytes. Its runs are the runs of the function, and
 the call with 67 bytes of data reverts. -/
 example : report (compileFunction put) (putCalls ++ [short (call 0 [3, 8] 0 [1, 2, 3, 4])]) =
-    some ⟨60, 74, putCalls.map (sourceRun put) ++ [some none]⟩ := by
+    some ⟨47, 61, putCalls.map (sourceRun put) ++ [some none]⟩ := by
   decide +kernel
 
 /-- The index `3` is in the array, and the call with the index `4` reverts in the body. -/
@@ -250,10 +249,10 @@ example : putCalls.map (sourceRun put) =
 /-- The calls of `fill`. -/
 def fillCalls : List Call := [call 0 [0, 4] 0 [9, 9, 9, 9], call 0 [0, 5], call 0 [2, 2]]
 
-/-- The code of `fill` has 101 opcodes and 122 bytes. Its runs are the runs of the function,
+/-- The code of `fill` has 60 opcodes and 81 bytes. Its runs are the runs of the function,
 and the call with 67 bytes of data reverts. -/
 example : report (compileFunction fill) (fillCalls ++ [short (call 0 [0, 4])]) =
-    some ⟨101, 122, fillCalls.map (sourceRun fill) ++ [some none]⟩ := by
+    some ⟨60, 81, fillCalls.map (sourceRun fill) ++ [some none]⟩ := by
   decide +kernel
 
 /-- Four rounds write the array, a fifth round has the index `4` and reverts in the body, and
@@ -273,15 +272,15 @@ def listingBytes (f : SFun) : Option Nat :=
         (encode (assemble (functionPrefix f ++ l ++ s))).length
 
 /-- The numbers for `mulAdd`, `sumLoop`, `deposit`, `put`, and `fill`. The machine code of each
-function, with fallthrough in the body, has 57, 104, 48, 74, and 122 bytes. -/
+function, with fallthrough in the body, has 37, 67, 35, 61, and 81 bytes. -/
 example : [mulAdd, sumLoop, deposit, put, fill].map listingBytes =
-    [some 72, some 133, some 88, some 89, some 161] := by
+    [some 52, some 96, some 75, some 76, some 120] := by
   decide +kernel
 
-/-- `sumLoop` has 133 bytes with the listing of the diagram as the body, and its machine code
-has 104 bytes. -/
+/-- `sumLoop` has 96 bytes with the listing of the diagram as the body, and its machine code
+has 67 bytes. -/
 example : (listingBytes sumLoop, (functionBytes sumLoop).map List.length) =
-    (some 133, some 104) := by
+    (some 96, some 67) := by
   decide +kernel
 
 /-! ### A diagram with one output word -/

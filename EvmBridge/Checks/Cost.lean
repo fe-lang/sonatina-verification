@@ -34,10 +34,10 @@ the argument words of the run. The boxes, the opcodes, and the bytes are the fie
 
 | program     | form                                     | boxes | opcodes | bytes | `[3]` | `[0]` |
 |-------------|------------------------------------------|-------|---------|-------|-------|-------|
-| `rolled`    | one test for entry and repeat (Fig. 5.8) | 3     | 41      | 52    | 253   | 85    |
-| `unpeeled`  | the first round outside the loop         | 6     | 57      | 72    | 241   | 84    |
-| `unrolled2` | two rounds for a back edge (Fig. 5.9(b)) | 6     | 57      | 72    | 229   | 85    |
-| `pipelined` | the body ahead of the test (Fig. 5.9(a)) | 3     | 64      | 75    | 467   | 155   |
+| `rolled`    | one test for entry and repeat (Fig. 5.8) | 3     | 35      | 46    | 221   | 77    |
+| `unpeeled`  | the first round outside the loop         | 6     | 48      | 63    | 209   | 76    |
+| `unrolled2` | two rounds for a back edge (Fig. 5.9(b)) | 6     | 48      | 63    | 197   | 77    |
+| `pipelined` | the body ahead of the test (Fig. 5.9(a)) | 3     | 41      | 52    | 282   | 105   |
 
 - `rolled` has the fewest opcodes and the fewest bytes of the four programs.
 - At `[3]`, `unrolled2` uses the least gas, `unpeeled` uses 12 more, and `rolled` uses 24 more.
@@ -55,14 +55,14 @@ with a revert.
 
 | program          | place of `inv`  | boxes | opcodes | bytes | `[8, 1]` | `[0, 1]` | `[7, 1]` |
 |------------------|-----------------|-------|---------|-------|----------|----------|----------|
-| `invRolled`      | in the loop     | 4     | 78      | 93    | 624      | 112      | 534      |
-| `invHoisted`     | before the test | 4     | 87      | 102   | 606      | 150      | 503      |
-| `invPeelGuarded` | under the test  | 6     | 106     | 125   | 586      | 111      | 495      |
+| `invRolled`      | in the loop     | 4     | 49      | 64    | 388      | 88       | 322      |
+| `invHoisted`     | before the test | 4     | 53      | 68    | 381      | 105      | 313      |
+| `invPeelGuarded` | under the test  | 6     | 63      | 82    | 366      | 87       | 310      |
 
 - `invRolled` has the fewest opcodes and bytes, and `invPeelGuarded` has the most.
 - At `[8, 1]` and at `[7, 1]`, `invRolled` uses the most gas and `invPeelGuarded` uses the
   least.
-- At `[0, 1]`, `invHoisted` uses the most gas, 38 more than `invRolled`, and `invPeelGuarded`
+- At `[0, 1]`, `invHoisted` uses the most gas, 17 more than `invRolled`, and `invPeelGuarded`
   uses 1 less than `invRolled`.
 
 ### Fig. 5.7, at the arguments `[P1, P2, 5]`
@@ -71,32 +71,31 @@ The program of a diagram `w` is `fig57Program w`. The header of a gas column is 
 
 | diagram           | boxes | opcodes | bytes | `[1, 1]` | `[1, 0]` | `[0, 1]` | `[0, 0]` |
 |-------------------|-------|---------|-------|----------|----------|----------|----------|
-| `fig57aShareX`    | 7     | 96      | 121   | 165      | 165      | 174      | 173      |
-| `fig57aShareA`    | 7     | 90      | 115   | 138      | 138      | 173      | 158      |
-| `fig57bSpec`      | 6     | 119     | 143   | 233      | 233      | 259      | 275      |
-| `fig57cTwoMoves`  | 8     | 122     | 146   | 229      | 229      | 244      | 237      |
-| `fig57cOneMove`   | 8     | 112     | 137   | 202      | 202      | 243      | 206      |
-| `fig57ParaBypass` | 6     | 110     | 144   | 195      | 195      | 186      | 203      |
+| `fig57aShareX`    | 7     | 61      | 86    | 128      | 128      | 140      | 139      |
+| `fig57aShareA`    | 7     | 60      | 85    | 114      | 114      | 139      | 137      |
+| `fig57bSpec`      | 6     | 66      | 90    | 136      | 136      | 168      | 174      |
+| `fig57cTwoMoves`  | 8     | 65      | 89    | 140      | 140      | 163      | 151      |
+| `fig57cOneMove`   | 8     | 64      | 89    | 123      | 123      | 162      | 146      |
+| `fig57ParaBypass` | 6     | 75      | 109   | 158      | 158      | 152      | 169      |
 
 - Each program uses the same gas at `[1, 1]` and at `[1, 0]`.
-- `fig57aShareA` has the fewest opcodes and bytes, and `fig57cTwoMoves` has the most.
-- `fig57aShareA` uses the least gas at each run, and `fig57bSpec` uses the most gas at each
-  run.
+- `fig57aShareA` has the fewest opcodes and bytes, and `fig57ParaBypass` has the most.
+- `fig57aShareA` uses the least gas at each run. `fig57ParaBypass` uses the most gas at
+  `[1, 1]` and `[1, 0]`, and `fig57bSpec` uses the most gas at `[0, 1]` and `[0, 0]`.
 - `fig57ParaBypass` has one box less than `fig57aShareX` and `fig57aShareA`. Its program has 23
-  bytes more than the first and 29 bytes more than the second, and it uses more gas than each
-  of the two at each run: 30, 30, 12, and 30 more than the first, and 57, 57, 13, and 45 more
+  bytes more than the first and 24 bytes more than the second, and it uses more gas than each
+  of the two at each run: 30, 30, 12, and 30 more than the first, and 44, 44, 13, and 32 more
   than the second.
-- `fig57ParaBypass` uses less gas at each run than `fig57bSpec`, `fig57cTwoMoves`, and
-  `fig57cOneMove`. It has fewer opcodes than each of the three; it has 1 byte more than
-  `fig57bSpec`, 7 bytes more than `fig57cOneMove`, and 2 bytes less than `fig57cTwoMoves`.
+- `fig57ParaBypass` uses less gas than `fig57bSpec` at `[0, 1]` and `[0, 0]`, and less gas than
+  `fig57cTwoMoves` and `fig57cOneMove` at `[0, 1]`.
 - The program of `fig57ParaBypass` has one `JUMP` to an address from the stack, and each other
   program of the three tables has none (the field `dynamicJumps` of the rows).
 
 ### The code between the boxes
 
-- The words of a route between two boxes move by one shuffle of the stack (`shuffle`): a `DUP`
-  for each word of the destination, and then one `SWAP` and one `POP` for each word below
-  them; a route whose words are in place has no code.
+- The words of a route between two boxes move by one in-place stack shuffle (`shuffle`)
+  synthesized from `DUP`, `SWAP`, and `POP` opcodes (with no code when the words are in place,
+  and `POP`s when no word is kept).
 - A jump to the block that comes next in the program is absent (`fallthrough`): no program of
   the three tables has a `JUMP` to the next opcode (the field `nextJumps` of the rows).
 
@@ -116,196 +115,196 @@ open Sonatina.Checks.M3 (fig57aShareX fig57aShareA fig57bSpec fig57cTwoMoves fig
 
 /-! #### `rolled` -/
 
-#guard evmRun rolled 100000 0 [3] [] = .returned 253 [0] []
-#guard entryRun rolled 1000 0 [3] [] = .returned 253 [0] []
-#guard evmRun rolled 252 0 [3] [] = .outOfGas
+#guard evmRun rolled 100000 0 [3] [] = .returned 221 [0] []
+#guard entryRun rolled 1000 0 [3] [] = .returned 221 [0] []
+#guard evmRun rolled 220 0 [3] [] = .outOfGas
 
-#guard evmRun rolled 100000 0 [0] [] = .returned 85 [0] []
-#guard entryRun rolled 1000 0 [0] [] = .returned 85 [0] []
-#guard evmRun rolled 84 0 [0] [] = .outOfGas
+#guard evmRun rolled 100000 0 [0] [] = .returned 77 [0] []
+#guard entryRun rolled 1000 0 [0] [] = .returned 77 [0] []
+#guard evmRun rolled 76 0 [0] [] = .outOfGas
 
 /-! #### `unpeeled` -/
 
-#guard evmRun unpeeled 100000 0 [3] [] = .returned 241 [0] []
-#guard entryRun unpeeled 1000 0 [3] [] = .returned 241 [0] []
-#guard evmRun unpeeled 240 0 [3] [] = .outOfGas
+#guard evmRun unpeeled 100000 0 [3] [] = .returned 209 [0] []
+#guard entryRun unpeeled 1000 0 [3] [] = .returned 209 [0] []
+#guard evmRun unpeeled 208 0 [3] [] = .outOfGas
 
-#guard evmRun unpeeled 100000 0 [0] [] = .returned 84 [0] []
-#guard entryRun unpeeled 1000 0 [0] [] = .returned 84 [0] []
-#guard evmRun unpeeled 83 0 [0] [] = .outOfGas
+#guard evmRun unpeeled 100000 0 [0] [] = .returned 76 [0] []
+#guard entryRun unpeeled 1000 0 [0] [] = .returned 76 [0] []
+#guard evmRun unpeeled 75 0 [0] [] = .outOfGas
 
 /-! #### `unrolled2` -/
 
-#guard evmRun unrolled2 100000 0 [3] [] = .returned 229 [0] []
-#guard entryRun unrolled2 1000 0 [3] [] = .returned 229 [0] []
-#guard evmRun unrolled2 228 0 [3] [] = .outOfGas
+#guard evmRun unrolled2 100000 0 [3] [] = .returned 197 [0] []
+#guard entryRun unrolled2 1000 0 [3] [] = .returned 197 [0] []
+#guard evmRun unrolled2 196 0 [3] [] = .outOfGas
 
-#guard evmRun unrolled2 100000 0 [0] [] = .returned 85 [0] []
-#guard entryRun unrolled2 1000 0 [0] [] = .returned 85 [0] []
-#guard evmRun unrolled2 84 0 [0] [] = .outOfGas
+#guard evmRun unrolled2 100000 0 [0] [] = .returned 77 [0] []
+#guard entryRun unrolled2 1000 0 [0] [] = .returned 77 [0] []
+#guard evmRun unrolled2 76 0 [0] [] = .outOfGas
 
 /-! #### `pipelined` -/
 
-#guard evmRun pipelined 100000 0 [3] [] = .returned 467 [0] []
-#guard entryRun pipelined 1000 0 [3] [] = .returned 467 [0] []
-#guard evmRun pipelined 466 0 [3] [] = .outOfGas
+#guard evmRun pipelined 100000 0 [3] [] = .returned 282 [0] []
+#guard entryRun pipelined 1000 0 [3] [] = .returned 282 [0] []
+#guard evmRun pipelined 281 0 [3] [] = .outOfGas
 
-#guard evmRun pipelined 100000 0 [0] [] = .returned 155 [0] []
-#guard entryRun pipelined 1000 0 [0] [] = .returned 155 [0] []
-#guard evmRun pipelined 154 0 [0] [] = .outOfGas
+#guard evmRun pipelined 100000 0 [0] [] = .returned 105 [0] []
+#guard entryRun pipelined 1000 0 [0] [] = .returned 105 [0] []
+#guard evmRun pipelined 104 0 [0] [] = .outOfGas
 
 /-! ### The realizations of `while (pos x) { x := step x (inv k) }` -/
 
 /-! #### `invRolled` -/
 
-#guard evmRun invRolled 100000 0 [8, 1] [] = .returned 624 [0] []
-#guard entryRun invRolled 1000 0 [8, 1] [] = .returned 624 [0] []
-#guard evmRun invRolled 623 0 [8, 1] [] = .outOfGas
+#guard evmRun invRolled 100000 0 [8, 1] [] = .returned 388 [0] []
+#guard entryRun invRolled 1000 0 [8, 1] [] = .returned 388 [0] []
+#guard evmRun invRolled 387 0 [8, 1] [] = .outOfGas
 
-#guard evmRun invRolled 100000 0 [0, 1] [] = .returned 112 [0] []
-#guard entryRun invRolled 1000 0 [0, 1] [] = .returned 112 [0] []
-#guard evmRun invRolled 111 0 [0, 1] [] = .outOfGas
+#guard evmRun invRolled 100000 0 [0, 1] [] = .returned 88 [0] []
+#guard entryRun invRolled 1000 0 [0, 1] [] = .returned 88 [0] []
+#guard evmRun invRolled 87 0 [0, 1] [] = .outOfGas
 
-#guard evmRun invRolled 100000 0 [7, 1] [] = .reverted 534
-#guard entryRun invRolled 1000 0 [7, 1] [] = .reverted 534
-#guard evmRun invRolled 533 0 [7, 1] [] = .outOfGas
+#guard evmRun invRolled 100000 0 [7, 1] [] = .reverted 322
+#guard entryRun invRolled 1000 0 [7, 1] [] = .reverted 322
+#guard evmRun invRolled 321 0 [7, 1] [] = .outOfGas
 
 /-! #### `invHoisted` -/
 
-#guard evmRun invHoisted 100000 0 [8, 1] [] = .returned 606 [0] []
-#guard entryRun invHoisted 1000 0 [8, 1] [] = .returned 606 [0] []
-#guard evmRun invHoisted 605 0 [8, 1] [] = .outOfGas
+#guard evmRun invHoisted 100000 0 [8, 1] [] = .returned 381 [0] []
+#guard entryRun invHoisted 1000 0 [8, 1] [] = .returned 381 [0] []
+#guard evmRun invHoisted 380 0 [8, 1] [] = .outOfGas
 
-#guard evmRun invHoisted 100000 0 [0, 1] [] = .returned 150 [0] []
-#guard entryRun invHoisted 1000 0 [0, 1] [] = .returned 150 [0] []
-#guard evmRun invHoisted 149 0 [0, 1] [] = .outOfGas
+#guard evmRun invHoisted 100000 0 [0, 1] [] = .returned 105 [0] []
+#guard entryRun invHoisted 1000 0 [0, 1] [] = .returned 105 [0] []
+#guard evmRun invHoisted 104 0 [0, 1] [] = .outOfGas
 
-#guard evmRun invHoisted 100000 0 [7, 1] [] = .reverted 503
-#guard entryRun invHoisted 1000 0 [7, 1] [] = .reverted 503
-#guard evmRun invHoisted 502 0 [7, 1] [] = .outOfGas
+#guard evmRun invHoisted 100000 0 [7, 1] [] = .reverted 313
+#guard entryRun invHoisted 1000 0 [7, 1] [] = .reverted 313
+#guard evmRun invHoisted 312 0 [7, 1] [] = .outOfGas
 
 /-! #### `invPeelGuarded` -/
 
-#guard evmRun invPeelGuarded 100000 0 [8, 1] [] = .returned 586 [0] []
-#guard entryRun invPeelGuarded 1000 0 [8, 1] [] = .returned 586 [0] []
-#guard evmRun invPeelGuarded 585 0 [8, 1] [] = .outOfGas
+#guard evmRun invPeelGuarded 100000 0 [8, 1] [] = .returned 366 [0] []
+#guard entryRun invPeelGuarded 1000 0 [8, 1] [] = .returned 366 [0] []
+#guard evmRun invPeelGuarded 365 0 [8, 1] [] = .outOfGas
 
-#guard evmRun invPeelGuarded 100000 0 [0, 1] [] = .returned 111 [0] []
-#guard entryRun invPeelGuarded 1000 0 [0, 1] [] = .returned 111 [0] []
-#guard evmRun invPeelGuarded 110 0 [0, 1] [] = .outOfGas
+#guard evmRun invPeelGuarded 100000 0 [0, 1] [] = .returned 87 [0] []
+#guard entryRun invPeelGuarded 1000 0 [0, 1] [] = .returned 87 [0] []
+#guard evmRun invPeelGuarded 86 0 [0, 1] [] = .outOfGas
 
-#guard evmRun invPeelGuarded 100000 0 [7, 1] [] = .reverted 495
-#guard entryRun invPeelGuarded 1000 0 [7, 1] [] = .reverted 495
-#guard evmRun invPeelGuarded 494 0 [7, 1] [] = .outOfGas
+#guard evmRun invPeelGuarded 100000 0 [7, 1] [] = .reverted 310
+#guard entryRun invPeelGuarded 1000 0 [7, 1] [] = .reverted 310
+#guard evmRun invPeelGuarded 309 0 [7, 1] [] = .outOfGas
 
 /-! ### The arrangements of Fig. 5.7 -/
 
 /-! #### `fig57aShareX` -/
 
-#guard evmRun (fig57Program fig57aShareX) 100000 0 [1, 1, 5] [] = .returned 165 [6, 15] []
-#guard entryRun (fig57Program fig57aShareX) 1000 0 [1, 1, 5] [] = .returned 165 [6, 15] []
-#guard evmRun (fig57Program fig57aShareX) 164 0 [1, 1, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57aShareX) 100000 0 [1, 1, 5] [] = .returned 128 [6, 15] []
+#guard entryRun (fig57Program fig57aShareX) 1000 0 [1, 1, 5] [] = .returned 128 [6, 15] []
+#guard evmRun (fig57Program fig57aShareX) 127 0 [1, 1, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57aShareX) 100000 0 [1, 0, 5] [] = .returned 165 [6, 15] []
-#guard entryRun (fig57Program fig57aShareX) 1000 0 [1, 0, 5] [] = .returned 165 [6, 15] []
-#guard evmRun (fig57Program fig57aShareX) 164 0 [1, 0, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57aShareX) 100000 0 [1, 0, 5] [] = .returned 128 [6, 15] []
+#guard entryRun (fig57Program fig57aShareX) 1000 0 [1, 0, 5] [] = .returned 128 [6, 15] []
+#guard evmRun (fig57Program fig57aShareX) 127 0 [1, 0, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57aShareX) 100000 0 [0, 1, 5] [] = .returned 174 [7, 15] []
-#guard entryRun (fig57Program fig57aShareX) 1000 0 [0, 1, 5] [] = .returned 174 [7, 15] []
-#guard evmRun (fig57Program fig57aShareX) 173 0 [0, 1, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57aShareX) 100000 0 [0, 1, 5] [] = .returned 140 [7, 15] []
+#guard entryRun (fig57Program fig57aShareX) 1000 0 [0, 1, 5] [] = .returned 140 [7, 15] []
+#guard evmRun (fig57Program fig57aShareX) 139 0 [0, 1, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57aShareX) 100000 0 [0, 0, 5] [] = .returned 173 [6, 25] []
-#guard entryRun (fig57Program fig57aShareX) 1000 0 [0, 0, 5] [] = .returned 173 [6, 25] []
-#guard evmRun (fig57Program fig57aShareX) 172 0 [0, 0, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57aShareX) 100000 0 [0, 0, 5] [] = .returned 139 [6, 25] []
+#guard entryRun (fig57Program fig57aShareX) 1000 0 [0, 0, 5] [] = .returned 139 [6, 25] []
+#guard evmRun (fig57Program fig57aShareX) 138 0 [0, 0, 5] [] = .outOfGas
 
 /-! #### `fig57aShareA` -/
 
-#guard evmRun (fig57Program fig57aShareA) 100000 0 [1, 1, 5] [] = .returned 138 [6, 15] []
-#guard entryRun (fig57Program fig57aShareA) 1000 0 [1, 1, 5] [] = .returned 138 [6, 15] []
-#guard evmRun (fig57Program fig57aShareA) 137 0 [1, 1, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57aShareA) 100000 0 [1, 1, 5] [] = .returned 114 [6, 15] []
+#guard entryRun (fig57Program fig57aShareA) 1000 0 [1, 1, 5] [] = .returned 114 [6, 15] []
+#guard evmRun (fig57Program fig57aShareA) 113 0 [1, 1, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57aShareA) 100000 0 [1, 0, 5] [] = .returned 138 [6, 15] []
-#guard entryRun (fig57Program fig57aShareA) 1000 0 [1, 0, 5] [] = .returned 138 [6, 15] []
-#guard evmRun (fig57Program fig57aShareA) 137 0 [1, 0, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57aShareA) 100000 0 [1, 0, 5] [] = .returned 114 [6, 15] []
+#guard entryRun (fig57Program fig57aShareA) 1000 0 [1, 0, 5] [] = .returned 114 [6, 15] []
+#guard evmRun (fig57Program fig57aShareA) 113 0 [1, 0, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57aShareA) 100000 0 [0, 1, 5] [] = .returned 173 [7, 15] []
-#guard entryRun (fig57Program fig57aShareA) 1000 0 [0, 1, 5] [] = .returned 173 [7, 15] []
-#guard evmRun (fig57Program fig57aShareA) 172 0 [0, 1, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57aShareA) 100000 0 [0, 1, 5] [] = .returned 139 [7, 15] []
+#guard entryRun (fig57Program fig57aShareA) 1000 0 [0, 1, 5] [] = .returned 139 [7, 15] []
+#guard evmRun (fig57Program fig57aShareA) 138 0 [0, 1, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57aShareA) 100000 0 [0, 0, 5] [] = .returned 158 [6, 25] []
-#guard entryRun (fig57Program fig57aShareA) 1000 0 [0, 0, 5] [] = .returned 158 [6, 25] []
-#guard evmRun (fig57Program fig57aShareA) 157 0 [0, 0, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57aShareA) 100000 0 [0, 0, 5] [] = .returned 137 [6, 25] []
+#guard entryRun (fig57Program fig57aShareA) 1000 0 [0, 0, 5] [] = .returned 137 [6, 25] []
+#guard evmRun (fig57Program fig57aShareA) 136 0 [0, 0, 5] [] = .outOfGas
 
 /-! #### `fig57bSpec` -/
 
-#guard evmRun (fig57Program fig57bSpec) 100000 0 [1, 1, 5] [] = .returned 233 [6, 15] []
-#guard entryRun (fig57Program fig57bSpec) 1000 0 [1, 1, 5] [] = .returned 233 [6, 15] []
-#guard evmRun (fig57Program fig57bSpec) 232 0 [1, 1, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57bSpec) 100000 0 [1, 1, 5] [] = .returned 136 [6, 15] []
+#guard entryRun (fig57Program fig57bSpec) 1000 0 [1, 1, 5] [] = .returned 136 [6, 15] []
+#guard evmRun (fig57Program fig57bSpec) 135 0 [1, 1, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57bSpec) 100000 0 [1, 0, 5] [] = .returned 233 [6, 15] []
-#guard entryRun (fig57Program fig57bSpec) 1000 0 [1, 0, 5] [] = .returned 233 [6, 15] []
-#guard evmRun (fig57Program fig57bSpec) 232 0 [1, 0, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57bSpec) 100000 0 [1, 0, 5] [] = .returned 136 [6, 15] []
+#guard entryRun (fig57Program fig57bSpec) 1000 0 [1, 0, 5] [] = .returned 136 [6, 15] []
+#guard evmRun (fig57Program fig57bSpec) 135 0 [1, 0, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57bSpec) 100000 0 [0, 1, 5] [] = .returned 259 [7, 15] []
-#guard entryRun (fig57Program fig57bSpec) 1000 0 [0, 1, 5] [] = .returned 259 [7, 15] []
-#guard evmRun (fig57Program fig57bSpec) 258 0 [0, 1, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57bSpec) 100000 0 [0, 1, 5] [] = .returned 168 [7, 15] []
+#guard entryRun (fig57Program fig57bSpec) 1000 0 [0, 1, 5] [] = .returned 168 [7, 15] []
+#guard evmRun (fig57Program fig57bSpec) 167 0 [0, 1, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57bSpec) 100000 0 [0, 0, 5] [] = .returned 275 [6, 25] []
-#guard entryRun (fig57Program fig57bSpec) 1000 0 [0, 0, 5] [] = .returned 275 [6, 25] []
-#guard evmRun (fig57Program fig57bSpec) 274 0 [0, 0, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57bSpec) 100000 0 [0, 0, 5] [] = .returned 174 [6, 25] []
+#guard entryRun (fig57Program fig57bSpec) 1000 0 [0, 0, 5] [] = .returned 174 [6, 25] []
+#guard evmRun (fig57Program fig57bSpec) 173 0 [0, 0, 5] [] = .outOfGas
 
 /-! #### `fig57cTwoMoves` -/
 
-#guard evmRun (fig57Program fig57cTwoMoves) 100000 0 [1, 1, 5] [] = .returned 229 [6, 15] []
-#guard entryRun (fig57Program fig57cTwoMoves) 1000 0 [1, 1, 5] [] = .returned 229 [6, 15] []
-#guard evmRun (fig57Program fig57cTwoMoves) 228 0 [1, 1, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57cTwoMoves) 100000 0 [1, 1, 5] [] = .returned 140 [6, 15] []
+#guard entryRun (fig57Program fig57cTwoMoves) 1000 0 [1, 1, 5] [] = .returned 140 [6, 15] []
+#guard evmRun (fig57Program fig57cTwoMoves) 139 0 [1, 1, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57cTwoMoves) 100000 0 [1, 0, 5] [] = .returned 229 [6, 15] []
-#guard entryRun (fig57Program fig57cTwoMoves) 1000 0 [1, 0, 5] [] = .returned 229 [6, 15] []
-#guard evmRun (fig57Program fig57cTwoMoves) 228 0 [1, 0, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57cTwoMoves) 100000 0 [1, 0, 5] [] = .returned 140 [6, 15] []
+#guard entryRun (fig57Program fig57cTwoMoves) 1000 0 [1, 0, 5] [] = .returned 140 [6, 15] []
+#guard evmRun (fig57Program fig57cTwoMoves) 139 0 [1, 0, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57cTwoMoves) 100000 0 [0, 1, 5] [] = .returned 244 [7, 15] []
-#guard entryRun (fig57Program fig57cTwoMoves) 1000 0 [0, 1, 5] [] = .returned 244 [7, 15] []
-#guard evmRun (fig57Program fig57cTwoMoves) 243 0 [0, 1, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57cTwoMoves) 100000 0 [0, 1, 5] [] = .returned 163 [7, 15] []
+#guard entryRun (fig57Program fig57cTwoMoves) 1000 0 [0, 1, 5] [] = .returned 163 [7, 15] []
+#guard evmRun (fig57Program fig57cTwoMoves) 162 0 [0, 1, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57cTwoMoves) 100000 0 [0, 0, 5] [] = .returned 237 [6, 25] []
-#guard entryRun (fig57Program fig57cTwoMoves) 1000 0 [0, 0, 5] [] = .returned 237 [6, 25] []
-#guard evmRun (fig57Program fig57cTwoMoves) 236 0 [0, 0, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57cTwoMoves) 100000 0 [0, 0, 5] [] = .returned 151 [6, 25] []
+#guard entryRun (fig57Program fig57cTwoMoves) 1000 0 [0, 0, 5] [] = .returned 151 [6, 25] []
+#guard evmRun (fig57Program fig57cTwoMoves) 150 0 [0, 0, 5] [] = .outOfGas
 
 /-! #### `fig57cOneMove` -/
 
-#guard evmRun (fig57Program fig57cOneMove) 100000 0 [1, 1, 5] [] = .returned 202 [6, 15] []
-#guard entryRun (fig57Program fig57cOneMove) 1000 0 [1, 1, 5] [] = .returned 202 [6, 15] []
-#guard evmRun (fig57Program fig57cOneMove) 201 0 [1, 1, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57cOneMove) 100000 0 [1, 1, 5] [] = .returned 123 [6, 15] []
+#guard entryRun (fig57Program fig57cOneMove) 1000 0 [1, 1, 5] [] = .returned 123 [6, 15] []
+#guard evmRun (fig57Program fig57cOneMove) 122 0 [1, 1, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57cOneMove) 100000 0 [1, 0, 5] [] = .returned 202 [6, 15] []
-#guard entryRun (fig57Program fig57cOneMove) 1000 0 [1, 0, 5] [] = .returned 202 [6, 15] []
-#guard evmRun (fig57Program fig57cOneMove) 201 0 [1, 0, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57cOneMove) 100000 0 [1, 0, 5] [] = .returned 123 [6, 15] []
+#guard entryRun (fig57Program fig57cOneMove) 1000 0 [1, 0, 5] [] = .returned 123 [6, 15] []
+#guard evmRun (fig57Program fig57cOneMove) 122 0 [1, 0, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57cOneMove) 100000 0 [0, 1, 5] [] = .returned 243 [7, 15] []
-#guard entryRun (fig57Program fig57cOneMove) 1000 0 [0, 1, 5] [] = .returned 243 [7, 15] []
-#guard evmRun (fig57Program fig57cOneMove) 242 0 [0, 1, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57cOneMove) 100000 0 [0, 1, 5] [] = .returned 162 [7, 15] []
+#guard entryRun (fig57Program fig57cOneMove) 1000 0 [0, 1, 5] [] = .returned 162 [7, 15] []
+#guard evmRun (fig57Program fig57cOneMove) 161 0 [0, 1, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57cOneMove) 100000 0 [0, 0, 5] [] = .returned 206 [6, 25] []
-#guard entryRun (fig57Program fig57cOneMove) 1000 0 [0, 0, 5] [] = .returned 206 [6, 25] []
-#guard evmRun (fig57Program fig57cOneMove) 205 0 [0, 0, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57cOneMove) 100000 0 [0, 0, 5] [] = .returned 146 [6, 25] []
+#guard entryRun (fig57Program fig57cOneMove) 1000 0 [0, 0, 5] [] = .returned 146 [6, 25] []
+#guard evmRun (fig57Program fig57cOneMove) 145 0 [0, 0, 5] [] = .outOfGas
 
 /-! #### `fig57ParaBypass` -/
 
-#guard evmRun (fig57Program fig57ParaBypass) 100000 0 [1, 1, 5] [] = .returned 195 [6, 15] []
-#guard entryRun (fig57Program fig57ParaBypass) 1000 0 [1, 1, 5] [] = .returned 195 [6, 15] []
-#guard evmRun (fig57Program fig57ParaBypass) 194 0 [1, 1, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57ParaBypass) 100000 0 [1, 1, 5] [] = .returned 158 [6, 15] []
+#guard entryRun (fig57Program fig57ParaBypass) 1000 0 [1, 1, 5] [] = .returned 158 [6, 15] []
+#guard evmRun (fig57Program fig57ParaBypass) 157 0 [1, 1, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57ParaBypass) 100000 0 [1, 0, 5] [] = .returned 195 [6, 15] []
-#guard entryRun (fig57Program fig57ParaBypass) 1000 0 [1, 0, 5] [] = .returned 195 [6, 15] []
-#guard evmRun (fig57Program fig57ParaBypass) 194 0 [1, 0, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57ParaBypass) 100000 0 [1, 0, 5] [] = .returned 158 [6, 15] []
+#guard entryRun (fig57Program fig57ParaBypass) 1000 0 [1, 0, 5] [] = .returned 158 [6, 15] []
+#guard evmRun (fig57Program fig57ParaBypass) 157 0 [1, 0, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57ParaBypass) 100000 0 [0, 1, 5] [] = .returned 186 [7, 15] []
-#guard entryRun (fig57Program fig57ParaBypass) 1000 0 [0, 1, 5] [] = .returned 186 [7, 15] []
-#guard evmRun (fig57Program fig57ParaBypass) 185 0 [0, 1, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57ParaBypass) 100000 0 [0, 1, 5] [] = .returned 152 [7, 15] []
+#guard entryRun (fig57Program fig57ParaBypass) 1000 0 [0, 1, 5] [] = .returned 152 [7, 15] []
+#guard evmRun (fig57Program fig57ParaBypass) 151 0 [0, 1, 5] [] = .outOfGas
 
-#guard evmRun (fig57Program fig57ParaBypass) 100000 0 [0, 0, 5] [] = .returned 203 [6, 25] []
-#guard entryRun (fig57Program fig57ParaBypass) 1000 0 [0, 0, 5] [] = .returned 203 [6, 25] []
-#guard evmRun (fig57Program fig57ParaBypass) 202 0 [0, 0, 5] [] = .outOfGas
+#guard evmRun (fig57Program fig57ParaBypass) 100000 0 [0, 0, 5] [] = .returned 169 [6, 25] []
+#guard entryRun (fig57Program fig57ParaBypass) 1000 0 [0, 0, 5] [] = .returned 169 [6, 25] []
+#guard evmRun (fig57Program fig57ParaBypass) 168 0 [0, 0, 5] [] = .outOfGas
 
 end Sonatina.Checks.EvmBridge

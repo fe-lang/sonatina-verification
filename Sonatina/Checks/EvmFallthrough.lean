@@ -105,45 +105,45 @@ example : listingSize (fallthrough (listing addOne)) = 3 := by decide +kernel
 
 /-- The loop: the pass removes five jumps and four binders. The binder of the branch box, the
 head of the loop, has the reference of the back edge, and the pass keeps it. -/
-example : kinds (listing sumLoop) = (45, 7, 7, 1, 0) := by decide +kernel
-example : kinds (fallthrough (listing sumLoop)) = (45, 3, 2, 1, 0) := by decide +kernel
-example : (listing sumLoop).length = 60 := by decide +kernel
-example : (fallthrough (listing sumLoop)).length = 51 := by decide +kernel
-example : listingSize (listing sumLoop) = 85 := by decide +kernel
-example : listingSize (fallthrough (listing sumLoop)) = 61 := by decide +kernel
+example : kinds (listing sumLoop) = (12, 7, 7, 1, 0) := by decide +kernel
+example : kinds (fallthrough (listing sumLoop)) = (12, 3, 2, 1, 0) := by decide +kernel
+example : (listing sumLoop).length = 27 := by decide +kernel
+example : (fallthrough (listing sumLoop)).length = 18 := by decide +kernel
+example : listingSize (listing sumLoop) = 52 := by decide +kernel
+example : listingSize (fallthrough (listing sumLoop)) = 28 := by decide +kernel
 
-/-- The bytes of the loop after the pass. The head of the loop is the `JUMPDEST` at `0x08`,
-the jump on the flag goes to the body at `0x16`, the code of the flag zero has the jump to the
-exit at `0x3c`, and the back edge is the jump to `0x08`. -/
+/-- The bytes of the loop after the pass. The head of the loop is the `JUMPDEST` at `0x03`,
+the jump on the flag goes to the body at `0x0d`, the code of the flag zero has the jump to the
+exit at `0x1b`, and the back edge is the jump to `0x03`. -/
 example : encode (assemble (fallthrough (listing sumLoop))) =
-    [ 0x5f, 0x81, 0x81, 0x83, 0x92, 0x50, 0x92, 0x50,
-      0x5b, 0x61, 0x00, 0x16, 0x57,
-      0x81, 0x90, 0x50, 0x90, 0x50, 0x61, 0x00, 0x3c, 0x56,
-      0x5b, 0x81, 0x81, 0x82, 0x92, 0x50, 0x92, 0x50, 0x01,
-      0x80, 0x82, 0x91, 0x50, 0x91, 0x50, 0x60, 0x01,
-      0x82, 0x81, 0x83, 0x92, 0x50, 0x92, 0x50, 0x92, 0x50, 0x03,
-      0x80, 0x82, 0x82, 0x92, 0x50, 0x92, 0x50, 0x61, 0x00, 0x08, 0x56,
+    [ 0x5f, 0x90, 0x80,
+      0x5b, 0x61, 0x00, 0x0d, 0x57,
+      0x50, 0x61, 0x00, 0x1b, 0x56,
+      0x5b, 0x80, 0x91, 0x01,
+      0x90, 0x60, 0x01,
+      0x90, 0x03,
+      0x80, 0x61, 0x00, 0x03, 0x56,
       0x5b ] := by decide +kernel
 
 /-- The shared addition: the pass removes three jumps and one binder. -/
-example : kinds (listing sharedAdd) = (17, 8, 7, 1, 2) := by decide +kernel
-example : kinds (fallthrough (listing sharedAdd)) = (17, 7, 4, 1, 2) := by decide +kernel
-example : (listing sharedAdd).length = 35 := by decide +kernel
-example : (fallthrough (listing sharedAdd)).length = 31 := by decide +kernel
-example : listingSize (listing sharedAdd) = 63 := by decide +kernel
-example : listingSize (fallthrough (listing sharedAdd)) = 50 := by decide +kernel
+example : kinds (listing sharedAdd) = (11, 8, 7, 1, 2) := by decide +kernel
+example : kinds (fallthrough (listing sharedAdd)) = (11, 7, 4, 1, 2) := by decide +kernel
+example : (listing sharedAdd).length = 29 := by decide +kernel
+example : (fallthrough (listing sharedAdd)).length = 25 := by decide +kernel
+example : listingSize (listing sharedAdd) = 57 := by decide +kernel
+example : listingSize (fallthrough (listing sharedAdd)) = 44 := by decide +kernel
 
-/-- The bytes of the shared addition after the pass. The arm of the branch at `0x11` has no
-jump to the shared code at `0x1b`: its last opcode is before the `JUMPDEST` of the shared
-code. The subtraction at `0x30` has no jump to the exit at `0x31`. -/
+/-- The bytes of the shared addition after the pass. The arm of the branch at `0x0e` has no
+jump to the shared code at `0x15`: its last opcode is before the `JUMPDEST` of the shared
+code. The subtraction at `0x2a` has no jump to the exit at `0x2b`. -/
 example : encode (assemble (fallthrough (listing sharedAdd))) =
-    [ 0x61, 0x00, 0x11, 0x57,
-      0x80, 0x81, 0x82, 0x92, 0x50, 0x61, 0x00, 0x24, 0x91, 0x61, 0x00, 0x1b, 0x56,
-      0x5b, 0x80, 0x81, 0x82, 0x92, 0x50, 0x61, 0x00, 0x1f, 0x91,
+    [ 0x61, 0x00, 0x0e, 0x57,
+      0x80, 0x80, 0x61, 0x00, 0x1e, 0x91, 0x61, 0x00, 0x15, 0x56,
+      0x5b, 0x80, 0x80, 0x61, 0x00, 0x19, 0x91,
       0x5b, 0x01, 0x90, 0x56,
+      0x5b, 0x61, 0x00, 0x23, 0x56,
       0x5b, 0x61, 0x00, 0x29, 0x56,
-      0x5b, 0x61, 0x00, 0x2f, 0x56,
-      0x5b, 0x02, 0x61, 0x00, 0x31, 0x56,
+      0x5b, 0x02, 0x61, 0x00, 0x2b, 0x56,
       0x5b, 0x03,
       0x5b ] := by decide +kernel
 
@@ -169,39 +169,39 @@ def runOf (code : List Opcode) (fuel : Nat) (args : List Nat) (σ : Nat → Nat)
 
 example : before sumLoop = Sonatina.Checks.EvmLower.program sumLoop := rfl
 
-example : codeSize (before sumLoop) = 91 := by decide +kernel
-example : codeSize (after sumLoop) = 67 := by decide +kernel
+example : codeSize (before sumLoop) = 58 := by decide +kernel
+example : codeSize (after sumLoop) = 34 := by decide +kernel
 
-example : runOf (before sumLoop) 400 [4] (fun _ => 0) = some (692, some [10]) := by
+example : runOf (before sumLoop) 400 [4] (fun _ => 0) = some (416, some [10]) := by
   decide +kernel
-example : runOf (after sumLoop) 400 [4] (fun _ => 0) = some (525, some [10]) := by
-  decide +kernel
-
-example : runOf (before sumLoop) 400 [0] (fun _ => 0) = some (96, some [0]) := by
-  decide +kernel
-example : runOf (after sumLoop) 400 [0] (fun _ => 0) = some (73, some [0]) := by
+example : runOf (after sumLoop) 400 [4] (fun _ => 0) = some (249, some [10]) := by
   decide +kernel
 
-example : runOf (before sharedAdd) 400 [1, 5] (fun _ => 0) = some (115, some [50]) := by
+example : runOf (before sumLoop) 400 [0] (fun _ => 0) = some (72, some [0]) := by
   decide +kernel
-example : runOf (after sharedAdd) 400 [1, 5] (fun _ => 0) = some (92, some [50]) := by
+example : runOf (after sumLoop) 400 [0] (fun _ => 0) = some (49, some [0]) := by
   decide +kernel
 
-example : runOf (before sharedAdd) 400 [0, 5] (fun _ => 0) = some (112, some [5]) := by
+example : runOf (before sharedAdd) 400 [1, 5] (fun _ => 0) = some (107, some [50]) := by
   decide +kernel
-example : runOf (after sharedAdd) 400 [0, 5] (fun _ => 0) = some (89, some [5]) := by
+example : runOf (after sharedAdd) 400 [1, 5] (fun _ => 0) = some (84, some [50]) := by
+  decide +kernel
+
+example : runOf (before sharedAdd) 400 [0, 5] (fun _ => 0) = some (104, some [5]) := by
+  decide +kernel
+example : runOf (after sharedAdd) 400 [0, 5] (fun _ => 0) = some (81, some [5]) := by
   decide +kernel
 
 /-- The storage update with the slot `5` and the array `[1, 2, 3]`: a run that returns, and a
 run with an index outside the array that ends with a revert. -/
 example : runOf (before storeUpdate) 400 [1, 7] (storage 5 [1, 2, 3]) =
-    some (48633, some [12]) := by decide +kernel
+    some (48591, some [12]) := by decide +kernel
 example : runOf (after storeUpdate) 400 [1, 7] (storage 5 [1, 2, 3]) =
-    some (48549, some [12]) := by decide +kernel
+    some (48507, some [12]) := by decide +kernel
 
-example : runOf (before storeUpdate) 400 [3, 7] (storage 5 [1, 2, 3]) = some (57, none) := by
+example : runOf (before storeUpdate) 400 [3, 7] (storage 5 [1, 2, 3]) = some (44, none) := by
   decide +kernel
-example : runOf (after storeUpdate) 400 [3, 7] (storage 5 [1, 2, 3]) = some (45, none) := by
+example : runOf (after storeUpdate) 400 [3, 7] (storage 5 [1, 2, 3]) = some (32, none) := by
   decide +kernel
 
 /-! ### The theorem of the pass -/

@@ -14,15 +14,15 @@ the memory `mem`. A run is data: a list of steps, each with the identity of the 
 opcode and the next stack. `StackRun.length` is the number of its steps.
 
 `DUP`, `SWAP`, and `POP` have a run of one opcode (`StackRun.dup`, `StackRun.swap`,
-`StackRun.pop`). `shuffle_stackRun` is the run of the code `shuffle n srcs`: the top `n` words
-`st` of the stack become the words `gather st srcs`, and the words below them stay as they are.
+`StackRun.pop`). `runSymStackRun` constructs a `StackRun` for any `DUP`/`SWAP`/`POP` sequence
+validated by the symbolic stack evaluator `runSym` within peak stack bound `peakSym`.
+`shuffle_stackRun` is the run of the code `shuffle n srcs`: the top `n` words `st` of the
+stack become the words `gather st srcs`, and the words below them stay as they are.
 
 `StackRun.OfCode cd mem code st st'` is a run of the opcodes of an optional code, and no data
-when there is no code. `copyCodeRun` and `shuffleRun` are the runs of `copyCode ys` and of
-`shuffle st.length srcs` in this form. Each one is a function of the indices and of the words
-of the stack above `rest`, by recursion on the lists, so the steps of a run of a closed code are
-the same for each word of the stack. `StackRun.ofCode` gives the run of the opcodes `c` from an
-equation `code = some c`.
+when there is no code. `shuffleRun` is the run of `shuffle st.length srcs` in this form, so
+the steps of a run of a closed code are uniform in the symbolic words of the stack.
+`StackRun.ofCode` gives the run of the opcodes `c` from an equation `code = some c`.
 
 The steps of `evmSemantics` on a state with a stack, a memory, and a heap, each as an identity:
 
@@ -47,78 +47,7 @@ namespace Sonatina
 open Prelude ListNat
 open scoped Prelude
 
-/-! ### Rotations and ranges -/
-
-/-- The reverse of a list before a list `acc` is the reverse of the list, and `acc` after
-it. -/
-private def reverseAuxAppend {α : Type} :
-    (t acc : List α) → List.reverseAux t acc ≡ List.reverseAux t [] ++ acc
-  | [], _ => .refl
-  | z :: t, acc =>
-    (reverseAuxAppend t (z :: acc)).trans
-      ((appendSingleAppend z acc (List.reverseAux t [])).symm.trans
-        (Identity.cong (· ++ acc) (reverseAuxAppend t [z]).symm))
-
-/-- The reverse of a list with a last element `y` has the first element `y`. -/
-private def reverseAuxSnoc {α : Type} (y : α) :
-    (t acc : List α) → List.reverseAux (t ++ [y]) acc ≡ y :: List.reverseAux t acc
-  | [], _ => .refl
-  | z :: t, acc => reverseAuxSnoc y t (z :: acc)
-
-/-- The reverse of the reverse of a list before `acc`, before `acc'`, is the reverse of `acc`
-before the list and `acc'`. -/
-private def reverseAuxReverseAux {α : Type} :
-    (xs acc acc' : List α) →
-      List.reverseAux (List.reverseAux xs acc) acc' ≡ List.reverseAux acc (xs ++ acc')
-  | [], _, _ => .refl
-  | z :: t, acc, acc' => reverseAuxReverseAux t (z :: acc) acc'
-
-/-- The reverse of the reverse of a list is the list. -/
-private def reverseReverse {α : Type} (xs : List α) : xs.reverse.reverse ≡ xs :=
-  (reverseAuxReverseAux xs [] []).trans (appendNil xs)
-
-/-- The move of the first element to the end, the reverse, and the move of the first element to
-the end give the reverse. -/
-private def rotateOnceReverseRotateOnce {α : Type} :
-    (zs : List α) → rotateOnce (rotateOnce zs).reverse ≡ zs.reverse
-  | [] => .refl
-  | y :: t =>
-    (Identity.cong rotateOnce (reverseAuxSnoc y t [])).trans (reverseAuxAppend t [y]).symm
-
-/-- The move of the first element to the end is the inverse of the move of the last element to
-the start. -/
-private def rotateOnceUnrotateOnce {α : Type} (xs : List α) :
-    rotateOnce (unrotateOnce xs) ≡ xs :=
-  (rotateOnceReverseRotateOnce xs.reverse).trans (reverseReverse xs)
-
-/-- `n` moves of the first element to the end are the inverse of `n` moves of the last element
-to the start. -/
-private def rotateByUnrotateBy {α : Type} :
-    (n : Nat) → (xs : List α) → rotateBy n (unrotateBy n xs) ≡ xs
-  | 0, _ => .refl
-  | n + 1, xs =>
-    (Identity.cong (rotateBy n) (rotateOnceUnrotateOnce (unrotateBy n xs))).trans
-      (rotateByUnrotateBy n xs)
-
-/-- A move of the first element to the end commutes with a map. -/
-private def rotateOnceMap {α β : Type} (f : α → β) :
-    (xs : List α) → rotateOnce (xs.map f) ≡ (rotateOnce xs).map f
-  | [] => .refl
-  | x :: t => (mapAppend f t [x]).symm
-
-/-- `n` moves of the first element to the end commute with a map. -/
-private def rotateByMap {α β : Type} (f : α → β) :
-    (n : Nat) → (xs : List α) → rotateBy n (xs.map f) ≡ (rotateBy n xs).map f
-  | 0, _ => .refl
-  | n + 1, xs =>
-    (Identity.cong (rotateBy n) (rotateOnceMap f xs)).trans (rotateByMap f n (rotateOnce xs))
-
-/-- The words at the indices `srcs` after `n` moves of the last index to the start, after `n`
-moves of the first word to the end, are the words at the indices `srcs`. -/
-private def rotateByGatherUnrotateBy (st : List Nat) (n : Nat) (srcs : List Nat) :
-    rotateBy n (gather st (unrotateBy n srcs)) ≡ gather st srcs :=
-  (rotateByMap (fun i => nthD st i 0) n (unrotateBy n srcs)).trans
-    (Identity.cong (gather st) (rotateByUnrotateBy n srcs))
+/-! ### Ranges -/
 
 /-- The numbers below `k` before a list `acc` are the numbers below `k`, and `acc` after
 them. -/
@@ -129,6 +58,17 @@ private def rangeLoopAppend :
     (rangeLoopAppend k (k :: acc)).trans
       ((appendSingleAppend k acc (List.range.loop k [])).symm.trans
         (Identity.cong (· ++ acc) (rangeLoopAppend k [k]).symm))
+
+/-- The length of `List.range.loop k acc` is `k + acc.length`. -/
+private theorem length_range_loop : ∀ (k : Nat) (acc : List Nat),
+    (List.range.loop k acc).length = k + acc.length
+  | 0, acc => (Nat.zero_add acc.length).symm
+  | k + 1, acc =>
+      (length_range_loop k (k :: acc)).trans (Nat.succ_add k acc.length).symm
+
+/-- The length of `List.range k` is `k`. -/
+private theorem length_range_eq (k : Nat) : (List.range k).length = k :=
+  length_range_loop k []
 
 /-- The first `k + 1` words of a stack with more than `k` words are its first `k` words and
 its word `k`. -/
@@ -165,58 +105,6 @@ private theorem length_gather_eq (st : List Nat) :
     ∀ idxs : List Nat, (gather st idxs).length = idxs.length
   | [] => rfl
   | _ :: idxs => congrArg Nat.succ (length_gather_eq st idxs)
-
-/-- A move of the first element to the end keeps the length. -/
-private theorem length_rotateOnce_eq {α : Type} :
-    ∀ xs : List α, (rotateOnce xs).length = xs.length
-  | [] => rfl
-  | x :: t => length_append_add t [x]
-
-/-- `n` moves of the first element to the end keep the length. -/
-private theorem length_rotateBy_eq {α : Type} :
-    ∀ (n : Nat) (xs : List α), (rotateBy n xs).length = xs.length
-  | 0, _ => rfl
-  | n + 1, xs => (length_rotateBy_eq n (rotateOnce xs)).trans (length_rotateOnce_eq xs)
-
-/-- `n` moves of the last element to the start keep the length. -/
-private theorem length_unrotateBy_eq {α : Type} (n : Nat) (xs : List α) :
-    (unrotateBy n xs).length = xs.length :=
-  (length_rotateBy_eq n (unrotateBy n xs)).symm.trans
-    (congrArg List.length (rotateByUnrotateBy n xs).toEq)
-
-/-- A move of the first element to the end keeps each element. -/
-private theorem mem_rotateOnce_of_mem {α : Type} {x : α} :
-    ∀ {xs : List α}, x ∈ xs → x ∈ rotateOnce xs
-  | y :: t, h => by
-    cases h with
-    | head => exact List.mem_append_right t (List.mem_cons_self ..)
-    | tail _ h' => exact List.mem_append_left [y] h'
-
-/-- `n` moves of the first element to the end keep each element. -/
-private theorem mem_rotateBy_of_mem {α : Type} {x : α} :
-    ∀ (n : Nat) {xs : List α}, x ∈ xs → x ∈ rotateBy n xs
-  | 0, _, h => h
-  | n + 1, _, h => mem_rotateBy_of_mem n (mem_rotateOnce_of_mem h)
-
-/-- An element of a list after `n` moves of the last element to the start is an element of the
-list. -/
-private theorem mem_of_mem_unrotateBy {α : Type} {x : α} {n : Nat} {xs : List α}
-    (h : x ∈ unrotateBy n xs) : x ∈ xs :=
-  Identity.transport (fun l : List α => x ∈ l) (rotateByUnrotateBy n xs)
-    (mem_rotateBy_of_mem n h)
-
-/-- Each element of a list with the test of all its elements below `n` is below `n`. -/
-private theorem lt_of_all_lt {n : Nat} :
-    ∀ {xs : List Nat}, xs.all (fun i => decide (i < n)) = true → ∀ y ∈ xs, y < n
-  | _, h, _, hy => of_decide_eq_true (all_of_mem (p := fun i => decide (i < n)) h hy)
-
-/-- The length of a stack with the words `top` above the words `st` and `rest`. -/
-private theorem length_stack_eq (top st rest : List Nat) :
-    (top ++ (st ++ rest)).length = st.length + top.length + rest.length :=
-  (length_append_add top (st ++ rest)).trans
-    ((congrArg (top.length + ·) (length_append_add st rest)).trans
-      ((Nat.add_left_comm top.length st.length rest.length).trans
-        (Nat.add_assoc st.length top.length rest.length).symm))
 
 /-! ### The step of an opcode on the stack -/
 
@@ -314,110 +202,193 @@ def ofCode {code : Option (List Opcode)} {c : List Opcode} {st' : List Nat}
 
 end StackRun
 
-/-! ### The stack shuffle -/
+/-! ### Symbolic stack validation and the stack shuffle -/
 
 section Shuffle
 
 variable {cd : CallData} {mem st rest : List Nat}
 
-/-- A run of a code and the `DUP` of the word `i` of its last stack, when this `DUP` is an
-opcode. -/
-private def copyStepRun {s₀ s₁ : List Nat} {v : Nat} (i : Nat) (hv : nth? s₁ i = some v)
-    (hb : s₁.length + 1 ≤ 1024) :
-    (o : Option (List Opcode)) → StackRun.OfCode cd mem o s₀ s₁ →
-      StackRun.OfCode cd mem
-        (match o with
-          | none => none
-          | some c =>
-            match dupOpcode i with
-            | none => none
-            | some d => some (c ++ [d]))
-        s₀ (v :: s₁)
-  | none, _ => ()
-  | some c, r =>
-    diteElim
-      (M := fun od : Option Opcode =>
-        StackRun.OfCode cd mem
-          (match od with
-            | none => none
-            | some d => some (c ++ [d]))
-          s₀ (v :: s₁))
-      _
-      (fun hi =>
-        StackRun.append (show StackRun cd mem c s₀ s₁ from r) (StackRun.dup ⟨i, hi⟩ hv hb))
-      (fun _ => ())
+private theorem maxNat_ge_left (a b : Nat) : a ≤ maxNat a b := by
+  unfold maxNat
+  cases (inferInstance : Decidable (a ≤ b)) with
+  | isTrue h => rw [if_pos h]; exact h
+  | isFalse h => rw [if_neg h]; exact Nat.le_refl a
 
-/-- The run of the code `copyCode ys`: the copies of the words at the indices `ys` go on top of
-the stack. The stack with the copies has at most 1024 words. -/
-def copyCodeRun : (ys : List Nat) → (∀ y ∈ ys, y < st.length) →
-    (gather st ys ++ (st ++ rest)).length ≤ 1024 →
-    StackRun.OfCode cd mem (copyCode ys) (st ++ rest) (gather st ys ++ (st ++ rest))
-  | [], _, _ => StackRun.nil (st ++ rest)
-  | y :: ys, hys, hb =>
-    have hy : y < st.length := hys y (List.mem_cons_self ..)
-    have hidx : (gather st ys).length + y = y + ys.length :=
-      (congrArg (· + y) (length_gather_eq st ys)).trans (Nat.add_comm ys.length y)
-    have hv : nth? (gather st ys ++ (st ++ rest)) (y + ys.length) = some (nthD st y 0) :=
-      hidx ▸ (nth?_append_add (gather st ys) (st ++ rest) y).trans
-        (nth?_append_of_some rest (nth?_nthD st y 0 hy))
-    copyStepRun (y + ys.length) hv hb (copyCode ys)
-      (copyCodeRun ys (fun y' hy' => hys y' (List.mem_cons_of_mem _ hy'))
-        (Nat.le_of_succ_le hb))
+private theorem maxNat_ge_right (a b : Nat) : b ≤ maxNat a b := by
+  unfold maxNat
+  cases (inferInstance : Decidable (a ≤ b)) with
+  | isTrue h => rw [if_pos h]; exact Nat.le_refl b
+  | isFalse h =>
+      rw [if_neg h]
+      cases Nat.lt_or_ge b a with
+      | inl hlt => exact Nat.le_of_lt hlt
+      | inr hge => exact False.elim (h hge)
 
-/-- The copies of the words at the indices `ys` go on top of the stack. -/
-def copyCode_stackRun {ys : List Nat} {c : List Opcode} (h : copyCode ys = some c)
-    (hys : ∀ y ∈ ys, y < st.length) (hb : st.length + ys.length + rest.length ≤ 1024) :
-    StackRun cd mem c (st ++ rest) (gather st ys ++ (st ++ rest)) :=
-  StackRun.ofCode h
-    (copyCodeRun ys hys
-      (Nat.le_trans
-        (Nat.le_of_eq
-          ((length_stack_eq (gather st ys) st rest).trans
-            (congrArg (fun m => st.length + m + rest.length) (length_gather_eq st ys))))
-        hb))
+private theorem nth?_gather_append (st rest : List Nat) :
+    ∀ (cur : List Nat) (k idx : Nat),
+      nth? cur k = some idx → nth? (gather st cur ++ rest) k = some (nthD st idx 0)
+  | [], _, _, h => nomatch h
+  | _ :: _, 0, _, h => congrArg some (congrArg (fun x => nthD st x 0) (Option.some.inj h))
+  | _ :: cur, k + 1, idx, h => nth?_gather_append st rest cur k idx h
 
-/-- The run of the code that removes the words `old` below the words `top`: each `SWAP` and
-`POP` removes one word and moves the first of the top words to their end. The stack has at
-most 1024 words. -/
-def removeCodeRun {k : Nat} (hk : k < 16) : (old top : List Nat) → top.length = k + 1 →
-    (top ++ (old ++ rest)).length ≤ 1024 →
-    StackRun cd mem (removeCode (.swap ⟨k, hk⟩) old.length) (top ++ (old ++ rest))
-      (rotateBy old.length top ++ rest)
-  | [], top, _, _ => StackRun.nil (top ++ rest)
-  | _ :: _, [], htop, _ => (zero_ne_succ htop).elim
-  | s :: old, x :: t, htop, hb =>
-    have ht : t.length = k := Nat.succ.inj htop
-    have hswapped : (s :: (t ++ x :: (old ++ rest))).length ≤ 1024 :=
-      Nat.le_trans
-        (Nat.le_of_eq (congrArg Nat.succ (length_append_cons_swap x s (old ++ rest) t))) hb
-    have hpopped : (t ++ x :: (old ++ rest)).length ≤ 1024 := Nat.le_of_succ_le hswapped
-    have moved : (t ++ [x]) ++ (old ++ rest) ≡ t ++ x :: (old ++ rest) :=
-      appendSingleAppend x (old ++ rest) t
-    (StackRun.swap (st := x :: (t ++ s :: (old ++ rest))) ⟨k, hk⟩
-        (exchange_append_of_length ht) hswapped).append
-      ((StackRun.pop (st := t ++ x :: (old ++ rest)) (a := s) hpopped).append
-        (Identity.transport
-          (fun stack : List Nat =>
-            StackRun cd mem (removeCode (.swap ⟨k, hk⟩) old.length) stack
-              (rotateBy old.length (t ++ [x]) ++ rest))
-          moved
-          (removeCodeRun hk old (t ++ [x])
-            ((length_append_add t [x]).trans (congrArg Nat.succ ht))
-            (Identity.transport (fun stack : List Nat => stack.length ≤ 1024) moved.symm
-              hpopped))))
+private theorem set_gather_append (st rest : List Nat) (a : Nat) :
+    ∀ (cur : List Nat) (k : Nat), k < cur.length →
+      (gather st cur ++ rest).set k (nthD st a 0) = gather st (cur.set k a) ++ rest
+  | [], _, h => False.elim (Nat.not_lt_zero _ h)
+  | _ :: _, 0, _ => rfl
+  | x :: cur, k + 1, h =>
+      congrArg (nthD st x 0 :: ·) (set_gather_append st rest a cur k (Nat.lt_of_succ_lt_succ h))
 
-/-- Each `SWAP` and `POP` removes one word below the top words. -/
-def removeCode_stackRun {k : Nat} (hk : k < 16) (old top : List Nat)
-    (htop : top.length = k + 1) (hb : top.length + old.length + rest.length ≤ 1024) :
-    StackRun cd mem (removeCode (.swap ⟨k, hk⟩) old.length) (top ++ (old ++ rest))
-      (rotateBy old.length top ++ rest) :=
-  removeCodeRun hk old top htop
-    (Nat.le_trans
-      (Nat.le_of_eq
-        ((length_append_add top (old ++ rest)).trans
-          ((congrArg (top.length + ·) (length_append_add old rest)).trans
-            (Nat.add_assoc top.length old.length rest.length).symm)))
-      hb)
+private theorem exchange_gather_append (st rest : List Nat) :
+    ∀ (cur : List Nat) (k : Nat) (cur' : List Nat),
+      exchange cur k = some cur' →
+      exchange (gather st cur ++ rest) k = some (gather st cur' ++ rest)
+  | [], _, _, h => nomatch h
+  | a :: t, k, cur', h => by
+      dsimp only [exchange] at h ⊢
+      cases hv : nth? t k with
+      | none => rw [hv] at h; cases h
+      | some v =>
+          rw [hv] at h
+          cases h
+          show (nth? (gather st t ++ rest) k).map
+            (fun w => w :: (gather st t ++ rest).set k (nthD st a 0)) = _
+          rw [nth?_gather_append st rest t k v hv,
+            set_gather_append st rest a t k (nth?_lt_len hv)]
+          rfl
+
+private theorem length_set_eq {α : Type} : ∀ (xs : List α) (k : Nat) (v : α),
+    (xs.set k v).length = xs.length
+  | [], _, _ => rfl
+  | _ :: _, 0, _ => rfl
+  | _ :: xs, k + 1, v => congrArg Nat.succ (length_set_eq xs k v)
+
+private theorem length_exchange_eq : ∀ {xs ys : List Nat} {k : Nat},
+    exchange xs k = some ys → ys.length = xs.length
+  | [], _, _, h => nomatch h
+  | a :: t, ys, k, h => by
+      dsimp only [exchange] at h
+      cases hv : nth? t k with
+      | none => rw [hv] at h; cases h
+      | some v =>
+          rw [hv] at h
+          cases h
+          exact congrArg Nat.succ (length_set_eq t k a)
+
+private theorem stepSym_len {o : Opcode} {cur cur' : List Nat}
+    (h : stepSym o cur = some cur') :
+    cur'.length = nextDepth o cur.length := by
+  cases o with
+  | pop =>
+      cases cur with
+      | nil => cases h
+      | cons _ t => cases h; rfl
+  | dup k =>
+      dsimp only [stepSym] at h
+      cases hnth : nth? cur k.val with
+      | none => rw [hnth] at h; cases h
+      | some _ => rw [hnth] at h; cases h; rfl
+  | swap k => exact length_exchange_eq h
+  | stop | add | mul | sub | div | mod | lt | gt | eq | iszero | callvalue | calldataload
+  | calldatasize | mstore | sload | sstore | jump | jumpi | jumpdest | push0 | push _ _
+  | ret | revert => cases h
+
+private theorem peakSym_ge : ∀ (ops : List Opcode) (d : Nat), d ≤ peakSym ops d
+  | [], _ => Nat.le_refl _
+  | _ :: _, _ => maxNat_ge_left _ _
+
+/-- One symbolic stack step (`POP`, `DUP`, or `SWAP`) yields a concrete `StackRun` step on
+`gather st cur ++ rest`. -/
+private def stepSymRun (o : Opcode) (cur cur' : List Nat)
+    (hstep : stepSym o cur = some cur') (hcur' : cur'.length + rest.length ≤ 1024) :
+    StackRun cd mem [o] (gather st cur ++ rest) (gather st cur' ++ rest) :=
+  match o, hstep with
+  | .pop, h =>
+      match cur, h with
+      | [], h => False.elim (by cases h)
+      | a :: t, h =>
+          have hEq : t = cur' := Option.some.inj h
+          have hb : (gather st t ++ rest).length ≤ 1024 :=
+            Nat.le_trans
+              (Nat.le_of_eq ((length_append_add (gather st t) rest).trans
+                (congrArg (· + rest.length) (length_gather_eq st t))))
+              (hEq ▸ hcur')
+          Eq.rec (motive := fun x _ =>
+            StackRun cd mem [.pop] (nthD st a 0 :: (gather st t ++ rest)) (gather st x ++ rest))
+            (StackRun.pop (a := nthD st a 0) hb) hEq
+  | .dup k, h =>
+      match hnth : nth? cur k.val with
+      | none => False.elim (by dsimp only [stepSym] at h; rw [hnth] at h; cases h)
+      | some idx =>
+          have hEq : idx :: cur = cur' := by
+            dsimp only [stepSym] at h; rw [hnth] at h; exact Option.some.inj h
+          have hcurLen : cur.length + 1 + rest.length ≤ 1024 :=
+            Nat.le_trans (Nat.le_of_eq (congrArg (· + rest.length) (congrArg List.length hEq))) hcur'
+          have hb : (gather st cur ++ rest).length + 1 ≤ 1024 :=
+            Nat.le_trans
+              (Nat.le_of_eq (congrArg (· + 1)
+                ((length_append_add (gather st cur) rest).trans
+                  (congrArg (· + rest.length) (length_gather_eq st cur)))))
+              (Nat.le_trans (Nat.le_of_eq (Nat.succ_add cur.length rest.length).symm) hcurLen)
+          Eq.rec (motive := fun x _ =>
+            StackRun cd mem [.dup k] (gather st cur ++ rest) (gather st x ++ rest))
+            (StackRun.dup k (nth?_gather_append st rest cur k.val idx hnth) hb) hEq
+  | .swap k, h =>
+      have hx := exchange_gather_append st rest cur k.val cur' h
+      have hb : (gather st cur' ++ rest).length ≤ 1024 :=
+        Nat.le_trans
+          (Nat.le_of_eq ((length_append_add (gather st cur') rest).trans
+            (congrArg (· + rest.length) (length_gather_eq st cur'))))
+          hcur'
+      StackRun.swap k hx hb
+  | .stop, h => False.elim (by cases h)
+  | .add, h => False.elim (by cases h)
+  | .mul, h => False.elim (by cases h)
+  | .sub, h => False.elim (by cases h)
+  | .div, h => False.elim (by cases h)
+  | .mod, h => False.elim (by cases h)
+  | .lt, h => False.elim (by cases h)
+  | .gt, h => False.elim (by cases h)
+  | .eq, h => False.elim (by cases h)
+  | .iszero, h => False.elim (by cases h)
+  | .callvalue, h => False.elim (by cases h)
+  | .calldataload, h => False.elim (by cases h)
+  | .calldatasize, h => False.elim (by cases h)
+  | .mstore, h => False.elim (by cases h)
+  | .sload, h => False.elim (by cases h)
+  | .sstore, h => False.elim (by cases h)
+  | .jump, h => False.elim (by cases h)
+  | .jumpi, h => False.elim (by cases h)
+  | .jumpdest, h => False.elim (by cases h)
+  | .push0, h => False.elim (by cases h)
+  | .push _ _, h => False.elim (by cases h)
+  | .ret, h => False.elim (by cases h)
+  | .revert, h => False.elim (by cases h)
+
+/-- Constructive `StackRun` witness for any `DUP`/`SWAP`/`POP` sequence validated by `runSym`
+within the peak stack depth bound `peakSym`. -/
+def runSymStackRun :
+    (ops : List Opcode) → (cur dst : List Nat) →
+    runSym ops cur = some dst →
+    peakSym ops cur.length + rest.length ≤ 1024 →
+    StackRun cd mem ops (gather st cur ++ rest) (gather st dst ++ rest)
+  | [], cur, dst, h, _ =>
+      Eq.rec (motive := fun x _ => StackRun cd mem [] (gather st cur ++ rest) (gather st x ++ rest))
+        (StackRun.nil (gather st cur ++ rest)) (Option.some.inj h)
+  | o :: ops, cur, dst, h, hpeak =>
+      match hstep : stepSym o cur with
+      | none => False.elim (by unfold runSym at h; rw [hstep] at h; cases h)
+      | some cur' =>
+          have hrest : runSym ops cur' = some dst := by
+            unfold runSym at h; rw [hstep] at h; exact h
+          have hlen' : cur'.length = nextDepth o cur.length := stepSym_len hstep
+          have hpeak' : peakSym ops cur'.length + rest.length ≤ 1024 :=
+            hlen' ▸ Nat.le_trans
+              (Nat.add_le_add_right (maxNat_ge_right cur.length _) rest.length)
+              hpeak
+          have hcur' : cur'.length + rest.length ≤ 1024 :=
+            Nat.le_trans (Nat.add_le_add_right (peakSym_ge ops cur'.length) rest.length) hpeak'
+          (stepSymRun o cur cur' hstep hcur').append (runSymStackRun ops cur' dst hrest hpeak')
 
 /-- The run of a `POP` for each word of `old`. The stack has at most 1024 words. -/
 def popsRun : (old : List Nat) → (old ++ rest).length ≤ 1024 →
@@ -432,68 +403,34 @@ def pops_stackRun (old : List Nat) (hb : old.length + rest.length ≤ 1024) :
     StackRun cd mem (List.replicate old.length Opcode.pop) (old ++ rest) rest :=
   popsRun old (Nat.le_trans (Nat.le_of_eq (length_append_add old rest)) hb)
 
-/-- A run of a code and a run of the opcodes `c'` in sequence. -/
-private def appendCodeRun {s₀ s₁ s₂ : List Nat} {c' : List Opcode} :
-    (o : Option (List Opcode)) → StackRun.OfCode cd mem o s₀ s₁ → StackRun cd mem c' s₁ s₂ →
-      StackRun.OfCode cd mem
-        (match o with
-          | none => none
-          | some c => some (c ++ c'))
-        s₀ s₂
-  | none, _, _ => ()
-  | some c, r, r' => StackRun.append (show StackRun cd mem c s₀ s₁ from r) r'
-
-/-- The run of the code of a shuffle with indices below the number of the top words: a `POP`
-for each word when there is no index, and the copies and the removal of the words below them
-when there is one. -/
-private def shuffleMoveRun (st rest : List Nat) : (srcs : List Nat) →
-    (∀ y ∈ srcs, y < st.length) → st.length + srcs.length + rest.length ≤ 1024 →
+/-- Validation step of `shuffle` for a synthesized opcode option `mo`. -/
+private def shuffleSynthRun (st rest srcs : List Nat)
+    (hb : st.length + srcs.length + rest.length ≤ 1024) :
+    (mo : Option (List Opcode)) →
     StackRun.OfCode cd mem
-      (match srcs with
-        | [] => some (List.replicate st.length .pop)
-        | _ :: tail =>
-          match swapOpcode tail.length with
-          | none => none
-          | some sw =>
-            match copyCode (unrotateBy st.length srcs) with
-            | none => none
-            | some c => some (c ++ removeCode sw st.length))
+      (match mo with
+        | none => none
+        | some ops =>
+          if runSym ops (List.range st.length) = some srcs then
+            if peakSym ops st.length ≤ st.length + srcs.length then some ops
+            else none
+          else none)
       (st ++ rest) (gather st srcs ++ rest)
-  | [], _, hb => popsRun st (Nat.le_trans (Nat.le_of_eq (length_append_add st rest)) hb)
-  | y :: ys, hlt, hb =>
-    have hlen : (gather st (unrotateBy st.length (y :: ys)) ++ (st ++ rest)).length ≤ 1024 :=
-      Nat.le_trans
-        (Nat.le_of_eq
-          ((length_stack_eq (gather st (unrotateBy st.length (y :: ys))) st rest).trans
-            (congrArg (fun m => st.length + m + rest.length)
-              ((length_gather_eq st (unrotateBy st.length (y :: ys))).trans
-                (length_unrotateBy_eq st.length (y :: ys))))))
-        hb
-    diteElim
-      (M := fun osw : Option Opcode =>
-        StackRun.OfCode cd mem
-          (match osw with
-            | none => none
-            | some sw =>
-              match copyCode (unrotateBy st.length (y :: ys)) with
-              | none => none
-              | some c => some (c ++ removeCode sw st.length))
-          (st ++ rest) (gather st (y :: ys) ++ rest))
-      _
-      (fun hk =>
-        appendCodeRun (copyCode (unrotateBy st.length (y :: ys)))
-          (copyCodeRun (unrotateBy st.length (y :: ys))
-            (fun y' hy' => hlt y' (mem_of_mem_unrotateBy hy')) hlen)
-          (Identity.transport
-            (fun top : List Nat =>
-              StackRun cd mem (removeCode (.swap ⟨ys.length, hk⟩) st.length)
-                (gather st (unrotateBy st.length (y :: ys)) ++ (st ++ rest)) (top ++ rest))
-            (rotateByGatherUnrotateBy st st.length (y :: ys))
-            (removeCodeRun hk st (gather st (unrotateBy st.length (y :: ys)))
-              ((length_gather_eq st (unrotateBy st.length (y :: ys))).trans
-                (length_unrotateBy_eq st.length (y :: ys)))
-              hlen)))
-      (fun _ => ())
+  | none => ()
+  | some ops =>
+      iteElim (fun code => StackRun.OfCode cd mem code (st ++ rest) (gather st srcs ++ rest)) _
+        (fun hrun =>
+          iteElim (fun code => StackRun.OfCode cd mem code (st ++ rest) (gather st srcs ++ rest)) _
+            (fun hpk =>
+              have hpeak : peakSym ops (List.range st.length).length + rest.length ≤ 1024 :=
+                (length_range_eq st.length).symm ▸
+                  Nat.le_trans (Nat.add_le_add_right hpk rest.length) hb
+              Identity.transport
+                (fun top : List Nat => StackRun cd mem ops (top ++ rest) (gather st srcs ++ rest))
+                (gatherRange st)
+                (runSymStackRun ops (List.range st.length) srcs hrun hpeak))
+            (fun _ => ()))
+        (fun _ => ())
 
 /-- The run of the code `shuffle st.length srcs`: the top words `st` become the words
 `gather st srcs`, and the words `rest` below them and the memory stay as they are. -/
@@ -509,8 +446,12 @@ def shuffleRun (st rest : List Nat) (srcs : List Nat)
           (gatherRange st)).symm
         (StackRun.nil (st ++ rest)))
     (fun _ =>
-      iteElim (fun code => StackRun.OfCode cd mem code (st ++ rest) (gather st srcs ++ rest))
-        _ (fun hall => shuffleMoveRun st rest srcs (lt_of_all_lt hall) hb) (fun _ => ()))
+      iteElim (fun code => StackRun.OfCode cd mem code (st ++ rest) (gather st srcs ++ rest)) _
+        (fun _ =>
+          match srcs, hb with
+          | [], hb => popsRun st (Nat.le_trans (Nat.le_of_eq (length_append_add st rest)) hb)
+          | y :: ys, hb => shuffleSynthRun st rest (y :: ys) hb (synthShuffle st.length (y :: ys)))
+        (fun _ => ()))
 
 end Shuffle
 

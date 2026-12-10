@@ -310,12 +310,10 @@ example :
 
 /-! ### The code between the boxes -/
 
-/-- The shuffle from a stack of three words to the words at the indices `2` and `0`: a `DUP`
-for each of the two words, and then a `SWAP2` and a `POP` for each of the three words below
-them. The shuffle to the three words in place has no code. -/
+/-- The shuffle from a stack of three words to the words at the indices `2` and `0`: `SWAP2`,
+`SWAP1`, `POP` in place. The shuffle to the three words in place has no code. -/
 example : (shuffle 3 [2, 0], shuffle 3 [0, 1, 2]) =
-    (some [.dup ⟨2, by decide⟩, .dup ⟨1, by decide⟩, .swap ⟨1, by decide⟩, .pop,
-       .swap ⟨1, by decide⟩, .pop, .swap ⟨1, by decide⟩, .pop],
+    (some [.swap ⟨1, by decide⟩, .swap ⟨0, by decide⟩, .pop],
      some []) := by decide +kernel
 
 /-- `nextJumps` at the code of a jump to the label that the next point binds, and at the code
@@ -361,26 +359,26 @@ def invPeelGuarded : List Opcode := loopProgram (.peelGuarded 1) .rolled whileIn
 
 /-- `rolled` at `[3]`, three rounds, and at `[0]`, no round. -/
 example : loopRow .keep .rolled while1 [[3], [0]] =
-    some { boxes := 3, opcodes := 41, bytes := 52, dynamicJumps := 0, nextJumps := 0,
-           runs := [some (253, some [0]), some (85, some [0])], agree := true } := by
+    some { boxes := 3, opcodes := 35, bytes := 46, dynamicJumps := 0, nextJumps := 0,
+           runs := [some (221, some [0]), some (77, some [0])], agree := true } := by
   decide +kernel
 
 /-- `unpeeled` at `[3]` and at `[0]`. -/
 example : loopRow .keep (.unpeeled fun _ => true) while1 [[3], [0]] =
-    some { boxes := 6, opcodes := 57, bytes := 72, dynamicJumps := 0, nextJumps := 0,
-           runs := [some (241, some [0]), some (84, some [0])], agree := true } := by
+    some { boxes := 6, opcodes := 48, bytes := 63, dynamicJumps := 0, nextJumps := 0,
+           runs := [some (209, some [0]), some (76, some [0])], agree := true } := by
   decide +kernel
 
 /-- `unrolled2` at `[3]` and at `[0]`. -/
 example : loopRow .keep (.unrolled2 fun _ => true) while1 [[3], [0]] =
-    some { boxes := 6, opcodes := 57, bytes := 72, dynamicJumps := 0, nextJumps := 0,
-           runs := [some (229, some [0]), some (85, some [0])], agree := true } := by
+    some { boxes := 6, opcodes := 48, bytes := 63, dynamicJumps := 0, nextJumps := 0,
+           runs := [some (197, some [0]), some (77, some [0])], agree := true } := by
   decide +kernel
 
 /-- `pipelined` at `[3]` and at `[0]`. -/
 example : loopRow (.pipelined 1) .rolled while1 [[3], [0]] =
-    some { boxes := 3, opcodes := 64, bytes := 75, dynamicJumps := 0, nextJumps := 0,
-           runs := [some (467, some [0]), some (155, some [0])], agree := true } := by
+    some { boxes := 3, opcodes := 41, bytes := 52, dynamicJumps := 0, nextJumps := 0,
+           runs := [some (282, some [0]), some (105, some [0])], agree := true } := by
   decide +kernel
 
 /-- The numbers of the `JUMP` and of the `JUMPI` opcodes that the runs of `rolled`, of
@@ -403,22 +401,22 @@ example :
 /-- `invRolled` at `[8, 1]`, four rounds, at `[0, 1]`, no round, and at `[7, 1]`, where the run
 of the diagram has no result and the machine reverts. -/
 example : loopRow .keep .rolled whileInv [[8, 1], [0, 1], [7, 1]] =
-    some { boxes := 4, opcodes := 78, bytes := 93, dynamicJumps := 0, nextJumps := 0,
-           runs := [some (624, some [0]), some (112, some [0]), some (534, none)],
+    some { boxes := 4, opcodes := 49, bytes := 64, dynamicJumps := 0, nextJumps := 0,
+           runs := [some (388, some [0]), some (88, some [0]), some (322, none)],
            agree := true } := by
   decide +kernel
 
 /-- `invHoisted` at `[8, 1]`, at `[0, 1]`, and at `[7, 1]`. -/
 example : loopRow (.hoisted 0 1) .rolled whileInv [[8, 1], [0, 1], [7, 1]] =
-    some { boxes := 4, opcodes := 87, bytes := 102, dynamicJumps := 0, nextJumps := 0,
-           runs := [some (606, some [0]), some (150, some [0]), some (503, none)],
+    some { boxes := 4, opcodes := 53, bytes := 68, dynamicJumps := 0, nextJumps := 0,
+           runs := [some (381, some [0]), some (105, some [0]), some (313, none)],
            agree := true } := by
   decide +kernel
 
 /-- `invPeelGuarded` at `[8, 1]`, at `[0, 1]`, and at `[7, 1]`. -/
 example : loopRow (.peelGuarded 1) .rolled whileInv [[8, 1], [0, 1], [7, 1]] =
-    some { boxes := 6, opcodes := 106, bytes := 125, dynamicJumps := 0, nextJumps := 0,
-           runs := [some (586, some [0]), some (111, some [0]), some (495, none)],
+    some { boxes := 6, opcodes := 63, bytes := 82, dynamicJumps := 0, nextJumps := 0,
+           runs := [some (366, some [0]), some (87, some [0]), some (310, none)],
            agree := true } := by
   decide +kernel
 
@@ -438,50 +436,50 @@ def fig57Program (w : WiringDiagram M3.sig) : List Opcode :=
 /-- Fig. 5.7(a) with one `X`: the words `(A, X) = (6, 15)` where `P1` is true, `(B, X) = (7, 15)`
 where `P2` only is true, and `(A, Y) = (6, 25)` where both are false. -/
 example : row fig57OpCode M3.opSem M3.asBool fig57Word M3.emptyState fig57aShareX fig57Cases =
-    some { boxes := 7, opcodes := 96, bytes := 121, dynamicJumps := 0, nextJumps := 0,
-           runs := [some (165, some [6, 15]), some (165, some [6, 15]),
-                    some (174, some [7, 15]), some (173, some [6, 25])],
+    some { boxes := 7, opcodes := 61, bytes := 86, dynamicJumps := 0, nextJumps := 0,
+           runs := [some (128, some [6, 15]), some (128, some [6, 15]),
+                    some (140, some [7, 15]), some (139, some [6, 25])],
            agree := true } := by
   decide +kernel
 
 /-- Fig. 5.7(a) with one `A`. -/
 example : row fig57OpCode M3.opSem M3.asBool fig57Word M3.emptyState fig57aShareA fig57Cases =
-    some { boxes := 7, opcodes := 90, bytes := 115, dynamicJumps := 0, nextJumps := 0,
-           runs := [some (138, some [6, 15]), some (138, some [6, 15]),
-                    some (173, some [7, 15]), some (158, some [6, 25])],
+    some { boxes := 7, opcodes := 60, bytes := 85, dynamicJumps := 0, nextJumps := 0,
+           runs := [some (114, some [6, 15]), some (114, some [6, 15]),
+                    some (139, some [7, 15]), some (137, some [6, 25])],
            agree := true } := by
   decide +kernel
 
 /-- Fig. 5.7(b): `A` and `X` before the tests. -/
 example : row fig57OpCode M3.opSem M3.asBool fig57Word M3.emptyState fig57bSpec fig57Cases =
-    some { boxes := 6, opcodes := 119, bytes := 143, dynamicJumps := 0, nextJumps := 0,
-           runs := [some (233, some [6, 15]), some (233, some [6, 15]),
-                    some (259, some [7, 15]), some (275, some [6, 25])],
+    some { boxes := 6, opcodes := 66, bytes := 90, dynamicJumps := 0, nextJumps := 0,
+           runs := [some (136, some [6, 15]), some (136, some [6, 15]),
+                    some (168, some [7, 15]), some (174, some [6, 25])],
            agree := true } := by
   decide +kernel
 
 /-- Fig. 5.7(c) with two moves. -/
 example : row fig57OpCode M3.opSem M3.asBool fig57Word M3.emptyState fig57cTwoMoves fig57Cases =
-    some { boxes := 8, opcodes := 122, bytes := 146, dynamicJumps := 0, nextJumps := 0,
-           runs := [some (229, some [6, 15]), some (229, some [6, 15]),
-                    some (244, some [7, 15]), some (237, some [6, 25])],
+    some { boxes := 8, opcodes := 65, bytes := 89, dynamicJumps := 0, nextJumps := 0,
+           runs := [some (140, some [6, 15]), some (140, some [6, 15]),
+                    some (163, some [7, 15]), some (151, some [6, 25])],
            agree := true } := by
   decide +kernel
 
 /-- Fig. 5.7(c) with one move. -/
 example : row fig57OpCode M3.opSem M3.asBool fig57Word M3.emptyState fig57cOneMove fig57Cases =
-    some { boxes := 8, opcodes := 112, bytes := 137, dynamicJumps := 0, nextJumps := 0,
-           runs := [some (202, some [6, 15]), some (202, some [6, 15]),
-                    some (243, some [7, 15]), some (206, some [6, 25])],
+    some { boxes := 8, opcodes := 64, bytes := 89, dynamicJumps := 0, nextJumps := 0,
+           runs := [some (123, some [6, 15]), some (123, some [6, 15]),
+                    some (162, some [7, 15]), some (146, some [6, 25])],
            agree := true } := by
   decide +kernel
 
 /-- One `A` in a box with two bypass cases: the program has one `JUMP` to an address from the
 stack. -/
 example : row fig57OpCode M3.opSem M3.asBool fig57Word M3.emptyState fig57ParaBypass fig57Cases =
-    some { boxes := 6, opcodes := 110, bytes := 144, dynamicJumps := 1, nextJumps := 0,
-           runs := [some (195, some [6, 15]), some (195, some [6, 15]),
-                    some (186, some [7, 15]), some (203, some [6, 25])],
+    some { boxes := 6, opcodes := 75, bytes := 109, dynamicJumps := 1, nextJumps := 0,
+           runs := [some (158, some [6, 15]), some (158, some [6, 15]),
+                    some (152, some [7, 15]), some (169, some [6, 25])],
            agree := true } := by
   decide +kernel
 
@@ -510,25 +508,25 @@ example : [fig57aShareX, fig57aShareA, fig57bSpec, fig57cTwoMoves, fig57cOneMove
 
 /-- The opcodes of the shared code in the program of `fig57ParaBypass`:
 
-- the code of box `2` from opcode `44`, at the position `66`: its `JUMPDEST`, the code of
+- the code of box `2` from opcode `34`, at the position `56`: its `JUMPDEST`, the code of
   `opA`, the `SWAP1` that puts the result below the address, and the `JUMP` to the address;
-- the route to the box for the bypass case `0`, from opcode `22`: the `PUSH2` of the address
-  `72`, the `SWAP1` that puts it below the input, and the jump to the position `66`;
-- the route to the box for the bypass case `1`, from opcode `33`, with the address `83`;
-- the two addresses are positions of a `JUMPDEST`, opcodes `49` and `58`. -/
+- the route to the box for the bypass case `0`, from opcode `18`: the `PUSH2` of the address
+  `62`, the `SWAP1` that puts it below the input, and the jump to the position `56`;
+- the route to the box for the bypass case `1`, from opcode `26`, with the address `68`;
+- the two addresses are positions of a `JUMPDEST`, opcodes `39` and `43`. -/
 example :
-    (((fig57Program fig57ParaBypass).drop 44).take 5,
-     offset (fig57Program fig57ParaBypass) 44,
-     ((fig57Program fig57ParaBypass).drop 22).take 4,
-     ((fig57Program fig57ParaBypass).drop 33).take 4,
-     jumpTarget (fig57Program fig57ParaBypass) 72,
-     jumpTarget (fig57Program fig57ParaBypass) 83) =
+    (((fig57Program fig57ParaBypass).drop 34).take 5,
+     offset (fig57Program fig57ParaBypass) 34,
+     ((fig57Program fig57ParaBypass).drop 18).take 4,
+     ((fig57Program fig57ParaBypass).drop 26).take 4,
+     jumpTarget (fig57Program fig57ParaBypass) 62,
+     jumpTarget (fig57Program fig57ParaBypass) 68) =
     ([.jumpdest, .push ⟨0, by decide⟩ 1, .add, .swap ⟨0, by decide⟩, .jump],
-     66,
-     [pushAddress 72, .swap ⟨0, by decide⟩, pushAddress 66, .jump],
-     [pushAddress 83, .swap ⟨0, by decide⟩, pushAddress 66, .jump],
-     some 49,
-     some 58) := by
+     56,
+     [pushAddress 62, .swap ⟨0, by decide⟩, pushAddress 56, .jump],
+     [pushAddress 68, .swap ⟨0, by decide⟩, pushAddress 56, .jump],
+     some 39,
+     some 43) := by
   decide +kernel
 
 /-! ### Axiom audit -/

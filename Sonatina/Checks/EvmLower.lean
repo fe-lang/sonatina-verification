@@ -121,8 +121,8 @@ example : (lowerDiagram evmOpCode storeUpdate).isSome = true := by decide +kerne
 example : (lowerDiagram evmOpCode wrongSources).isSome = false := by decide +kernel
 example : (lowerDiagram evmOpCode twoInputCases).isSome = false := by decide +kernel
 
-example : (listing sumLoop).length = 60 := by decide +kernel
-example : listingSize (listing sumLoop) = 85 := by decide +kernel
+example : (listing sumLoop).length = 27 := by decide +kernel
+example : listingSize (listing sumLoop) = 52 := by decide +kernel
 
 /-- The opcodes of `addOne`: the entry, the two boxes, and the exit, each with its `JUMPDEST`
 and a jump to the next one. -/
@@ -139,18 +139,18 @@ example : encode (assemble (listing addOne)) =
       0x5b ] := by decide +kernel
 
 /-- The bytes of `sharedAdd`. Each arm of the branch copies `b` two times, pushes the address
-of its code after the addition (`0x28` and `0x2d`), and jumps to the shared code at `0x24`:
+of its code after the addition (`0x22` and `0x27`), and jumps to the shared code at `0x1e`:
 `ADD`, `SWAP1`, `JUMP`. -/
 example : encode (assemble (listing sharedAdd)) =
     [ 0x61, 0x00, 0x04, 0x56,
-      0x5b, 0x61, 0x00, 0x16, 0x57,
-      0x80, 0x81, 0x82, 0x92, 0x50, 0x61, 0x00, 0x2d, 0x91, 0x61, 0x00, 0x24, 0x56,
-      0x5b, 0x80, 0x81, 0x82, 0x92, 0x50, 0x61, 0x00, 0x28, 0x91, 0x61, 0x00, 0x24, 0x56,
+      0x5b, 0x61, 0x00, 0x13, 0x57,
+      0x80, 0x80, 0x61, 0x00, 0x27, 0x91, 0x61, 0x00, 0x1e, 0x56,
+      0x5b, 0x80, 0x80, 0x61, 0x00, 0x22, 0x91, 0x61, 0x00, 0x1e, 0x56,
       0x5b, 0x01, 0x90, 0x56,
+      0x5b, 0x61, 0x00, 0x2c, 0x56,
       0x5b, 0x61, 0x00, 0x32, 0x56,
-      0x5b, 0x61, 0x00, 0x38, 0x56,
-      0x5b, 0x02, 0x61, 0x00, 0x3e, 0x56,
-      0x5b, 0x03, 0x61, 0x00, 0x3e, 0x56,
+      0x5b, 0x02, 0x61, 0x00, 0x38, 0x56,
+      0x5b, 0x03, 0x61, 0x00, 0x38, 0x56,
       0x5b ] := by decide +kernel
 
 /-! ### Runs of the machine and of the diagram -/
@@ -406,18 +406,6 @@ example (L : Layout) (store : MiniStele.Store) (σ : Nat → Nat) :
 #guard_msgs in
 #print axioms Sonatina.rotateOnce
 
-/-- info: 'Sonatina.unrotateOnce' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Sonatina.unrotateOnce
-
-/-- info: 'Sonatina.rotateBy' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Sonatina.rotateBy
-
-/-- info: 'Sonatina.unrotateBy' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Sonatina.unrotateBy
-
 /-- info: 'Sonatina.dupOpcode' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.dupOpcode
@@ -426,13 +414,29 @@ example (L : Layout) (store : MiniStele.Store) (σ : Nat → Nat) :
 #guard_msgs in
 #print axioms Sonatina.swapOpcode
 
-/-- info: 'Sonatina.copyCode' does not depend on any axioms -/
+/-- info: 'Sonatina.maxNat' does not depend on any axioms -/
 #guard_msgs in
-#print axioms Sonatina.copyCode
+#print axioms Sonatina.maxNat
 
-/-- info: 'Sonatina.removeCode' does not depend on any axioms -/
+/-- info: 'Sonatina.stepSym' does not depend on any axioms -/
 #guard_msgs in
-#print axioms Sonatina.removeCode
+#print axioms Sonatina.stepSym
+
+/-- info: 'Sonatina.runSym' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.runSym
+
+/-- info: 'Sonatina.nextDepth' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.nextDepth
+
+/-- info: 'Sonatina.peakSym' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.peakSym
+
+/-- info: 'Sonatina.synthShuffle' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.synthShuffle
 
 /-- info: 'Sonatina.shuffle' does not depend on any axioms -/
 #guard_msgs in
