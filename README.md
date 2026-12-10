@@ -22,9 +22,10 @@ comparing sequential implementations.
 | Document | Role |
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Three-layer IR design, reference formalisms, milestones (`M1`–`M5`), and guardrails |
-| [HANDOFF.md](HANDOFF.md) | Current checkpoint, active M5 work queue, and locked-in design decisions |
+| [HANDOFF.md](HANDOFF.md) | Current checkpoint, milestone status, and locked-in design decisions |
 | [AGENTS.md](AGENTS.md) | Constructivity rules, library boundaries, Lean 4 performance traps, and verification workflow |
 | [docs/API.md](docs/API.md) | `Prelude` API overview and conventions |
+| [docs/optimizations.md](docs/optimizations.md) | Optimization design note: VSDG, polynomial, separation-logic, and EVM passes + certified search |
 | [NOTES.md](NOTES.md) | Research observations (`N1`–`N8`) and Lawrence / Stele / EVM source contracts |
 
 ## Libraries
@@ -46,19 +47,20 @@ Detailed specifications and theorem lists live in each module's header docstring
 
 | Module | Summary |
 | --- | --- |
-| `Signature`, `ListNat`, `Semantics`, `Word`, `EvmOps` | Signatures with linear `Eff` tokens, shared axiom-free list/`Nat`/Boolean/option facts, partial-state separation semantics, 256-bit word arithmetic, and the `evmSig` / `evmOpSem` EVM operation layer |
+| `Signature`, `ListNat`, `Semantics`, `Word`, `EvmOps` | Signatures with linear `Eff` tokens, shared axiom-free list/`Nat`/Boolean/option facts, partial-map/footprint operational semantics, 256-bit word arithmetic, and the `evmSig` / `evmOpSem` EVM operation layer |
 | `Rvsdg`, `Sequential`, `Scoped` | Unordered RVSDG regions (`op`, flat pure `select`, `γ`, `θ`), sequential schedule runs (`RunSeq`), and scope invariants (`ScopedAt`) |
 | `Wiring`, `Iteration`, `Trajectory`, `Control` | Layer 2 `Int(Poly_*)` + `Para_×` open wiring diagrams, exact trace, `ExitRel`/`ThetaRun`, relational runs (`Runs`/`Stops`), and control combinators |
 | `Schedule`, `Plan`, `Proceduralize`, `Certify` | Straight-line schedule certification, live-bypass + `∇` tail-sharing plans, demand-driven proceduralization, and direct Layer 2 symbolic verification (incl. `NOTES.md` N2) |
 | `Lowering`, `Sharing`, `Motion`, `LoopForms`, `Cost` | Region lowering (`lowerRegion`), certified diagram-homomorphism sharing/per-loop unfolding (`share`, `unpeel`, `unroll2`), Layer 1 code motion, Lawrence Figs. 5.8–5.10 realizations, and register/EVM cost models |
 | `LoopSimulation`, `DiagramRun`, `SharingRun`, `DiagramContract` | Simulations of loop bodies (`StepSim`, `StepSim.run` by `Loop.elim`, `refl`, `trans`); the runs of a diagram as `Prelude.Loop` of its step function (`step`, `Stepped`, `Run`, `runner`) with `Prop` bridges to `Trajectory` (`runs_iff_run`, `stops_iff_run`); homomorphisms as step simulations and the runs of `share`/`unpeel`/`unroll2` (`shareRun`, `unpeelRun`, `unroll2Run`); the run contract (`runSpec`) parametric in `(CVal, enc)`, `(CSt, Rel)`, and a call condition `Q`, with the passes as `VerifiedImpl`s (`shareVerified`, `unpeelVerified`, `unroll2Verified`, `shareThenUnpeel`) |
+| `ControlRun`, `RegionRun`, `RegionContract` | Constructive Layer 2 control-combinator runs (`DiagRun`, `wireRun`, `opBoxRun`, `branchRun`, `seqRun`, `iterateRun`, `condRun`), `Type`-valued Layer 1 RVSDG runs (`ThetaRunT := Prelude.Loop`, `RunAtT`, `RunT`, `runnerAtT`), `lowerRegionRun` forward simulation into Layer 2, `Free` bridge (`runAt1ToFree`), and target-independent Layer 1 → Layer 2 `VerifiedImpl` (`Region.runSpec`, `Region.lowerRegionVerified`, `Region.lowerThenShare`) composing end-to-end with Layer 2 and Layer 3 via `VerifiedImpl.trans` |
 
 ### `Sonatina` — Constructive separation logic (`Prelude` `PRSA` + `Frame`)
 
 | Module | Summary |
 | --- | --- |
 | `OperationMachine`, `StateSeparation` | `OpSem` as `Prelude.Container.Machine` on total/partial states, `Outcome ≅ Halt ⊕ α`, `PMap` PRSA locality and framing |
-| `HeapMachine`, `IteratedSeparation`, `EvmSeparation` | Dynamic storage `Heap.machine` (`i ↦ v₁ ∗ j ↦ v₂ ⇒ i ≠ j`, guarded store/load commutation), Reynolds `Stars`/`Others`, and `Layout.Holds` storage framing |
+| `HeapMachine`, `IteratedSeparation`, `EvmSeparation`, `ScheduleCongruence` | Dynamic storage `Heap.machine` (`i ↦ v₁ ∗ j ↦ v₂ ⇒ i ≠ j`, guarded store/load commutation), Reynolds `Stars`/`Others`, `Layout.Holds` storage framing, `Free.Congruence` up to `PRSA.Eqv` (`eqvCongruenceOn`, `eqvRequestGuarded`, `localCommute`, `partialCommute`, `heapStoreStoreCommute`), and general topological-schedule independence (`schedulesEqv`) |
 | `KernelCompare` | `kernel_rfl` and `kernel_exact` tactics delegating identity/equality checks directly to the Lean kernel under default limits |
 
 ### `Sonatina` — Layer 3 (Rouvoet co-contextual bytecode & EVM lowering)
@@ -78,7 +80,7 @@ Detailed specifications and theorem lists live in each module's header docstring
 | Module | Summary |
 | --- | --- |
 | `MiniStele`, `MiniSteleCompile`, `MiniSteleSound`, `MiniSteleLower` | Independent MiniStele source semantics (wrapping 256-bit words, slots, arrays, reverts, loops), compilation to Layer 1, soundness, and lowering to Layer 2 |
-| `Sonatina.Checks.*` | 25 kernel-checked test and `#print axioms` audit modules (`M1`–`M3`, `Separation`, `LoopForms`, `DiagramRun`, `MiniStele`, `EvmMachine`, `Label`, `Bytecode`, `EvmLower`, `EvmLowerSim`, `EvmLowerContract`, `EvmLowerStructural`, `EvmFallthrough`, `EvmFunction`, `EvmFunctionSound`, `EvmCost`, `StateSeparation`, `EvmSeparation`, `VerifiedBytecode`, `BytecodeFrame`, `EvmStructural`, `EvmStorageFrame`, `EvmVerifiedOperations`) |
+| `Sonatina.Checks.*` | 26 kernel-checked test and `#print axioms` audit modules (`M1`–`M3`, `LoopForms`, `DiagramRun`, `RegionContract`, `ScheduleCongruence`, `MiniStele`, `EvmMachine`, `Label`, `Bytecode`, `EvmLower`, `EvmLowerSim`, `EvmLowerContract`, `EvmLowerStructural`, `EvmFallthrough`, `EvmFunction`, `EvmFunctionSound`, `EvmCost`, `StateSeparation`, `EvmSeparation`, `VerifiedBytecode`, `BytecodeFrame`, `EvmStructural`, `EvmStorageFrame`, `EvmVerifiedOperations`) |
 
 ### `Frontend` and `EvmBridge`
 
@@ -91,7 +93,7 @@ Detailed specifications and theorem lists live in each module's header docstring
 
 ## Status and archive
 
-Milestones `M1`–`M4` are complete and verified (`cefc39e`), and `M5` (compositional Aberlé + Rouvoet dependent separation logic and boundary lifting) is in progress; see [HANDOFF.md](HANDOFF.md) for current checkpoint status and remaining items.
+Milestones `M1`–`M5` are complete and verified; see [HANDOFF.md](HANDOFF.md) for the milestone summary, locked-in design decisions, and post-M5 backlog.
 
 The earlier ANF-based `Draft` / `Frontend` feasibility probe and prior design
 documents (`CONCEPT.md`, `PLAN.md`, `docs/DESIGN.md`, and

@@ -208,17 +208,33 @@ example {w : WiringDiagram evmSig} (hw : lower 2 fill = some w) :
 
 /-! ### 4. Commutation of the operations of arrays -/
 
-/-- Two commands commute at a state: the two orders have the same outcome, with the same
+/-- Run two total-state step functions in sequence, keeping both results. -/
+private def seqOutcome {St α β : Type}
+    (c₁ : St → Outcome (α × St)) (c₂ : St → Outcome (β × St)) (s : St) :
+    Outcome ((α × β) × St) :=
+  match c₁ s with
+  | .ok (a, s₁) =>
+    match c₂ s₁ with
+    | .ok (b, s₂) => .ok ((a, b), s₂)
+    | .stop => .stop
+    | .fault => .fault
+  | .stop => .stop
+  | .fault => .fault
+
+/-- Two step functions commute at a state: the two orders have the same outcome, with the same
 results and the same final state. -/
-def Commute {St α β : Type} (c₁ : Cmd St α) (c₂ : Cmd St β) (s : St) : Prop :=
-  c₁.andThen c₂ s = (c₂.andThen c₁ s).map fun r => (r.1.swap, r.2)
+def Commute {St α β : Type}
+    (c₁ : St → Outcome (α × St)) (c₂ : St → Outcome (β × St)) (s : St) : Prop :=
+  seqOutcome c₁ c₂ s = (seqOutcome c₂ c₁ s).map fun r => (r.1.swap, r.2)
 
 /-- The write of the word `v` at the index `i` of an array. -/
-abbrev write (cv base len i v : Nat) : Cmd (State EvmPart) (List (Tagged EvmVal)) :=
+abbrev write (cv base len i v : Nat) :
+    State EvmPart → Outcome (List (Tagged EvmVal) × State EvmPart) :=
   (evmOpSem cv).stepOutcome (EvmOp.astore base len) [word i, word v]
 
 /-- The read at the index `j` of an array. -/
-abbrev read (cv base len j : Nat) : Cmd (State EvmPart) (List (Tagged EvmVal)) :=
+abbrev read (cv base len j : Nat) :
+    State EvmPart → Outcome (List (Tagged EvmVal) × State EvmPart) :=
   (evmOpSem cv).stepOutcome (EvmOp.aload base len) [word j]
 
 theorem write_eq (cv base len i v : Nat) (σ : Store) :
@@ -244,7 +260,7 @@ write or a read at an index outside its array stops the run in both orders. -/
 theorem write_read_commute (cv b₁ l₁ i v b₂ l₂ j : Nat) (σ : Store)
     (h : (σ.setArr b₁ l₁ i v).arr b₂ l₂ j = σ.arr b₂ l₂ j) :
     Commute (write cv b₁ l₁ i v) (read cv b₂ l₂ j) (stateOf σ) := by
-  unfold Commute Cmd.andThen
+  unfold Commute seqOutcome
   rw [write_eq, read_eq]
   by_cases hi : i < l₁ <;> by_cases hj : j < l₂ <;>
     simp only [hi, hj, if_true, if_false, write_eq, read_eq, Outcome.map, Prod.swap, h]
@@ -253,7 +269,7 @@ theorem write_read_commute (cv b₁ l₁ i v b₂ l₂ j : Nat) (σ : Store)
 theorem write_write_commute (cv b₁ l₁ i v b₂ l₂ j w : Nat) (σ : Store)
     (h : (σ.setArr b₁ l₁ i v).setArr b₂ l₂ j w = (σ.setArr b₂ l₂ j w).setArr b₁ l₁ i v) :
     Commute (write cv b₁ l₁ i v) (write cv b₂ l₂ j w) (stateOf σ) := by
-  unfold Commute Cmd.andThen
+  unfold Commute seqOutcome
   rw [write_eq, write_eq]
   by_cases hi : i < l₁ <;> by_cases hj : j < l₂ <;>
     simp only [hi, hj, if_true, if_false, write_eq, Outcome.map, Prod.swap, h]
@@ -287,7 +303,7 @@ example (cv b l i v j : Nat) (hij : j ≠ i) (σ : Store) :
 /-- Two reads commute. -/
 example (cv b₁ l₁ i b₂ l₂ j : Nat) (σ : Store) :
     Commute (read cv b₁ l₁ i) (read cv b₂ l₂ j) (stateOf σ) := by
-  unfold Commute Cmd.andThen
+  unfold Commute seqOutcome
   rw [read_eq, read_eq]
   by_cases hi : i < l₁ <;> by_cases hj : j < l₂ <;>
     simp only [hi, hj, if_true, if_false, read_eq, Outcome.map, Prod.swap]

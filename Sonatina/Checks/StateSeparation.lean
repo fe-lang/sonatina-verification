@@ -221,3 +221,61 @@ end Sonatina.Checks.StateSeparation
 /-- info: 'Sonatina.Checks.StateSeparation.localRun' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.Checks.StateSeparation.localRun
+
+/-! #### `Sonatina.Semantics` -/
+
+/-- info: 'Sonatina.TypedVals' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.TypedVals
+
+/-- info: 'Sonatina.Outcome.map' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.Outcome.map
+
+/-- info: 'Sonatina.PMap.total' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.PMap.total
+
+/-- info: 'Sonatina.PMap.restrict' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.PMap.restrict
+
+/-- info: 'Sonatina.PMap.single' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.PMap.single
+
+/-- info: 'Sonatina.PMap.set' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.PMap.set
+
+/-- info: 'Sonatina.PMap.readList' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.PMap.readList
+
+/-- info: 'Sonatina.PMap.writeList' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.PMap.writeList
+
+/-- info: 'Sonatina.readFootprint' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.readFootprint
+
+/-- info: 'Sonatina.applyFootprint' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.applyFootprint
+
+/-- info: 'Sonatina.OpSem.outcome' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.OpSem.outcome
+
+/-- info: 'Sonatina.OpSem.stepGlobal' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.OpSem.stepGlobal
+
+/-- info: 'Sonatina.OpSem.stepOutcome' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.OpSem.stepOutcome
+
+/-- info: 'Sonatina.OpSem.stepPartial' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.OpSem.stepPartial

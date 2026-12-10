@@ -18,6 +18,10 @@ import Sonatina.LoopSimulation
 import Sonatina.DiagramRun
 import Sonatina.SharingRun
 import Sonatina.DiagramContract
+import Sonatina.ControlRun
+import Sonatina.RegionRun
+import Sonatina.RegionContract
+import Sonatina.ScheduleCongruence
 import Sonatina.Motion
 import Sonatina.LoopForms
 import Sonatina.Scoped
@@ -70,9 +74,10 @@ import Sonatina.EvmStructuralSound
 import Sonatina.Checks.M1
 import Sonatina.Checks.M2
 import Sonatina.Checks.M3
-import Sonatina.Checks.Separation
 import Sonatina.Checks.LoopForms
 import Sonatina.Checks.DiagramRun
+import Sonatina.Checks.RegionContract
+import Sonatina.Checks.ScheduleCongruence
 import Sonatina.Checks.MiniStele
 import Sonatina.Checks.EvmMachine
 import Sonatina.Checks.Label

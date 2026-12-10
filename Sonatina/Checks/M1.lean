@@ -58,6 +58,7 @@ def mkNat (n : Nat) : Tagged Val := ⟨(), n⟩
 
 def asBoolNone : Tagged Val → Option Bool := fun _ => none
 
+set_option backward.match.sparseCases false in
 def opSem : OpSem sig Val Part where
   eval
     | .add, [⟨(), a⟩, ⟨(), b⟩], [] => some ([mkNat (a + b)], [])

@@ -333,6 +333,19 @@ theorem mem_of_nth? {α : Type} : ∀ {xs : List α} {i : Nat} {x : α},
   | _ :: _, 0, _, h => Option.some.inj h ▸ List.Mem.head _
   | _ :: xs, _ + 1, _, h => List.Mem.tail _ (mem_of_nth? (xs := xs) h)
 
+/-- An element of the first of two lists in sequence is an element of the sequence. -/
+theorem mem_append_l {α : Type} {a : α} : ∀ {xs : List α} (ys : List α),
+    a ∈ xs → a ∈ xs ++ ys
+  | [], _, h => nomatch h
+  | _ :: _, _, .head _ => List.Mem.head _
+  | _ :: _, ys, .tail _ h => List.Mem.tail _ (mem_append_l ys h)
+
+/-- An element of the second of two lists in sequence is an element of the sequence. -/
+theorem mem_append_r {α : Type} {a : α} : ∀ (xs : List α) {ys : List α},
+    a ∈ ys → a ∈ xs ++ ys
+  | [], _, h => h
+  | _ :: xs, _, h => List.Mem.tail _ (mem_append_r xs h)
+
 /-- An element of two lists in sequence is an element of the first or of the second. -/
 theorem mem_append_cases {α : Type} {a : α} : ∀ {xs ys : List α},
     a ∈ xs ++ ys → a ∈ xs ∨ a ∈ ys
@@ -451,11 +464,11 @@ theorem nodup_append_parts {α : Type} : ∀ {xs ys : List α}, (xs ++ ys).Nodup
       cases hcons with
       | cons h₁ h₂ =>
         have ih := nodup_append_parts (xs := xs) h₂
-        refine ⟨List.Pairwise.cons (fun a ha => h₁ a (List.mem_append_left ys ha)) ih.1,
+        refine ⟨List.Pairwise.cons (fun a ha => h₁ a (mem_append_l ys ha)) ih.1,
           ih.2.1, ?_⟩
         intro a ha b hb
         cases ha with
-        | head => exact h₁ b (List.mem_append_right xs hb)
+        | head => exact h₁ b (mem_append_r xs hb)
         | tail _ ha' => exact ih.2.2 a ha' b hb
 
 /-- Two lists with no element two times and with no element in common have no element two
