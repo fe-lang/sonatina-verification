@@ -138,11 +138,6 @@ theorem tail {p : Point evmTarget EvmLabel} (h : Placed addr code before (p :: f
     Placed addr code (before ++ [p]) f :=
   right (f₁ := [p]) h
 
-/-- A part in the middle of a placed listing is placed. -/
-theorem middle {x y : List (Point evmTarget EvmLabel)}
-    (h : Placed addr code before (x ++ f ++ y)) : Placed addr code (before ++ x) f :=
-  h.left.right
-
 /-- The opcode at the start of a placed listing is the opcode of the program at its index. -/
 theorem plain_at {o : Opcode} (h : Placed addr code before (.plain o :: f)) :
     nth? code (pcAfter addr before) = some o :=

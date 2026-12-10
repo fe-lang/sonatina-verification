@@ -22,8 +22,8 @@ the stack by the words `gather st srcs`, the words of `st` at the indices `srcs`
 copies each word of the result to the top of the stack, from the last to the first, and then
 removes the `n` words below the copies. Each `SWAP` and `POP` removes one word and moves the
 first copy to the end of the copies, so the code makes the copies in the order that `n` such
-moves bring to the order of the result. `shuffle_goes` is the run of the code, with the words
-below the top `n` words, the memory, and the storage as they are.
+moves bring to the order of the result. The run of the code is `shuffle_stackRun` of
+`Sonatina.EvmStackRun`.
 
 Reference: Wood, "Ethereum: A Secure Decentralised Generalised Transaction Ledger" (the
 Ethereum Yellow Paper), Section 9 (the execution model) and Appendix H.2.
@@ -561,14 +561,7 @@ theorem length_removeCode (sw : Opcode) : ∀ n : Nat, (removeCode sw n).length 
       rw [length_removeCode sw n]
       omega
 
-/-! #### The run of the code -/
-
-section Run
-
-open Machine
-
-variable {cd : CallData} {code : List Opcode} {st rest : List Nat} {mem : List Nat}
-  {σ : Nat → Nat}
+/-! #### The opcodes of the code -/
 
 /-- `dupOpcode i` is the `DUP` of the index `i` below 16. -/
 theorem dupOpcode_eq_some {i : Nat} {d : Opcode} (h : dupOpcode i = some d) :
@@ -589,145 +582,5 @@ theorem swapOpcode_eq_some {i : Nat} {d : Opcode} (h : swapOpcode i = some d) :
     cases h
     exact ⟨hi, rfl⟩
   · cases h
-
-/-- The copies of the words at the indices `ys` go on top of the stack. -/
-theorem copyCode_goes : ∀ {ys : List Nat} {c : List Opcode} {p : Nat}, copyCode ys = some c →
-    CodeAt code p c → (∀ y ∈ ys, y < st.length) →
-    st.length + ys.length + rest.length ≤ 1024 →
-    Goes cd code ⟨p, st ++ rest, mem, σ⟩ ⟨p + c.length, gather st ys ++ (st ++ rest), mem, σ⟩
-  | [], c, p, h, _, _, _ => by
-      cases h
-      exact Goes.refl _
-  | y :: ys, c, p, h, hc, hys, hb => by
-      simp only [copyCode] at h
-      cases hc₀ : copyCode ys with
-      | none => rw [hc₀] at h; cases h
-      | some c₀ =>
-        rw [hc₀] at h
-        cases hd : dupOpcode (y + ys.length) with
-        | none => rw [hd] at h; cases h
-        | some d =>
-          rw [hd] at h
-          cases h
-          obtain ⟨hi, rfl⟩ := dupOpcode_eq_some hd
-          have hb' : st.length + ys.length + rest.length ≤ 1024 := by
-            rw [List.length_cons] at hb
-            omega
-          have ih := copyCode_goes hc₀ hc.left
-            (fun y' hy' => hys y' (List.mem_cons_of_mem _ hy')) hb'
-          have hy : y < st.length := hys y (List.mem_cons_self ..)
-          have hv : nth? (gather st ys ++ (st ++ rest)) (y + ys.length) =
-              some (nthD st y 0) := by
-            rw [Nat.add_comm, ← length_gather st ys, nth?_append_add]
-            exact nth?_append_of_some rest (nth?_nthD st y 0 hy)
-          have hstep := goes_dup (cd := cd) (mem := mem) (σ := σ) ⟨y + ys.length, hi⟩
-            hc.right.head hv (by
-              rw [List.length_append, length_gather, List.length_append]
-              rw [List.length_cons] at hb
-              omega)
-          rw [List.length_append, List.length_singleton, ← Nat.add_assoc]
-          exact ih.trans hstep
-
-/-- Each `SWAP` and `POP` removes one word below the top words. -/
-theorem removeCode_goes {k : Nat} (hk : k < 16) : ∀ (old top : List Nat) (p : Nat),
-    top.length = k + 1 → CodeAt code p (removeCode (.swap ⟨k, hk⟩) old.length) →
-    top.length + old.length + rest.length ≤ 1024 →
-    Goes cd code ⟨p, top ++ (old ++ rest), mem, σ⟩
-      ⟨p + (removeCode (.swap ⟨k, hk⟩) old.length).length, rotateBy old.length top ++ rest,
-        mem, σ⟩
-  | [], _, _, _, _, _ => Goes.refl _
-  | s :: old, top, p, htop, hc, hb => by
-      cases top with
-      | nil => cases htop
-      | cons x t =>
-        have ht : t.length = k := Nat.succ.inj htop
-        have hc' : CodeAt code p (.swap ⟨k, hk⟩ :: .pop :: removeCode (.swap ⟨k, hk⟩) old.length) :=
-          hc
-        rw [List.length_cons, List.length_cons] at hb
-        have hswap := goes_swap (cd := cd) (mem := mem) (σ := σ) (p := p)
-          (st := x :: (t ++ (s :: (old ++ rest)))) ⟨k, hk⟩ hc'.head
-          (exchange_append_of_length ht)
-          (by simp only [List.length_cons, List.length_append]; omega)
-        have hpop := goes_pop (cd := cd) (mem := mem) (σ := σ) (p := p + 1)
-          (st := t ++ x :: (old ++ rest)) (a := s) hc'.tail.head
-          (by simp only [List.length_cons, List.length_append]; omega)
-        have ih := removeCode_goes hk old
-          (t ++ [x]) (p + 1 + 1) (by rw [List.length_append, List.length_singleton, ht])
-          hc'.tail.tail (by rw [List.length_append, List.length_singleton]; omega)
-        rw [List.append_assoc] at ih
-        have hlen : p + (removeCode (.swap ⟨k, hk⟩) (s :: old).length).length =
-            p + 1 + 1 + (removeCode (.swap ⟨k, hk⟩) old.length).length := by
-          show p + ((removeCode (.swap ⟨k, hk⟩) old.length).length + 1 + 1) = _
-          omega
-        rw [hlen]
-        exact (hswap.trans hpop).trans ih
-
-/-- A `POP` for each word removes the words. -/
-theorem pops_goes : ∀ (old : List Nat) (p : Nat),
-    CodeAt code p (List.replicate old.length Opcode.pop) → old.length + rest.length ≤ 1024 →
-    Goes cd code ⟨p, old ++ rest, mem, σ⟩ ⟨p + old.length, rest, mem, σ⟩
-  | [], _, _, _ => Goes.refl _
-  | s :: old, p, hc, hb => by
-      have hc' : CodeAt code p (.pop :: List.replicate old.length Opcode.pop) := hc
-      rw [List.length_cons] at hb
-      have hpop := goes_pop (cd := cd) (mem := mem) (σ := σ) (p := p) (st := old ++ rest)
-        (a := s) hc'.head (by rw [List.length_append]; omega)
-      have ih := pops_goes old (p + 1) hc'.tail (by omega)
-      rw [List.length_cons, show p + (old.length + 1) = p + 1 + old.length by omega]
-      exact hpop.trans ih
-
-/-- The run of the shuffle: the top `n` words `st` become the words `gather st srcs`, and the
-words below them, the memory, and the storage stay as they are. -/
-theorem shuffle_goes {n : Nat} {srcs : List Nat} {frag : List Opcode} {p : Nat}
-    (h : shuffle n srcs = some frag) (hc : CodeAt code p frag) (hst : st.length = n)
-    (hb : n + srcs.length + rest.length ≤ 1024) :
-    Goes cd code ⟨p, st ++ rest, mem, σ⟩ ⟨p + frag.length, gather st srcs ++ rest, mem, σ⟩ := by
-  subst hst
-  unfold shuffle at h
-  split at h
-  · rename_i hid
-    cases h
-    rw [hid, gather_range]
-    exact Goes.refl _
-  · split at h
-    · rename_i hall
-      have hlt : ∀ y ∈ srcs, y < st.length := by
-        intro y hy
-        have := List.all_eq_true.mp hall y hy
-        exact of_decide_eq_true this
-      cases srcs with
-      | nil =>
-        cases h
-        rw [List.length_replicate]
-        exact pops_goes st p hc (by rw [List.length_nil] at hb; omega)
-      | cons y ys =>
-        simp only at h
-        cases hsw : swapOpcode ys.length with
-        | none => rw [hsw] at h; cases h
-        | some sw =>
-          rw [hsw] at h
-          cases hcp : copyCode (unrotateBy st.length (y :: ys)) with
-          | none => rw [hcp] at h; cases h
-          | some c =>
-            rw [hcp] at h
-            cases h
-            obtain ⟨hk, rfl⟩ := swapOpcode_eq_some hsw
-            have hcopy := copyCode_goes (cd := cd) (rest := rest) (mem := mem) (σ := σ) hcp
-              hc.left (fun y' hy' => hlt y' (mem_unrotateBy.mp hy'))
-              (by rw [length_unrotateBy]; exact hb)
-            have hrem := removeCode_goes (cd := cd) (rest := rest) (mem := mem) (σ := σ) hk st
-              (gather st (unrotateBy st.length (y :: ys))) (p + c.length)
-              (by rw [length_gather, length_unrotateBy]; rfl) hc.right
-              (by rw [length_gather, length_unrotateBy]; omega)
-            have hrot : rotateBy st.length (gather st (unrotateBy st.length (y :: ys))) =
-                gather st (y :: ys) := by
-              unfold gather
-              rw [rotateBy_map, rotateBy_unrotateBy]
-            rw [hrot] at hrem
-            rw [List.length_append, ← Nat.add_assoc]
-            exact hcopy.trans hrem
-    · cases h
-
-end Run
 
 end Sonatina
