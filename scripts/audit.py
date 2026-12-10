@@ -12,6 +12,11 @@ Checks all Lean sources in Prelude, PreludeTests, Sonatina, Frontend, and EvmBri
      - Frontend imports only Prelude.*, Sonatina.*, Frontend.*, Stele.*.
   4. `set_option autoImplicit false` present on all non-root modules.
   5. No orphan modules under Prelude/, Sonatina/, Frontend/, EvmBridge/ outside their roots.
+  6. Every `#print axioms` is the command of a `#guard_msgs in`, so its output is compared.
+  7. Every module of Prelude, Sonatina, and Frontend is in the import closure of a check
+     module of its library (PreludeTests.*, Sonatina.Checks.*, Frontend.Checks.*).
+
+It also reports the number of guards whose expected output lists axioms.
 
 Exit code 0 on clean pass, 1 if any violation is found.
 """
@@ -69,7 +74,15 @@ CONSTRUCTIVE_BAN_PATTERNS = [
 
 IMPORT_RE = re.compile(r"^\s*(?:public\s+|meta\s+)?import\s+([A-Za-z0-9_.]+)")
 PRINT_AXIOMS_RE = re.compile(r"^\s*#print\s+axioms\b")
+GUARD_MSGS_RE = re.compile(r"^\s*#guard_msgs\b")
 AUTO_IMPLICIT_RE = re.compile(r"^\s*set_option\s+autoImplicit\s+false\b")
+
+# The check modules of each library: a prefix of their module names.
+CHECK_MODULE_PREFIXES = {
+    "Prelude": "PreludeTests.",
+    "Sonatina": "Sonatina.Checks.",
+    "Frontend": "Frontend.Checks.",
+}
 
 
 def strip_lean_comments_and_strings(text: str) -> str:
@@ -168,6 +181,25 @@ def check_imports(rel: str, top_lib: str, imports: list[tuple[int, str]], errors
                 errors.append(f"{rel}:{lineno}: Frontend import violation: `import {mod}`")
 
 
+def guard_of_print(lines: list[str], raw_lines: list[str], idx: int) -> tuple[bool, bool]:
+    """For the `#print axioms` at the 0-based line `idx`: whether a `#guard_msgs` is the
+    command before it, and whether the expected output of that guard lists axioms."""
+    j = idx - 1
+    while j >= 0 and lines[j].strip() == "":
+        j -= 1
+    if j < 0 or not GUARD_MSGS_RE.match(lines[j]):
+        return False, False
+    # The expected output is the doc comment that ends before the guard.
+    k = j - 1
+    expected: list[str] = []
+    while k >= 0 and lines[k].strip() == "":
+        expected.append(raw_lines[k])
+        if "/--" in raw_lines[k]:
+            break
+        k -= 1
+    return True, any("depends on axioms" in line for line in expected)
+
+
 def find_reachable(root_mod: str, graph: dict[str, list[str]]) -> set[str]:
     seen: set[str] = set()
     stack = [root_mod]
@@ -188,6 +220,7 @@ def main() -> int:
     warnings: list[str] = []
     import_graph: dict[str, list[str]] = {}
     axiom_guard_count = 0
+    axiom_listing_guard_count = 0
 
     for path in files:
         rel = rel_str(path)
@@ -195,6 +228,7 @@ def main() -> int:
         raw = path.read_text(encoding="utf-8")
         cleaned = strip_lean_comments_and_strings(raw)
         lines = cleaned.splitlines()
+        raw_lines = raw.splitlines()
 
         imports: list[tuple[int, str]] = []
         has_auto_implicit = False
@@ -206,7 +240,13 @@ def main() -> int:
             if AUTO_IMPLICIT_RE.match(line):
                 has_auto_implicit = True
             if PRINT_AXIOMS_RE.match(line):
-                axiom_guard_count += 1
+                guarded, lists_axioms = guard_of_print(lines, raw_lines, idx - 1)
+                if guarded:
+                    axiom_guard_count += 1
+                    if lists_axioms:
+                        axiom_listing_guard_count += 1
+                else:
+                    errors.append(f"{rel}:{idx}: `#print axioms` with no `#guard_msgs in`")
 
             for pat, label in HARD_BAN_PATTERNS:
                 if pat.search(line):
@@ -238,7 +278,27 @@ def main() -> int:
                     if mod not in reachable:
                         errors.append(f"{rel}: orphan module not reachable from {lib}.lean")
 
-    print(f"Audited {len(files)} Lean files ({axiom_guard_count} `#print axioms` guards).")
+    # Coverage check: every module of a library is imported, directly or through other
+    # modules, by a check module of the library.
+    for lib, prefix in CHECK_MODULE_PREFIXES.items():
+        covered: set[str] = set()
+        for mod in import_graph:
+            if mod.startswith(prefix):
+                covered |= find_reachable(mod, import_graph)
+        lib_dir = ROOT / lib
+        if lib_dir.is_dir():
+            for path in sorted(lib_dir.rglob("*.lean")):
+                rel = rel_str(path)
+                mod = module_name(path)
+                if rel in PRELUDE_OPT_IN or mod.startswith(prefix):
+                    continue
+                if mod not in covered:
+                    errors.append(f"{rel}: no check module ({prefix}*) imports it")
+
+    print(
+        f"Audited {len(files)} Lean files ({axiom_guard_count} `#print axioms` guards, "
+        f"{axiom_listing_guard_count} of them with axioms in the expected output)."
+    )
     if warnings:
         print(f"Warnings ({len(warnings)}):")
         for w in warnings:

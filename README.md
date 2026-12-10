@@ -51,6 +51,7 @@ Detailed specifications and theorem lists live in each module's header docstring
 | `Wiring`, `Iteration`, `Trajectory`, `Control` | Layer 2 `Int(Poly_*)` + `Para_×` open wiring diagrams, exact trace, `ExitRel`/`ThetaRun`, relational runs (`Runs`/`Stops`), and control combinators |
 | `Schedule`, `Plan`, `Proceduralize`, `Certify` | Straight-line schedule certification, live-bypass + `∇` tail-sharing plans, demand-driven proceduralization, and direct Layer 2 symbolic verification (incl. `NOTES.md` N2) |
 | `Lowering`, `Sharing`, `Motion`, `LoopForms`, `Cost` | Region lowering (`lowerRegion`), certified diagram-homomorphism sharing/per-loop unfolding (`share`, `unpeel`, `unroll2`), Layer 1 code motion, Lawrence Figs. 5.8–5.10 realizations, and register/EVM cost models |
+| `LoopSimulation`, `DiagramRun`, `SharingRun`, `DiagramContract` | Simulations of loop bodies (`StepSim`, `StepSim.run` by `Loop.elim`, `refl`, `trans`); the runs of a diagram as `Prelude.Loop` of its step function (`step`, `Stepped`, `Run`, `runner`) with `Prop` bridges to `Trajectory` (`runs_iff_run`, `stops_iff_run`); homomorphisms as step simulations and the runs of `share`/`unpeel`/`unroll2` (`shareRun`, `unpeelRun`, `unroll2Run`); the run contract (`runSpec`) parametric in `(CVal, enc)`, `(CSt, Rel)`, and a call condition `Q`, with the passes as `VerifiedImpl`s (`shareVerified`, `unpeelVerified`, `unroll2Verified`, `shareThenUnpeel`) |
 
 ### `Sonatina` — Constructive separation logic (`Prelude` `PRSA` + `Frame`)
 
@@ -66,7 +67,7 @@ Detailed specifications and theorem lists live in each module's header docstring
 | --- | --- |
 | `Label`, `LabelLink`, `LabelRoute` | Bag-based label interfaces `K = (E, I)`, four-relation `Comp` PRSA (Rouvoet–Krebbers–Visser POPL 2021), environment transport, and entry/exit routing |
 | `Listing`, `Bytecode`, `ListingTypedForm` | Target signature (`Target`), listings with `Point.ret` return points, intrinsically typed co-contextual `Bytecode` (`IStar`), `ofListing`, erasure, and closed-only resolution |
-| `FragmentLink`, `VerifiedBytecode`, `BytecodeFrame`, `ChainPositions`, `BytecodePositions` | Open-fragment linking via `Prelude.Loop`, `VerifiedPoint`/`VerifiedBytecode`, state-framed bytecode (`VerifiedBytecode.star`), Bekić flattening (`Chain.toChain`), and position-level steps |
+| `FragmentLink`, `VerifiedBytecode`, `BytecodeFrame`, `ChainPositions`, `BytecodePositions`, `BytecodeContract` | Open-fragment linking via `Prelude.Loop`, `VerifiedPoint`/`VerifiedBytecode`, state-framed bytecode (`VerifiedBytecode.star`), Bekić flattening (`Chain.toChain`), position-level steps, and the run contract of bytecode (`Bytecode.runSpec`) |
 | `EvmCode`, `EvmMachine`, `EvmTarget`, `EvmProgram`, `EvmLayout`, `EvmPlacement` | EVM opcodes/encoding/jump targets, executable opcode machine with gas bounds, `evmTarget` (incl. `evmRetPost`), storage layout checks, and code placement |
 | `EvmStructural`, `EvmStructuralSound`, `EvmPushWord`, `EvmStackRun`, `EvmPositions`, `EvmLayoutHeap`, `EvmVerifiedOperations`, `EvmOpCodeSound` | PC-free structural EVM semantics (`evmSemanticsLocal`), `closed_adequate` to `EvmMachine`, axiom-free `PUSH` width arithmetic, all 16 `Type`-valued `VerifiedOp`s over `Layout.Holds`, and framed `OpCode.Sound` |
 | `EvmLower`, `EvmLowerEquations`, `EvmLowerSound` | Layer 2 → EVM listing lowering (with `Para_×` `Point.ret` shared returns and `listingOk`), lowering equations, and position-based forward simulation into `Chain.toChain` + `closed_adequate` |
@@ -77,7 +78,7 @@ Detailed specifications and theorem lists live in each module's header docstring
 | Module | Summary |
 | --- | --- |
 | `MiniStele`, `MiniSteleCompile`, `MiniSteleSound`, `MiniSteleLower` | Independent MiniStele source semantics (wrapping 256-bit words, slots, arrays, reverts, loops), compilation to Layer 1, soundness, and lowering to Layer 2 |
-| `Sonatina.Checks.*` | 22 kernel-checked test and `#print axioms` audit modules (`M1`–`M3`, `Separation`, `LoopForms`, `MiniStele`, `EvmMachine`, `Label`, `Bytecode`, `EvmLower`, `EvmLowerStructural`, `EvmFallthrough`, `EvmFunction`, `EvmFunctionSound`, `EvmCost`, `StateSeparation`, `EvmSeparation`, `VerifiedBytecode`, `BytecodeFrame`, `EvmStructural`, `EvmStorageFrame`, `EvmVerifiedOperations`) |
+| `Sonatina.Checks.*` | 23 kernel-checked test and `#print axioms` audit modules (`M1`–`M3`, `Separation`, `LoopForms`, `DiagramRun`, `MiniStele`, `EvmMachine`, `Label`, `Bytecode`, `EvmLower`, `EvmLowerStructural`, `EvmFallthrough`, `EvmFunction`, `EvmFunctionSound`, `EvmCost`, `StateSeparation`, `EvmSeparation`, `VerifiedBytecode`, `BytecodeFrame`, `EvmStructural`, `EvmStorageFrame`, `EvmVerifiedOperations`) |
 
 ### `Frontend` and `EvmBridge`
 

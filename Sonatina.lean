@@ -13,6 +13,10 @@ import Sonatina.Control
 import Sonatina.Sequential
 import Sonatina.Lowering
 import Sonatina.Sharing
+import Sonatina.LoopSimulation
+import Sonatina.DiagramRun
+import Sonatina.SharingRun
+import Sonatina.DiagramContract
 import Sonatina.Motion
 import Sonatina.LoopForms
 import Sonatina.Scoped
@@ -57,6 +61,7 @@ import Sonatina.ChainPositions
 import Sonatina.BytecodePositions
 import Sonatina.ListingTypedForm
 import Sonatina.VerifiedBytecode
+import Sonatina.BytecodeContract
 import Sonatina.BytecodeFrame
 import Sonatina.EvmStructural
 import Sonatina.EvmStructuralSound
@@ -65,6 +70,7 @@ import Sonatina.Checks.M2
 import Sonatina.Checks.M3
 import Sonatina.Checks.Separation
 import Sonatina.Checks.LoopForms
+import Sonatina.Checks.DiagramRun
 import Sonatina.Checks.MiniStele
 import Sonatina.Checks.EvmMachine
 import Sonatina.Checks.Label
