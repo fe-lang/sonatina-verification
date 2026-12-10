@@ -123,6 +123,15 @@ These decisions are locked by the project author and supersede conflicting pre-a
   - **Problem:** Forward-only simulation leaves diverging `while` loops completely unconstrained (compiled bytecode could return `.success` with corrupted storage when source diverges); `StopOk` / `FoundP` are trivially `True` on faults/fuel exhaustion.
   - **Acceptance criteria:** Prove determinism of both source (`Stele`/`MiniStele`) and target (`Machine`/`Ξ`) plus backward simulation (or equivalence for returning/reverting runs: if `Ξ` returns/reverts with sufficient gas, then the source program does not diverge and produces the matching outcome), and tighten `StopOk` / `FoundP` so faults and fuel exhaustion are explicitly distinguished.
 
+- [ ] **A2.6 — Audit and eliminate systematic Lean 4 elaborator/codegen anti-patterns (`smartUnfolding false`, `kernel_rfl` crutches, non-erased `Type` witnesses) (`P1.8`)**
+  - **Targets:** `AGENTS.md:16, 49-55`; `Prelude/Indexed.lean:107, 123`; `PreludeTests/*`; `Sonatina/Checks/*`; executable compiler modules (`EvmFunction`, `EvmLower`, `Bytecode`).
+  - **Problem:** At `72b631a`, the repo contains **151 occurrences of `set_option smartUnfolding false`** (2 in `Prelude/Indexed.lean`, 149 across `Checks/` and `PreludeTests/`), including **39 cargo-culted on `kernel_rfl`/`kernel_exact`** (where `smartUnfolding` is completely inactive because the C++ kernel ignores it), **2 module-level overrides** (`Checks/Bytecode.lean`, `Checks/Label.lean`), and numerous `.refl` checks (`EvmSeparation.framedStore`, `StateSeparation.addProg`, `Container.mapRoundPost`) that already pass with default `smartUnfolding`. Disabling `smartUnfolding` strips Lean 4's elaborator unfolding guard (contributing to 350 MB/sec OOM explosions) and breaks Lean's code generator on indexed `++` defs. Alongside 128 `kernel_rfl` calls, manual `casesOn`/`Identity.ind` match-avoidance, and `Type`-valued proofs not erased by Lean's LCNF compiler, this signals systematic friction against Lean 4's elaborator and runtime compiler rather than purely principled constructivity.
+  - **Acceptance criteria:**
+    - Remove every redundant/cargo-culted `set_option smartUnfolding false` (**0** on `kernel_rfl`/`kernel_exact`, **0** module-level, **0** on checks that succeed under default `smartUnfolding`).
+    - For any genuinely necessary remaining site (where Lean 4's `Prop`-oriented `._sunfold` heuristic genuinely stalls on `Type`-valued `Identity.rec` / `FreeDep.run`, e.g., `PreludeTests/Frame.lean:214`), diagnose whether refactoring removes the need; every kept site must carry a concise root-cause comment.
+    - Replace brute-force `kernel_rfl` conversion crutches with structural equational proofs or `#eval`/`decide` wherever open-term witness reduction is not the specific property under test.
+    - Verify via Lean codegen inspection that no `Type`-valued proof witnesses remain live/allocated in executable compiler entry points (`compileFunction`, `compileTransition`) and update `AGENTS.md` (in `A5.1`) to drop the blanket `smartUnfolding false` rule.
+
 ---
 
 ## Stage A3 — Algorithmic Scalability & Structural EVM/Fe Blockers
