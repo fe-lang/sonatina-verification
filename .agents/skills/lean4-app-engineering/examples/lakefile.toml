@@ -1,0 +1,15 @@
+name = "lean4-engineering-examples"
+version = "0.1.0"
+defaultTargets = ["Examples"]
+testDriver = "examplesTests"
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[lean_lib]]
+name = "Examples"
+
+[[lean_exe]]
+name = "examplesTests"
+root = "Tests"
