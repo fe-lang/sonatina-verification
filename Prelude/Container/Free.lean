@@ -289,6 +289,10 @@ def runTrans (f : Impl C D) (g : Impl D E) (provider : Section E) :
     Homotopy ((f.trans g).run provider) (f.run (g.run provider)) :=
   fun a => Free.runSubst g provider (f a)
 
+/-- The implementation with one call gives the supplied provider. -/
+def runId (provider : Section C) : Homotopy ((id C).run provider) provider :=
+  fun _ => .refl
+
 /-- Implementations that agree give providers that are identical at each shape, from providers
 that are identical at each shape. -/
 def runCongr {f g : Impl C D} {provider provider' : Section D} (h : Agreement f g)

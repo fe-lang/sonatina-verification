@@ -1,4 +1,5 @@
 /.lake
-/Probes/out
+/resources/
 .DS_Store
-
+.claude/settings.local.json
+*.tmp

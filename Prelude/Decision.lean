@@ -38,12 +38,18 @@ def map (f : α → β) (g : β → α) : Dec α → Dec β
   | .yes a => .yes (f a)
   | .no refute => .no (fun b => refute (g b))
 
+/-- Short-circuiting decision of a product: decides `β` from the witness of `α`. -/
+def andThen (a : Dec α) (b : α → Dec β) : Dec (α × β) :=
+  match a with
+  | .no refute => .no (fun p => refute p.1)
+  | .yes x =>
+      match b x with
+      | .yes y => .yes (x, y)
+      | .no refute => .no (fun p => refute p.2)
+
 /-- The decision of a product, from the decisions of its two parts. -/
 def product (a : Dec α) (b : Dec β) : Dec (α × β) :=
-  match a, b with
-  | .yes x, .yes y => .yes (x, y)
-  | .no refute, _ => .no (fun p => refute p.1)
-  | _, .no refute => .no (fun p => refute p.2)
+  a.andThen fun _ => b
 
 /-- The decision of a sum, from the decisions of its two parts. -/
 def sum (a : Dec α) (b : Dec β) : Dec (Sum α β) :=
@@ -133,10 +139,10 @@ class DecEq (α : Type u) where
 def decideEq {α : Type u} [DecEq α] (a b : α) : Dec (a ≡ b) := DecEq.decEq a b
 
 /-! Instances by structural recursion. Each refutation transports an inhabitant
-of `Unit` into `Empty` along the offered identity. The `Nat` instance is unary:
-its cost is linear in the smaller argument. The witnesses of the instances for
-`Unit`, `Bool`, `Nat`, `Fin n`, `Option`, `Sum`, `Prod`, and `List` reduce in the
-kernel. -/
+of `Unit` into `Empty` along the offered identity. `DecEq.nat` and `DecEq.fin`
+are explicit unary helpers (cost linear in the smaller argument) and are not
+registered as global instances, so they do not override `Prelude.Eq` or hang on
+large numeric keys. -/
 
 namespace DecEq
 
@@ -152,52 +158,48 @@ instance : DecEq Bool where
     | false, true => .no (fun p => Identity.transport (fun b => bif b then Empty else Unit) p ())
     | true, false => .no (fun p => Identity.transport (fun b => bif b then Unit else Empty) p ())
 
+/-- Unary identity decision for `Nat` (cost linear in the smaller argument). -/
 def nat : (a b : Nat) → Dec (a ≡ b)
   | 0, 0 => .yes .refl
   | 0, _ + 1 => .no (fun p => Identity.transport (Nat.rec Unit fun _ _ => Empty) p ())
   | _ + 1, 0 => .no (fun p => Identity.transport (Nat.rec Empty fun _ _ => Unit) p ())
-  | a + 1, b + 1 => (nat a b).map (Identity.cong Nat.succ) (Identity.cong Nat.pred)
-
-instance : DecEq Nat := ⟨nat⟩
-
-instance : DecEq Int where
-  decEq x y := by
-    cases x <;> cases y
-    all_goals first
-      | exact (decideEq _ _).map (Identity.cong _) (fun p => by cases p; exact .refl)
-      | exact .no fun p => by cases p
+  | a + 1, b + 1 =>
+      match nat a b with
+      | .yes p => .yes (Identity.cong Nat.succ p)
+      | .no refute => .no (fun p => refute (Identity.cong Nat.pred p))
 
 /-- Equal values give equal elements of `Fin n`; the bound is a proposition. -/
 def finExt {n : Nat} : {a b : Fin n} → a.val ≡ b.val → a ≡ b
   | ⟨x, hx⟩, ⟨_, hy⟩, p =>
     Identity.ind (fun y _ => (hy : y < n) → (⟨x, hx⟩ : Fin n) ≡ ⟨y, hy⟩) (fun _ => .refl) p hy
 
-instance {n : Nat} : DecEq (Fin n) where
-  decEq a b := (nat a.val b.val).map finExt (Identity.cong Fin.val)
+/-- Explicit unary identity decision for `Fin n`. -/
+def fin {n : Nat} (a b : Fin n) : Dec (a ≡ b) :=
+  (nat a.val b.val).map finExt (Identity.cong Fin.val)
 
 instance [DecEq α] : DecEq (Option α) where
   decEq
     | none, none => .yes .refl
     | some a, some b => (decideEq a b).map (Identity.cong some) Identity.someInject
-    | none, some _ => .no (fun p => Identity.transport
-        (fun o => match o with | none => Unit | some _ => Empty) p ())
-    | some _, none => .no (fun p => Identity.transport
-        (fun o => match o with | none => Empty | some _ => Unit) p ())
+    | none, some _ => .no Identity.noneNotSome
+    | some _, none => .no Identity.someNotNone
 
 instance [DecEq α] [DecEq β] : DecEq (Sum α β) where
   decEq
     | .inl a, .inl b => (decideEq a b).map (Identity.cong Sum.inl) Identity.inlInject
     | .inr a, .inr b => (decideEq a b).map (Identity.cong Sum.inr) Identity.inrInject
-    | .inl _, .inr _ => .no (fun p => Identity.transport
-        (fun s => match s with | .inl _ => Unit | .inr _ => Empty) p ())
-    | .inr _, .inl _ => .no (fun p => Identity.transport
-        (fun s => match s with | .inl _ => Empty | .inr _ => Unit) p ())
+    | .inl _, .inr _ => .no Identity.inlNotInr
+    | .inr _, .inl _ => .no Identity.inrNotInl
 
 instance [DecEq α] [DecEq β] : DecEq (α × β) where
   decEq
-    | (a, x), (b, y) => ((decideEq a b).product (decideEq x y)).map
-        (fun p => Identity.pair p.1 p.2)
-        (fun p => (Identity.cong Prod.fst p, Identity.cong Prod.snd p))
+    | (a, x), (b, y) =>
+        match decideEq a b with
+        | .no refute => .no (fun p => refute (Identity.cong Prod.fst p))
+        | .yes px =>
+            match decideEq x y with
+            | .no refute => .no (fun p => refute (Identity.cong Prod.snd p))
+            | .yes py => .yes (Identity.pair px py)
 
 def list [DecEq α] : (xs ys : List α) → Dec (xs ≡ ys)
   | [], [] => .yes .refl
@@ -205,9 +207,13 @@ def list [DecEq α] : (xs ys : List α) → Dec (xs ≡ ys)
       (fun l => match l with | [] => Unit | _ :: _ => Empty) p ())
   | _ :: _, [] => .no (fun p => Identity.transport
       (fun l => match l with | [] => Empty | _ :: _ => Unit) p ())
-  | x :: xs, y :: ys => ((decideEq x y).product (list xs ys)).map
-      (fun p => Identity.cong₂ List.cons p.1 p.2)
-      (fun p => (Identity.cong (fun l => l.headD x) p, Identity.cong List.tail p))
+  | x :: xs, y :: ys =>
+      match decideEq x y with
+      | .no refute => .no (fun p => refute (Identity.cong (fun l => l.headD x) p))
+      | .yes px =>
+          match list xs ys with
+          | .no refute => .no (fun p => refute (Identity.cong List.tail p))
+          | .yes pxs => .yes (Identity.cong₂ List.cons px pxs)
 
 instance [DecEq α] : DecEq (List α) := ⟨list⟩
 

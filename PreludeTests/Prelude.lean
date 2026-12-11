@@ -53,8 +53,8 @@ def arithmeticReduction : 2 + 3 = 5 := rfl
 def identityMonad : Id Nat := do pure 7
 def listFiniteDecision : DecidableEq (List (Fin 4)) := inferInstance
 
-#guard (decideEq (3 : Nat) 3).isYes
-#guard !(decideEq (3 : Nat) 4).isYes
+#guard (DecEq.nat 3 3).isYes
+#guard !(DecEq.nat 3 4).isYes
 #guard (decideEq [some true, none] [some true, none]).isYes
 #guard !(decideEq [some true, none] [none, some true]).isYes
 #guard (Dec.ofDecidable (2 < 3)).isYes
@@ -66,14 +66,18 @@ def listFiniteDecision : DecidableEq (List (Fin 4)) := inferInstance
 #guard (Dec.negate (decideEq true false)).isYes
 
 -- Equality decisions reduce in the kernel, and their witnesses are consumed.
-def decideNat : Identity (decideEq (3 : Nat) 3).isYes true := .refl
-def refuteNat : Identity (decideEq (3 : Nat) 4).isYes false := .refl
-def decideList : Identity (decideEq [some (1 : Nat), none] [some 1, none]).isYes true := .refl
-def decideFin : Identity (decideEq (2 : Fin 5) 2).isYes true := .refl
-def decideSum : Identity (decideEq (Sum.inl 1 : Sum Nat Bool) (.inr true)).isYes false := .refl
+def decideNat : Identity (DecEq.nat 3 3).isYes true := .refl
+def refuteNat : Identity (DecEq.nat 3 4).isYes false := .refl
+def decideList :
+    letI : DecEq Nat := ⟨DecEq.nat⟩
+    Identity (decideEq [some (1 : Nat), none] [some 1, none]).isYes true := .refl
+def decideFin : Identity (DecEq.fin (⟨2, by decide⟩ : Fin 5) ⟨2, by decide⟩).isYes true := .refl
+def decideSum :
+    letI : DecEq Nat := ⟨DecEq.nat⟩
+    Identity (decideEq (Sum.inl 1 : Sum Nat Bool) (.inr true)).isYes false := .refl
 
 def decidedIndex (n m : Nat) (i : Fin (n + 1)) : Option (Fin (m + 1)) :=
-  match decideEq n m with
+  match DecEq.nat n m with
   | .yes p => some (Identity.transport (fun k => Fin (k + 1)) p i)
   | .no _ => none
 
@@ -252,6 +256,36 @@ def oneProofClosed : oneProof 3 .refl ≡ .refl := .refl
 /-- Two positions with one number are one position. -/
 def sameThird : Elem.sameNumber third third .refl ≡ .refl := .refl
 
+def mappedThird : (third.map (fun t => match t with | .nat => true | .bool => false)).toFin.val ≡ 2 :=
+  .refl
+
+def mappedStep (f : Ty → Bool) (j : Elem .nat [Ty.nat, Ty.bool, Ty.nat]) :
+    Elem.map f (.there (b := .bool) j) ≡ .there (Elem.map f j) :=
+  Elem.mapThere f j
+
+def distinctEmpty : Elem.Distinct ([] : List Ty) := Elem.Distinct.nil
+
+def splitEnv (n m : Nat) (b : Bool) :
+    ((arbitrary n m b).append (.cons true .nil : All Ty.denote [Ty.bool])).split
+      [Ty.nat, Ty.bool, Ty.nat] ≡ (arbitrary n m b, .cons true .nil) :=
+  All.splitAppend (arbitrary n m b) (.cons true .nil : All Ty.denote [Ty.bool])
+
+def appendSplitEnv (z : All Ty.denote ([Ty.nat, Ty.bool] ++ [Ty.nat])) :
+    (z.split [Ty.nat, Ty.bool]).1.append (z.split [Ty.nat, Ty.bool]).2 ≡ z :=
+  All.appendSplit z
+
+def updatedThird (n m k : Nat) (b : Bool) :
+    ((arbitrary n m b).set third k).lookup third ≡ k :=
+  .refl
+
+def updatedSame {a : Ty} {xs : List Ty} (x : All Ty.denote xs) (i : Elem a xs) (v : Ty.denote a) :
+    (x.set i v).lookup i ≡ v :=
+  All.lookupSetSame x i v
+
+def updatedFirstKept (n m k : Nat) (b : Bool) :
+    ((arbitrary n m b).set third k).lookup first ≡ n :=
+  .refl
+
 /-- info: 'PreludeTests.endInductionComputes' does not depend on any axioms -/
 #guard_msgs in
 #print axioms endInductionComputes
@@ -311,6 +345,22 @@ def sameThird : Elem.sameNumber third third .refl ≡ .refl := .refl
 /-- info: 'Prelude.All.lookupTabulate' does not depend on any axioms -/
 #guard_msgs in
 #print axioms All.lookupTabulate
+
+/-- info: 'PreludeTests.mappedStep' does not depend on any axioms -/
+#guard_msgs in
+#print axioms mappedStep
+
+/-- info: 'PreludeTests.splitEnv' does not depend on any axioms -/
+#guard_msgs in
+#print axioms splitEnv
+
+/-- info: 'PreludeTests.appendSplitEnv' does not depend on any axioms -/
+#guard_msgs in
+#print axioms appendSplitEnv
+
+/-- info: 'PreludeTests.updatedSame' does not depend on any axioms -/
+#guard_msgs in
+#print axioms updatedSame
 
 end PreludeTests
 

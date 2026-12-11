@@ -9,18 +9,17 @@ the congruence relates two calls of it to one call whose response goes to the tw
 
 A class of calls is a specification: a witness of the precondition is the evidence that a call
 is of the class, and each response has the postcondition. The evidence of a computation for
-this specification has the evidence of the class at each call of the computation. Two
-computations commute when each call of the first commutes with each call of the second. A
-computation is copyable when each of its calls is central and copyable.
+this specification has the evidence of the class at each call of the computation. Two computations commute when each call of the first commutes with each call of the second. A
+computation is copyable when each pair of its calls commutes and each call is copyable.
 
 Two calls commute in the congruence of the source of an implementation when the calls of their
-two computations commute. A call is copyable in it when the calls of its computation are
-central and copyable. -/
+two computations commute. A call is copyable in it when the calls of its computation pairwise
+commute and are copyable. -/
 
 set_option autoImplicit false
 set_option genInjectivity false
 
-universe s p s' p' u v v' w z x y
+universe s p s' p' u v v' w z z₁ z₂ x y
 
 namespace Prelude.Container
 
@@ -65,6 +64,9 @@ def Commute (a b : C.Shape) : Type (max s p u w) :=
 /-- A call is central in a congruence: it commutes with each call. -/
 def Central (a : C.Shape) : Type (max s p u w) := (b : C.Shape) → eqv.Commute a b
 
+/-- Unpack centrality at a second call shape `b`. -/
+def Central.commute {a : C.Shape} (h : eqv.Central a) (b : C.Shape) : eqv.Commute a b := h b
+
 /-- A call is copyable in a congruence: two calls of it are one call whose response goes to the
 two places. -/
 def Copyable (a : C.Shape) : Type (max s p u w) :=
@@ -89,25 +91,29 @@ def Commute.past {a : C.Shape} (pa : P a) {G : γ → Type z} : {c : Free C γ} 
     eqv.Rel (.request a fun i => c.bind (k i)) (c.bind fun j => .request a fun i => k i j)
   | .pure j, _, k => eqv.refl (.request a fun i => k i j)
   | .request b f, h, k =>
-      eqv.trans (commute a b pa h.parts.1 fun i j => (f j).bind (k i))
-        (eqv.request b fun j => Commute.past pa (h.parts.2 j ⟨⟩) k)
+      match h.parts with
+      | ⟨pb, rest⟩ =>
+          eqv.trans (commute a b pa pb fun i j => (f j).bind (k i))
+            (eqv.request b fun j => Commute.past pa (rest j ⟨⟩) k)
 
 /-- Two computations change order, when each call of the first commutes with each call of the
 second. -/
-def Commute.bind {F : β → Type z} {G : γ → Type z} : {a : Free C β} →
+def Commute.bind {F : β → Type z₁} {G : γ → Type z₂} : {a : Free C β} →
     FreeDep (DepPoly.admit P) F a → {c : Free C γ} → FreeDep (DepPoly.admit Q) G c →
     (k : β → γ → Free C α) →
     eqv.Rel (a.bind fun i => c.bind (k i)) (c.bind fun j => a.bind fun i => k i j)
   | .pure i, _, c, _, k => eqv.refl (c.bind (k i))
   | .request a f, h, _, hc, k =>
-      eqv.trans (eqv.request a fun i => Commute.bind (h.parts.2 i ⟨⟩) hc k)
-        (Commute.past commute h.parts.1 hc fun i j => (f i).bind fun i' => k i' j)
+      match h.parts with
+      | ⟨pa, rest⟩ =>
+          eqv.trans (eqv.request a fun i => Commute.bind (rest i ⟨⟩) hc k)
+            (Commute.past commute pa hc fun i j => (f i).bind fun i' => k i' j)
 
 /-- Two calls commute in the congruence of the source of an implementation, when each call of
 the computation of the first commutes with each call of the computation of the second. -/
 def Commute.along {eqv : Congruence.{s', p', u, w} D α} {P : D.Shape → Type x}
     {Q : D.Shape → Type y} (commute : (a b : D.Shape) → P a → Q b → eqv.Commute a b)
-    {g : Impl C D} {a b : C.Shape} {F : C.Pos a → Type z} {G : C.Pos b → Type z}
+    {g : Impl C D} {a b : C.Shape} {F : C.Pos a → Type z₁} {G : C.Pos b → Type z₂}
     (ha : FreeDep (DepPoly.admit P) F (g a)) (hb : FreeDep (DepPoly.admit Q) G (g b)) :
     (eqv.along g).Commute a b :=
   fun k => Commute.bind commute ha hb fun i j => (k i j).subst g
@@ -117,30 +123,34 @@ end Classes
 section Values
 
 variable {P : C.Shape → Type x}
-  (value : (a : C.Shape) → P a → eqv.Central a × eqv.Copyable a)
+  (comm : (a b : C.Shape) → P a → P b → eqv.Commute a b)
+  (copy : (a : C.Shape) → P a → eqv.Copyable a)
 
-/-- A computation is copyable when each of its calls is central and copyable: two runs of it
-are one run whose value goes to the two places. -/
+/-- A computation is copyable when each pair of its calls commutes and each call is copyable:
+two runs of it are one run whose value goes to the two places. -/
 def Copyable.bind {F : β → Type z} : {a : Free C β} → FreeDep (DepPoly.admit P) F a →
     (k : β → β → Free C α) →
     eqv.Rel (a.bind fun i => a.bind fun j => k i j) (a.bind fun i => k i i)
   | .pure i, _, k => eqv.refl (k i i)
   | .request a f, h, k =>
-      eqv.trans
-        (eqv.request a fun i =>
-          eqv.symm
-            (Commute.past (P := P) (Q := P) (fun a b pa _ => (value a pa).1 b) h.parts.1
-              (h.parts.2 i ⟨⟩) fun i' j => (f i').bind (k j)))
-        (eqv.trans
-          ((value a h.parts.1).2 fun i i' => (f i).bind fun j => (f i').bind (k j))
-          (eqv.request a fun i => Copyable.bind (h.parts.2 i ⟨⟩) k))
+      match h.parts with
+      | ⟨pa, rest⟩ =>
+          eqv.trans
+            (eqv.request a fun i =>
+              eqv.symm
+                (Commute.past (P := P) (Q := P) comm pa
+                  (rest i ⟨⟩) fun i' j => (f i').bind (k j)))
+            (eqv.trans
+              (copy a pa fun i i' => (f i).bind fun j => (f i').bind (k j))
+              (eqv.request a fun i => Copyable.bind (rest i ⟨⟩) k))
 
-/-- A call is copyable in the congruence of the source of an implementation, when each call of
-its computation is central and copyable. -/
+/-- A call is copyable in the congruence of the source of an implementation, when each pair of
+calls of its computation commutes and each call is copyable. -/
 def Copyable.along {eqv : Congruence.{s', p', u, w} D α} {P : D.Shape → Type x}
-    (value : (a : D.Shape) → P a → eqv.Central a × eqv.Copyable a) {g : Impl C D} {a : C.Shape}
+    (comm : (a b : D.Shape) → P a → P b → eqv.Commute a b)
+    (copy : (a : D.Shape) → P a → eqv.Copyable a) {g : Impl C D} {a : C.Shape}
     {F : C.Pos a → Type z} (ha : FreeDep (DepPoly.admit P) F (g a)) : (eqv.along g).Copyable a :=
-  fun k => Copyable.bind value ha fun i j => (k i j).subst g
+  fun k => Copyable.bind comm copy ha fun i j => (k i j).subst g
 
 end Values
 

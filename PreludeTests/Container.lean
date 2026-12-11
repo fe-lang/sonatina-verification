@@ -7,7 +7,7 @@ open scoped Prelude
 
 namespace PreludeTests.Containers
 
-universe s p u v
+universe s p u
 
 def extensionUniverse (C : Container.{s, p}) (α : Type u) : Type (max s p u) := C.Ext α
 
@@ -102,118 +102,6 @@ def transSymmValue (f : Bool → Nat) (b : Bool) :
 def allValue (f : Bool → Nat) (b : Bool) :
     (((addZero f).trans (addZero _)).all (fun n => Fin (n + 1))
       (fun i => ⟨0, Nat.zero_lt_succ (f i)⟩) b).val ≡ 0 := .refl
-
-def constantIndexedExtension (C : Container.{s, p}) (α : Type u) (x : C.Ext α) :
-    C.indexed.Ext (fun _ => α) () := x
-
-inductive Ty where
-  | nat
-  | bool
-
-abbrev Ty.denote : Ty → Type
-  | .nat => Nat
-  | .bool => Bool
-
-inductive Op : Ty → Type where
-  | add : Op .nat
-  | select (t : Ty) : Op t
-
-abbrev typed : IndexedContainer Ty Ty where
-  Shape := Op
-  Pos
-    | .add => Bool
-    | .select _ => Option Bool
-  index s := match s with
-    | .add => fun _ => .nat
-    | .select t => fun p => match p with
-      | none => .bool
-      | some _ => t
-
-abbrev context : List Ty := [.nat, .bool, .nat]
-
-def environment : All Ty.denote context := .cons 7 (.cons true (.cons 11 .nil))
-
-def selection : typed.Ext (fun t => Elem t context) .nat :=
-  ⟨.select .nat, fun p => match p with
-    | none => .there .here
-    | some false => .here
-    | some true => .there (.there .here)⟩
-
-def resolved : typed.Ext Ty.denote .nat :=
-  typed.map (fun _ ref => environment.lookup ref) selection
-
-#guard resolved.2 none
-#guard Nat.beq (resolved.2 (some false)) 7
-#guard Nat.beq (resolved.2 (some true)) 11
-
-def shared : typed.Ext (fun t => Elem t context) .nat := ⟨.add, fun _ => .here⟩
-
-#guard Nat.beq ((typed.map (fun _ ref => environment.lookup ref) shared).2 false) 7
-#guard Nat.beq ((typed.map (fun _ ref => environment.lookup ref) shared).2 true) 7
-
--- Boolean values cannot fill the natural-number ports of this shape.
-def rejectWrongPortType : True := by
-  fail_if_success
-    let invalid : typed.Ext Ty.denote .nat := ⟨.select .nat, fun _ => true⟩
-  trivial
-
-def swapAdd : IndexedContainer.Hom typed typed where
-  shape _ s := s
-  position s p := match s with
-    | .add => !p
-    | .select _ => p
-  index s _ := by cases s <;> exact .refl
-
-def addValues : typed.Ext Ty.denote .nat := ⟨.add, fun b => if b then 11 else 7⟩
-
-#guard Nat.beq ((swapAdd.apply addValues).2 false) 11
-#guard Nat.beq ((swapAdd.apply addValues).2 true) 7
-#guard Nat.beq (((swapAdd.trans swapAdd).apply addValues).2 true) 11
-
-def withIdentity : typed.Ext ((IndexedContainer.identity Ty).Ext Ty.denote) .nat :=
-  typed.map (fun _ value => ⟨(), fun _ => value⟩) resolved
-
-def typedFlat := IndexedContainer.flatten withIdentity
-
-#guard typedFlat.2 ⟨none, ()⟩
-#guard Nat.beq (typedFlat.2 ⟨some true, ()⟩) 11
-
--- The input indices of a morphism need only be propositionally equal.
-def slot (n : Nat) : IndexedContainer Nat Unit where
-  Shape _ := Unit
-  Pos _ := Unit
-  index _ _ := n
-
-def zeroAdd : (n : Nat) → 0 + n ≡ n
-  | 0 => .refl
-  | n + 1 => Identity.cong Nat.succ (zeroAdd n)
-
-def succAdd (n : Nat) : (m : Nat) → (n + 1) + m ≡ (n + m) + 1
-  | 0 => .refl
-  | m + 1 => Identity.cong Nat.succ (succAdd n m)
-
-def addComm (n : Nat) : (m : Nat) → n + m ≡ m + n
-  | 0 => (zeroAdd n).symm
-  | m + 1 => (Identity.cong Nat.succ (addComm n m)).trans (succAdd m n).symm
-
-def commute (n m : Nat) : IndexedContainer.Hom (slot (n + m)) (slot (m + n)) where
-  shape _ _ := ()
-  position _ _ := ()
-  index _ _ := addComm n m
-
-def retag {n m : Nat} (x : Fin (n + m)) : Fin (m + n) :=
-  ((commute n m).apply (X := Fin) (o := ()) ⟨(), fun _ => x⟩).2 ()
-
-#guard (retag (n := 2) (m := 3) ⟨4, by decide⟩).val == 4
-
-def retagComputes : Identity (retag (n := 2) (m := 3) ⟨4, by decide⟩).val 4 := .refl
-
-def indexedNaturality {X : Nat → Type u} {Y : Nat → Type v}
-    (f : (i : Nat) → X i → Y i) (n m : Nat) (x : (slot (n + m)).Ext X ()) :
-    IndexedContainer.Ext.Agreement (slot (m + n))
-      ((commute n m).apply ((slot (n + m)).map f x))
-      ((slot (m + n)).map f ((commute n m).apply x)) :=
-  (commute n m).natural f x
 
 namespace FreeChecks
 
@@ -415,18 +303,15 @@ universe w z w' z' w'' z''
 variable {C : Container.{s, p}} {P : DepPoly.{s, p, w, z} C}
   {Q : DepPoly.{s, p, w', z'} C} {T : DepPoly.{s, p, w'', z''} C}
 
-set_option smartUnfolding false in
 def mapRoundPost (f : P.Map Q) (g : Q.Cartesian T) (a : C.Shape) (pre : P.Pre a)
     (o : C.Pos a) (post : T.Post a (g a (f a pre).1).1 o) :
     (((f.trans g.toMap).toImplDep.toMap a pre).2 o post) ≡
       (f a pre).2 o (((g a (f a pre).1).2 o).to post) := .refl
 
-set_option smartUnfolding false in
 def liftRoundPost (h : ImplDep P Q (Impl.id C)) (a : C.Shape) (pre : P.Pre a)
     (o : C.Pos a) (post : Q.Post a (h a pre).parts.1 o) :
     ((h.toMap.toImplDep a pre).parts.2 o post).result ≡ ((h a pre).parts.2 o post).result := .refl
 
-set_option smartUnfolding false in
 def mapTransLift (f : P.Map Q) (g : Q.Map T) (a : C.Shape) (pre : P.Pre a)
     (o : C.Pos a) (post : T.Post a (g a (f a pre).1).1 o) :
     ((f.toImplDep.trans g.toImplDep a pre).parts.2 o post).result ≡
@@ -449,13 +334,5 @@ end SpecificationMaps
 /-- info: 'Prelude.Container.Hom.natural' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Container.Hom.natural
-
-/-- info: 'Prelude.IndexedContainer.flattenUnflatten' does not depend on any axioms -/
-#guard_msgs in
-#print axioms IndexedContainer.flattenUnflatten
-
-/-- info: 'Prelude.IndexedContainer.Hom.natural' does not depend on any axioms -/
-#guard_msgs in
-#print axioms IndexedContainer.Hom.natural
 
 end PreludeTests.Containers

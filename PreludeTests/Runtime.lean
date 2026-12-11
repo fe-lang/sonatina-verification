@@ -73,8 +73,8 @@ def Invariant (S : Type) (T : S → Type) : DepPoly.{0, 0, 0, 0} (cell S) where
 /-- The machine has evidence of the specification with the invariant of the runtime. -/
 def invariant (S : Type) (T : S → Type) :
     Evidence ((Invariant S T).invariant T (fun _ : Empty => Empty)) (Machine.cell S Empty)
-  | (.get, _), (t, _) => (t, t)
-  | (.put _, _), (_, t') => ((), t')
+  | (.get, _), (t, _) => ⟨(t, t)⟩
+  | (.put _, _), (_, t') => ⟨((), t')⟩
 
 /-- The invariant: the state is a lower bound plus a number. -/
 abbrev AtLeast (b : Nat) (s : Nat) : Type := (d : Nat) × (s ≡ b + d)
@@ -94,9 +94,9 @@ def tickOutcome (b d : Nat) :=
 
 /-- The invariant at the last runtime has one more than the number of the first runtime, for
 an arbitrary bound and an arbitrary number. -/
-def tickOutcomeLast (b d : Nat) : (tickOutcome b d).2.1 ≡ d + 1 := .refl
+def tickOutcomeLast (b d : Nat) : (tickOutcome b d).down.2.1 ≡ d + 1 := .refl
 
-def tickOutcomeValue (b d : Nat) : (tickOutcome b d).1.1 ≡ d := .refl
+def tickOutcomeValue (b d : Nat) : (tickOutcome b d).down.1.1 ≡ d := .refl
 
 /-! A specification of two runtimes. -/
 
@@ -229,7 +229,7 @@ def tickBoundEvidence (b : Nat) :
 
 /-- The invariant at the next runtime, for an arbitrary bound and an arbitrary number. -/
 def tickBoundLast (b d : Nat) :
-    (tickBoundEvidence b ((), b + d) (⟨d, .refl⟩, ())).2.1 ≡ d + 1 := .refl
+    (tickBoundEvidence b ((), b + d) (⟨d, .refl⟩, ())).down.2.1 ≡ d + 1 := .refl
 
 /-- A specification of the program whose precondition is one level above its postcondition. A
 witness of the precondition is a family of types on the numbers, with an element at each
@@ -256,7 +256,7 @@ def tickFamilyEvidence (b : Nat) :
 at the read, for an arbitrary bound and an arbitrary number. -/
 def tickFamilyValue (b d : Nat) :
     (tickFamilyEvidence b ((), b + d)
-      (⟨d, .refl⟩, ⟨fun _ => Nat × Nat, fun r t => (t.1, r)⟩)).1 ≡ (d, b + d) := .refl
+      (⟨d, .refl⟩, ⟨fun _ => Nat × Nat, fun r t => (t.1, r)⟩)).down.1 ≡ (d, b + d) := .refl
 
 /-! The congruence of a machine. -/
 
@@ -394,8 +394,6 @@ unit runtime. -/
 def tickStill (b : Nat) :=
   FreeDep.toStill (tick ()) (tickInvariant b)
 
-set_option smartUnfolding false in
-/-- That evidence gives the first evidence again, for an arbitrary bound. -/
 def tickStillBack (b : Nat) : FreeDep.ofStill (tick ()) (tickStill b) ≡ tickInvariant b := .refl
 
 /-- The specification with the unit runtime of a specification whose precondition is one level
@@ -410,11 +408,74 @@ def tickFamilyStillEvidence (b : Nat) (pre : (tickFamily b).Pre ()) :
   FreeDep.toStill (t := tickFamily b) (Q := (tickFamily b).Post () pre) (Free.call ())
     (FreeDep.call (r := tickFamily b) () pre)
 
-set_option smartUnfolding false in
-/-- That evidence has the postcondition at the response, for an arbitrary witness and an
-arbitrary response. -/
 def tickFamilyStillCall (b : Nat) (pre : (tickFamily b).Pre ()) (r : Nat) (post : pre.1 r) :
     ((tickFamilyStillEvidence b pre).parts.2 (.inr (r, .unit)) post).result ≡ post := .refl
+
+/-! ### Stopping runtime (`E := Unit`), `PreservesInv.run`, and `congruenceOn_rel` -/
+
+def stopMachine : Machine Tick Nat Unit
+  | ((), 0) => .inl ()
+  | ((), n + 1) => .inr (n, n)
+
+def stopSpec : DepPoly Tick where
+  Pre _ := Unit
+  Post _ _ _ := Unit
+
+def stopImpl : Impl Tick Tick := fun _ => .request () fun x => .pure x
+
+def stopProg : Free Tick Nat := .request () fun x => .request () fun y => .pure (x + y)
+
+def stopProgDep : FreeDep stopSpec (fun _ => Unit) stopProg :=
+  .request () fun _ _ => .request () fun _ _ => .pure ()
+
+def stopImplDep : ImplDep stopSpec stopSpec stopImpl :=
+  fun _ _ => .request () fun _ _ => .pure ()
+
+def stopMachineEv : Evidence (stopSpec.invariant (fun _ => Unit) (fun _ => Unit)) stopMachine
+  | ((), 0), _ => .up ()
+  | ((), _ + 1), _ => .up ((), ())
+
+def stopExecZeroRefl : stopMachine.exec stopProg 0 ≡ .inl () := .refl
+
+def stopExecStepZeroRefl : stopMachine.exec (stopProg.subst stopImpl) 1 ≡ .inl () := .refl
+
+def stopThreadZeroRunRefl :
+    Identity.transport (Outcome (fun _ => Unit) (fun _ => Unit) (fun _ => Unit))
+      (.refl : Free.run stopMachine ((Free.subst stopImpl stopProg).thread 0) ≡ .inl ())
+      (FreeDep.run stopMachineEv (FreeDep.threadSubst stopImplDep.thread (stopProgDep.thread 0 ()))) ≡
+      ULift.up () := .refl
+
+def stopThreadOneRunRefl :
+    Identity.transport (Outcome (fun _ => Unit) (fun _ => Unit) (fun _ => Unit))
+      (.refl : Free.run stopMachine ((Free.subst stopImpl stopProg).thread 1) ≡ .inl ())
+      (FreeDep.run stopMachineEv (FreeDep.threadSubst stopImplDep.thread (stopProgDep.thread 1 ()))) ≡
+      ULift.up () := .refl
+
+def nextMachine : Machine Tick Nat Empty
+  | ((), s) => .inr (s, s + 1)
+
+def PosNat (s : Nat) : Type := (w : Nat) × (s ≡ w + 1)
+
+def nextPreservesPos : nextMachine.PreservesInv PosNat
+  | (), _, inv => ⟨inv.1 + 1, Identity.cong Nat.succ inv.2⟩
+
+def nextPreservesRunRefl (a : Nat) :
+    (Machine.PreservesInv.run nextPreservesPos twice (s := a + 1) ⟨a, .refl⟩).1 ≡ a + 2 :=
+  .refl
+
+def nextEqv (α : Type) : Free.Congruence Tick α :=
+  nextMachine.congruenceOn PosNat nextPreservesPos
+    (fun o₁ o₂ => o₁ ≡ o₂) (fun _ => .refl) (fun e => e.symm) (fun e₁ e₂ => e₁.trans e₂)
+
+def nextCongrTwo :
+    (nextEqv Nat).Rel (.request () fun x => .pure x) (.request () fun x => .pure x) :=
+  (nextEqv Nat).refl _
+
+def nextCongrRelRefl (a : Nat) :
+    nextMachine.congruenceOn_rel PosNat nextPreservesPos
+      (fun o₁ o₂ => o₁ ≡ o₂) (fun _ => .refl) (fun e => e.symm) (fun e₁ e₂ => e₁.trans e₂)
+      nextCongrTwo (a + 1) ⟨a, .refl⟩ ≡ .refl :=
+  .refl
 
 end PreludeTests.Runtime
 
@@ -505,3 +566,19 @@ end PreludeTests.Runtime
 /-- info: 'Prelude.Container.cell.putGet' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Prelude.Container.cell.putGet
+
+/-- info: 'PreludeTests.Runtime.stopThreadZeroRunRefl' does not depend on any axioms -/
+#guard_msgs in
+#print axioms PreludeTests.Runtime.stopThreadZeroRunRefl
+
+/-- info: 'PreludeTests.Runtime.stopThreadOneRunRefl' does not depend on any axioms -/
+#guard_msgs in
+#print axioms PreludeTests.Runtime.stopThreadOneRunRefl
+
+/-- info: 'PreludeTests.Runtime.nextPreservesRunRefl' does not depend on any axioms -/
+#guard_msgs in
+#print axioms PreludeTests.Runtime.nextPreservesRunRefl
+
+/-- info: 'PreludeTests.Runtime.nextCongrRelRefl' does not depend on any axioms -/
+#guard_msgs in
+#print axioms PreludeTests.Runtime.nextCongrRelRefl

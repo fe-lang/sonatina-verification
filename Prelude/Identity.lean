@@ -173,6 +173,9 @@ def inrNotInl {x : β} {y : α} (p : (Sum.inr x : Sum α β) ≡ .inl y) : Empty
 def noneNotSome {x : α} (p : (none : Option α) ≡ some x) : Empty :=
   transport (fun o => match o with | none => Unit | some _ => Empty) p ()
 
+def someNotNone {x : α} (p : some x ≡ (none : Option α)) : Empty :=
+  noneNotSome p.symm
+
 /-- The value of an option under a function, when the result has a value. -/
 def ofMapSome {f : α → β} {y : β} : (o : Option α) → o.map f ≡ some y →
     (x : α) × ((o ≡ some x) × (f x ≡ y))

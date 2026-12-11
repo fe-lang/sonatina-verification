@@ -54,7 +54,7 @@ the runtime (`state-mealy`). The five equations of global state hold on it by co
 set_option autoImplicit false
 set_option genInjectivity false
 
-universe s p s' p' s'' p'' u v r e w z w' z' v' v''
+universe s p s' p' s'' p'' u v r e w z w' z' w'' z'' v' v''
 
 namespace Prelude.Container
 
@@ -171,6 +171,26 @@ namespace Machine
 /-- The run of a computation on a machine, from a runtime. -/
 def run (m : Machine C R E) (x : Free C α) (s : R) : E ⊕ (α × R) := (x.thread s).run m
 
+/-- Direct tail-recursive execution of a computation on a machine without intermediate
+`Free.thread` allocation. Equivalent to `m.run`. -/
+def exec (m : Machine C R E) : Free C α → R → E ⊕ (α × R)
+  | .pure a, s => .inr (a, s)
+  | .request a k, s =>
+      Sum.casesOn (motive := fun _ => E ⊕ (α × R)) (m (a, s))
+        .inl (fun next => exec m (k next.1) next.2)
+
+/-- Direct execution agrees identically with running the threaded computation. -/
+def execEqRun (m : Machine C R E) : (x : Free C α) → (s : R) → m.exec x s ≡ m.run x s
+  | .pure _, _ => .refl
+  | .request a k, s =>
+      Sum.casesOn
+        (motive := fun out =>
+          Sum.casesOn (motive := fun _ => E ⊕ (α × R)) out
+            .inl (fun next => m.exec (k next.1) next.2) ≡
+            (Sum.elim (fun stopped => (Free.pure (.inl stopped) : Free (C.runtime R E) (E ⊕ (α × R))))
+              (fun next => (k next.1).thread next.2) out).run m)
+        (m (a, s)) (fun _ => .refl) (fun next => execEqRun m (k next.1) next.2)
+
 /-- An implementation and a machine for its calls give a machine. -/
 def impl (f : Impl C D) (m : Machine D R E) : Machine C R E := f.thread.run m
 
@@ -208,6 +228,64 @@ def congruence (m : Machine C R E) : Free.Congruence.{s, p, u, max r e u} C α w
       (motive := fun b => (Free.resume (E := E) k b).run m ≡ (Free.resume k' b).run m)
       (m (a, s)) (fun _ => .refl) (fun result => next result.1 result.2)
 
+/-- A runtime invariant preserved by every non-stopping step of a machine. -/
+abbrev PreservesInv (m : Machine C R E) (Inv : R → Type v') : Type (max s r v') :=
+  (a : C.Shape) → {s : R} → Inv s →
+    Sum.casesOn (motive := fun _ => Type v') (m (a, s)) (fun _ => PUnit.{v' + 1})
+      (fun next => Inv next.2)
+
+/-- Preserving an invariant per machine step preserves it across a full computation run. -/
+def PreservesInv.run {m : Machine C R E} {Inv : R → Type v'} (preserves : m.PreservesInv Inv) :
+    (x : Free C α) → {s : R} → Inv s →
+      Sum.casesOn (motive := fun _ => Type v') (m.run x s) (fun _ => PUnit.{v' + 1})
+        (fun next => Inv next.2)
+  | .pure _, _, inv => inv
+  | .request a k, s, inv =>
+      Sum.casesOn
+        (motive := fun out =>
+          Sum.casesOn (motive := fun _ => Type v') out (fun _ => PUnit.{v' + 1})
+            (fun next => Inv next.2) →
+          Sum.casesOn (motive := fun _ => Type v') ((Free.resume (E := E) k out).run m)
+            (fun _ => PUnit.{v' + 1}) (fun next => Inv next.2))
+        (m (a, s)) (fun _ _ => ⟨⟩) (fun next inv' => PreservesInv.run preserves (k next.1) inv')
+        (preserves a inv)
+
+/-- An invariant-guarded congruence on a machine up to a caller-supplied outcome equivalence
+`Sim` (for example `PRSA.Eqv` on final runtimes). -/
+def congruenceOn (m : Machine C R E) (Inv : R → Type v') (preserves : m.PreservesInv Inv)
+    (Sim : E ⊕ (α × R) → E ⊕ (α × R) → Type w)
+    (simRefl : (out : E ⊕ (α × R)) → Sim out out)
+    (simSymm : {o₁ o₂ : E ⊕ (α × R)} → Sim o₁ o₂ → Sim o₂ o₁)
+    (simTrans : {o₁ o₂ o₃ : E ⊕ (α × R)} → Sim o₁ o₂ → Sim o₂ o₃ → Sim o₁ o₃) :
+    Free.Congruence.{s, p, u, max r v' w} C α where
+  Rel x y := (s : R) → Inv s → Sim (m.run x s) (m.run y s)
+  agree h s _ :=
+    Identity.transport (fun out => Sim (m.run _ s) out) (runCongr h (Homotopy.refl m) s)
+      (simRefl _)
+  symm h s inv := simSymm (h s inv)
+  trans h k s inv := simTrans (h s inv) (k s inv)
+  request a k k' next s inv :=
+    Sum.casesOn
+      (motive := fun out =>
+        Sum.casesOn (motive := fun _ => Type v') out (fun _ => PUnit.{v' + 1})
+          (fun next => Inv next.2) →
+        Sim ((Free.resume (E := E) k out).run m) ((Free.resume k' out).run m))
+      (m (a, s))
+      (fun _ _ => simRefl _)
+      (fun result inv' => next result.1 result.2 inv')
+      (preserves a inv)
+
+/-- Unpack an invariant-guarded machine congruence witness into an outcome relation on runs. -/
+def congruenceOn_rel (m : Machine C R E) (Inv : R → Type v') (preserves : m.PreservesInv Inv)
+    (Sim : E ⊕ (α × R) → E ⊕ (α × R) → Type w)
+    (simRefl : (out : E ⊕ (α × R)) → Sim out out)
+    (simSymm : {o₁ o₂ : E ⊕ (α × R)} → Sim o₁ o₂ → Sim o₂ o₁)
+    (simTrans : {o₁ o₂ o₃ : E ⊕ (α × R)} → Sim o₁ o₂ → Sim o₂ o₃ → Sim o₁ o₃)
+    {x y : Free C α}
+    (h : (m.congruenceOn Inv preserves Sim simRefl simSymm simTrans).Rel x y)
+    (s : R) (inv : Inv s) : Sim (m.run x s) (m.run y s) :=
+  h s inv
+
 /-- Computations that agree after the substitution of an implementation have one run on the
 machine of the implementation. -/
 def runOfSubst (g : Impl C D) (m : Machine D R E) {x y : Free C α}
@@ -237,65 +315,98 @@ variable {t : DepPoly.{max s r, max p r e, w, z} (C.runtime R E)}
 
 /-- The evidence of a bind with a runtime: the evidence of the first part, and the evidence of
 the rest from each result, which receives the evidence at that result. -/
-def threadBind {F : E ⊕ (α × R) → Type v'} {F' : E ⊕ (β × R) → Type v''} {f : α → Free C β}
-    {x : Free C α} {s : R} (h : FreeDep t F (x.thread s))
-    (k : (b : E ⊕ (α × R)) → F b → FreeDep t F' (Free.resume f b)) :
-    FreeDep t F' ((x.bind f).thread s) :=
-  (h.bind k).reindex (Free.threadBind f x s).symm
+def threadBind {F : E ⊕ (α × R) → Type v'} {F' : E ⊕ (β × R) → Type v''} {f : α → Free C β} :
+    {x : Free C α} → {s : R} → FreeDep t F (x.thread s) →
+    ((b : E ⊕ (α × R)) → F b → FreeDep t F' (Free.resume f b)) →
+    FreeDep t F' ((x.bind f).thread s)
+  | .pure a, s, h, k => k (.inr (a, s)) h.result
+  | .request a next, s, h, k =>
+      match h.parts with
+      | ⟨pre, verified⟩ =>
+          FreeDep.request (r := t) (shape := (a, s))
+            (next := Free.resume fun i => (next i).bind f) pre fun b =>
+            Sum.casesOn
+              (motive := fun b =>
+                t.Post (a, s) pre b →
+                  FreeDep t F' (Free.resume (fun i => (next i).bind f) b))
+              b
+              (fun stopped post => k (.inl stopped) (verified (.inl stopped) post).result)
+              (fun res post =>
+                threadBind (x := next res.1) (s := res.2) (verified (.inr res) post) k)
 
 /-- The evidence of a substitution with a runtime, for a verified implementation with a
 runtime. -/
 def threadSubst {t' : DepPoly.{max s' r, max p' r e, w', z'} (D.runtime R E)} {g : Impl C D}
-    (gg : ImplDep t t' g.thread) {F : E ⊕ (α × R) → Type v'} {x : Free C α} {s : R}
-    (h : FreeDep t F (x.thread s)) : FreeDep t' F ((x.subst g).thread s) :=
-  (h.subst gg).reindex (Free.threadSubst g x s).symm
+    (gg : ImplDep t t' g.thread) {F : E ⊕ (α × R) → Type v'} :
+    {x : Free C α} → {s : R} → FreeDep t F (x.thread s) →
+    FreeDep t' F ((x.subst g).thread s)
+  | .pure _, _, h => .pure h.result
+  | .request a next, s, h =>
+      match h.parts with
+      | ⟨pre, verified⟩ =>
+          threadBind (x := g a) (s := s) (gg (a, s) pre) fun b =>
+            Sum.casesOn
+              (motive := fun b =>
+                t.Post (a, s) pre b →
+                  FreeDep t' F (Free.resume (fun i => (next i).subst g) b))
+              b
+              (fun stopped post => .pure (verified (.inl stopped) post).result)
+              (fun res post =>
+                threadSubst gg (x := next res.1) (s := res.2) (verified (.inr res) post))
 
 end FreeDep
 
+/-- Composition of two runtime-verified implementations over `(f.trans g).thread`, avoiding
+manual `.reindex` along `Impl.threadTrans` at call sites. -/
+def ImplDep.threadTrans {f : Impl C D} {g : Impl D G}
+    {r : DepPoly.{max s r, max p r e, w, z} (C.runtime R E)}
+    {t : DepPoly.{max s' r, max p' r e, w', z'} (D.runtime R E)}
+    {v : DepPoly.{max s'' r, max p'' r e, w'', z''} (G.runtime R E)}
+    (ff : ImplDep r t f.thread) (gg : ImplDep t v g.thread) :
+    ImplDep r v (f.trans g).thread :=
+  fun a pre => (ff a pre).threadSubst gg
+
 /-- The condition at the result of a computation with a runtime, from a condition at the
 returned value, an invariant of the runtime, and a condition at a stop. -/
-def Outcome (Q : α → Type w) (T : R → Type w) (Z : E → Type w) : E ⊕ (α × R) → Type w
-  | .inl stopped => Z stopped
-  | .inr result => Q result.1 × T result.2
+def Outcome (Q : α → Type w) (T : R → Type v') (Z : E → Type v'') :
+    E ⊕ (α × R) → Type (max w v' v'')
+  | .inl stopped => ULift.{max w v'} (Z stopped)
+  | .inr result => ULift.{v''} (Q result.1 × T result.2)
 
 /-- The specification of the interface with a runtime, from a specification of the interface,
 an invariant of the runtime, and a condition at a stop. A call has the invariant at its
-runtime, and a response has the invariant at the next runtime. The precondition and the
-postcondition of the specification have independent universe levels. The invariant and the
-condition at a stop have the level of the postcondition. -/
-def DepPoly.invariant (t : DepPoly.{s, p, w, z} C) (T : R → Type z) (Z : E → Type z) :
-    DepPoly.{max s r, max p r e, max w z, z} (C.runtime R E) where
+runtime, and a response has the invariant at the next runtime. `T`, `Z`, `t.Pre`, and `t.Post`
+have independent universe levels. -/
+def DepPoly.invariant (t : DepPoly.{s, p, w, z} C) (T : R → Type v') (Z : E → Type v'') :
+    DepPoly.{max s r, max p r e, max w v', max z v' v''} (C.runtime R E) where
   Pre a := T a.2 × t.Pre a.1
   Post a pre := Outcome (t.Post a.1 pre.2) T Z
 
 /-- The evidence of a computation moves to the computation with a runtime: from the invariant
 at the first runtime, the result has the condition at the returned value and the invariant at
 the last runtime (`run-mealyD`). -/
-def FreeDep.thread {t : DepPoly.{s, p, w, z} C} {T : R → Type z} {Z : E → Type z}
-    {Q : α → Type z} {x : Free C α} (h : FreeDep t Q x) :
-    (s : R) → T s → FreeDep (t.invariant T Z) (Outcome Q T Z) (x.thread s) :=
-  FreeDep.casesOn
-    (motive := fun x _ => (s : R) → T s → FreeDep (t.invariant T Z) (Outcome Q T Z) (x.thread s))
-    h
-    (fun q _ inv => .pure (q, inv))
-    (fun {a k} pre verified s inv =>
-      FreeDep.request (r := t.invariant T Z) (shape := (a, s))
-        (next := Sum.elim (fun stopped => .pure (.inl stopped))
-          (fun next => (k next.1).thread next.2))
-        (inv, pre)
-        fun b =>
-          Sum.casesOn
-            (motive := fun b => (t.invariant T Z).Post (a, s) (inv, pre) b →
-              FreeDep (t.invariant T Z) (Outcome Q T Z)
-                (Sum.elim (fun stopped => Free.pure (.inl stopped))
-                  (fun next => (k next.1).thread next.2) b))
-            b (fun _ post => .pure post)
-            (fun next post => (verified next.1 post.1).thread next.2 post.2))
+def FreeDep.thread {t : DepPoly.{s, p, w, z} C} {T : R → Type v'} {Z : E → Type v''}
+    {Q : α → Type w'} : {x : Free C α} → FreeDep t Q x →
+    (s : R) → T s → FreeDep (t.invariant T Z) (Outcome Q T Z) (x.thread s)
+  | .pure _, h, _, inv => .pure ⟨(h.result, inv)⟩
+  | .request a k, h, s, inv =>
+      match h.parts with
+      | ⟨pre, verified⟩ =>
+          FreeDep.request (r := t.invariant T Z) (shape := (a, s))
+            (next := Free.resume k) (inv, pre) fun b =>
+            Sum.casesOn
+              (motive := fun b =>
+                (t.invariant T Z).Post (a, s) (inv, pre) b →
+                  FreeDep (t.invariant T Z) (Outcome Q T Z) (Free.resume k b))
+              b
+              (fun _ post => .pure ⟨post.down⟩)
+              (fun next post =>
+                thread (x := k next.1) (verified next.1 post.down.1) next.2 post.down.2)
 
 /-- A verified implementation gives a verified implementation with a runtime, for an invariant
 of the runtime. -/
-def ImplDep.thread {r : DepPoly.{s, p, w, z} C} {t : DepPoly.{s', p', w', z} D}
-    {T : R → Type z} {Z : E → Type z} {f : Impl C D} (ff : ImplDep r t f) :
+def ImplDep.thread {r : DepPoly.{s, p, w, z} C} {t : DepPoly.{s', p', w', z'} D}
+    {T : R → Type v'} {Z : E → Type v''} {f : Impl C D} (ff : ImplDep r t f) :
     ImplDep (r.invariant T Z) (t.invariant T Z) f.thread :=
   fun a pre => (ff a.1 pre.2).thread a.2 pre.1
 
@@ -318,7 +429,9 @@ def FreeDep.ofStill {t : DepPoly.{s, p, w, z} C} {Q : α → Type v} : (x : Free
     FreeDep (DepPoly.still t) (Still Q) (x.thread PUnit.unit) → FreeDep t Q x
   | .pure _, h => .pure h.result
   | .request _ k, h =>
-      .request h.parts.1 fun i post => ofStill (k i) (h.parts.2 (.inr (i, .unit)) post)
+      match h.parts with
+      | ⟨pre, verified⟩ =>
+          .request pre fun i post => ofStill (k i) (verified (.inr (i, .unit)) post)
 
 /-- The evidence of a computation gives the evidence of the computation with the unit
 runtime. -/
@@ -326,14 +439,22 @@ def FreeDep.toStill {t : DepPoly.{s, p, w, z} C} {Q : α → Type v} : (x : Free
     FreeDep t Q x → FreeDep (DepPoly.still t) (Still Q) (x.thread PUnit.unit)
   | .pure _, h => .pure h.result
   | .request a k, h =>
-      FreeDep.request (r := DepPoly.still t) (shape := (a, PUnit.unit))
-        (next := Sum.elim (fun stopped => .pure (.inl stopped))
-          (fun next => (k next.1).thread next.2))
-        h.parts.1
-        fun i =>
-          match i with
-          | .inl e => nomatch e
-          | .inr y => fun post => toStill (k y.1) (h.parts.2 y.1 post)
+      match h.parts with
+      | ⟨pre, verified⟩ =>
+          FreeDep.request (r := DepPoly.still t) (shape := (a, PUnit.unit))
+            (next := Sum.elim (fun stopped => .pure (.inl stopped))
+              (fun next => (k next.1).thread next.2))
+            pre
+            fun b =>
+              Sum.casesOn
+                (motive := fun b =>
+                  (DepPoly.still t).Post (a, PUnit.unit) pre b →
+                    FreeDep (DepPoly.still t) (Still Q)
+                      (Sum.elim (fun stopped => (Free.pure (.inl stopped) : Free (C.runtime PUnit Empty) (Empty ⊕ (α × PUnit))))
+                        (fun next => (k next.1).thread next.2) b))
+                b
+                (fun e _ => nomatch e)
+                (fun y post => toStill (k y.1) (verified y.1 post))
 
 section Lens
 

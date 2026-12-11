@@ -24,9 +24,6 @@ def twice : Steps Tick 0 0 := once.append (.single (.tick 0 false))
 def pathAssociativity : (twice.append once).append twice ≡ twice.append (once.append twice) :=
   twice.appendAssoc once twice
 
-def pathFold : (0 : Nat) = 0 :=
-  twice.foldProp (fun _ => rfl) Eq.trans (fun p => by cases p; rfl)
-
 -- Accessibility drives a computable, dependent eliminator.
 inductive Pred : Nat → Nat → Type where
   | step (n : Nat) : Pred n (n + 1)
@@ -34,6 +31,15 @@ inductive Pred : Nat → Nat → Type where
 /-- The target of a step, by a match whose index is a variable. -/
 def Pred.target : {m k : Nat} → Pred m k → k ≡ m + 1
   | _, _, .step _ => .refl
+
+theorem pathFold (a b : Nat) (s : Steps Pred a b) : a ≤ b :=
+  s.foldProp (fun _ => Nat.le_refl _) Nat.le_trans (fun p => by cases p; exact Nat.le_succ _)
+
+def predTwoLe : 0 ≤ 2 := pathFold 0 2 ((Steps.single (.step 0)).append (.single (.step 1)))
+
+/-- info: 'PreludeTests.pathFold' does not depend on any axioms -/
+#guard_msgs in
+#print axioms pathFold
 
 def accessible : (n : Nat) → Accessible Pred n
   | 0 => .intro (fun _ p =>
@@ -267,7 +273,8 @@ def unrollRoundTrip (s : Nat) : (Loop.unrolling _ _ _).invTo (run2 s) ≡ .refl 
 -- The result is a type, and an element of it moves along the identity of the two results.
 def resultCheck (s : Nat) :
     Identity.cast (Loop.resultUnique (run2 s) ((Loop.unrolling _ _ _).inv
-      ((Loop.unrolling _ _ _).to (run2 s)))) (0 : Fin (s + 1)) ≡ 0 := .refl
+      ((Loop.unrolling _ _ _).to (run2 s)))) ⟨0, Nat.zero_lt_succ s⟩ ≡ ⟨0, Nat.zero_lt_succ s⟩ :=
+  .refl
 
 -- A computation on the result at a third level: the exit case of naturality.
 def naturalCheck (s : Nat) :

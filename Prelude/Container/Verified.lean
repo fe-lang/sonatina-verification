@@ -48,45 +48,6 @@ postcondition. -/
 def call (a : C.Shape) (pre : r.Pre a) : FreeDep r (r.Post a pre) (Free.call a) :=
   .request pre (fun _ post => .pure post)
 
-/-- Continue each returned value with a verified computation that receives the evidence at
-that value. -/
-def bind {f : α → Free C β} {x : Free C α} (h : FreeDep r Q x)
-    (k : (a : α) → Q a → FreeDep r R (f a)) : FreeDep r R (x.bind f) :=
-  FreeDep.casesOn (motive := fun x _ => FreeDep r R (x.bind f)) h
-    (fun {a} q => k a q)
-    (fun {_ _} pre next => .request pre (fun i post => (next i post).bind k))
-
-/-- The evidence at the value that a run returns. The provider gives the evidence of each
-postcondition. -/
-def run {provider : Section C} (e : Evidence r provider) {x : Free C α} (h : FreeDep r Q x) :
-    Q (x.run provider) :=
-  FreeDep.casesOn (motive := fun x _ => Q (x.run provider)) h
-    (fun q => q)
-    (fun {a k} pre verified => run e (x := k (provider a)) (verified (provider a) (e a pre)))
-
-/-- The run of a bind gives the evidence of the run of the continuation, across the identity
-of the two returned values. -/
-def runBind {provider : Section C} (e : Evidence r provider) {f : α → Free C β}
-    (k : (a : α) → Q a → FreeDep r R (f a)) {x : Free C α} (h : FreeDep r Q x) :
-    Identity.transport R (Free.runBind provider f x) ((h.bind k).run e) ≡
-      (k (x.run provider) (h.run e)).run e :=
-  FreeDep.casesOn
-    (motive := fun x h =>
-      Identity.transport R (Free.runBind provider f x) ((h.bind k).run e) ≡
-        (k (x.run provider) (h.run e)).run e)
-    h
-    (fun _ => .refl)
-    (fun {a _} pre verified => runBind e k (verified (provider a) (e a pre)))
-
-/-- A computation has evidence for the graph of a provider: it returns the value of its run
-with that provider. -/
-def graph (f : Section C) : (x : Free C α) → FreeDep f.graph (fun b => x.run f ≡ b) x
-  | .pure _ => .pure .refl
-  | .request a k =>
-      .request ⟨⟩ fun _ same =>
-        Identity.ind (fun j _ => FreeDep f.graph (fun b => (k (f a)).run f ≡ b) (k j))
-          (graph f (k (f a))) same
-
 /-- The type of the evidence at a returned value. -/
 def ResultAt (Q : α → Type v) : Free C α → Type v
   | .pure a => Q a
@@ -106,6 +67,44 @@ def PartsAt (r : DepPoly.{s, p, w, z} C) (Q : α → Type v) :
 def parts {x : Free C α} (h : FreeDep r Q x) : PartsAt r Q x :=
   FreeDep.casesOn (motive := fun x _ => PartsAt r Q x) h (fun _ => ⟨⟩)
     (fun pre verified => ⟨pre, verified⟩)
+
+/-- Continue each returned value with a verified computation that receives the evidence at
+that value. -/
+def bind {f : α → Free C β} : {x : Free C α} → FreeDep r Q x →
+    ((a : α) → Q a → FreeDep r R (f a)) → FreeDep r R (x.bind f)
+  | .pure a, h, k => k a h.result
+  | .request _ _, h, k =>
+      let p := h.parts
+      .request p.1 (fun i post => (p.2 i post).bind k)
+
+/-- The evidence at the value that a run returns. The provider gives the evidence of each
+postcondition. -/
+def run {provider : Section C} (e : Evidence r provider) :
+    {x : Free C α} → FreeDep r Q x → Q (x.run provider)
+  | .pure _, h => h.result
+  | .request a k, h =>
+      let p := h.parts
+      run e (x := k (provider a)) (p.2 (provider a) (e a p.1))
+
+/-- The run of a bind gives the evidence of the run of the continuation, across the identity
+of the two returned values. -/
+def runBind {provider : Section C} (e : Evidence r provider) {f : α → Free C β}
+    (k : (a : α) → Q a → FreeDep r R (f a)) : {x : Free C α} → (h : FreeDep r Q x) →
+    Identity.transport R (Free.runBind provider f x) ((h.bind k).run e) ≡
+      (k (x.run provider) (h.run e)).run e
+  | .pure _, _ => .refl
+  | .request a next, h =>
+      let p := h.parts
+      runBind e k (x := next (provider a)) (p.2 (provider a) (e a p.1))
+
+/-- A computation has evidence for the graph of a provider: it returns the value of its run
+with that provider. -/
+def graph (f : Section C) : (x : Free C α) → FreeDep f.graph (fun b => x.run f ≡ b) x
+  | .pure _ => .pure .refl
+  | .request a k =>
+      .request ⟨⟩ fun _ same =>
+        Identity.ind (fun j _ => FreeDep f.graph (fun b => (k (f a)).run f ≡ b) (k j))
+          (graph f (k (f a))) same
 
 /-- Evidence for the specification that admits no call gives the value that the computation
 returns. The computation agrees with the computation that returns that value, and the value
@@ -128,7 +127,8 @@ def reindex {x y : Free C α} (agree : Free.Agreement x y) : FreeDep r Q x → F
   Free.Agreement.casesOn (motive := fun x y _ => FreeDep r Q x → FreeDep r Q y) agree
     (fun {_ _} same h => .pure (Identity.transport Q same h.result))
     (fun _ {_ _} next h =>
-      .request h.parts.1 (fun i post => reindex (next i) (h.parts.2 i post)))
+      let p := h.parts
+      .request p.1 (fun i post => reindex (next i) (p.2 i post)))
 
 /-- The run of moved evidence is the evidence of the first run, across the identity of the
 two returned values. -/
@@ -141,14 +141,13 @@ def runReindex {provider : Section C} (e : Evidence r provider) {x y : Free C α
       Identity.transport Q (agree.run (Homotopy.refl provider)) (h.run e) ≡
         (h.reindex agree).run e)
     agree
-    (fun {_ _} _ h => match h with
-      | .pure _ => .refl)
-    (fun a {_ _} next h => match h with
-      | .request pre verified =>
-        (Identity.cong
-          (fun path => Identity.transport Q path ((verified (provider a) (e a pre)).run e))
-          (Identity.transRefl ((next (provider a)).run (Homotopy.refl provider)))).trans
-          (runReindex e (next (provider a)) (verified (provider a) (e a pre))))
+    (fun {_ _} _ _ => .refl)
+    (fun a {_ _} next h =>
+      let p := h.parts
+      (Identity.cong
+        (fun path => Identity.transport Q path ((p.2 (provider a) (e a p.1)).run e))
+        (Identity.transRefl ((next (provider a)).run (Homotopy.refl provider)))).trans
+        (runReindex e (next (provider a)) (p.2 (provider a) (e a p.1))))
 
 /-- The runs of a computation along its evidence. A run of a returned value is the identity of
 that value and the result. A run of a call has a response with its postcondition, and a run of
@@ -175,16 +174,32 @@ def atRun : (x : Free C α) → (h : FreeDep r Q x) → {o : α} → Runs x h o 
 def mapQ {Q' : α → Type v'} (g : (a : α) → Q a → Q' a) :
     (x : Free C α) → FreeDep r Q x → FreeDep r Q' x
   | .pure a, h => .pure (g a h.result)
-  | .request _ k, h => .request h.parts.1 fun i post => mapQ g (k i) (h.parts.2 i post)
+  | .request _ k, h =>
+      match h.parts with
+      | ⟨pre, verified⟩ => .request pre fun i post => mapQ g (k i) (verified i post)
+
+/-- Evidence under a mapped specification on the calls of a computation. -/
+def mapSpec {r' : DepPoly.{s, p, w', z'} C} (m : r.Map r') :
+    (x : Free C α) → FreeDep r Q x → FreeDep r' Q x
+  | .pure _, h => .pure h.result
+  | .request a k, h =>
+      match h.parts with
+      | ⟨pre, verified⟩ =>
+          match m a pre with
+          | ⟨pre', back⟩ =>
+              .request pre' fun i post => mapSpec m (k i) (verified i (back i post))
+
+private def ownAux {T : α → Type (max p z u)} : (x : Free C α) → (h : FreeDep r Q x) →
+    ({o : α} → Runs x h o → T o) → FreeDep r T x
+  | .pure _, _, f => .pure (f ⟨.refl⟩)
+  | .request _ k, h, f =>
+      let p := h.parts
+      .request p.1 fun i post =>
+        ownAux (k i) (p.2 i post) (fun run => f ⟨i, post, run⟩)
 
 /-- A computation with evidence has the evidence of its own runs. -/
-def own : (x : Free C α) → (h : FreeDep r Q x) → FreeDep r (fun o => Runs x h o) x
-  | .pure _, _ => .pure ⟨.refl⟩
-  | .request s k, h =>
-      .request h.parts.1 fun i post =>
-        mapQ (Q := fun o => Runs (k i) (h.parts.2 i post) o)
-          (Q' := fun o => Runs (.request s k) h o)
-          (fun _ run => ⟨i, post, run⟩) (k i) (own (k i) (h.parts.2 i post))
+def own : (x : Free C α) → (h : FreeDep r Q x) → FreeDep r (fun o => Runs x h o) x :=
+  fun x h => ownAux x h _root_.id
 
 /-- The runs do not use the condition at the result. -/
 def runsOfMap {Q' : α → Type v'} (g : (a : α) → Q a → Q' a) :
@@ -210,7 +225,9 @@ def DepPoly.Map.toImplDep {C : Container.{s, p}} {P : DepPoly.{s, p, w, z} C}
 /-- The admission and response map of a verified identity implementation. -/
 def ImplDep.toMap {C : Container.{s, p}} {P : DepPoly.{s, p, w, z} C}
     {Q : DepPoly.{s, p, w', z'} C} (f : ImplDep P Q (Impl.id C)) : P.Map Q :=
-  fun a pre => ⟨(f a pre).parts.1, fun o post => ((f a pre).parts.2 o post).result⟩
+  fun a pre =>
+    match (f a pre).parts with
+    | ⟨q, back⟩ => ⟨q, fun o post => (back o post).result⟩
 
 namespace FreeDep
 
@@ -218,10 +235,11 @@ variable {C : Container.{s, p}} {D : Container.{s', p'}} {r : DepPoly.{s, p, w, 
   {t : DepPoly.{s', p', w', z'} D} {α : Type u} {Q : α → Type v} {g : Impl C D}
 
 /-- Replace each call with its verified implementation. -/
-def subst (gg : ImplDep r t g) {x : Free C α} (h : FreeDep r Q x) : FreeDep t Q (x.subst g) :=
-  FreeDep.casesOn (motive := fun x _ => FreeDep t Q (x.subst g)) h
-    (fun q => .pure q)
-    (fun {a _} pre verified => (gg a pre).bind (fun i post => (verified i post).subst gg))
+def subst (gg : ImplDep r t g) : {x : Free C α} → FreeDep r Q x → FreeDep t Q (x.subst g)
+  | .pure _, h => .pure h.result
+  | .request a _, h =>
+      let p := h.parts
+      (gg a p.1).bind (fun i post => (p.2 i post).subst gg)
 
 end FreeDep
 
@@ -245,6 +263,20 @@ def copair {ι : Type i} {F : ι → Container.{s, p}} {r : (i : ι) → DepPoly
     {f : (i : ι) → Impl (F i) D} (ff : (i : ι) → ImplDep (r i) t (f i)) :
     ImplDep (DepPoly.sigma r) t (Impl.copair f) := fun a pre => ff a.1 a.2 pre
 
+/-- Lift an implementation backward across a specification map on its caller interface,
+preserving the underlying implementation `f` definitionally. -/
+def preMap {r' : DepPoly.{s, p, w'', z''} C} (m : r'.Map r) {f : Impl C D}
+    (ff : ImplDep r t f) : ImplDep r' t f :=
+  fun a pre' =>
+    match m a pre' with
+    | ⟨pre, back⟩ => FreeDep.mapQ back (f a) (ff a pre)
+
+/-- Lift an implementation forward across a specification map on its callee interface,
+preserving the underlying implementation `f` definitionally. -/
+def postMap {t' : DepPoly.{s', p', w'', z''} D} (m : t.Map t') {f : Impl C D}
+    (ff : ImplDep r t f) : ImplDep r t' f :=
+  fun a pre => FreeDep.mapSpec m (f a) (ff a pre)
+
 /-- The evidence of the closed provider that a verified implementation gives. -/
 def run {f : Impl C D} (ff : ImplDep r t f) {provider : Section D} (e : Evidence t provider) :
     Evidence r (f.run provider) := fun a pre => (ff a pre).run e
@@ -264,20 +296,6 @@ def graph (g : Impl C D) (f : Section D) : ImplDep (g.run f).graph f.graph g :=
 
 end ImplDep
 
-/-- A morphism of specifications pairs the implementation with the lift over that implementation. -/
-structure VerifiedImpl {C : Container.{s, p}} {D : Container.{s', p'}}
-    (r : DepPoly.{s, p, w, z} C) (t : DepPoly.{s', p', w', z'} D) where
-  /-- The implementation. -/
-  impl : Impl C D
-  /-- The lift of the implementation. -/
-  verification : ImplDep r t impl
-
-/-- Composition substitutes the second implementation and its evidence into the first. -/
-def VerifiedImpl.trans {C : Container.{s, p}} {D : Container.{s', p'}} {G : Container.{s'', p''}}
-    {r : DepPoly.{s, p, w, z} C} {t : DepPoly.{s', p', w', z'} D} {v : DepPoly.{s'', p'', w'', z''} G}
-    (f : VerifiedImpl r t) (g : VerifiedImpl t v) : VerifiedImpl r v :=
-  ⟨f.impl.trans g.impl, f.verification.trans g.verification⟩
-
 
 namespace FreeDep
 
@@ -286,23 +304,20 @@ variable {C : Container.{s, p}} {D : Container.{s', p'}} {r : DepPoly.{s, p, w, 
 
 /-- The run of substituted evidence is the run of the evidence with the provider of the
 implementation, across the identity of the two returned values. -/
-def runSubst (gg : ImplDep r t g) {provider : Section D} (e : Evidence t provider)
-    {x : Free C α} (h : FreeDep r Q x) :
-    Identity.transport Q (Free.runSubst g provider x) ((h.subst gg).run e) ≡ h.run (gg.run e) :=
-  FreeDep.casesOn
-    (motive := fun x h =>
-      Identity.transport Q (Free.runSubst g provider x) ((h.subst gg).run e) ≡
-        h.run (gg.run e))
-    h
-    (fun _ => .refl)
-    (fun {a k} pre verified =>
+def runSubst (gg : ImplDep r t g) {provider : Section D} (e : Evidence t provider) :
+    {x : Free C α} → (h : FreeDep r Q x) →
+    Identity.transport Q (Free.runSubst g provider x) ((h.subst gg).run e) ≡ h.run (gg.run e)
+  | .pure _, _ => .refl
+  | .request a k, h =>
+      let p := h.parts
       let first := Free.runBind provider (fun i => (k i).subst g) (g a)
       let second := Free.runSubst g provider (k ((g a).run provider))
-      let whole := ((gg a pre).bind (fun i post => (verified i post).subst gg)).run e
+      let whole := ((gg a p.1).bind (fun i post => (p.2 i post).subst gg)).run e
       (Identity.transportTrans Q first second whole).trans
         ((Identity.cong (Identity.transport Q second)
-          (runBind e (fun i post => (verified i post).subst gg) (gg a pre))).trans
-          (runSubst gg e (verified ((g a).run provider) ((gg a pre).run e)))))
+          (runBind e (fun i post => (p.2 i post).subst gg) (gg a p.1))).trans
+          (runSubst gg e (x := k ((g a).run provider))
+            (p.2 ((g a).run provider) ((gg a p.1).run e))))
 
 end FreeDep
 
@@ -357,5 +372,13 @@ def Impl.specMap {f : Impl C D} {t : DepPoly.{s', p', w', z'} D} {q : DepPoly.{s
   fun a pre => ⟨Impl.specPre ff a pre, Impl.specPost ff a pre⟩
 
 end Specification
+
+/-- Transport provider evidence backward across a specification map. -/
+def Evidence.map {C : Container.{s, p}} {r : DepPoly.{s, p, w, z} C}
+    {t : DepPoly.{s, p, w', z'} C} (m : r.Map t) {f : Section C} (e : Evidence t f) :
+    Evidence r f :=
+  fun a pre =>
+    match m a pre with
+    | ⟨pre', back⟩ => back (f a) (e a pre')
 
 end Prelude.Container

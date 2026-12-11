@@ -1,22 +1,26 @@
 name = "Prelude"
 version = "0.1.0"
-defaultTargets = ["Prelude", "PreludeTests", "Sonatina", "Frontend", "EvmBridge"]
+defaultTargets = ["Prelude", "PreludeTests", "Sonatina", "Backend"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+warningAsError = true
 
 [[lean_lib]]
 name = "Prelude"
 
 [[lean_lib]]
 name = "Sonatina"
+roots = ["Sonatina.Core"]
 
 [[lean_lib]]
-name = "Frontend"
-
-[[lean_lib]]
-name = "EvmBridge"
+name = "Backend"
+roots = ["Backend.Evm"]
 
 [[lean_lib]]
 name = "PreludeTests"
-roots = ["PreludeTests.Prelude", "PreludeTests.Relation", "PreludeTests.Container", "PreludeTests.Runtime", "PreludeTests.Frame", "PreludeTests.Eq", "PreludeTests.Axiom"]
+roots = ["PreludeTests.Prelude", "PreludeTests.Relation", "PreludeTests.Container", "PreludeTests.Runtime", "PreludeTests.Frame", "PreludeTests.Separation", "PreludeTests.Eq", "PreludeTests.Axiom"]
 
 [[require]]
 name = "evmlean"

@@ -267,7 +267,9 @@ abbrev Path (F : Rel A (B ⊕ A)) : Rel A B :=
 
 def toPath {F : Rel A (B ⊕ A)} : {a : A} → {b : B} → Loop F a b → Path F a b
   | a, _, .exit p => ⟨a, .refl, p⟩
-  | _, _, .next p r => ⟨(toPath r).1, .cons p (toPath r).2.1, (toPath r).2.2⟩
+  | _, _, .next p r =>
+      let t := toPath r
+      ⟨t.1, .cons p t.2.1, t.2.2⟩
 
 def ofSteps {F : Rel A (B ⊕ A)} {b : B} :
     {a a' : A} → Steps F.continues a a' → F a' (.inl b) → Loop F a b
@@ -392,7 +394,8 @@ def strengthTo {F : Rel A (B ⊕ A)} :
     ⟨q.1, .exit q.2⟩
   | x, _, .next (a' := x') p r =>
     let q : (x.1 ≡ x'.1) × F x.2 (.inr x'.2) := p
-    ⟨q.1.trans (strengthTo r).1, .next q.2 (strengthTo r).2⟩
+    let t := strengthTo r
+    ⟨q.1.trans t.1, .next q.2 t.2⟩
 
 /-- A run of the loop of a body is a run of the loop of the body beside each context. -/
 def strengthFrom {F : Rel A (B ⊕ A)} (c : C) :
@@ -607,11 +610,15 @@ def resultUnique {f : A → B ⊕ A} :
 /-- The loop of a function with fuel: at most `n` runs of the body. -/
 def fuel (f : A → B ⊕ A) : Nat → A → Option B
   | 0, _ => none
-  | n + 1, a => Sum.elim some (fuel f n) (f a)
+  | n + 1, a =>
+      match f a with
+      | .inl b => some b
+      | .inr a' => fuel f n a'
 
 def fuelSoundStep (f : A → B ⊕ A) (k : A → Option B)
     (ih : (a' : A) → (b : B) → k a' ≡ some b → Loop (Rel.graph f) a' b) {a : A} {b : B} :
-    (s : B ⊕ A) → f a ≡ s → Sum.elim some k s ≡ some b → Loop (Rel.graph f) a b
+    (s : B ⊕ A) → f a ≡ s →
+      (match s with | .inl b => some b | .inr a' => k a') ≡ some b → Loop (Rel.graph f) a b
   | .inl _, p, q => .exit (p.trans (Identity.cong Sum.inl (Identity.someInject q)))
   | .inr a', p, q => .next p (ih a' b q)
 
@@ -624,9 +631,12 @@ def fuelSound (f : A → B ⊕ A) :
 /-- A run gives the fuel that the function needs: the length of the run. -/
 def fuelComplete (f : A → B ⊕ A) :
     {a : A} → {b : B} → (r : Loop (Rel.graph f) a b) → fuel f r.length a ≡ some b
-  | _, _, .exit p => Identity.cong (Sum.elim some (fuel f 0)) p
+  | _, _, .exit p =>
+      Identity.cong (fun s => match s with | .inl b => some b | .inr a' => fuel f 0 a') p
   | _, _, .next p r =>
-    (Identity.cong (Sum.elim some (fuel f r.length)) p).trans (fuelComplete f r)
+      (Identity.cong
+        (fun s => match s with | .inl b => some b | .inr a' => fuel f r.length a') p).trans
+        (fuelComplete f r)
 
 end Loop
 

@@ -50,7 +50,7 @@ abbrev Store : Container.{0, 0} where
   Shape := Op
   Pos
     | .get _ => Nat
-    | .put _ _ => PUnit
+    | .put _ _ => PUnit.{1}
 
 /-- The cell `c` after a write of `v` at the cell `b`. -/
 def putCell (v : Nat) (x : Option Nat) : Bool → Bool → Option Nat
@@ -69,7 +69,7 @@ def getOut (x : Option Nat) (p : Cells) : Unit ⊕ (Nat × Cells) :=
   | none => .inl ()
 
 /-- The response of a write, from the cell. -/
-def putOut (x : Option Nat) (p' : Cells) : Unit ⊕ (PUnit × Cells) :=
+def putOut (x : Option Nat) (p' : Cells) : Unit ⊕ (PUnit.{1} × Cells) :=
   match x with
   | some _ => .inr (⟨⟩, p')
   | none => .inl ()
@@ -83,7 +83,7 @@ def getLocal {p₁ p₂ p : Cells} (σ : Sep p₁ p₂ p) :
     (x₁ x₂ x : Option Nat) → Join x₁ x₂ x →
       LocalAt (fun _ : Unit => Unit) p₂ (getOut x₁ p₁) (getOut x p)
   | none, _, _, _ => .inl ()
-  | some v, none, _, j => ⟨p, σ, Identity.transport (fun x => getOut x p ≡ .inr (v, p)) j .refl⟩
+  | some v, none, _, j => ⟨p, σ, ⟨Identity.transport (fun x => getOut x p ≡ .inr (v, p)) j .refl⟩⟩
   | some _, some _, _, j => j.elim
 
 /-- A write at a cell that the frame does not own keeps the composition. -/
@@ -105,7 +105,7 @@ def putLocal {p₁ p₂ p : Cells} (σ : Sep p₁ p₂ p) (b : Bool) (v : Nat) :
       ⟨write p b v,
         fun c => putJoin v b c (σ c)
           (fun same => Identity.transport (fun i => p₂ i ≡ none) same.symm free),
-        Identity.transport (fun x => putOut x (write p b v) ≡ .inr (⟨⟩, write p b v)) j .refl⟩
+        ⟨Identity.transport (fun x => putOut x (write p b v) ≡ .inr (⟨⟩, write p b v)) j .refl⟩⟩
   | some _, some _, _, _, j => j.elim
 
 /-- The machine is local: a stop on a part has no condition on the whole. -/
@@ -121,7 +121,7 @@ def GetPost (b : Bool) (w : Nat) : Unit ⊕ (Nat × Cells) → Type
   | .inr y => (y.1 ≡ w) × (y.2 b ≡ some w)
 
 /-- The condition at the response of a write. -/
-def PutPost (b : Bool) (v : Nat) : Unit ⊕ (PUnit × Cells) → Type
+def PutPost (b : Bool) (v : Nat) : Unit ⊕ (PUnit.{1} × Cells) → Type
   | .inl _ => Empty
   | .inr y => y.2 b ≡ some v
 
@@ -210,27 +210,20 @@ def progResult (v w : Nat) :
       ((9 : Nat) ≡ 9) × (part true ≡ some 9) :=
   (progFramed v w).run (ownsFramed (Second w))
 
-set_option smartUnfolding false in
 def progPartFirst (v w : Nat) : (progResult v w).1 true ≡ some 9 := .refl
 
-set_option smartUnfolding false in
 def progPartSecond (v w : Nat) : (progResult v w).1 false ≡ none := .refl
 
-set_option smartUnfolding false in
 /-- The composition with the frame part at the second cell. -/
 def progJoin (v w : Nat) : some w ≡ some w := (progResult v w).2.1 false
 
-set_option smartUnfolding false in
 def progJoinRefl (v w : Nat) : progJoin v w ≡ .refl := .refl
 
-set_option smartUnfolding false in
 def progValueRefl (v w : Nat) : (progResult v w).2.2.1 ≡ .refl := .refl
 
-set_option smartUnfolding false in
 /-- The identity of the first cell of the part. -/
 def progCell (v w : Nat) : some 9 ≡ some 9 := (progResult v w).2.2.2
 
-set_option smartUnfolding false in
 def progCellRefl (v w : Nat) : progCell v w ≡ .refl := .refl
 
 /-! ### A verified implementation with the frame -/
@@ -284,21 +277,16 @@ def bumpResult (v w : Nat) :
       (v ≡ v) × (part true ≡ some (v + 1)) :=
   bumpFramed (Second w) ((), both v w) { px := ⟨v, .refl⟩, sep := bothSep v w, qx := .refl }
 
-set_option smartUnfolding false in
 def bumpPartFirst (v w : Nat) : (bumpResult v w).1 true ≡ some (v + 1) := .refl
 
-set_option smartUnfolding false in
 /-- The composition with the frame part at the second cell. -/
 def bumpJoin (v w : Nat) : some w ≡ some w := (bumpResult v w).2.1 false
 
-set_option smartUnfolding false in
 def bumpJoinRefl (v w : Nat) : bumpJoin v w ≡ .refl := .refl
 
-set_option smartUnfolding false in
 /-- The identity of the first cell of the part. -/
 def bumpCell (v w : Nat) : some (v + 1) ≡ some (v + 1) := (bumpResult v w).2.2.2
 
-set_option smartUnfolding false in
 def bumpCellRefl (v w : Nat) : bumpCell v w ≡ .refl := .refl
 
 /-- The relation of the two responses of the machine of the implementation, from its
@@ -306,12 +294,11 @@ locality. -/
 def bumpLocalAt (v w : Nat) :
     (whole : Cells) × Sep (write (first v) true (v + 1)) (second w) whole ×
       (store.impl bump ((), both v w) ≡ .inr (v, whole)) :=
-  bumpLocal (bothSep v w) ()
+  let r := bumpLocal (bothSep v w) ()
+  ⟨r.1, r.2.1, r.2.2.down⟩
 
-set_option smartUnfolding false in
 def bumpLocalWhole (v w : Nat) : (bumpLocalAt v w).1 false ≡ some w := .refl
 
-set_option smartUnfolding false in
 def bumpLocalSame (v w : Nat) : (bumpLocalAt v w).2.2 ≡ .refl := .refl
 
 /-! ### A loop with the frame -/
@@ -337,14 +324,14 @@ def roundLocal {s₂ : Cells} : (n : Nat) → (small big : Unit ⊕ (Nat × Cell
       (out : (Unit × Cells) ⊕ (Nat × Cells)) × Round n big out × RoundFramed s₂ out₁ out
   | 0, .inr _, _, ⟨s', σ', same⟩, .inl _, r =>
       ⟨.inl ((), s'),
-        Identity.transport (fun b => Round 0 b (.inl ((), s'))) same.symm .refl,
-        (.refl, Identity.transport (fun q => Sep q s₂ s') r σ')⟩
+        Identity.transport (fun b => Round 0 b (.inl ((), s'))) same.down.symm .refl,
+        (⟨.refl⟩, Identity.transport (fun q => Sep q s₂ s') r σ')⟩
   | 0, .inr _, _, _, .inr _, r => r.elim
   | 0, .inl _, _, _, _, r => r.elim
   | n + 1, .inr _, _, ⟨s', σ', same⟩, .inr _, r =>
       ⟨.inr (n, s'),
-        Identity.transport (fun b => Round (n + 1) b (.inr (n, s'))) same.symm (.refl, .refl),
-        (r.1.symm, Identity.transport (fun q => Sep q s₂ s') r.2 σ')⟩
+        Identity.transport (fun b => Round (n + 1) b (.inr (n, s'))) same.down.symm (.refl, .refl),
+        (⟨r.1.symm⟩, Identity.transport (fun q => Sep q s₂ s') r.2 σ')⟩
   | _ + 1, .inr _, _, _, .inl _, r => r.elim
   | _ + 1, .inl _, _, _, _, r => r.elim
 
@@ -364,20 +351,15 @@ def twoRoundsFramed (v w : Nat) :
       Sep (write (write (first v) true (v + 1)) true (v + 1 + 1)) (second w) last :=
   Loop.frame (bodyLocal (second w)) (twoRounds v) (bothSep v w)
 
-set_option smartUnfolding false in
 def loopLastFirst (v w : Nat) : (twoRoundsFramed v w).1 true ≡ some (v + 1 + 1) := .refl
 
-set_option smartUnfolding false in
 def loopLastSecond (v w : Nat) : (twoRoundsFramed v w).1 false ≡ some w := .refl
 
-set_option smartUnfolding false in
 def loopLength (v w : Nat) : (twoRoundsFramed v w).2.1.length ≡ 2 := .refl
 
-set_option smartUnfolding false in
 /-- The composition of the last part with the frame part at the second cell. -/
 def loopJoin (v w : Nat) : some w ≡ some w := (twoRoundsFramed v w).2.2 false
 
-set_option smartUnfolding false in
 def loopJoinRefl (v w : Nat) : loopJoin v w ≡ .refl := .refl
 
 end PreludeTests.Frame
