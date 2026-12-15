@@ -1,6 +1,8 @@
 # How does a polynomial lens retain resources across a call?
 
-**Scope.** A compiler implements one request to \(P\) by issuing one request to \(Q\), decoding the reply and resuming the original caller. Both interfaces use the same proof-relevant separation algebra \(R\). The [one-step polynomial](resource-polynomials.md) describes calls that can change the total resource index. The construction below also accounts for an adapter’s private resources during the call.
+**Supporting calculation.** This note studies one returning interaction in the separation library. Using its fusion law for a [sequent](../architecture/sequents.md) would require showing that its continuation satisfies the same hypotheses.
+
+An adapter implements one request to \(P\) by issuing one request to \(Q\), decoding the reply and resuming the original caller. Both interfaces use the same proof-relevant separation algebra \(R\). The [one-step polynomial](resource-polynomials.md) describes calls that can change the total resource index. The construction below also accounts for an adapter’s private resources during the call.
 
 The main distinction for an optimizer is between composing two translations in the caller and fusing them before seeing the caller. [Lean checks a case where the two return different witnesses](#why-fusion-needs-a-proof), even though both satisfy the same local contract.
 
@@ -93,6 +95,6 @@ All issue witnesses are \((0,0)\), so [the outgoing issues agree](../../PreludeT
 
 For a chain of \(n\) staged translations, issuing and then decoding a single call requires one forward and one backward action per layer. Each local extension uses PRSA reassociation on issue and return, with possible recomputation of the retained split. Its cost depends on the algebra. The Lean representation uses functions, so fusion alone promises no speedup. A compiler needs a finite representation of captured data and a cost comparison before selecting a fused realization.
 
-Apply the test to [binding under reassociation](../architecture/binding.md#what-composition-must-preserve). Decide which differences in witnesses can affect routing or emitted addresses. Prove that the two sequences of reassociations agree on that observation, and require continuations to respect it. An alternative is to require stronger coherence laws of the particular algebra. The indexed lens laws already allow the compiler to keep the stages separate if that proof is unavailable.
+For [occurrence splits](../../Sonatina/Binding.lean#L131), reassociation preserves each injection. Does that suffice to show that a continuation observes the same reply after fusion? The counterexample above shows why an answer must identify what the continuation can inspect.
 
 The [reindexing study](reindexing.md) compares these same stages under an invertible change of presentation and tests two lifts of the comparison. The present results concern one call, a fixed resource carrier and strict equality of the resumption index across translation. Calls that never return, iteration, translations between resource carriers and agreement with nested \(\mathrm{Int}(\mathrm{Poly}_\star)\) wiring need additional semantics.

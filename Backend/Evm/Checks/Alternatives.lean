@@ -31,18 +31,12 @@ structure ReturnsWord (code : List Opcode) where
   gas : Nat
   runs : (i : Input) → execute 8 code i ≡ some (gas, some ([word], i.2))
 
-def programs : Assembly Unit where
-  Context _ := List Opcode
-  Filler _ _ := List Opcode
-  Fits _ z := ReturnsWord (z.qx ++ z.px)
-
-abbrev Program := programs.Term ()
-
-def emit (d : Program) : List Opcode := List.append d.parts.qx d.parts.px
+abbrev Program := (code : List Opcode) × ReturnsWord code
 
 def suffix : List Opcode := [.push0, .mstore, .push ⟨0, by decide⟩ 32, .push0, .ret]
 
-abbrev Choice := programs.Choices (r := ()) suffix (PRSA.idLeft ())
+/-- Each prefix is checked together with the fixed return sequence. -/
+abbrev Choice := (ops : List Opcode) × ReturnsWord (ops ++ suffix)
 
 def literal : Choice :=
   ⟨[.push ⟨31, by decide⟩ (wordMod - 1)], wordMod - 1, 16, fun _ => by with_unfolding_all exact .refl⟩
@@ -52,30 +46,32 @@ def subtract : Choice :=
 
 def zero : Choice := ⟨[.push0], 0, 15, fun _ => by with_unfolding_all exact .refl⟩
 
-def fill := programs.insert (r := ()) suffix (PRSA.idLeft ())
+def fill (c : Choice) : Program := ⟨c.1 ++ suffix, c.2⟩
 
 def source := fill literal
 
+def factor : Factor fill source := ⟨literal, .refl⟩
+
 def results (fuel : Nat) : Tests Program (Option Outcome) where
   Test := Input
-  observe i d := (execute fuel (emit d) i).map Prod.snd
+  observe i d := (execute fuel d.1 i).map Prod.snd
 
 def metered : Tests Program (Option (Nat × Outcome)) :=
-  ⟨Input, fun i d => execute 8 (emit d) i⟩
+  ⟨Input, fun i d => execute 8 d.1 i⟩
 
 def returned (d : Program) (i : Input) :
-    (results 8).observe i d ≡ some (some ([d.fits.word], i.2)) :=
-  Identity.cong (Option.map Prod.snd) (d.fits.runs i)
+    (results 8).observe i d ≡ some (some ([d.2.word], i.2)) :=
+  Identity.cong (Option.map Prod.snd) (d.2.runs i)
 
 def shorter : Candidate (results 8) source :=
-  Candidate.refill (programs.focus source) subtract
+  Candidate.refill factor subtract
     (fun i => (returned source i).trans (returned (fill subtract) i).symm)
 
 def pool := [shorter]
 
-def bytes (d : Program) := (encode (emit d)).length
+def bytes (d : Program) := (encode d.1).length
 
-def bound (d : Program) := d.fits.gas
+def bound (d : Program) := d.2.gas
 
 def sizes : (bytes source, bytes shorter.term, bytes (fill zero)) ≡ (39, 10, 7) := .refl
 
@@ -94,7 +90,7 @@ def wrongWord : Refute (Equivalent (results 8) source (fill zero)) :=
 
 def gasVisible : Refute (Equivalent metered source shorter.term) :=
   fun h =>
-    let p := (source.fits.runs sample).symm.trans ((h sample).trans (shorter.term.fits.runs sample))
+    let p := (source.2.runs sample).symm.trans ((h sample).trans (shorter.term.2.runs sample))
     Bool.noConfusion (Identity.cong (fun v => v.1 == 16) (Identity.someInject p)).toEq
 
 def sixSteps : Refute (Equivalent (results 6) source shorter.term) :=

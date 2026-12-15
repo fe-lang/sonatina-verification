@@ -1,5 +1,7 @@
 # When does a change of presentation preserve a verified lens?
 
+**Supporting calculation.** This note isolates the positive part of a diagram for one returning interaction. The [interpretation of a sequent](../../ARCHITECTURE.md#open-diagrams-and-their-interpretation) must also account for binders and the two polarities.
+
 A compiler may change a continuation’s calling convention together with the code that calls it. The test is whether translating the caller and transporting the provider give the same interaction. If the compiler also reuses verification evidence, the two derivations must transport that evidence along the same routes. This note treats a [single returning interaction](resource-lenses.md) at fixed initial and resumption indices.
 
 ## Which cell of Int?
@@ -12,7 +14,7 @@ $$
 
 The reversal of the negative components matters. The double category is thin and locally discrete. At fixed identity legs a cell forces equality of the loose maps.
 
-**Sonatina’s specialization.** At each initial resource \(r\), put the [ordinary signature](../../Prelude/Separation/Polynomial.lean#L50) \(P_r\) of issues and replies at \((0,P_r)\). A loose map \((0,P_r)\to(0,Q_r)\) then has underlying type \(0+P_r\rightharpoonup Q_r+0\). Use the total map [Lens.hom](../../Prelude/Separation/Lens.lean#L45), with the canonical unit identifications. A tight side has the identity on \(0\) and a total map on the positive component. The backward reply map belongs to the polynomial lens itself. It is distinct from a negative port of an Int object.
+**The positive case.** At each initial resource \(r\), put the [ordinary signature](../../Prelude/Separation/Polynomial.lean#L50) \(P_r\) of issues and replies at \((0,P_r)\). A loose map \((0,P_r)\to(0,Q_r)\) then has underlying type \(0+P_r\rightharpoonup Q_r+0\). Use the total map [Lens.hom](../../Prelude/Separation/Lens.lean#L45), with the canonical unit identifications. A tight side has the identity on \(0\) and a total map on the positive component. The backward reply map belongs to the polynomial lens itself. It is distinct from a negative port of an Int object.
 
 ```text
              F
@@ -95,7 +97,7 @@ The [marked specification](../../PreludeTests/ResourceLens.lean#L230) lets an ad
 
 ## Scope and next test
 
-The checked comparison uses a fixed algebra and preserves \(r,u\) at the boundary. It permits different internal resources and binding witnesses. The [universe client](../../Sonatina/Checks/Universes.lean#L141) varies all four interfaces and their specification levels independently. No general preservation of PRSA operations follows from an invertible map of polynomial presentations.
+The checked comparison uses a fixed algebra and preserves \(r,u\) at the boundary. It permits different internal resources and binding witnesses. The [universe client](../../Sonatina/Checks/Universes.lean#L76) varies all four interfaces and their specification levels independently. No general preservation of PRSA operations follows from an invertible map of polynomial presentations.
 
 For a change of resource coordinates \(\rho:R\cong R'\), a candidate extension first pulls a signature back to \(R\). Use issues \(I_{P'}(\rho r)\) and reply fibres \(J_{P'}(s,\rho u)\). Transport the result family and contracts along the same isomorphism. To derive this from resource composition itself requires compatible isomorphisms of split witnesses
 
@@ -105,5 +107,3 @@ $$
 $$
 
 Check unit, symmetry and reassociation against these isomorphisms, including their action on verification. The positive cell calculation alone supplies none of those laws. Extending the construction to mixed polarity, traced feedback and nonreturning execution also remains open.
-
-[Contraction and re-export](../architecture/binding.md#contraction-and-re-export) exercise a change of factorization. The intermediate label ports change polarity. Compare the composites at the common boundary of leaves and root. Only the numbering of the new exports changes by an internal permutation. A practical implementation still needs a cost bound for composing permutations and a way to decide which witnesses affect generated code.

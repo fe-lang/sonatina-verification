@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Lean 4.29 verified compiler workspace. Read [ROADMAP.md](ROADMAP.md) first for checked results and open questions. Use the [project charter](CHARTER.md) to guide design and implementation decisions. [ARCHITECTURE.md](ARCHITECTURE.md) is the entry point to the compiler proposal and its [specifications](docs/architecture/).
+Lean 4.29 verified compiler workspace. Read [ROADMAP.md](ROADMAP.md) first for checked results and open questions. Follow the [core design brief](CHARTER.md#core-design-brief) for design decisions. [ARCHITECTURE.md](ARCHITECTURE.md) connects the [sequent language](docs/architecture/sequents.md) to its [verification obligations](docs/architecture/verification.md).
 
 ## Boundaries
 

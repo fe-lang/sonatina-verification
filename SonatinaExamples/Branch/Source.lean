@@ -1,10 +1,11 @@
 import Sonatina.Sequent
 import Sonatina.Core.Choice
 
-/-! # A conditional byte return as an intrinsic sequent
+/-! # Returning one of two literals
 
-Each arm returns a single word. Only its low byte is observable.
-The sole input is a flag and the computation cannot request any effects.
+The open command passes a flag and two ordered words to a continuation.
+The environment supplies the literals and interprets that continuation as
+selection. The caller observes only the low byte of the returned word.
 -/
 
 set_option autoImplicit false
@@ -12,7 +13,7 @@ set_option genInjectivity false
 
 namespace Sonatina.Examples.Branch
 
-open Prelude Prelude.Container Sonatina.Sequent
+open Prelude Sonatina.Sequent
 open scoped Prelude
 
 structure Source where
@@ -26,91 +27,75 @@ inductive SortCode where
   | flag
   | word
 
-open SortCode
-
 abbrev Value : SortCode → Type
-  | flag => Bool
-  | word => Nat
+  | .flag => Bool
+  | .word => Nat
 
-abbrev branches : Ports SortCode := [[], []]
-abbrev output := [[word]]
-abbrev Result := Message Value output
+abbrev flag : Ty SortCode := .atom .flag
+abbrev word : Ty SortCode := .atom .word
 
-def answer (n : Nat) : Result := ⟨⟨[word], .here⟩, n, ⟨⟩⟩
+abbrev inputs : Ctx SortCode :=
+  [.prd flag, .prd word, .prd word, .cns (.tensor flag (.tensor word word))]
 
-def operand : Result → Nat
-  | ⟨⟨_, .here⟩, xs⟩ => xs.1
-  | ⟨⟨_, .there i⟩, _⟩ => i.ofNil
+/-- A leading flag comes from calldata. The remaining inputs are static. -/
+def staticInputs : Ctx SortCode → Ctx SortCode
+  | [] => []
+  | .prd (.atom .flag) :: Γ => Γ
+  | .prd (.atom .word) :: Γ => .prd word :: Γ
+  | .prd (.tensor a b) :: Γ => .prd (.tensor a b) :: Γ
+  | .cns a :: Γ => .cns a :: Γ
 
-def exact {X Y : Type} (f : X → Y) : Contract X Y where
-  Pre _ := Unit
-  Post x _ y := f x ≡ y
+def bindInputs : (Γ : Ctx SortCode) → Env Value Nat (staticInputs Γ) → Bool → Env Value Nat Γ
+  | .prd (.atom .flag) :: _, ρ, b => ⟨⟨b⟩, ρ⟩
+  | [], ρ, _ => ρ
+  | .cns _ :: _, ρ, _ => ρ
+  | .prd (.atom .word) :: _, ρ, _ => ρ
+  | .prd (.tensor _ _) :: _, ρ, _ => ρ
 
-inductive Op : Unit → List SortCode → Ports SortCode → Type where
-  | test : Op () [flag] branches
-  | const {Γ} (n : Nat) : Op () Γ output
+/-- The caller supplies the literals and selects a field of the ordered pair. -/
+def bindings (s : Source) : Env Value Nat (staticInputs inputs) :=
+  ⟨⟨s.onZero⟩, ⟨s.onNonzero⟩, (fun x => if (show Bool from x.1) then x.2.2 else x.2.1), ⟨⟩⟩
 
-def applyOp : {i Γ P : _} → Op i Γ P → All Value Γ → Message Value P
-  | _, _, _, .test, x =>
-    if (show Bool from x.1) then ⟨⟨[], .there .here⟩, ⟨⟩⟩ else ⟨⟨[], .here⟩, ⟨⟩⟩
-  | _, _, _, .const n, _ => answer n
+/-- Only the inner split distinguishes the two occurrences of word. -/
+def send (order : Binding.Split [Port.prd word] [.prd word] [.prd word, .prd word]) :
+    Command inputs :=
+  .cut (.pair .var (.left (.right (.right .nil))) (.pair .var order .var))
+    (.left (.left (.left (.right .nil)))) .covar
 
-def lang : Language Unit Value where
-  Requests := Call Empty Empty
-  assumes := exact id
-  Op := Op
-  spec op := exact (applyOp op)
-  perform op x := .pure (applyOp op x)
-  correct _ _ _ := .pure .refl
+def direct : Command [.prd word, .cns word] :=
+  .cut .var (.left (.right .nil)) .covar
 
-def returns (s : Source) : Contract (All Value [flag]) Result where
-  Pre _ := Unit
-  Post x _ m := s.eval x.1 ≡ operand m % 256
-
-abbrev Program (s : Source) := Command lang () [flag] output (returns s)
-
-def armResult (s : Source) : Message Value branches → Result
-  | ⟨⟨_, .here⟩, _⟩ => answer s.onZero
-  | ⟨⟨_, .there .here⟩, _⟩ => answer s.onNonzero
-  | ⟨⟨_, .there (.there i)⟩, _⟩ => i.ofNil
-
-def arm (s : Source) : (i : Tag branches) →
-    Command lang () i.1 output (restrict (exact (armResult s)) (fun xs => ⟨i, xs⟩))
-  | ⟨_, .here⟩ => .op (Op.const s.onZero) (.id _)
-  | ⟨_, .there .here⟩ => .op (Op.const s.onNonzero) (.id _)
-  | ⟨_, .there (.there i)⟩ => i.ofNil
+/-- One open command with evidence for the two possible closing environments. -/
+structure Program (s : Source) where
+  ctx : Ctx SortCode
+  term : Command ctx
+  ρ : Env Value Nat (staticInputs ctx)
+  verified : (b : Bool) → s.eval b ≡ (term.run Value Nat (bindInputs ctx ρ b)) % 256
 
 def initial (s : Source) : Program s :=
-  .connect (PRSA.idLeft ()) (.op (L := lang) Op.test)
-    (.cases (B := exact (armResult s)) (arm s))
-    ⟨fun _ _ => (), fun x _ _ h => ⟨(), fun _ e => by
-      cases h
-      cases e
-      cases x with | mk b xs => cases b <;> exact .refl⟩⟩
+  ⟨inputs, send (.left (.right .nil)), bindings s, fun _ => .refl⟩
 
 variable {s : Source}
 
-def provider : Section lang.Requests := id
-
 def value (p : Program s) (b : Bool) : Nat :=
-  operand ((p.exec ⟨b, ⟨⟩⟩).run provider)
+  p.term.run Value Nat (bindInputs p.ctx p.ρ b)
 
 def result (p : Program s) (b : Bool) := value p b % 256
 
 def implements (p : Program s) (b : Bool) : s.eval b ≡ result p b :=
-  p.sound.run (provider := provider) (fun _ _ => .refl) ⟨b, ⟨⟩⟩ ()
+  p.verified b
 
 def tests (s : Source) : Contextual.Tests (Program s) Nat := ⟨Bool, fun b p => result p b⟩
 
-/-- The input flag is exhaustive. A constant is legal exactly when both
-inputs have the same observable result. -/
+/-- Replacing the whole command by a direct cut removes the flag and the
+second word from its context. Agreement is required on the observable byte. -/
 def fold (p : Program s) (same : result p false ≡ result p true) : Candidate (tests s) p :=
   let agree : (b : Bool) → result p b ≡ result p false
     | false => .refl
     | true => same.symm
-  let d : Program s := .op (Op.const (value p false)) (fun x _ => ⟨(), fun _ h => by
-      cases h
-      exact (implements p (Input.only x).1).trans (agree _)⟩)
+  let d : Program s :=
+    ⟨[.prd word, .cns word], direct, ⟨⟨value p false⟩, id, ⟨⟩⟩,
+      fun b => (implements p b).trans (agree b)⟩
   ⟨d, fun b => agree b⟩
 
 def alternatives (p : Program s) : List (Candidate (tests s) p) :=

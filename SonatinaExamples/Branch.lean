@@ -23,12 +23,13 @@ inductive Objective where
 
 variable {s : Source}
 
-/-- Only the constant primitive can produce a word directly in this language. -/
+/-- A command with no flag port receives the same environment for both inputs. -/
 def constant? : (p : Program s) → Option ((b : Bool) → result p false ≡ result p b)
-  | .op (Op.const _) _ => some fun _ => .refl
-  | .cut .. => none
-  | .seq .. => none
-  | .subst .. => none
+  | ⟨.prd (.atom .flag) :: _, _, _, _⟩ => none
+  | ⟨[], _, _, _⟩ => some fun _ => .refl
+  | ⟨.cns _ :: _, _, _, _⟩ => some fun _ => .refl
+  | ⟨.prd (.atom .word) :: _, _, _, _⟩ => some fun _ => .refl
+  | ⟨.prd (.tensor _ _) :: _, _, _, _⟩ => some fun _ => .refl
 
 def constant (p : Program s) := (constant? p).isSome
 

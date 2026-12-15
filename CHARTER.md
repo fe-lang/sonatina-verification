@@ -1,12 +1,24 @@
 # Sonatina project charter
 
-Sonatina's goal is a **production compiler that other language teams can build on**. We are developing a general-purpose, verified optimizing compiler in Lean. Its first application is compiling real smart contract languages to the EVM. A language team should be able to use Sonatina without implementing its own optimizer, and a backend author should be able to add a target without redesigning the IR.
+Sonatina is a general-purpose, verified optimizing compiler under development in Lean. The goal is **production infrastructure for language and backend authors**, with smart contract compilation to the EVM as its first application.
+
+## Core design brief
+
+**Develop an intrinsically typed sequent calculus for Sonatina, expressed directly in dependent separation logic.** The context itself accounts for the open ports of a computation. The witnesses used to compose terms record which occurrences are connected. An interpreter, optimizer or graphical analysis must be able to recover those decisions from the term.
+
+Five sources guide different parts of this work. The [source guide](CITATIONS.md#sources-for-the-proposal) identifies the editions and passages.
+
+- **Rouvoet supplies the method for defining syntax.** Syntactic categories are predicates over contexts. Constructors are typing rules expressed with the connectives of separation logic. Proof-relevant composition witnesses carry binding information. See the [dissertation](https://doi.org/10.4233/uuid:f0312839-3444-41ee-9313-b07b21b59c11), §§4.2–4.5, especially p. 82, and Fig. 4.8 on p. 96.
+- **Aberlé supplies dependent specifications.** A postcondition can depend on the evidence that admitted a particular input. Our aim is to integrate her polynomial account into the same logic that forms terms, so that verification composes with the computation. See [§§5.1–5.2](https://arxiv.org/pdf/2604.01303v1#page=7).
+- **Kondyrev and Spivak supply the proposed graphical interpretation.** Use \(\mathrm{Int}(\mathrm{Poly}_\star)\) to explain the wiring denoted by a sequent and how diagrams compose. We must prove that this interpretation agrees with execution and substitution. See [§§3.2–3.3](https://arxiv.org/pdf/2509.05462v2#page=19).
+- **Schuster et al. inspire the sequent calculus.** Producers offer values, consumers receive them, and a cut brings the two together in a command. See [§2.1, Figs. 1–2](https://pl.cs.uni-tuebingen.de/publications/schuster25compiling.pdf#page=6).
+- **Lawrence supplies the compiler problem.** Normalization can expose alternatives while making useful choices about sharing and order expensive to recover. Can we retain a feasible source realization and discover better ones under a bounded search? See the [sequentialization study](docs/vsdg-sequentialization.md), especially [§5.3.1, footnote 9](https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-705.pdf#page=103) and [ch. 8](https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-705.pdf#page=162) of the thesis report.
 
 ## Develop the theory and the compiler together
 
-The [architecture](ARCHITECTURE.md) proposes a new intermediate language. Its mathematics must tell us what a compiler may construct, what it may change and what evidence justifies each change. Implementing those operations must in turn tell us whether the mathematics supports a practical compiler.
+Sonatina has one [IR syntax](docs/architecture/sequents.md), defined in [`Sonatina.Sequent`](Sonatina/Sequent.lean#L43). Extend its judgments directly. **Before committing to a representation**, explain the type former and its indices, derive the constructors as rules in the logic, and show what each witness computes during execution and substitution. Then use a Lean implementation and a compiler client to test the derivation.
 
-Consider a jump to one of two entries with identical types that return different values. The theory must distinguish the two bindings. The optimizer needs evidence to justify a redirect. The assembler needs an efficient way to recover the destination chosen for each layout. A test that swaps the destinations alone should expose the difference. [Binding and wiring](docs/architecture/binding.md) develops this obligation.
+For example, two occurrences of the same type can supply different operands. [Exchange their routing](docs/architecture/sequents.md#how-a-split-routes-occurrences) and a continuation that projects the first field can tell the difference. A continuation that [adds the two fields](Sonatina/Checks/Hole.lean#L51) accepts either order. This one case tests whether the syntax remembers the choice and whether the logic can justify changing it.
 
 For each proposed construction, answer four questions.
 

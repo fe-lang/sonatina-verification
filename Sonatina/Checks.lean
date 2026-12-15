@@ -1,12 +1,7 @@
-import Sonatina.Checks.Binding
 import Sonatina.Checks.Contextual
-import Sonatina.Checks.Continuation
 import Sonatina.Checks.Hole
-import Sonatina.Checks.OpenBinding
-import Sonatina.Checks.OpenSequent
 import Sonatina.Checks.Reassociation
 import Sonatina.Checks.Sequent
 import Sonatina.Checks.Sharing
 import Sonatina.Checks.StateSeparation
-import Sonatina.Checks.Substitution
 import Sonatina.Checks.Universes

@@ -1,5 +1,7 @@
 # Where is the polynomial in Rouvoet’s command rule?
 
+**Supporting calculation.** The object studied here is one layer of Rouvoet’s effectful command tree. Sonatina’s [`Command`](../architecture/sequents.md#judgments-and-rules) is a cut. How to derive its verification rule in this logic remains open.
+
 **Result for one interaction.** Expanding the separating connectives gives an indexed polynomial on families of types over resources. Both resource compositions survive the expansion. A specification over that polynomial gives a dependent separating implication about the particular continuation. The [Lean derivation](#lean-derivation) checks these correspondences for arbitrary predicates. [Resource-sensitive lenses](resource-lenses.md) derive one-call substitution and identify when reassociating adapters can change a resumption witness.
 
 ## Start with the predicates
@@ -49,14 +51,12 @@ $$
 
 The continuation receives the actual reply. Its verification additionally receives the postcondition for the chosen admission \(h\). Fixing \(h\), the product is a [dependent separating implication](../../ARCHITECTURE.md#dependent-separation-at-the-hole) at \(f\). The conclusion can refer to the exact \(j\), \(y\) and \(k(j,y)\). In the derivation, `Pending` records the command, issue split, continuation and admission at the retained index. Recording which command was issued grants no second ownership of its resources.
 
-## What a compiler must still establish
+## What would be needed at a sequent cut?
 
 For `let y = H(x) in y + z`, the caller can keep the value of `z` and its associated permissions in the continuation. The callee can then have an interface mentioning only `x` and its result. The continuation needs a representation of its captured value as well as an account of what it owns. A resource index alone cannot recover the value.
 
 A concrete failure distinguishes the continuation rule from a rule for linking a provider. Suppose the frame holds an exclusive cell and a provider attempts to return ownership of the same cell. No resumption split exists. The universal condition on the continuation has no case to check for that reply. [Linking a returning provider](resource-lenses.md#linking-a-returning-provider) requires an actual reply with a split. Outcomes that never resume remain open.
 
-Co-contextual label binding has its own [interface algebra](../architecture/binding.md#one-binary-join). Arjen Rouvoet, Robbert Krebbers and Eelco Visser, [*Intrinsically Typed Compilation with Nameless Labels*](https://ajrouvoet.github.io/files/popl-21-preprint.pdf#page=20), POPL 2021, §§4.4–5, Figure 5, use predicates on label contexts and interfaces to construct code. The correspondence here concerns a command tree layer. Interpreting label bindings in \(\mathrm{Int}(\mathrm{Poly}_\star)\) and proving agreement under nesting remain distinct obligations.
-
 ## Lean derivation
 
-[Poly.Step](../../Prelude/Separation/Polynomial.lean#L34) uses the separating connectives directly. [Poly.expose](../../Prelude/Separation/Polynomial.lean#L58) identifies it with the indexed extension, and [Poly.natural](../../Prelude/Separation/Polynomial.lean#L73) checks the action on continuation results. [Poly.verifyIso](../../Prelude/Separation/Polynomial.lean#L106) identifies the dependent wand with the polynomial verification rule. Both isomorphisms use identity in `Type` and reduce in both directions. [adaptCaller](../../Sonatina/Checks/Universes.lean#L130) uses both directions at independently quantified universe levels.
+[Poly.Step](../../Prelude/Separation/Polynomial.lean#L34) uses the separating connectives directly. [Poly.expose](../../Prelude/Separation/Polynomial.lean#L58) identifies it with the indexed extension, and [Poly.natural](../../Prelude/Separation/Polynomial.lean#L73) checks the action on continuation results. [Poly.verifyIso](../../Prelude/Separation/Polynomial.lean#L106) identifies the dependent wand with the polynomial verification rule. Both isomorphisms use identity in `Type` and reduce in both directions. [adaptCaller](../../Sonatina/Checks/Universes.lean#L65) uses both directions at independently quantified universe levels.
