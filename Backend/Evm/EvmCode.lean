@@ -1,4 +1,4 @@
-import Sonatina.Core.Signature
+import Init
 
 /-!
 # EVM opcodes and their bytes
@@ -18,6 +18,29 @@ Ethereum Yellow Paper), Appendix H.2 (the instruction set).
 set_option autoImplicit false
 
 namespace Sonatina
+
+universe u
+
+/-- Axiom-free list lookup by index (avoids `GetElem?`'s `propext` dependency in Lean 4). -/
+def nth? {α : Type u} : List α → Nat → Option α
+  | [], _ => none
+  | x :: _, 0 => some x
+  | _ :: xs, n + 1 => nth? xs n
+
+/-- Axiom-free list lookup with a default value. -/
+def nthD {α : Type u} (xs : List α) (n : Nat) (d : α) : α :=
+  match nth? xs n with
+  | some x => x
+  | none => d
+
+@[simp] theorem nth?_eq_getElem? {α : Type u} (xs : List α) (n : Nat) :
+    nth? xs n = xs[n]? := by
+  induction xs generalizing n with
+  | nil => rfl
+  | cons x xs ih =>
+    cases n with
+    | zero => rfl
+    | succ k => simpa [nth?] using ih k
 
 /-- The EVM opcodes of the backend. `push w v` is `PUSH(w + 1)` with the value `v` modulo
 `256 ^ (w + 1)`, `dup n` is `DUP(n + 1)`, and `swap n` is `SWAP(n + 1)`. -/

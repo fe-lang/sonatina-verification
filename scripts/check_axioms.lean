@@ -32,6 +32,8 @@ def isTestMod (m : Name) : Bool :=
   m.components.contains `Checks ||
   m.components.contains `Tests
 
+def isCoreModule (m : Name) : Bool := (`Sonatina.Core).isPrefixOf m
+
 def isPreludeOptIn (modName : Name) : Bool :=
   modName == `Prelude.Axiom || modName == `Prelude.Eq
 
@@ -347,7 +349,7 @@ partial def collectDirModules (dir : System.FilePath) (modPref : Name) : IO (Arr
         out := out.push (.str modPref stem)
   return out
 
-partial def reachableModules (graph : Std.HashMap Name (Array Name)) (roots : Array Name) : NameSet :=
+partial def reachableNames (graph : Std.HashMap Name (Array Name)) (roots : Array Name) : NameSet :=
   go roots.toList {}
 where
   go : List Name → NameSet → NameSet
@@ -360,7 +362,7 @@ where
         let deps := graph[cur]?.getD #[]
         go (deps.foldl (init := rest) fun acc d => if seen.contains d then acc else d :: acc) seen
 
-def checkImportWalls (repoRoots libRootSet : NameSet) (modNames : Array Name)
+def checkImportWalls (repoRoots : NameSet) (modNames : Array Name)
     (modData : Array ModuleData) : Array String := Id.run do
   let mut failures : Array String := #[]
   for i in [:modNames.size] do
@@ -368,11 +370,19 @@ def checkImportWalls (repoRoots libRootSet : NameSet) (modNames : Array Name)
     let top := modName.getRoot
     if !repoRoots.contains top then
       continue
+    if isCoreModule modName && (isTestMod modName || modName.components.contains `Examples) then
+      failures := failures.push s!"[CORE LOCATION] move check or example `{modName}` outside Sonatina.Core"
     let imps := (modData[i]?.map (·.imports)).getD #[]
     for imp in imps do
       let m := imp.module
       let impRoot := m.getRoot
       if impRoot == `Init then
+        continue
+      if isCoreModule modName && impRoot != `Prelude && !isCoreModule m then
+        failures := failures.push s!"[IMPORT WALL] {modName}: Core may import Init/Prelude/Core only (got `{m}`)"
+        continue
+      if impRoot == `SonatinaExamples && top != impRoot && !isTestMod modName then
+        failures := failures.push s!"[IMPORT WALL] {modName}: compiler libraries cannot depend on example `{m}`"
         continue
       if top == `Prelude && impRoot != `Prelude then
         failures := failures.push s!"[IMPORT WALL] {modName}: Prelude may import Init/Prelude only (got `{m}`)"
@@ -384,9 +394,30 @@ def checkImportWalls (repoRoots libRootSet : NameSet) (modNames : Array Name)
         failures := failures.push s!"[IMPORT WALL] {modName}: `import PreludeTests.Axiom` forbidden"
         continue
       if !isTestMod modName && repoRoots.contains impRoot && isTestMod m then
-        let allowedRoot := libRootSet.contains modName && impRoot == top
-        if !allowedRoot then
-          failures := failures.push s!"[IMPORT WALL] {modName}: non-test module cannot import test/check `{m}`"
+        failures := failures.push s!"[IMPORT WALL] {modName}: non-test module cannot import test/check `{m}`"
+  return failures
+
+/-- An import alone does not use a compiler API. Follow declaration references
+from clients outside Core, including the example compiler and excluding tests.
+Only a full workspace check has all the clients available. -/
+def checkCoreClients (mods : Array Name) (decls : Array (Name × Name × ConstantInfo)) :
+    Array String := Id.run do
+  let mut graph : Std.HashMap Name (Array Name) := {}
+  let mut clients : Array Name := #[]
+  for (name, modName, info) in decls do
+    if isCoreModule modName then
+      graph := graph.insert name (directDeps info).toList.toArray
+    else if !isTestMod modName then
+      clients := clients ++ (directDeps info).toList.toArray
+  let used := reachableNames graph clients
+  let mut consumed : NameSet := {}
+  for (name, modName, _) in decls do
+    if used.contains name then
+      consumed := consumed.insert modName
+  let mut failures := #[]
+  for m in mods do
+    if isCoreModule m && m != `Sonatina.Core && !consumed.contains m then
+      failures := failures.push s!"[UNUSED CORE] `{m}` has no declaration used by a non-test client outside Core"
   return failures
 
 private def libDiskPath (libName : Name) : System.FilePath :=
@@ -430,7 +461,7 @@ def checkOrphansAndCoverage (libs : Array (Name × Array Name)) (repoRoots : Nam
             failures := failures.push s!"[ORPHAN TEST] `{m}` on disk is not loaded (missing from lakefile roots?)"
     else
       if libRoots.any loadedMods.contains then
-        let reachable := reachableModules impGraph libRoots
+        let reachable := reachableNames impGraph libRoots
         for m in diskMods do
           if !isPreludeOptIn m && !reachable.contains m then
             failures := failures.push s!"[ORPHAN MODULE] `{m}` on disk is not reachable from `{libRoots.toList}`"
@@ -438,7 +469,7 @@ def checkOrphansAndCoverage (libs : Array (Name × Array Name)) (repoRoots : Nam
         let libChecks := loadedRepoMods.filter fun m =>
           isTestMod m && (m.getRoot == libName.getRoot || rootNames.contains m.getRoot || m.getRoot.toString == s!"{libName.getRoot}Tests")
         if !libChecks.isEmpty then
-          let covered := reachableModules impGraph libChecks
+          let covered := reachableNames impGraph libChecks
           for m in diskMods do
             if !isPreludeOptIn m && !isTestMod m && !libRoots.contains m && !covered.contains m then
               failures := failures.push s!"[NO CHECK COVERAGE] `{m}` is not imported by any test/check module for `{libName}`"
@@ -448,14 +479,10 @@ def checkOrphansAndCoverage (libs : Array (Name × Array Name)) (repoRoots : Nam
 def inspectAll (env : Environment) (libs : Array (Name × Array Name)) :
     MetaM (Array String × Nat) := do
   let mut repoRoots : NameSet := {}
-  let mut libRootSet : NameSet := {}
   for (libName, roots) in libs do
     repoRoots := repoRoots.insert libName.getRoot
-    let isTestLib := libName.toString.endsWith "Tests"
     for r in roots do
       repoRoots := repoRoots.insert r.getRoot
-      if !isTestLib then
-        libRootSet := libRootSet.insert r
 
   let modNames := env.header.moduleNames
   let modData := env.header.moduleData
@@ -473,13 +500,16 @@ def inspectAll (env : Environment) (libs : Array (Name × Array Name)) :
               else
                 acc
 
-  let mut failures : Array String := checkImportWalls repoRoots libRootSet modNames modData
+  let mut failures : Array String := checkImportWalls repoRoots modNames modData
   let mut checkedCount : Nat := 0
   let mut memoState : AxState := {}
 
   let mut loadedMods : NameSet := {}
   for m in modNames do
     loadedMods := loadedMods.insert m
+
+  if libs.all (fun (_, roots) => roots.all loadedMods.contains) then
+    failures := failures ++ checkCoreClients modNames decls
 
   let orphanFailures ←
     (checkOrphansAndCoverage libs repoRoots modNames modData loadedMods : IO (Array String))

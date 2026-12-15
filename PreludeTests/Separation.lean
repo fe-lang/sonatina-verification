@@ -57,6 +57,34 @@ def wandRespCheck {A : Type} [PRSA A] {P Q : A → Type} {a b : A} (e : PRSA.Eqv
     (w : Wand P Q a) : Wand P Q b :=
   Wand.resp e w
 
+namespace Dependent
+
+abbrev Cells := Option Nat × Option Nat
+
+def First (r : Cells) := (n : Nat) × PRSA.Eqv r (some n, none)
+
+def Next {r : Cells} (p : First r) (s : Cells) := ULift.{1} (PRSA.Eqv s (none, some (p.1 + 1)))
+
+def consecutive (n : Nat) : PRSA.Conj First Next (some n, some (n + 1)) :=
+  { left := (some n, none), right := (none, some (n + 1)),
+    px := ⟨n, .refl, .refl⟩, sep := (.refl, .refl), qx := ⟨.refl, .refl⟩ }
+
+def output (c : Cells) (z : PRSA.Conj First Next c) :=
+  c ≡ (some z.px.1, some (z.px.1 + 1))
+
+def recombine (c : Cells) (z : PRSA.Conj First Next c) : output c z :=
+  let σ := PRSA.resp z.px.2 z.qx.down (PRSA.eqvRefl c) z.sep
+  Identity.cong₂ Prod.mk (Join.det σ.1 .refl) (Join.det σ.2 .refl)
+
+def curryCells (n : Nat) :
+    PRSA.DWand.curry (D := output) recombine (consecutive n).px
+      (consecutive n).sep (consecutive n).qx ≡ .refl := .refl
+
+def ordinaryWand {A : Type} [PRSA A] {P Q S : A → Type} {a : A} (p : P a) :
+    PRSA.DWand (Q := fun _ => Q) (fun c _ => S c) p ≡ Wand Q S a := .refl
+
+end Dependent
+
 def empUnitLaw (v : Nat) {c : Option Nat} (h : c ≡ some v) :
     Star.elimEmpLeft (fun {a b : Option Nat} (e : a ≡ b) p => e.symm.trans p)
       (Star.introEmpLeft h) ≡ h :=

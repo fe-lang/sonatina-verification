@@ -401,3 +401,7 @@ theorem check_symbolic_add_step (cd : CallData) (a b : Nat) (t mem : List Nat) (
 #print axioms Sonatina.Machine.Ends.det
 
 end Sonatina.Checks.EvmMachine
+
+/-- info: 'Sonatina.nth?' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.nth?

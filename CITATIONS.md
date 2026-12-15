@@ -6,24 +6,34 @@ the source PDF files referenced across Sonatina v2.
 ## Pinned Lean Dependencies
 
 Exact revisions are pinned in [lakefile.toml](lakefile.toml) and [lake-manifest.json](lake-manifest.json):
-- **`EVMLean`**: Executable EVM semantics (`Ethereum.EVM.Ξ`, `X`, `Xstep`, `D_J`).
-- **`EquiVM`**: Stele frontend AST/interpreter (`Stele.*`) and EVMLean step lemmas (`Reasoning.*`).
+- **EVMLean** supplies the [Lean specification of EVM execution](https://github.com/lefterislazar/EVMLean/blob/fd4f5e6d6d6b4a18eb73f5a71ae2df909ac2b542/Ethereum/Semantics.lean). `Ethereum.EVM.Ξ` executes code in a supplied environment. `X` and `Xstep` describe iteration and individual steps.
+- **EquiVM** supplies [Stele syntax](https://github.com/argotorg/EquiVM/blob/fc74a6466b92113a6fe16d577de0f553ee46f7cf/Stele/Syntax/Basic.lean), a [fuel-indexed interpreter](https://github.com/argotorg/EquiVM/blob/fc74a6466b92113a6fe16d577de0f553ee46f7cf/Stele/Interp.lean) and [refinement relations](https://github.com/argotorg/EquiVM/blob/fc74a6466b92113a6fe16d577de0f553ee46f7cf/Stele/Refine.lean). The `outOfGas` case of `Stele.runtimeRefinementFor` leaves the Stele result unconstrained. A claim about successful execution under sufficient gas must exclude that case.
 
-## Core architectural sources
+## Sources for the proposal
 
-| Source | Cited for |
+The [architecture](ARCHITECTURE.md) distinguishes the mathematical results in these works from Sonatina's proposed combination.
+
+| Source | Relevant passages |
 | --- | --- |
-| A. C. Lawrence, *Optimizing Compilation with the Value State Dependence Graph*, University of Cambridge Computer Laboratory Technical Report UCAM-CL-TR-705, 2007 | Flat VSDG (§2.6) and PDG-equivalent RVSDG (§5.5) dependence structure, gating/demand conditions & `γ`-ordering (Ch. 3), operator sharing (Fig. 5.2) vs. u-VSDG reuse/tail sharing (Figs. 5.6–5.7, §5.2–5.3), loop cuts & Figs. 5.8–5.10 (§5.4), and split-state chunk sketch / explicit `γ` exception guarding (App. B.6–B.7) |
+| Philipp Schuster, Marius Müller, Klaus Ostermann and Jonathan Immanuel Brachthäuser, [*Compiling Classical Sequent Calculus to Stock Hardware: The Duality of Compilation*](https://doi.org/10.1145/3720507), Proc. ACM Program. Lang. 9 (OOPSLA1), Article 142, 2025 | Page and figure references use the [extended Tübingen technical report](https://pl.cs.uni-tuebingen.de/publications/schuster25compiling.pdf). §2.1, Figs. 1–2 give the sequent calculus. §§2.2–2.3 cover normalization and explicit substitutions. §3, Figs. 3–5 give AxCut and its machine. §4.4.3 illustrates multiple return continuations. |
+| Alan C. Lawrence, [*Optimizing compilation with the Value State Dependence Graph*](https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-705.pdf), University of Cambridge Computer Laboratory Technical Report UCAM-CL-TR-705, 2007 | §§1.7.1 and 2.7 on normalization and observable behavior, §5.3.1 footnote 9 on source short-circuit information and ch. 8 on selection. See the [reading guide](docs/vsdg-sequentialization.md). |
+| Grigory Kondyrev and David I. Spivak, [*The compact double category Int(Poly★) models control flow and data transformations*](https://arxiv.org/abs/2509.05462v2), arXiv:2509.05462v2, 2026 | §2.2, equation 15 on duals and the compact structure. §§3.2–3.3, equations 21, 24 and 27 on wiring, nesting and partial-function interpretation. Proposition 3.10 and Remark 3.11 on merging control. Theorem 4.1 on locally discrete cells. §4.4, Corollary 4.17, Theorem 4.18 and Corollary 4.21 on trajectories and adequacy. |
+| C. B. Aberlé, [*Compositional Program Verification with Polynomial Functors in Dependent Type Theory*](https://arxiv.org/abs/2604.01303v1), arXiv:2604.01303v1, 2026 | §5 and Theorem 5.3 on dependent specifications and their composition. §7 on the projection from verified implementations to Kleisli maps. Appendix A.2 on relational specifications. |
+| A. J. Rouvoet, [*Correct by Construction Language Implementations*](https://doi.org/10.4233/uuid:f0312839-3444-41ee-9313-b07b21b59c11), PhD dissertation, TU Delft, 2021 | §4.4 on proof-relevant separation, p. 79 on separating implication and p. 96, Figure 4.8 on dependent separating conjunction. §§5.3–5.5 on the label interface algebra and §§5.7–5.9 on bytecode, compilation and assembly. |
+| Arjen Rouvoet, Robbert Krebbers and Eelco Visser, [*Intrinsically Typed Compilation with Nameless Labels*](https://doi.org/10.1145/3434303), Proc. ACM Program. Lang. 5 (POPL), Article 22, 2021 | §§3–4 on binding choices, address resolution and proof-relevant separation of interfaces, §5 Fig. 5 on intrinsic co-contextual bytecode and `IStar`, and §7 on assembly. |
+
+## Related work and target specifications
+
+| Source | Topic |
+| --- | --- |
 | N. Reissmann, J. C. Meyer, H. Bahmann, M. Själander, *RVSDG: An Intermediate Representation for Optimizing Compilers*, ACM TACO 17(1), 2020 | Structured `γ`/`θ`/`λ` RVSDG regions |
 | M. Román, P. Sobociński, *String Diagrams for Premonoidal Categories*, Logical Methods in Computer Science 21(2), pp. 9:1–9:20, 2025 (DOI: `10.46298/LMCS-21(2:9)2025`) | Premonoidal/effectful categories via runtime wire `R`, pure centrality, and single-location algebraic global-state laws (`get-get`, `put-get`, `put-put`, `get-put`, `get-discard`, §4) |
-| G. Kondyrev, D. I. Spivak, *The Compact Double Category `Int(Poly_★)` Models Control Flow and Data Transformations*, arXiv:2509.05462v2, 2025/2026 | Layer 2 `Int(Poly_★)` + `Para_×` open control-flow wiring diagrams, box pairs `(p⁻, p⁺)`, commutative-monoid branch-merge supply `∇_a`, bypass polynomials, and operational trajectory adequacy |
-| C. B. Aberlé, *Compositional Program Verification with Polynomial Functors in Dependent Type Theory*, arXiv:2604.01303, 2026 | `Poly`/`Container`, `Free`, `DepPoly` (polynomial Hoare triples), `FreeDep`, `⇒Dep`, `◦Dep`/`compDep`, `Mealy`/`DepMealy`, `State`/`Invariant`, and parallel sum `∥` |
 | A. Rouvoet, C. B. Poulsen, R. Krebbers, E. Visser, *Intrinsically-Typed Definitional Interpreters for Linear, Session-Typed Languages*, Proc. ACM SIGPLAN Int. Conf. on Certified Programs and Proofs (CPP), pp. 284–298, 2020 | Origin of proof-relevant separation algebras (`PRSA`), shallowly embedded proof-relevant separation logic (`∗`, `−∗`), `Market` transformer, `Conj`, and strong monads (`_=<<_` + strength) |
-| A. Rouvoet, R. Krebbers, E. Visser, *Intrinsically Typed Compilation with Nameless Labels*, Proc. ACM Program. Lang. 5 (POPL), Article 22, pp. 22:1–22:28, 2021 | Co-contextual label interfaces `K = E ⥮ I`, ternary `_•_≃_` (`comp` via `Binds`/`⊔`/`∪`), `Export`/`Import` modalities, `IStar`, and intrinsically typed nameless `Bytecode` |
-| A. J. Rouvoet, *Correct by Construction Language Implementations*, PhD Dissertation, TU Delft, Oct. 2021 (ISBN 978-94-6384-256-3) | Expanded PRSA/separation-logic foundation (Ch. 4: generalized list separation, `Market`, `Conj`) and nameless label PRSA proof (Ch. 5: `BagSplit` Fig. 5.9, generic `Intf R` proof via `cross-split`, inverse `cross-split`, and positivity §5.5) |
 | J. C. Reynolds, *Separation Logic: A Logic for Shared Mutable Data Structures*, LICS 2002; P. O'Hearn, J. Reynolds, H. Yang, *Local Reasoning about Programs that Alter Data Structures*, CSL 2001; C. Calcagno, P. O'Hearn, H. Yang, *Local Action and Abstract Separation Logic*, LICS 2007 | Separation logic, iterated separating conjunction, local actions, and the frame rule |
 | G. Tan, A. W. Appel, *A Compositional Logic for Control Flow*, VMCAI 2006 | Multi-entry/multi-exit open code fragments and linking rules |
 | G. Wood, *Ethereum: A Secure Decentralised Generalised Transaction Ledger* (Ethereum Yellow Paper), §9 & Appendices G–H; V. Buterin, *EIP-170: Contract Code Size Limit*, 2016; V. Buterin, M. Swende, *EIP-2929: Gas Cost Increases for State Access Opcodes*, 2020 | EVM execution model, `D_J` valid jump destinations, 24,576-byte code-size limit, quadratic memory expansion gas, and `SLOAD`/`SSTORE` gas schedule |
+| V. Buterin and C. Reitwiessner, [*New opcode STATICCALL*](https://eips.ethereum.org/EIPS/eip-214), Ethereum Improvement Proposals, EIP-214, 2017 | Static execution and forbidden state changes |
+| W. Tang, [*Structured Definitions for Net Gas Metering*](https://eips.ethereum.org/EIPS/eip-2200), Ethereum Improvement Proposals, EIP-2200, 2019 | Storage write gas checks and refund accounting |
 
 ## Source file provenance (SHA-256)
 
@@ -32,17 +42,17 @@ exact file version to which section and page citations refer:
 
 | Source | File | SHA-256 |
 | --- | --- | --- |
+| [Schuster et al., extended report, 2025](https://pl.cs.uni-tuebingen.de/publications/schuster25compiling.pdf) | PDF | `d7e86cfd4afd9f673fd4317ed9950a06b4d2376fa7f3fd1d9d3a84d27ff6635e` |
 | [Lawrence, UCAM-CL-TR-705, 2007](https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-705.pdf) | PDF | `94342fb7e365ef9fcb46093026bbf175a5c5d72dafe9fc32474c9272239f86a6` |
 | [Rouvoet–Krebbers–Visser, POPL 2021](https://doi.org/10.1145/3434303) | PDF | `e26bce5633d42748bb1fc65716c62833baf47179ae5e1e1f73d41cdf5f90fc01` |
 | Rouvoet, TU Delft PhD Dissertation, Oct. 2021 (`ISBN 978-94-6384-256-3`) | PDF | `843c9ca2c9063dd5568a7048441bde909b69e3af2705962324496eb6385905c7` |
-| [Kondyrev–Spivak, arXiv:2509.05462v2, 2025/2026](https://arxiv.org/abs/2509.05462) | PDF | `4a0aa6a89a2232ae58251d78ab2aa13179ea8eb8b2351a09be5bea2e9905d07e` |
+| [Kondyrev–Spivak, arXiv:2509.05462v2, 2026](https://arxiv.org/abs/2509.05462v2) | PDF | `4a0aa6a89a2232ae58251d78ab2aa13179ea8eb8b2351a09be5bea2e9905d07e` |
 | [Román–Sobociński, LMCS 21(2), 2025](https://doi.org/10.46298/LMCS-21(2:9)2025) | PDF | `8d34da8f010f438e5ff0d0791a3dc338204c55d08ee591a4a18287d193902711` |
-| [Aberlé, arXiv:2604.01303, 2026](https://arxiv.org/abs/2604.01303) | PDF | `141104295f3e3ce4602e55c6166cc7fb1e2e59ff94f5fb1687b2d366da23485c` |
+| [Aberlé, arXiv:2604.01303v1, 2026](https://arxiv.org/abs/2604.01303v1) | PDF | `141104295f3e3ce4602e55c6166cc7fb1e2e59ff94f5fb1687b2d366da23485c` |
 
 ## Additional reference files (SHA-256)
 
-Related published works recorded as background references (no construction is
-taken directly from these files):
+Related published works recorded as background references:
 
 | Reference | SHA-256 |
 | --- | --- |

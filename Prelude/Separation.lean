@@ -15,13 +15,16 @@ in its three positions.
 A PRSA gives a separation logic on predicates `A → Type v`: `PRSA.Emp` is the unit predicate,
 `PRSA.Star P Q` is the separating conjunction (with commutativity, associativity, monotonicity,
 and `Emp` unit laws for `RespectsEqv` predicates), and `PRSA.Wand P Q` is separating implication
-(`-★`). General instances cover `PUnit`, products `A × B`, single-owner `Option` cells
+(`-★`). In `PRSA.Conj` the right predicate depends on the left witness. `PRSA.DWand` lets
+the result depend on the entire conjunction. General instances cover `PUnit`, products `A × B`, single-owner `Option` cells
 (`PRSA.Join`), and dependent function spaces (`PRSA.pi`).
 
 ## References
 
 A. Rouvoet, R. Krebbers, E. Visser, "Intrinsically Typed Compilation with Nameless Labels",
 Proc. ACM Program. Lang. 5 (POPL), 2021: §4.1 for the algebras, and §4.2 for the predicates.
+A. J. Rouvoet, "Correct by Construction Language Implementations", PhD dissertation,
+TU Delft, 2021, p. 96, Figure 4.8 for `Conj`.
 -/
 
 set_option autoImplicit false
@@ -220,6 +223,46 @@ def resp : RespectsEqv (Wand P Q) :=
   fun {_ _} e w {_ c} σ p => w (PRSA.resp (eqvSymm e) (eqvRefl _) (eqvRefl c) σ) p
 
 end Wand
+
+/-! ### Dependent separating conjunction and implication -/
+
+/-- The first witness determines the predicate required of the second resource. -/
+structure Conj (P : A → Type v) (Q : {a : A} → P a → A → Type w) (c : A) where
+  {left : A}
+  {right : A}
+  px : P left
+  sep : Sep left right c
+  qx : Q px right
+
+section Dependent
+
+variable {P : A → Type v} {Q : {a : A} → P a → A → Type w}
+  {D : (c : A) → Conj P Q c → Type z}
+
+/-- The result can inspect both witnesses and the particular way their resources compose. -/
+def DWand (D : (c : A) → Conj P Q c → Type z) {a : A} (p : P a) :=
+  {b c : A} → (σ : Sep a b c) → (q : Q p b) →
+    D c { px := p, sep := σ, qx := q }
+
+namespace DWand
+
+def curry (f : (c : A) → (s : Conj P Q c) → D c s) {a : A} (p : P a) : DWand D p :=
+  fun σ q => f _ { px := p, sep := σ, qx := q }
+
+def uncurry (g : {a : A} → (p : P a) → DWand D p)
+    (c : A) (s : Conj P Q c) : D c s :=
+  g s.px s.sep s.qx
+
+def uncurryCurry (f : (c : A) → (s : Conj P Q c) → D c s) (c : A) (s : Conj P Q c) :
+    uncurry (curry f) c s ≡ f c s := .refl
+
+def curryUncurry (g : {a : A} → (p : P a) → DWand D p) {a b c : A}
+    (p : P a) (σ : Sep a b c) (q : Q p b) :
+    curry (uncurry g) p σ q ≡ g p σ q := .refl
+
+end DWand
+
+end Dependent
 
 /-! ### Trivial and product algebras -/
 

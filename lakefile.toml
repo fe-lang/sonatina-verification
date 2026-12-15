@@ -1,6 +1,6 @@
 name = "Prelude"
 version = "0.1.0"
-defaultTargets = ["Prelude", "PreludeTests", "Sonatina", "Backend"]
+defaultTargets = ["Prelude", "PreludeTests", "Sonatina", "Backend", "SonatinaExamples"]
 
 [leanOptions]
 autoImplicit = false
@@ -12,15 +12,19 @@ name = "Prelude"
 
 [[lean_lib]]
 name = "Sonatina"
-roots = ["Sonatina.Core"]
+roots = ["Sonatina.Core", "Sonatina.Binding", "Sonatina.Sequent", "Sonatina.Analysis", "Sonatina.Resources", "Sonatina.Checks"]
 
 [[lean_lib]]
 name = "Backend"
-roots = ["Backend.Evm"]
+roots = ["Backend.Evm", "Backend.Evm.Checks.EvmMachine", "Backend.Evm.Checks.Alternatives"]
+
+[[lean_lib]]
+name = "SonatinaExamples"
+roots = ["SonatinaExamples.Branch", "SonatinaExamples.Checks.Source", "SonatinaExamples.Checks.Branch"]
 
 [[lean_lib]]
 name = "PreludeTests"
-roots = ["PreludeTests.Prelude", "PreludeTests.Relation", "PreludeTests.Container", "PreludeTests.Runtime", "PreludeTests.Frame", "PreludeTests.Separation", "PreludeTests.Eq", "PreludeTests.Axiom"]
+roots = ["PreludeTests.Prelude", "PreludeTests.Relation", "PreludeTests.Container", "PreludeTests.Runtime", "PreludeTests.Frame", "PreludeTests.Separation", "PreludeTests.ResourceLens", "PreludeTests.Eq", "PreludeTests.Axiom"]
 
 [[require]]
 name = "evmlean"
