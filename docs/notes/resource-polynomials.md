@@ -1,6 +1,6 @@
 # Where is the polynomial in Rouvoet’s command rule?
 
-**Supporting calculation.** The object studied here is one layer of Rouvoet’s effectful command tree. Sonatina’s [`Command`](../architecture/sequents.md#judgments-and-rules) is a cut. How to derive its verification rule in this logic remains open.
+**Supporting calculation.** The object studied here is one layer of Rouvoet’s effectful command tree. Sonatina’s [`Command`](../architecture/sequents.md#judgments-and-rules) is a cut. The [pure cut rule](../architecture/verification.md#verifying-a-pure-cut) uses a split of syntactic occurrences. Extending it to resource transfers on resumption remains open.
 
 **Result for one interaction.** Expanding the separating connectives gives an indexed polynomial on families of types over resources. Both resource compositions survive the expansion. A specification over that polynomial gives a dependent separating implication about the particular continuation. The [Lean derivation](#lean-derivation) checks these correspondences for arbitrary predicates. [Resource-sensitive lenses](resource-lenses.md) derive one-call substitution and identify when reassociating adapters can change a resumption witness.
 

@@ -4,71 +4,71 @@ import Sonatina.Checks.Sequent
 /-!
 # When may a tensor consumer exchange the two bound fields?
 
-The hole is the body of split. The continuation is fixed by the observer.
-Every pair of field values is admissible.
+The hole is the body of split. A caller observes the resulting pair.
 -/
 
 set_option autoImplicit false
 set_option genInjectivity false
 
-universe u v o a b
+universe o a b
 
 namespace Sonatina.Checks.Hole
 
 open Prelude Sonatina.Contextual Sonatina.Hole Sonatina.Sequent Exchange
 open scoped Prelude
 
-variable {Atom : Type u} {A : Ty Atom} (V : Atom → Type v) {O : Type o}
+variable {A : Ty} {O : Type o}
 
 /-- Fill the body of a tensor elimination at the existing cut. -/
-def plug (body : Command (Inputs A)) : Command (Inputs A) :=
+def plug (body : Command (.tensor A A) [A, A]) : Command (.tensor A A) [A, A] :=
   .cut (.pair .var (first A) .var) (connect A) (.split body)
 
-def factor (A : Ty Atom) : Factor plug (program (first A) (first A)) :=
+def factor (A : Ty) : Factor plug (program (first A) (first A)) :=
   ⟨send (first A), .refl⟩
 
-variable (k : Val V A × Val V A → O)
+variable (k : Val A × Val A → O)
 
-def tests : Tests (Command (Inputs A)) O where
-  Test := Val V A × Val V A
-  observe xy c := c.run V O ⟨⟨xy.1⟩, ⟨xy.2⟩, k, ⟨⟩⟩
+def tests : Tests (Command (.tensor A A) [A, A]) O where
+  Test := Env [A, A]
+  observe ρ c := k (c.run ρ)
 
-def exchange (h : (x y : Val V A) → k (x, y) ≡ k (y, x)) :
-    Candidate (tests V k) (program (first A) (first A)) :=
-  .refill (factor A) (send (second A)) (fun xy => h xy.1 xy.2)
+def exchange (h : (x y : Val A) → k (x, y) ≡ k (y, x)) :
+    Candidate (tests k) (program (first A) (first A)) :=
+  .refill (factor A) (send (second A)) (fun ρ => h ρ.1 ρ.2.1)
 
-def necessary (h : Equivalent (tests V k)
-    (program (first A) (first A)) (plug (send (second A)))) (x y : Val V A) :
+def necessary (h : Equivalent (tests k)
+    (program (first A) (first A)) (plug (send (second A)))) (x y : Val A) :
     k (x, y) ≡ k (y, x) :=
-  (factor A).necessary (Δ := tests V k) (x := send (second A)) h (x, y)
+  (factor A).necessary (Δ := tests k) (x := send (second A)) h ⟨x, y, ⟨⟩⟩
 
-def firstDistinguishes (h : Equivalent (tests (A := word) values Prod.fst)
-    (program (first word) (first word)) (plug (send (second word)))) : Empty :=
-  Nat.noConfusion (necessary (A := word) values Prod.fst h (0 : Nat) (7 : Nat)).toEq
+def firstDistinguishes (h : Equivalent (tests (A := Tag) Prod.fst)
+    (program (first Tag) (first Tag)) (plug (send (second Tag)))) : Empty :=
+  nomatch (necessary (A := Tag) Prod.fst h (Sum.inl ()) (Sum.inr ())).toEq
 
-def sum (xy : Nat × Nat) := xy.1 + xy.2
+-- The observer assigns a number to each tag before adding.
+private def label : Val Tag → Nat
+  | .inl () => 0
+  | .inr () => 7
 
-def swapped := exchange (A := word) values sum fun (x y : Nat) =>
-  show x + y ≡ y + x from Nat.add_comm x y ▸ .refl
+def sum (xy : Val Tag × Val Tag) := label xy.1 + label xy.2
+
+def swapped := exchange (A := Tag) sum fun x y =>
+  show label x + label y ≡ label y + label x from Nat.add_comm (label x) (label y) ▸ .refl
 
 def tie : (Candidate.choose (fun _ => 0) [swapped]).winner.term ≡
-    program (first word) (first word) := .refl
+    program (first Tag) (first Tag) := .refl
 
-def empty : (Candidate.choose (Δ := tests (A := word) values sum)
-    (source := program (first word) (first word)) (fun _ => 0) []).winner.term ≡
-    program (first word) (first word) := .refl
+def empty : (Candidate.choose (Δ := tests (A := Tag) sum)
+    (source := program (first Tag) (first Tag)) (fun _ => 0) []).winner.term ≡
+    program (first Tag) (first Tag) := .refl
 
-private def swapEqual {X : Type v} {x y : X} (e : x ≡ y) : (x, y) ≡ (y, x) := by
-  cases e
-  exact .refl
-
-/-- Even a continuation that projects the first field permits the swap
-if the admission guarantees that both fields agree. -/
-def equalInputs (S : Container.DepPoly.{max v o, o, a, b} (interaction V O (Inputs A)))
-    (equal : (ρ : Env V O (Inputs A)) → S.Pre ρ → ρ.1.down ≡ ρ.2.1.down)
-    (good : Container.Evidence S ((program (first A) (first A)).run V O)) :
-    Container.Evidence S ((plug (send (second A))).run V O) :=
-  Command.refill V O S (factor A) (send (second A))
-    (fun ρ h => Identity.cong ρ.2.2.1 (swapEqual (equal ρ h))) good
+/-- If the admission guarantees that the two fields agree, the entire
+result pair is preserved, so every observer accepts the exchange. -/
+def equalInputs (S : Container.DepPoly.{_, _, a, b} (interaction (.tensor A A) [A, A]))
+    (equal : (ρ : Env [A, A]) → S.Pre ρ → ρ.1 ≡ ρ.2.1)
+    (good : Container.Evidence S (program (first A) (first A)).run) :
+    Container.Evidence S (plug (send (second A))).run :=
+  Command.refill S (factor A) (send (second A))
+    (fun ρ h => let e := equal ρ h; Identity.pair e e.symm) good
 
 end Sonatina.Checks.Hole

@@ -20,29 +20,29 @@ The [selector](Sonatina/Core/Choice.lean#L60) proves that its choice minimizes c
 
 ## One language for constructing and changing programs
 
-Sonatina’s intermediate language is an **intrinsically typed sequent calculus expressed in dependent separation logic**. Its [seven rules](Sonatina/Sequent.lean#L43) follow a pattern inspired by [Schuster et al.](docs/architecture/sequents.md#sources). A producer offers a value. A consumer says what to do with it. A cut connects them to form a command.
+Sonatina’s intermediate language is an **intrinsically typed sequent calculus expressed in dependent separation logic**. Its [seven rules](Sonatina/Sequent.lean#L37) follow a pattern inspired by [Schuster et al.](docs/architecture/sequents.md#sources). A producer offers a value. A consumer says what to do with it. A cut connects them to form a command.
 
 ```text
-cut : (Producer A ∗ Consumer A) Γ → Command Γ
+cut : (Producer A ∗ Consumer A R) Γ → Command R Γ
 ```
 
-Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over a context. **The context Γ lists the open ports.** The separating conjunction `∗` carries a witness that assigns each occurrence to one side. The [interpreter](Sonatina/Sequent.lean#L166) and [substitution algorithm](Sonatina/Sequent.lean#L101) use those same assignments.
+Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over a context. **The context Γ lists the input types and R is the result type.** The [type grammar](Sonatina/Sequent.lean#L22) consists of unit, tensor and sum. The separating conjunction `∗` carries a witness that assigns each occurrence to one side. The [interpreter](Sonatina/Sequent.lean#L144) and [substitution algorithm](Sonatina/Sequent.lean#L98) use those same assignments.
 
-For example, let x and y name two inputs of the same type. Changing only the [split at the pair](Sonatina/Checks/Sequent.lean#L60) changes what the continuation κ receives.
+For example, let x and y name two inputs of the same type. Changing only the [split at the pair](Sonatina/Checks/Sequent.lean#L28) changes the pair returned at κ.
 
 ```text
 ⟨(x, y) | κ⟩         ⟨(y, x) | κ⟩
 ```
 
-Both commands are well typed. Whether the optimizer may exchange the fields depends on what κ can observe.
+Both commands are well typed. Whether the optimizer may exchange the fields depends on what the caller observes at κ.
 
 | Continuation and admitted inputs | May the optimizer swap the fields? |
 | --- | --- |
-| Add the fields, any inputs | [Yes, addition is symmetric](Sonatina/Checks/Hole.lean#L51) |
-| Return the first field, any inputs | [No, 0 and 7 distinguish the orders](Sonatina/Checks/Hole.lean#L45) |
+| Add the field labels, any inputs | [Yes, addition is symmetric](Sonatina/Checks/Hole.lean#L55) |
+| Return the first field, any inputs | [No, the two tags distinguish the orders](Sonatina/Checks/Hole.lean#L44) |
 | Any continuation, inputs known equal | [Yes, both orders give the same pair](Sonatina/Checks/Hole.lean#L67) |
 
-[Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. Given a verified command and a hole in it, the [refill rule](Sonatina/Sequent.lean#L181) transfers verification to a replacement if the two complete commands give the same answer in every admitted environment.
+[Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. Given a verified command and a hole in it, the [refill rule](Sonatina/Sequent.lean#L158) transfers verification to a replacement if the two complete commands give the same answer in every admitted environment.
 
 Two central questions remain open. Can we derive behavioral obligations from the rules that form terms? Can we interpret those terms as [wiring diagrams](ARCHITECTURE.md#open-diagrams-and-their-interpretation) in Kondyrev and Spivak’s \(\mathrm{Int}(\mathrm{Poly}_\star)\) and prove that diagram composition agrees with substitution and execution?
 
@@ -57,12 +57,13 @@ lake env lean --run scripts/branch.lean bytes 0 if word0 then return 42 else ret
 lake env lean --run scripts/branch.lean gas 0 if word0 then return 42 else return 7
 ```
 
-The number after `bytes` or `gas` supplies the first 256-bit calldata word. The [caller supplies a continuation](SonatinaExamples/Branch/Source.lean#L56) that chooses the first literal when that word is nonzero. The [source contract](SonatinaExamples/Branch/Source.lean#L23) observes only the low byte of the result. Since 263 and 7 have the same low byte, the [optimizer](SonatinaExamples/Branch/Source.lean#L92) can remove the test for every input.
+The number after `bytes` or `gas` supplies the first 256-bit calldata word. The command routes a flag and two references of type \(1 \oplus 1\). Its [caller](SonatinaExamples/Branch/Source.lean#L39) chooses the reference and looks up the full literal. The [source contract](SonatinaExamples/Branch/Source.lean#L22) observes only the low byte. Since 263 and 7 have the same low byte, the [optimizer](SonatinaExamples/Branch/Source.lean#L84) can remove the test for every input.
 
 ```text
 Source     if word0 then return 263 else return 7
-IR         ⟨(flag, (lo, hi)) | select⟩     lo = 7, hi = 263
-Optimized  ⟨lo | return⟩
+IR         ⟨(flag, (lo, hi)) | κ⟩                            lo = left, hi = right
+Caller     choose right when flag is set, otherwise left     left ↦ 7, right ↦ 263
+Optimized  ⟨ref | κ⟩                                        ref = unit, unit ↦ 7
 EVM        PUSH1 7  PUSH0  MSTORE  PUSH1 32  PUSH0  RETURN
 ```
 
@@ -74,11 +75,11 @@ With 42 and 7, the test matters. Sharing the return instructions saves two bytes
 | 42, 7 | `bytes` | Shared return | 20 | 46 |
 | 42, 7 | `gas` | One return per arm | 22 | 35 |
 
-All three runs return `7`. The [Lean theorem](SonatinaExamples/Branch.lean#L88) covers either objective and arbitrary calldata and storage. Starting at PC zero with empty stack and memory, the local opcode model returns the source result within 16 steps and preserves storage. Parsing and execution of the serialized bytes in EVMLean remain outside the proof.
+All three runs return `7`. The [Lean theorem](SonatinaExamples/Branch.lean#L85) covers either objective and arbitrary calldata and storage. Starting at PC zero with empty stack and memory, the local opcode model returns the source result within 16 steps and preserves storage. Parsing and execution of the serialized bytes in EVMLean remain outside the proof.
 
 ## Development and verification
 
-Lean checks that [substitution preserves typing](Sonatina/Sequent.lean#L101) and that [two tensor reductions preserve answers](Sonatina/Checks/Sequent.lean#L118). The [next IR milestone](ROADMAP.md#1-compose-verified-ir-terms) is to establish when substitution preserves behavior for arbitrary bodies under binders.
+Lean checks [semantic substitution and root tensor reduction](docs/architecture/sequents.md#why-substitution-preserves-the-answer) for the pure language. The [cut rule](docs/architecture/verification.md#verifying-a-pure-cut) uses a supplied producer contract. The [next IR milestone](ROADMAP.md#1-compose-verified-ir-terms) is to give unit and sum their term rules and express the choice inside the calculus.
 
 The [0.1.0 goal](ROADMAP.md#planned-compiler-milestones) is a Stele frontend using EquiVM as a source oracle and an EVM backend checked against EVMLean. Fe is a planned production frontend.
 

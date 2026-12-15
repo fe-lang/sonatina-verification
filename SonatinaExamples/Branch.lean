@@ -23,13 +23,10 @@ inductive Objective where
 
 variable {s : Source}
 
-/-- A command with no flag port receives the same environment for both inputs. -/
+/-- Omitting the flag gives the same environment for either calldata input. -/
 def constant? : (p : Program s) → Option ((b : Bool) → result p false ≡ result p b)
-  | ⟨.prd (.atom .flag) :: _, _, _, _⟩ => none
-  | ⟨[], _, _, _⟩ => some fun _ => .refl
-  | ⟨.cns _ :: _, _, _, _⟩ => some fun _ => .refl
-  | ⟨.prd (.atom .word) :: _, _, _, _⟩ => some fun _ => .refl
-  | ⟨.prd (.tensor _ _) :: _, _, _, _⟩ => some fun _ => .refl
+  | ⟨true, _, _, _, _, _, _⟩ => none
+  | ⟨false, _, _, _, _, _, _⟩ => some fun _ => .refl
 
 def constant (p : Program s) := (constant? p).isSome
 

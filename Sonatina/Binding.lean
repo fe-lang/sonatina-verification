@@ -135,6 +135,66 @@ def assocPreserves {AB Z : List S} (w : Split A B AB) (t : Split AB C Z) (x : S)
     ((i : Elem x C) → r.2.1.fromRight (r.2.2.fromRight i) ≡ t.fromRight i) :=
   ⟨first t w, middle t w, last t w⟩
 
+variable {F : S → Type v}
+
+def partitionAllRight : {A : List S} → (ρ : All F A) →
+    (allRight A).partition ρ ≡ (⟨⟩, ρ)
+  | [], _ => .refl
+  | _ :: _, ρ => Identity.cong (fun r => (r.1, ρ.1, r.2)) (partitionAllRight ρ.2)
+
+private def transportCons {x : S} (h : A ≡ B) (v : F x) (ρ : All F A) :
+    Identity.transport (All F) (Identity.cong (x :: ·) h) (v, ρ) ≡
+      (v, Identity.transport (All F) h ρ) := by
+  cases h
+  exact .refl
+
+/-- Eliminating an empty right support leaves the entire environment on the left. -/
+def partitionEmptyRight : {A Z : List S} → (w : Split A [] Z) → (ρ : All F Z) →
+    Identity.transport (All F) (disjoint.idRightInv w) (w.partition ρ).1 ≡ ρ
+  | _, _, .nil, _ => .refl
+  | _, _, .left w, ρ =>
+    (transportCons (disjoint.idRightInv w) ρ.1 (w.partition ρ.2).1).trans
+      (Identity.cong (ρ.1, ·) (partitionEmptyRight w ρ.2))
+
+def partitionFlip : {A B C : List S} → (w : Split A B C) → (ρ : All F C) →
+    w.flip.partition ρ ≡ ((w.partition ρ).2, (w.partition ρ).1)
+  | _, _, _, .nil, _ => .refl
+  | _, _, _, .left w, ρ => Identity.cong (fun r => (r.1, ρ.1, r.2)) (partitionFlip w ρ.2)
+  | _, _, _, .right w, ρ => Identity.cong (fun r : _ × _ => ((ρ.1, r.1), r.2)) (partitionFlip w ρ.2)
+
+/-- Reassociating the witnesses preserves the environment at each of the three children. -/
+def partitionAssoc : {A B C AB Z : List S} → (w : Split A B AB) → (t : Split AB C Z) →
+    (ρ : All F Z) →
+    let r := disjoint.assoc w t
+    let a := t.partition ρ
+    let b := partition r.2.1 ρ
+    ((w.partition a.1).1, (w.partition a.1).2, a.2) ≡
+      (b.1, (partition r.2.2 b.2).1, (partition r.2.2 b.2).2)
+  | _, _, _, _, _, .nil, .nil, _ => .refl
+  | _, _, _, _, _, .left w, .left t, ρ =>
+    Identity.cong (fun r : _ × _ => ((ρ.1, r.1), r.2)) (partitionAssoc w t ρ.2)
+  | _, _, _, _, _, .right w, .left t, ρ =>
+    Identity.cong (fun r => (r.1, (ρ.1, r.2.1), r.2.2)) (partitionAssoc w t ρ.2)
+  | _, _, _, _, _, w, .right t, ρ =>
+    Identity.cong (fun r => (r.1, r.2.1, ρ.1, r.2.2)) (partitionAssoc w t ρ.2)
+
+/-- The reverse regrouping is used when distributing a substitution over a binary node. -/
+def partitionAssocLeft : {A B C BC Z : List S} → (w : Split A BC Z) → (t : Split B C BC) →
+    (ρ : All F Z) →
+    let p := disjoint.assocLeftOuter (fun _ => w) (fun _ => t)
+    let q := disjoint.assocLeftInner (fun _ => w) (fun _ => t)
+    let a := w.partition ρ
+    let b := partition q ρ
+    (a.1, (t.partition a.2).1, (t.partition a.2).2) ≡
+      ((partition p b.1).1, (partition p b.1).2, b.2)
+  | _, _, _, _, _, .nil, .nil, _ => .refl
+  | _, _, _, _, _, .left w, t, ρ =>
+    Identity.cong (fun r : _ × _ => ((ρ.1, r.1), r.2)) (partitionAssocLeft w t ρ.2)
+  | _, _, _, _, _, .right w, .left t, ρ =>
+    Identity.cong (fun r => (r.1, (ρ.1, r.2.1), r.2.2)) (partitionAssocLeft w t ρ.2)
+  | _, _, _, _, _, .right w, .right t, ρ =>
+    Identity.cong (fun r => (r.1, r.2.1, ρ.1, r.2.2)) (partitionAssocLeft w t ρ.2)
+
 end Split
 
 end Sonatina.Binding

@@ -13,181 +13,348 @@ Schuster et al., *Compiling Classical Sequent Calculus to Stock Hardware*
 set_option autoImplicit false
 set_option genInjectivity false
 
-universe u v o x a b
+universe u x a b i j
 
 namespace Sonatina.Sequent
 open Prelude Sonatina.Binding
 open scoped Prelude
 
-inductive Ty (Atom : Type u) where
-  | atom : Atom → Ty Atom
-  | tensor : Ty Atom → Ty Atom → Ty Atom
+inductive Ty where
+  | one
+  | tensor : Ty → Ty → Ty
+  | sum : Ty → Ty → Ty
 
-inductive Port (Atom : Type u) where
-  | prd : Ty Atom → Port Atom
-  | cns : Ty Atom → Port Atom
+abbrev Ctx := List Ty
+abbrev Pred (X : Type u) := X → Type u
 
-open Port
-variable {Atom : Type u}
-abbrev Ctx (Atom : Type u) := List (Port Atom)
--- The syntax stores type codes and splits in the universe of the context.
--- Values, answers, admissions and postconditions have independent levels.
-abbrev Pred (R : Type u) := R → Type u
-
-scoped instance : PRSA (Ctx Atom) := Split.disjoint
+scoped instance : PRSA Ctx := Split.disjoint
 local infixr:65 " ∗ " => PRSA.Star
 
--- The fields of ∗ occur separately in recursive constructors (§4.2, p. 73).
--- Lean rejects the nested inductive with locally bound A and B inside Star.
--- The introduction rules below take the conjunction itself (§4.5, p. 82).
+-- Γ contains exactly the free inputs. R is the result of the command.
+-- Binary constructors store the two terms and the witness of ∗ separately
+-- to keep locally bound indices out of nested inductive occurrences.
 mutual
-  inductive Producer : Ty Atom → Pred (Ctx Atom) where
-    | var {A} : Producer A [prd A]
-    | mu {A Γ} : Command (cns A :: Γ) → Producer A Γ
+  inductive Producer : Ty → Pred Ctx where
+    | var {A} : Producer A [A]
+    | mu {A Γ} : Command A Γ → Producer A Γ
     | pair {A B Γ Δ Θ} : Producer A Γ → Split Γ Δ Θ → Producer B Δ →
         Producer (.tensor A B) Θ
 
-  inductive Consumer : Ty Atom → Pred (Ctx Atom) where
-    | covar {A} : Consumer A [cns A]
-    | muTilde {A Γ} : Command (prd A :: Γ) → Consumer A Γ
-    | split {A B Γ} : Command (prd A :: prd B :: Γ) → Consumer (.tensor A B) Γ
+  inductive Consumer : Ty → Ty → Pred Ctx where
+    | covar {A} : Consumer A A []
+    | muTilde {A R Γ} : Command R (A :: Γ) → Consumer A R Γ
+    | split {A B R Γ} : Command R (A :: B :: Γ) → Consumer (.tensor A B) R Γ
 
-  inductive Command : Pred (Ctx Atom) where
-    | cut {A : Ty Atom} {Γ Δ Θ} : Producer A Γ → Split Γ Δ Θ → Consumer A Δ → Command Θ
+  inductive Command : Ty → Pred Ctx where
+    | cut {A R Γ Δ Θ} : Producer A Γ → Split Γ Δ Θ → Consumer A R Δ → Command R Θ
 end
 
-variable {A B : Ty Atom} {Γ Δ Θ : Ctx Atom}
+variable {A B R : Ty} {Γ Δ Θ Ω : Ctx}
 
 def pair (s : (Producer A ∗ Producer B) Γ) : Producer (.tensor A B) Γ :=
   .pair s.px s.sep s.qx
 
-def cut (s : (Producer A ∗ Consumer A) Γ) : Command Γ :=
+def cut (s : (Producer A ∗ Consumer A R) Γ) : Command R Γ :=
   .cut s.px s.sep s.qx
 
-def Term : Port Atom → Pred (Ctx Atom)
-  | prd A => Producer A
-  | cns A => Consumer A
-
-def variableAt : (x : Port Atom) → Term x [x]
-  | prd _ => Producer.var
-  | cns _ => Consumer.covar
-
-/-- One term per free occurrence, with disjoint supports. -/
-def Sub : Ctx Atom → Pred (Ctx Atom)
+/-- One producer per free input, with disjoint supports. -/
+def Sub : Ctx → Pred Ctx
   | [] => PRSA.Emp
-  | x :: xs => Term x ∗ Sub xs
+  | A :: Γ => Producer A ∗ Sub Γ
 
-/-- Cross a binder by routing the fresh occurrence to itself. -/
-def Sub.lift (x : Port Atom) (s : Sub Γ Δ) : Sub (x :: Γ) (x :: Δ) :=
-  ⟨variableAt x, Split.left (Split.allRight Δ), s⟩
+/-- Cross a value binder by routing the fresh occurrence to itself. -/
+def Sub.lift (A : Ty) (s : Sub Γ Δ) : Sub (A :: Γ) (A :: Δ) :=
+  ⟨.var, Split.left (Split.allRight Δ), s⟩
 
-def Sub.identity : (Γ : Ctx Atom) → Sub Γ Γ
+def Sub.identity : (Γ : Ctx) → Sub Γ Γ
   | [] => .refl
   | x :: Γ => lift x (identity Γ)
 
 /-- Distribute a simultaneous substitution using exactly the split at this node. -/
-def Sub.divide : {Γ Δ Θ : Ctx Atom} → Split Γ Δ Θ →
-    {Ω : Ctx Atom} → Sub Θ Ω → (Sub Γ ∗ Sub Δ) Ω
+def Sub.divide : {Γ Δ Θ : Ctx} → Split Γ Δ Θ →
+    {Ω : Ctx} → Sub Θ Ω → (Sub Γ ∗ Sub Δ) Ω
   | _, _, _, .nil, _, s => PRSA.Star.introEmpLeft s
   | _, _, _, .left w, _, s =>
     PRSA.Star.assocLeft (PRSA.Star.map (fun t => t) (fun r => divide w r) s)
   | _, _, _, .right w, _, s =>
     (PRSA.Star.assocLeft (PRSA.Star.map (fun t => t) (fun r => (divide w r).comm) s)).comm
 
-def Sub.single {x : Port Atom} (s : Sub [x] Γ) : Term x Γ :=
-  PRSA.Star.elimEmpRight (fun h t => Identity.transport (Term x) h t) s
+def Sub.single {x : Ty} (s : Sub [x] Γ) : Producer x Γ :=
+  PRSA.Star.elimEmpRight (fun h t => Identity.transport (Producer x) h t) s
 
 mutual
-  def Producer.subst : {A : Ty Atom} → {Γ Δ : Ctx Atom} → Producer A Γ → Sub Γ Δ → Producer A Δ
+  def Producer.subst : {A : Ty} → {Γ Δ : Ctx} → Producer A Γ → Sub Γ Δ → Producer A Δ
     | _, _, _, .var, s => s.single
-    | _, _, _, .mu body, s => .mu (body.subst (s.lift _))
+    | _, _, _, .mu body, s => .mu (body.subst s)
     | _, _, _, .pair p w q, s =>
       let r := Sub.divide w s
       pair ⟨p.subst r.px, r.sep, q.subst r.qx⟩
 
-  def Consumer.subst : {A : Ty Atom} → {Γ Δ : Ctx Atom} → Consumer A Γ → Sub Γ Δ → Consumer A Δ
-    | _, _, _, .covar, s => s.single
-    | _, _, _, .muTilde body, s => .muTilde (body.subst (s.lift _))
-    | _, _, _, .split body, s => .split (body.subst ((s.lift _).lift _))
+  def Consumer.subst : {A R : Ty} → {Γ Δ : Ctx} → Consumer A R Γ → Sub Γ Δ → Consumer A R Δ
+    | _, _, _, _, .covar, .refl => .covar
+    | _, _, _, _, .muTilde body, s => .muTilde (body.subst (s.lift _))
+    | _, _, _, _, .split body, s => .split (body.subst ((s.lift _).lift _))
 
-  def Command.subst : {Γ Δ : Ctx Atom} → Command Γ → Sub Γ Δ → Command Δ
-    | _, _, .cut p w c, s =>
+  def Command.subst : {R : Ty} → {Γ Δ : Ctx} → Command R Γ → Sub Γ Δ → Command R Δ
+    | _, _, _, .cut p w c, s =>
       let r := Sub.divide w s
       cut ⟨p.subst r.px, r.sep, c.subst r.qx⟩
 end
 
 -- Reassociate (p ∗ q) ∗ id into p ∗ (q ∗ id) to fill both bound occurrences.
-private def matchPair (p : Producer A Γ) (w : Split Γ Δ Θ) (q : Producer B Δ)
-    {Ω : Ctx Atom} : {Ξ : Ctx Atom} → Split Θ Ξ Ω → Consumer (.tensor A B) Ξ → Command Ω
+private def matchPair (p : Producer A Γ) (w : Split Γ Δ Θ) (q : Producer B Δ) :
+    {Ξ : Ctx} → Split Θ Ξ Ω → Consumer (.tensor A B) R Ξ → Command R Ω
   | Ξ, z, .split body =>
     let parts : ((Producer A ∗ Producer B) ∗ Sub Ξ) Ω := ⟨⟨p, w, q⟩, z, Sub.identity Ξ⟩
     body.subst parts.assoc
   | _, z, .covar => .cut (.pair p w q) z .covar
   | _, z, .muTilde c => .cut (.pair p w q) z (.muTilde c)
 
-private def meet : {A : Ty Atom} → {Γ Δ : Ctx Atom} →
-    Producer A Γ → Split Γ Δ Θ → Consumer A Δ → Command Θ
+private def meet : {A : Ty} → {Γ Δ : Ctx} →
+    Producer A Γ → Split Γ Δ Θ → Consumer A R Δ → Command R Θ
   | _, _, _, .pair p w q, z, c => matchPair p w q z c
   | _, _, _, .var, z, c => .cut .var z c
   | _, _, _, .mu b, z, c => .cut (.mu b) z c
 
 /-- One principal tensor cut. Other roots are unchanged. -/
-def Command.reduce : {Ω : Ctx Atom} → Command Ω → Command Ω
+def Command.reduce : {Ω : Ctx} → Command R Ω → Command R Ω
   | _, .cut p w c => meet p w c
 
-variable (V : Atom → Type v) (O : Type o)
-
-def Val : Ty Atom → Type v
-  | .atom a => V a
+/-- Unit, pairs and alternatives are interpreted structurally. -/
+def Val : Ty → Type
+  | .one => Unit
   | .tensor A B => Val A × Val B
+  | .sum A B => Sum (Val A) (Val B)
 
-def Meaning : Port Atom → Type (max v o)
-  | prd A => ULift.{o} (Val V A)
-  | cns A => Val V A → O
+abbrev Env := All Val
 
-abbrev Env := All (Meaning V O)
-
--- Pure call-by-value observation. A pair evaluates its left producer first.
 mutual
-  def Producer.run : {A : Ty Atom} → {Γ : Ctx Atom} →
-      Producer A Γ → Env V O Γ → (Val V A → O) → O
-    | _, _, .var, ρ, k => k ρ.1.down
-    | _, _, .mu c, ρ, k => c.run ⟨k, ρ⟩
-    | _, _, .pair p w q, ρ, k =>
+  def Producer.run : {A : Ty} → {Γ : Ctx} → Producer A Γ → Env Γ → Val A
+    | _, _, .var, ρ => ρ.1
+    | _, _, .mu d, ρ => d.run ρ
+    | _, _, .pair p w q, ρ =>
       let r := w.partition ρ
-      p.run r.1 fun x => q.run r.2 fun y => k (x, y)
+      (p.run r.1, q.run r.2)
 
-  def Consumer.run : {A : Ty Atom} → {Γ : Ctx Atom} →
-      Consumer A Γ → Env V O Γ → Val V A → O
-    | _, _, .covar, ρ, x => ρ.1 x
-    | _, _, .muTilde c, ρ, x => c.run ⟨⟨x⟩, ρ⟩
-    | _, _, .split c, ρ, x => c.run ⟨⟨x.1⟩, ⟨x.2⟩, ρ⟩
+  def Consumer.run : {A R : Ty} → {Γ : Ctx} → Consumer A R Γ → Env Γ → Val A → Val R
+    | _, _, _, .covar, _, x => x
+    | _, _, _, .muTilde d, ρ, x => d.run ⟨x, ρ⟩
+    | _, _, _, .split d, ρ, x => d.run ⟨x.1, x.2, ρ⟩
 
-  def Command.run : {Γ : Ctx Atom} → Command Γ → Env V O Γ → O
-    | _, .cut p w c, ρ =>
+  def Command.run : {R : Ty} → {Γ : Ctx} → Command R Γ → Env Γ → Val R
+    | _, _, .cut p w c, ρ =>
       let r := w.partition ρ
-      p.run r.1 (c.run r.2)
+      c.run r.2 (p.run r.1)
 end
 
-/-- An observer supplies a value or continuation at each free occurrence.
-Its answer is the response of this interaction. -/
-abbrev interaction (Γ : Ctx Atom) : Container where
-  Shape := Env V O Γ
-  Pos _ := O
+/-- A pure interaction takes the free inputs and delivers one result. -/
+abbrev interaction (R : Ty) (Γ : Ctx) : Container where
+  Shape := Env Γ
+  Pos _ := Val R
 
 /-- Reuse a command's verification at a hole. The context closes both
 fillers under the same admission, which can restrict the environments
 where the two commands must agree. -/
-def Command.refill {X : Type x} {K : X → Command Γ} {d : Command Γ}
-    (S : Container.DepPoly.{max v o, o, a, b} (interaction V O Γ))
+def Command.refill {X : Type x} {K : X → Command R Γ} {d : Command R Γ}
+    (S : Container.DepPoly.{_, _, a, b} (interaction R Γ))
     (f : Hole.Factor K d) (replacement : X)
-    (same : (ρ : Env V O Γ) → S.Pre ρ →
-      (K f.original).run V O ρ ≡ (K replacement).run V O ρ)
-    (good : Container.Evidence S (d.run V O)) :
-    Container.Evidence S ((K replacement).run V O) :=
-  let tests : Contextual.Tests (Command Γ) O :=
-    ⟨(ρ : Env V O Γ) × S.Pre ρ, fun i c => c.run V O i.1⟩
+    (same : (ρ : Env Γ) → S.Pre ρ →
+      (K f.original).run ρ ≡ (K replacement).run ρ)
+    (good : Container.Evidence S d.run) :
+    Container.Evidence S (K replacement).run :=
+  let tests : Contextual.Tests (Command R Γ) (Val R) :=
+    ⟨(ρ : Env Γ) × S.Pre ρ, fun i c => c.run i.1⟩
   let agree := f.refill (Δ := tests) (x := replacement) (fun i => same i.1 i.2)
   fun ρ h => Identity.transport (S.Post ρ h) (agree ⟨ρ, h⟩) (good ρ h)
+
+/-! ## Interpreting simultaneous substitutions -/
+
+/-- Read the replacements for Γ using the environment on their joint support Δ. -/
+def Sub.env : {Γ Δ : Ctx} → Sub Γ Δ → Env Δ → Env Γ
+  | [], _, _, _ => ⟨⟩
+  | _ :: _, _, s, ρ =>
+    let r := Split.partition s.sep ρ
+    ⟨Producer.run s.px r.1, Sub.env s.qx r.2⟩
+
+namespace Sub
+
+private def envLift (x : Ty) (s : Sub Γ Δ) (a : Val x) (ρ : Env Δ) :
+    env (lift x s) ⟨a, ρ⟩ ≡ (a, env s ρ) :=
+  Identity.cong (fun r : _ × _ => (a, env s r.2)) (Split.partitionAllRight ρ)
+
+def envIdentity : {Γ : Ctx} → (ρ : Env Γ) → env (identity Γ) ρ ≡ ρ
+  | [], _ => .refl
+  | x :: Γ, ρ => (envLift x (identity Γ) ρ.1 ρ.2).trans
+    (Identity.cong (fun τ => (ρ.1, τ)) (envIdentity ρ.2))
+
+private def runTransport {x : Ty} (t : Producer x Γ) (e : Γ ≡ Δ)
+    (ρ : Env Γ) :
+    Producer.run (Identity.transport (Producer x) e t)
+      (Identity.transport Env e ρ) ≡ t.run ρ := by
+  cases e
+  exact .refl
+
+private def envSingle {x : Ty} (s : Sub [x] Γ) (ρ : Env Γ) :
+    s.single.run ρ ≡ (env s ρ).1 := by
+  cases s with
+  | @mk a b t w e =>
+    change b ≡ [] at e
+    cases e
+    exact (Identity.cong (Producer.run (Identity.transport (Producer x)
+      (Split.disjoint.idRightInv w) t)) (Split.partitionEmptyRight w ρ).symm).trans
+      (runTransport (x := x) t _ _)
+
+private def both (r : (Sub Γ ∗ Sub Δ) Ω) (ρ : Env Ω) : Env Γ × Env Δ :=
+  let z := Split.partition r.sep ρ
+  (env r.px z.1, env r.qx z.2)
+
+private def bothComm (r : (Sub Γ ∗ Sub Δ) Ω) (ρ : Env Ω) :
+    both r.comm ρ ≡ (both r ρ).swap :=
+  Identity.cong (fun z : _ × _ => (env r.qx z.1, env r.px z.2)) (Split.partitionFlip r.sep ρ)
+
+private def bothCons {x : Ty} {Ξ : Ctx} (p : Producer x Ξ) (w : Split Ξ Θ Ω)
+    (r : (Sub Γ ∗ Sub Δ) Θ) (ρ : Env Ω) :
+    let a := w.partition ρ
+    let b := both r a.2
+    ((p.run a.1, b.1), b.2) ≡
+      both (Γ := x :: Γ) (PRSA.Star.assocLeft (P := Producer x) ⟨p, w, r⟩) ρ :=
+  Identity.cong (fun z : Env Ξ × Env r.left × Env r.right =>
+    ((p.run z.1, env r.px z.2.1), env r.qx z.2.2))
+    (Split.partitionAssocLeft w r.sep ρ)
+
+/-- Dividing a substitution gives each child the same environment as partitioning
+the values of the replacements at the original split. -/
+private def envDivide : {Γ Δ Θ : Ctx} → (w : Split Γ Δ Θ) →
+    {Ω : Ctx} → (s : Sub Θ Ω) → (ρ : Env Ω) →
+    w.partition (env s ρ) ≡ both (divide w s) ρ
+  | _, _, _, .nil, _, s, ρ =>
+    Identity.cong (fun z : _ × _ => (All.nil (P := Val), env s z.2))
+      (Split.partitionAllRight ρ).symm
+  | _, _, _, .left (x := x) w, _, s, ρ =>
+    let a := Split.partition s.sep ρ
+    let v := Producer.run s.px a.1
+    (Identity.cong (fun z : _ × _ => ((v, z.1), z.2)) (envDivide w s.qx a.2)).trans
+      (bothCons (x := x) s.px s.sep (divide w s.qx) ρ)
+  | Γ, _ :: Δ, _, .right (x := x) w, _, s, ρ =>
+    let a := Split.partition s.sep ρ
+    let v := Producer.run s.px a.1
+    let r := divide w s.qx
+    let ih := (Identity.cong Prod.swap (envDivide w s.qx a.2)).trans
+      (bothComm r a.2).symm
+    let step := (Identity.cong (fun z : _ × _ => ((v, z.1), z.2)) ih).trans
+      (bothCons (x := x) s.px s.sep r.comm ρ)
+    (Identity.cong Prod.swap step).trans
+      (bothComm (Γ := x :: Δ) (Δ := Γ) (PRSA.Star.assocLeft (P := Producer x)
+        ⟨s.px, s.sep, r.comm⟩) ρ).symm
+
+end Sub
+
+/-- The two fresh inputs of a split remain in their binding order. -/
+private def Sub.envPair (s : Sub Γ Δ) (x : Val A) (y : Val B) (ρ : Env Δ) :
+    Sub.env ((s.lift B).lift A) ⟨x, y, ρ⟩ ≡ (x, y, Sub.env s ρ) :=
+  (Sub.envLift A (s.lift B) x ⟨y, ρ⟩).trans
+    (Identity.cong (fun τ => (x, τ)) (Sub.envLift B s y ρ))
+
+/-! ## Semantic substitution -/
+
+mutual
+  def Producer.substSound : {A : Ty} → {Γ Δ : Ctx} → (p : Producer A Γ) →
+      (s : Sub Γ Δ) → (ρ : Env Δ) → p.run (s.env ρ) ≡ (p.subst s).run ρ
+    | _, _, _, .var, s, ρ => (Sub.envSingle s ρ).symm
+    | _, _, _, .mu body, s, ρ => body.substSound s ρ
+    | _, _, _, .pair p w q, s, ρ =>
+      let r := Sub.divide w s
+      let a := Split.partition r.sep ρ
+      (Identity.cong (fun z : _ × _ => (p.run z.1, q.run z.2)) (Sub.envDivide w s ρ)).trans
+        (Identity.cong₂ Prod.mk (p.substSound r.px a.1) (q.substSound r.qx a.2))
+
+  def Consumer.substSound : {A R : Ty} → {Γ Δ : Ctx} → (c : Consumer A R Γ) →
+      (s : Sub Γ Δ) → (ρ : Env Δ) → (x : Val A) →
+      c.run (s.env ρ) x ≡ (c.subst s).run ρ x
+    | _, _, _, _, .covar, .refl, _, _ => .refl
+    | A, _, _, _, .muTilde body, s, ρ, x =>
+      (Identity.cong body.run (Sub.envLift A s x ρ).symm).trans
+        (body.substSound (s.lift A) ⟨x, ρ⟩)
+    | .tensor A B, _, _, _, .split body, s, ρ, x =>
+      (Identity.cong body.run (Sub.envPair s x.1 x.2 ρ).symm).trans
+        (body.substSound ((s.lift B).lift A) ⟨x.1, x.2, ρ⟩)
+
+  def Command.substSound : {R : Ty} → {Γ Δ : Ctx} → (d : Command R Γ) →
+      (s : Sub Γ Δ) → (ρ : Env Δ) → d.run (s.env ρ) ≡ (d.subst s).run ρ
+    | _, _, _, .cut p w c, s, ρ =>
+      let r := Sub.divide w s
+      let a := Split.partition r.sep ρ
+      (Identity.cong (fun z : _ × _ => c.run z.2 (p.run z.1)) (Sub.envDivide w s ρ)).trans
+        ((Identity.cong (c.run (Sub.env r.qx a.2)) (p.substSound r.px a.1)).trans
+          (c.substSound r.qx a.2 _))
+end
+
+/-! ## Soundness of a principal tensor cut -/
+
+private def tensorSound {Ξ : Ctx} (p : Producer A Γ) (w : Split Γ Δ Θ) (q : Producer B Δ)
+    (z : Split Θ Ξ Ω) (body : Command R (A :: B :: Ξ)) (ρ : Env Ω) :
+    let d := Command.cut (.pair p w q) z (.split body)
+    d.run ρ ≡ d.reduce.run ρ :=
+  let parts : ((Producer A ∗ Producer B) ∗ Sub Ξ) Ω := ⟨⟨p, w, q⟩, z, Sub.identity Ξ⟩
+  let a := z.partition ρ
+  let b := w.partition a.1
+  let applyBody := fun r : Env Γ × Env Δ × Env Ξ =>
+    body.run ⟨p.run r.1, q.run r.2.1, Sub.env (Sub.identity Ξ) r.2.2⟩
+  calc
+    _ ≡ applyBody (b.1, b.2, a.2) :=
+      Identity.cong (fun τ => body.run ⟨p.run b.1, q.run b.2, τ⟩) (Sub.envIdentity a.2).symm
+    _ ≡ body.run (Sub.env (Γ := A :: B :: Ξ) parts.assoc ρ) :=
+      Identity.cong applyBody (Split.partitionAssoc w z ρ)
+    _ ≡ _ := body.substSound parts.assoc ρ
+
+private def pairSound (p : Producer A Γ) (w : Split Γ Δ Θ) (q : Producer B Δ) :
+    {Ξ : Ctx} → (z : Split Θ Ξ Ω) → (c : Consumer (.tensor A B) R Ξ) → (ρ : Env Ω) →
+    let d := Command.cut (.pair p w q) z c
+    d.run ρ ≡ d.reduce.run ρ
+  | _, z, .split body, ρ => tensorSound p w q z body ρ
+  | _, _, .covar, _ => .refl
+  | _, _, .muTilde _, _ => .refl
+
+/-- A root reduction preserves every pure answer for arbitrary operands and bodies. -/
+def Command.reduceSound (d : Command R Γ) (ρ : Env Γ) :
+    d.run ρ ≡ d.reduce.run ρ := by
+  cases d with
+  | cut p z c =>
+    cases p with
+    | pair p w q => exact pairSound p w q z c ρ
+    | var | mu => exact .refl
+
+/-- Carry the postcondition through reduction at the original admission. -/
+def Command.reduceVerified (d : Command R Γ)
+    {S : Container.DepPoly.{_, _, a, b} (interaction R Γ)}
+    (good : Container.Evidence S d.run) :
+    Container.Evidence S d.reduce.run :=
+  Container.Evidence.reindex d.reduceSound good
+
+/-! ## Verifying a pure cut -/
+
+/-- The caller chooses an admission for the producer, then handles any value
+satisfying that admission. The consumer runs on the retained environment. -/
+def Consumer.Accepts (c : Consumer A R Δ) (w : Split Γ Δ Θ)
+    (P : Container.DepPoly.{_, _, i, j} (interaction A Γ))
+    (S : Container.DepPoly.{_, _, a, b} (interaction R Θ)) :=
+  (ρ : Env Θ) → (h : S.Pre ρ) →
+    let r := w.partition ρ
+    (a : P.Pre r.1) × ((x : Val A) → P.Post r.1 a x → S.Post ρ h (c.run r.2 x))
+
+/-- At any compatible consumer extension, the premise and conclusion use the
+exact same split. The consumer's obligation mentions the producer's contract
+and is independent of the choice of implementation satisfying it. -/
+def Producer.verifyCut (p : Producer A Γ) :
+    PRSA.DWand (P := Producer A) (Q := fun _ => Consumer A R)
+      (fun Θ s =>
+        {P : Container.DepPoly.{_, _, i, j} (interaction A s.left)} →
+        {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)} →
+        Container.Evidence P s.px.run →
+        s.qx.Accepts s.sep P S →
+        Container.Evidence S (Command.cut s.px s.sep s.qx).run) p :=
+  fun {_ _} w _ {_ _} good accept ρ h =>
+    let step := accept ρ h
+    step.2 _ (good (Split.partition w ρ).1 step.1)
 
 end Sonatina.Sequent

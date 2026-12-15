@@ -11,7 +11,7 @@ import Sonatina.Checks.Sequent
 
 set_option autoImplicit false
 
-universe s y w r a b c u v k
+universe y w r a b c u v k
 
 namespace Sonatina.Checks.Universes
 
@@ -87,16 +87,32 @@ def changeBoundary {R : Type r} [PRSA R]
 end ResourceLenses
 
 section
-open Sonatina.Sequent Exchange
+open Sonatina.Sequent
 
-/-- A client keeps the original admission even when data, answers and
-both parts of the specification live in unrelated universes. -/
-def exchangePost {Atom : Type s} {A : Ty Atom} (V : Atom → Type v) (O : Type y)
-    {S : Container.DepPoly.{max v y, y, a, b} (interaction V O (Inputs A))}
-    (good : Container.Evidence S ((program (first A) (second A)).run V O))
-    (ρ : Env V O (Inputs A)) (admit : S.Pre ρ) :
-    S.Post ρ admit ((program (first A) (second A)).reduce.run V O ρ) :=
-  preserve V O S good ρ admit
+/-- Apply any observer to a command composed with a receiving consumer. -/
+def observeCut {A R : Ty} {Γ Δ Θ : Ctx} {O : Type y}
+    (d : Command A Γ) (w : Binding.Split Γ Δ Θ) (k : Consumer A R Δ)
+    (ρ : Env Θ) (observe : Val R → O) :
+    let r := w.partition ρ
+    observe ((Command.cut (.mu d) w k).run ρ) ≡ observe (k.run r.2 (d.run r.1)) :=
+  .refl
+
+/-- The result of a reduction satisfies the postcondition at the original admission. -/
+def reducePost {R : Ty} {Γ : Ctx}
+    (d : Command R Γ) {S : Container.DepPoly.{_, _, a, b} (interaction R Γ)}
+    (good : Container.Evidence S d.run) (ρ : Env Γ) (admit : S.Pre ρ) :
+    S.Post ρ admit (d.reduce.run ρ) :=
+  d.reduceVerified good ρ admit
+
+/-- The producer and the whole command have independently sized contracts. -/
+def cutPost {A R : Ty} {Γ Δ Θ : Ctx}
+    (p : Producer A Γ) (witness : Binding.Split Γ Δ Θ) (k : Consumer A R Δ)
+    {P : Container.DepPoly.{_, _, u, w} (interaction A Γ)}
+    {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)}
+    (good : Container.Evidence P p.run) (accept : k.Accepts witness P S)
+    (ρ : Env Θ) (h : S.Pre ρ) :
+    S.Post ρ h ((Command.cut p witness k).run ρ) :=
+  p.verifyCut witness k (P := P) (S := S) good accept ρ h
 
 end
 

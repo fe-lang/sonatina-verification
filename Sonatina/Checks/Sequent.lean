@@ -3,158 +3,171 @@ import Sonatina.Sequent
 /-!
 # Tensor cut reduction with repeated types
 
-Only the two split witnesses identify the operands of each pair.
+The split witnesses distinguish inputs of the same type.
 -/
 
 set_option autoImplicit false
 set_option genInjectivity false
-
-universe u v o a b
 
 namespace Sonatina.Checks
 
 open Prelude Sonatina.Sequent Sonatina.Binding
 open scoped Prelude
 
-local infixr:65 " ∗ " => PRSA.Star
+variable {A : Ty}
 
-variable {Atom : Type u} {A : Ty Atom}
-variable (V : Atom → Type v) (O : Type o)
-
-open Port Sub
-
--- Congruence at one occurrence lets the checks reduce a split in stages.
-private def divideLeft {x : Port Atom} {Γ Δ Θ X Y Z : Ctx Atom}
-    (p : Term x X) (z : Split X Y Z) (w : Split Γ Δ Θ)
-    {s : Sub Θ Y} {r : (Sub Γ ∗ Sub Δ) Y} (e : divide w s ≡ r) :
-    divide (.left (x := x) w) (Ω := Z) ⟨p, z, s⟩ ≡
-      PRSA.Star.assocLeft (P := Term x) ⟨p, z, r⟩ :=
-  Identity.cong (fun d => PRSA.Star.assocLeft (P := Term x) (Q := Sub Γ) (R := Sub Δ)
-    ⟨p, z, d⟩) e
-
-private def divideRight {x : Port Atom} {Γ Δ Θ X Y Z : Ctx Atom}
-    (p : Term x X) (z : Split X Y Z) (w : Split Γ Δ Θ)
-    {s : Sub Θ Y} {r : (Sub Γ ∗ Sub Δ) Y} (e : divide w s ≡ r) :
-    divide (.right (x := x) w) (Ω := Z) ⟨p, z, s⟩ ≡
-      (PRSA.Star.assocLeft (P := Term x) ⟨p, z, r.comm⟩).comm :=
-  Identity.cong (fun d : (Sub Γ ∗ Sub Δ) Y => (PRSA.Star.assocLeft (P := Term x)
-    (Q := Sub Δ) (R := Sub Γ) ⟨p, z, d.comm⟩).comm) e
-
-/-! ## Two occurrences of the same type
-
-In ⟨(x,y) | split (u,v).⟨(v,u) | κ⟩⟩ only the split witnesses
-distinguish x from y and u from v. Swapping both pairs cancels.
--/
 namespace Exchange
 
-abbrev Inputs (A : Ty Atom) := [prd A, prd A, cns (.tensor A A)]
+abbrev Order (A : Ty) := Split [A] [A] [A, A]
 
-abbrev Order (A : Ty Atom) := Split [prd A] [prd A] [prd A, prd A]
+def first (A : Ty) : Order A := .left (.right .nil)
+def second (A : Ty) : Order A := .right (.left .nil)
 
-def first (A : Ty Atom) : Order A := .left (.right .nil)
-def second (A : Ty Atom) : Order A := .right (.left .nil)
+def connect (A : Ty) : Split [A, A] [] [A, A] := .left (.left .nil)
 
-def connect (A : Ty Atom) : Split [prd A, prd A] [cns (.tensor A A)] (Inputs A) :=
-  .left (.left (.right .nil))
-
-def send (s : Order A) : Command (Inputs A) :=
+def send (s : Order A) : Command (.tensor A A) [A, A] :=
   .cut (.pair .var s .var) (connect A) .covar
 
-def program (w s : Order A) : Command (Inputs A) :=
+/-- The first split orders the inputs, the second orders the bound fields. -/
+def program (w s : Order A) : Command (.tensor A A) [A, A] :=
   .cut (.pair .var w .var) (connect A) (.split (send s))
 
-private def two (w : Order A) : Sub [prd A, prd A] [prd A, prd A] :=
-  ⟨Producer.var, w, Sub.identity [prd A]⟩
+local infixr:65 " ∗ " => PRSA.Star
 
-private def oneLeft : Sub.divide (Split.left .nil) (Sub.identity [prd A]) ≡
-    ⟨Sub.identity [prd A], .left .nil, Sub.identity []⟩ := .refl
+private def two (s : Order A) : Sub [A, A] [A, A] :=
+  ⟨Producer.var, s, Sub.identity [A]⟩
 
-private def swapVars : Sub.divide (second A) (two (first A)) ≡
-    ⟨Sub.identity [prd A], second A, Sub.identity [prd A]⟩ :=
-  (divideRight (x := prd A) Producer.var (first A) (.left .nil)
-    (oneLeft (A := A))).trans .refl
-
-private def cancelVars : Sub.divide (second A) (two (second A)) ≡
-    ⟨Sub.identity [prd A], first A, Sub.identity [prd A]⟩ :=
-  (divideRight (x := prd A) Producer.var (second A) (.left .nil)
-    (oneLeft (A := A))).trans .refl
-
-private def inner :
-    Sub.divide (Split.left (.right .nil)) (Sub.identity [prd A, cns (.tensor A A)]) ≡
-      ⟨Sub.identity [prd A], .left (.right .nil), Sub.identity [cns (.tensor A A)]⟩ :=
-  (divideLeft (x := prd A) Producer.var (.left (.right .nil)) (.right .nil)
-    (show Sub.divide (Split.right .nil) (Sub.identity [cns (.tensor A A)]) ≡
-      ⟨Sub.identity [], .right .nil, Sub.identity [cns (.tensor A A)]⟩ from .refl)).trans .refl
-
-private def env (w : Order A) : Sub (Inputs A) (Inputs A) :=
-  let parts : ((Producer A ∗ Producer A) ∗ Sub [cns (.tensor A A)]) (Inputs A) :=
-    ⟨⟨.var, w, .var⟩, connect A, Sub.identity _⟩
+private def env (s : Order A) : Sub [A, A] [A, A] :=
+  let parts : ((Producer A ∗ Producer A) ∗ Sub []) [A, A] :=
+    ⟨⟨.var, s, .var⟩, connect A, Sub.identity []⟩
   parts.assoc
 
-private def outsideFirst : Sub.divide (connect A) (env (first A)) ≡
-    ⟨two (first A), connect A, Sub.identity [cns (.tensor A A)]⟩ :=
-  (divideLeft (x := prd A) Producer.var (.left (.right (.right .nil)))
-    (.left (.right .nil)) (inner (A := A))).trans .refl
+-- Share the single-input computation across both splits.
+private def one (A : Ty) : Sub.divide (Split.left .nil) (Sub.identity [A]) ≡
+    ⟨Sub.identity [A], .left .nil, Sub.identity []⟩ := .refl
 
-private def outsideSecond : Sub.divide (connect A) (env (second A)) ≡
-    ⟨two (second A), connect A, Sub.identity [cns (.tensor A A)]⟩ :=
-  (divideLeft (x := prd A) Producer.var (.right (.left (.right .nil)))
-    (.left (.right .nil)) (inner (A := A))).trans .refl
+private def outer (s : Order A) (d : (Sub [A] ∗ Sub []) [A]) :=
+  PRSA.Star.assocLeft (P := Producer A) ⟨.var, s, d⟩
 
-private def composed (s r : Order A)
-    (outer : Sub.divide (connect A) (env s) ≡
-      ⟨two s, connect A, Sub.identity [cns (.tensor A A)]⟩)
-    (fields : Sub.divide (second A) (two s) ≡
-      ⟨Sub.identity [prd A], r, Sub.identity [prd A]⟩) :
+private def inner (s : Order A) (d : (Sub [A] ∗ Sub []) [A]) :=
+  (PRSA.Star.assocLeft (P := Producer A) ⟨.var, s, d.comm⟩).comm
+
+private def composed (s r : Order A) (e : env s ≡ two s)
+    (cutStep : outer s ⟨Sub.identity [A], .left .nil, Sub.identity []⟩ ≡
+      ⟨two s, connect A, Sub.identity []⟩)
+    (pairStep : inner s ⟨Sub.identity [A], .left .nil, Sub.identity []⟩ ≡
+      ⟨Sub.identity [A], r, Sub.identity [A]⟩) :
     (program s (second A)).reduce ≡ send r :=
-  let inside := fun d : (Sub [prd A] ∗ Sub [prd A]) [prd A, prd A] =>
+  let whole := (Identity.cong (Sub.divide (connect A)) e).trans
+    ((Identity.cong (outer s) (one A)).trans cutStep)
+  let fields := (Identity.cong (inner s) (one A)).trans pairStep
+  let inside := fun d : (Sub [A] ∗ Sub [A]) [A, A] =>
     pair (A := A) (B := A) ⟨Producer.var.subst d.px, d.sep, Producer.var.subst d.qx⟩
-  let applyCut := fun d : (Sub [prd A, prd A] ∗ Sub [cns (.tensor A A)]) (Inputs A) =>
+  let applyCut := fun d : (Sub [A, A] ∗ Sub []) [A, A] =>
     Command.cut ((Producer.pair .var (second A) .var).subst d.px) d.sep (Consumer.covar.subst d.qx)
-  (Identity.cong applyCut outer).trans
+  (Identity.cong applyCut whole).trans
     (Identity.cong (fun p => Command.cut p (connect A) (.covar (A := .tensor A A)))
       (Identity.cong inside fields))
 
 def once : (program (first A) (second A)).reduce ≡ send (second A) :=
-  composed _ _ outsideFirst swapVars
+  composed (first A) (second A) .refl .refl .refl
 
 def twice : (program (second A) (second A)).reduce ≡ send (first A) :=
-  composed _ _ outsideSecond cancelVars
+  composed (second A) (first A) .refl .refl .refl
 
-def onceSound (ρ : Env V O (Inputs A)) :
-    (program (first A) (second A)).run V O ρ ≡ (program (first A) (second A)).reduce.run V O ρ :=
-  (Identity.cong (fun c => Command.run V O c ρ) once).symm
+abbrev Tag := Ty.sum .one .one
 
-def twiceSound (ρ : Env V O (Inputs A)) :
-    (program (second A) (second A)).run V O ρ ≡ (program (second A) (second A)).reduce.run V O ρ :=
-  (Identity.cong (fun c => Command.run V O c ρ) twice).symm
+private def sample : Env [Tag, Tag] := ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩
 
-open Container
-
-/-- Keep the same admission and transport its dependent postcondition. -/
-def preserve (S : DepPoly.{max v o, o, a, b} (interaction V O (Inputs A)))
-    (good : Evidence S ((program (first A) (second A)).run V O)) :
-    Evidence S ((program (first A) (second A)).reduce.run V O) :=
-  Evidence.reindex (onceSound V O) good
-
-abbrev word : Ty Unit := .atom ()
-abbrev values (_ : Unit) := Nat
-def sample : Env values Nat (Inputs word) := ⟨⟨(0 : Nat)⟩, ⟨(7 : Nat)⟩, Prod.fst, ⟨⟩⟩
-
-def wrongOrder (h : (program (first word) (second word)).reduce.run values Nat sample ≡
-    (send (first word)).run values Nat sample) : Empty :=
-  let e : (7 : Nat) ≡ 0 := (onceSound values Nat sample).trans h
-  Nat.noConfusion e.toEq
+def wrongOrder (h : (program (first Tag) (second Tag)).reduce.run sample ≡
+    (send (first Tag)).run sample) : Empty :=
+  let d := program (first Tag) (second Tag)
+  let e : (Sum.inr () : Val Tag) ≡ Sum.inl () :=
+    Identity.cong Prod.fst ((d.reduceSound sample).trans h)
+  nomatch e.toEq
 
 end Exchange
 
-/-- Activation on both sides of a cut. The producer binds a continuation
-and the consumer binds a value. Both original occurrences reach the result. -/
-def activated (A : Ty Atom) : Command [prd A, cns A] :=
-  .cut (.mu (.cut .var (.right (.left .nil)) .covar)) (.left (.right .nil))
-    (.muTilde (.cut .var (.left (.right .nil)) .covar))
+private def forward (A : Ty) : Command A [A] := .cut .var (.left .nil) .covar
 
-def activatedRun (x : Val V A) (k : Val V A → O) :
-    (activated A).run V O ⟨⟨x⟩, k, ⟨⟩⟩ ≡ k x := .refl
+/-- Activate both sides of a cut, passing the input through μ and μ̃. -/
+def activated (A : Ty) : Command A [A] :=
+  .cut (.mu (forward A)) (.left .nil) (.muTilde (forward A))
+
+def activatedRun (x : Val A) : (activated A).run ⟨x, ⟨⟩⟩ ≡ x := .refl
+
+namespace Nested
+
+abbrev Triple (A : Ty) := Ty.tensor A (.tensor A A)
+
+private def sourcePair (A : Ty) : Producer (.tensor A A) [A, A] :=
+  .pair (.mu (forward A)) (Exchange.first A) (.mu (forward A))
+
+private def route (A : Ty) : Split [A, A] [A] [A, A, A] := .left (.left (.right .nil))
+
+/-- Split the outer pair into u and v, retaining z. Substitution passes
+v under μ and u under μ̃ and a second split. -/
+private def receive (A : Ty) : Consumer (.tensor A A) (Triple A) [A] :=
+  let pairOfVars : Producer (.tensor A A) [A, A] := .pair .var (Exchange.first A) .var
+  -- Return (a,(b,u)) in the context a,b,u.
+  let finish : Command (Triple A) [A, A, A] :=
+    .cut (.pair .var (.left (.right (.right .nil))) pairOfVars)
+      (.left (.left (.left .nil))) .covar
+  -- ⟨(t,z) | split (a,b). finish⟩ in the context t,u,z.
+  let body : Command (Triple A) [A, A, A] :=
+    .cut pairOfVars (.left (.right (.left .nil))) (.split finish)
+  .split (.cut (.mu (forward A)) (.right (.left (.right .nil))) (.muTilde body))
+
+def program (A : Ty) : Command (Triple A) [A, A, A] :=
+  .cut (sourcePair A) (route A) (receive A)
+
+def run (x y z : Val A) : (program A).run ⟨x, y, z, ⟨⟩⟩ ≡ (y, z, x) := .refl
+
+def runReduced (x y z : Val A) : (program A).reduce.run ⟨x, y, z, ⟨⟩⟩ ≡ (y, z, x) :=
+  ((program A).reduceSound _).symm.trans (run x y z)
+
+/-- One admission checks the first field, another the last, at the same input. -/
+def fields (A : Ty) : Container.DepPoly (interaction (Triple A) [A, A, A]) where
+  Pre _ := Bool
+  Post ρ first out := if first then out.1 ≡ ρ.2.1 else out.2.2 ≡ ρ.1
+
+-- The producer's contract mentions x and y alone. The consumer must handle
+-- every pair satisfying it while retaining z.
+private def ordered (A : Ty) : Container.DepPoly (interaction (.tensor A A) [A, A]) where
+  Pre _ := Unit
+  Post ρ _ xy := xy ≡ (ρ.1, ρ.2.1)
+
+private def accepts (A : Ty) : (receive A).Accepts (route A) (ordered A) (fields A) :=
+  fun _ first => ⟨(), fun _ same => by cases same; cases first <;> exact .refl⟩
+
+def verified (A : Ty) : Container.Evidence (fields A) (program A).run :=
+  (sourcePair A).verifyCut (route A) (receive A)
+    (P := ordered A) (S := fields A) (fun _ _ => .refl) (accepts A)
+
+open Exchange (Tag)
+
+private def eitherOrder : Container.DepPoly (interaction (.tensor Tag Tag) [Tag, Tag]) where
+  Pre _ := Unit
+  Post ρ _ xy := Sum (xy ≡ (ρ.1, ρ.2.1)) (xy ≡ (ρ.2.1, ρ.1))
+
+/-- The producer also meets this weaker contract. It lets the consumer
+receive the tags in reverse order and deliver the wrong first field. -/
+def tooWeak : Container.Evidence eitherOrder (sourcePair Tag).run ×
+    ((receive Tag).Accepts (route Tag) eitherOrder (fields Tag) → Empty) :=
+  ⟨fun _ _ => .inl .refl, fun accept =>
+    let ρ : Env [Tag, Tag, Tag] := ⟨Sum.inl (), Sum.inr (), Sum.inl (), ⟨⟩⟩
+    let e : (Sum.inl () : Val Tag) ≡ Sum.inr () :=
+      (accept ρ true).2 (Sum.inr (), Sum.inl ()) (.inr .refl)
+    nomatch e.toEq⟩
+
+def reduced (A : Ty) : Container.Evidence (fields A) (program A).reduce.run :=
+  (program A).reduceVerified (verified A)
+
+def checked (x y z : Val A) :
+    let out := (program A).reduce.run ⟨x, y, z, ⟨⟩⟩
+    (out.1 ≡ y) × (out.2.2 ≡ x) :=
+  ⟨reduced A ⟨x, y, z, ⟨⟩⟩ true, reduced A ⟨x, y, z, ⟨⟩⟩ false⟩
+
+end Nested
 
 end Sonatina.Checks

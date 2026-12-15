@@ -4,17 +4,17 @@ The [core design brief](CHARTER.md#core-design-brief) sets the direction. **Sona
 
 ## From an IR term to a verified implementation
 
-An IR program is a [command](Sonatina/Sequent.lean#L55) indexed by its open ports. Consider two commands with the same context.
+An IR program is a [command](Sonatina/Sequent.lean#L48) indexed by a list of input types and one result type. Consider two commands that return a pair, with κ marking the output.
 
 ```text
 ⟨(x,y) | κ⟩             ⟨(y,x) | κ⟩
 ```
 
-In both cases the [context](Sonatina/Sequent.lean#L32) contains two values of type A and a continuation for a pair. The [split at the pair](docs/architecture/sequents.md#how-a-split-routes-occurrences) determines which occurrence supplies each field. The interpreter follows the split to distribute the environment. Substitution follows it to distribute replacements. These decisions are available to an optimizer directly from the syntax.
+In both cases the [context](Sonatina/Sequent.lean#L27) is `[A, A]` and the result type is `A ⊗ A`. The [split at the pair](docs/architecture/sequents.md#how-a-split-routes-occurrences) determines which occurrence supplies each field. The interpreter follows the split to distribute the environment. Substitution follows it to distribute replacements. These decisions are available to an optimizer directly from the syntax.
 
-Formation checks types, binding and linear use. A proof of [satisfaction](docs/architecture/sequents.md#execution-and-verification) \(c \models S\) establishes that the command meets the specification in every admitted environment. Deriving that proof compositionally from the formation rules is an open problem.
+Formation checks types, binding and linear use. A proof of [satisfaction](docs/architecture/sequents.md#execution-and-verification) \(c \models S\) establishes that the command meets the specification in every admitted environment. The [pure cut rule](docs/architecture/verification.md#verifying-a-pure-cut) composes a producer proof with a consumer obligation at the same split as the term. Deriving such evidence for all formation rules remains open.
 
-A frontend must also explain how source inputs supply the open ports and how to observe the result. For example, the conditional compiler's [`Program s`](SonatinaExamples/Branch/Source.lean#L69) packages a context, a command, its static bindings and a proof that the low byte of its answer agrees with the source expression \(s\) for either runtime flag.
+A frontend must also explain how source inputs supply the open ports and how to observe the result. For example, the conditional compiler's [`Program s`](SonatinaExamples/Branch/Source.lean#L57) packages a command, its static inputs, a convention for supplying the runtime flag, a caller that reads the result and a proof that the low byte of the caller’s answer agrees with the source expression \(s\) for either runtime flag.
 
 ## What does sequentialization have to recover?
 
@@ -33,11 +33,11 @@ d \simeq_\Delta e
   \big(\Delta.\mathrm{observe}(t,d)=\Delta.\mathrm{observe}(t,e)\big).
 $$
 
-An optimizer [candidate](Sonatina/Core/Choice.lean#L22) pairs a proposed replacement with evidence of this equivalence to the original. Satisfying the same specification can be weaker. Suppose the caller projects the first field and the specification permits either input as the answer. Both commands above satisfy it, yet on inputs 0 and 7 the caller observes different answers.
+An optimizer [candidate](Sonatina/Core/Choice.lean#L22) pairs a proposed replacement with evidence of this equivalence to the original. Satisfying the same specification can be weaker. Suppose the specification permits either ordering of the input pair. Both commands above satisfy it, yet a caller projecting the first field can tell them apart on distinct inputs.
 
 ### What the continuation can distinguish
 
-With every input pair admitted, [the two commands agree](Sonatina/Checks/Hole.lean#L36) for a fixed continuation \(\kappa\) exactly when \(\kappa(x,y)=\kappa(y,x)\) for all \(x,y\). [Addition permits the swap](Sonatina/Checks/Hole.lean#L51). [First projection distinguishes it](Sonatina/Checks/Hole.lean#L45) on 0 and 7. If the [admission requires equal fields](Sonatina/Checks/Hole.lean#L67), even that projection permits it. The test family must come from the program's contract, independently of which transformation the compiler wants to apply.
+With every input pair admitted, [the two commands agree](Sonatina/Checks/Hole.lean#L35) for a fixed observer \(f\) exactly when \(f(x,y)=f(y,x)\) for all \(x,y\). [Addition permits the swap](Sonatina/Checks/Hole.lean#L55). [First projection distinguishes it](Sonatina/Checks/Hole.lean#L44) on the two distinct tags of `1 ⊕ 1`. If the [admission requires equal fields](Sonatina/Checks/Hole.lean#L67), even that projection permits it. The test family must come from the program's contract, independently of which transformation the compiler wants to apply.
 
 For effectful languages the observation policy must account for visible state, public interactions, failure and divergence. An operation may have a required order relative to another without having a fixed instruction position. The [two-exit model](Sonatina/Checks/Contextual.lean#L20) shows how an early halt can expose a write that a later operation would otherwise erase. These effects still need a sequent interpretation.
 
@@ -45,7 +45,7 @@ For effectful languages the observation policy must account for visible state, p
 
 ### Pulling observations back through a context
 
-Given a command \(d\), a [factorization](Sonatina/Core/Hole.lean#L23) at a chosen context \(K\) supplies a filler \(x_0\) and a witness that \(K(x_0)=d\). In the [tensor example](Sonatina/Checks/Hole.lean#L24) the hole is the body of `split`. The surrounding cut fixes the producer, the split and the order of the two bound occurrences.
+Given a command \(d\), a [factorization](Sonatina/Core/Hole.lean#L23) at a chosen context \(K\) supplies a filler \(x_0\) and a witness that \(K(x_0)=d\). In the [tensor example](Sonatina/Checks/Hole.lean#L23) the hole is the body of `split`. The surrounding cut fixes the producer, the split and the order of the two bound occurrences.
 
 [`Tests.pull`](Sonatina/Core/Contextual.lean#L50) tests a replacement by plugging it into \(K\). At this boundary, the [sufficient](Sonatina/Core/Hole.lean#L36) and [necessary](Sonatina/Core/Hole.lean#L41) conditions coincide.
 
@@ -70,7 +70,7 @@ Lean checks [currying and uncurrying pointwise](Prelude/Separation.lean#L249). T
 
 **Proposed semantics.** Grigory Kondyrev and David I. Spivak, [*The compact double category Int(Poly★) models control flow and data transformations*](https://arxiv.org/pdf/2509.05462v2#page=19), arXiv:2509.05462v2 (2026), §§3.2–3.3, describe wiring diagrams, nesting and an algebra of partial functions. The goal is to derive the diagram of a sequent from its formation.
 
-At a cut the [occurrence injections](Sonatina/Binding.lean#L30) identify each child's free occurrences in the parent. [Reassociation preserves these injections](Sonatina/Binding.lean#L131). A graphical semantics must also account for the principal connection and the occurrences bound by `mu`, `muTilde` and `split`. It must explain how substitution corresponds to nesting and why interpreting the resulting diagram agrees with [execution](Sonatina/Sequent.lean#L166).
+At a cut the [occurrence injections](Sonatina/Binding.lean#L30) identify each child's free occurrences in the parent. [Reassociation preserves these injections](Sonatina/Binding.lean#L131). A graphical semantics must also account for the principal connection, the output made available by `mu` and the inputs bound by `muTilde` and `split`. It must explain how substitution corresponds to nesting and why interpreting the resulting diagram agrees with [execution](Sonatina/Sequent.lean#L144).
 
 For a hole of interface \(P\), surrounding boxes \(R\) and outer interface \(Q\), compact closure gives
 \(\mathcal C(R+P,Q)\cong\mathcal C(R,P^\vee+Q)\)
@@ -80,7 +80,7 @@ in \(\mathcal C=\mathrm{Int}(\mathrm{Poly}_\star)\) ([§2.2, eq. 15](https://arx
 
 A frontend must give source semantics, a representation of inputs and exits, and an initial IR term with evidence of source agreement. An optimizer must justify each replacement under the admitted observations. A backend must map the selected term to target locations, control transfers and instructions, then establish the promised behavior under explicit target assumptions.
 
-The [conditional example](docs/architecture/verification.md#conditional-return-example) exercises all three responsibilities on two literals. Its environment implements selection, and lowering enumerates the two possible flags. The resulting theorem covers the local opcode machine. The [production clients](CHARTER.md#first-application) require richer source and target interfaces.
+The [conditional example](docs/architecture/verification.md#conditional-return-example) exercises all three responsibilities on two literals. The command routes a flag and two literal references. The caller selects the literal, and lowering evaluates both possible flags for a branch. The resulting theorem covers the local opcode machine. The [production clients](CHARTER.md#first-application) require richer source and target interfaces.
 
 ### Intrinsically typed co-contextual bytecode
 

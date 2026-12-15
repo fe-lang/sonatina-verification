@@ -4,7 +4,7 @@ Sonatina is a general-purpose, verified optimizing compiler under development in
 
 ## Core design brief
 
-**Develop an intrinsically typed sequent calculus for Sonatina, expressed directly in dependent separation logic.** The context itself accounts for the open ports of a computation. The witnesses used to compose terms record which occurrences are connected. An interpreter, optimizer or graphical analysis must be able to recover those decisions from the term.
+**Develop an intrinsically typed sequent calculus for Sonatina, expressed directly in dependent separation logic.** The context itself accounts for the open inputs of a computation. Its result type specifies the output. The witnesses used to compose terms record which occurrences are connected. An interpreter, optimizer or graphical analysis must be able to recover those decisions from the term.
 
 Five sources guide different parts of this work. The [source guide](CITATIONS.md#sources-for-the-proposal) identifies the editions and passages.
 
@@ -16,9 +16,9 @@ Five sources guide different parts of this work. The [source guide](CITATIONS.md
 
 ## Develop the theory and the compiler together
 
-Sonatina has one [IR syntax](docs/architecture/sequents.md), defined in [`Sonatina.Sequent`](Sonatina/Sequent.lean#L43). Extend its judgments directly. **Before committing to a representation**, explain the type former and its indices, derive the constructors as rules in the logic, and show what each witness computes during execution and substitution. Then use a Lean implementation and a compiler client to test the derivation.
+Sonatina has one [IR syntax](docs/architecture/sequents.md), defined in [`Sonatina.Sequent`](Sonatina/Sequent.lean#L37). Extend its judgments directly. **Before committing to a representation**, explain the type former and its indices, derive the constructors as rules in the logic, and show what each witness computes during execution and substitution. Then use a Lean implementation and a compiler client to test the derivation.
 
-For example, two occurrences of the same type can supply different operands. [Exchange their routing](docs/architecture/sequents.md#how-a-split-routes-occurrences) and a continuation that projects the first field can tell the difference. A continuation that [adds the two fields](Sonatina/Checks/Hole.lean#L51) accepts either order. This one case tests whether the syntax remembers the choice and whether the logic can justify changing it.
+For example, two occurrences of the same type can supply different operands. [Exchange their routing](docs/architecture/sequents.md#how-a-split-routes-occurrences) and a continuation that projects the first field can tell the difference. A continuation that [adds the two field labels](Sonatina/Checks/Hole.lean#L55) accepts either order. This one case tests whether the syntax remembers the choice and whether the logic can justify changing it.
 
 For each proposed construction, answer four questions.
 

@@ -3,9 +3,8 @@ import Sonatina.Core.Choice
 
 /-! # Returning one of two literals
 
-The open command passes a flag and two ordered words to a continuation.
-The environment supplies the literals and interprets that continuation as
-selection. The caller observes only the low byte of the returned word.
+The command routes a flag and two references into a pair. The caller
+selects a reference, looks up the source literal and observes its low byte.
 -/
 
 set_option autoImplicit false
@@ -23,62 +22,55 @@ structure Source where
 def Source.eval (s : Source) (nonzero : Bool) : Nat :=
   (if nonzero then s.onNonzero else s.onZero) % 256
 
-inductive SortCode where
-  | flag
-  | word
+abbrev bit : Ty := .sum .one .one
 
-abbrev Value : SortCode → Type
-  | .flag => Bool
-  | .word => Nat
+/-- Calldata supplies only the optional leading bit. -/
+def inputs (usesFlag : Bool) (Γ : Ctx) : Ctx :=
+  if usesFlag then bit :: Γ else Γ
 
-abbrev flag : Ty SortCode := .atom .flag
-abbrev word : Ty SortCode := .atom .word
+def bindInputs {Γ : Ctx} (ρ : Env Γ) (b : Bool) :
+    (usesFlag : Bool) → Env (inputs usesFlag Γ)
+  | true => ⟨if b then Sum.inr () else Sum.inl (), ρ⟩
+  | false => ρ
 
-abbrev inputs : Ctx SortCode :=
-  [.prd flag, .prd word, .prd word, .cns (.tensor flag (.tensor word word))]
+/-- The source is the static table. Left and right name its two entries. -/
+def refs : Env [bit, bit] := ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩
 
-/-- A leading flag comes from calldata. The remaining inputs are static. -/
-def staticInputs : Ctx SortCode → Ctx SortCode
-  | [] => []
-  | .prd (.atom .flag) :: Γ => Γ
-  | .prd (.atom .word) :: Γ => .prd word :: Γ
-  | .prd (.tensor a b) :: Γ => .prd (.tensor a b) :: Γ
-  | .cns a :: Γ => .cns a :: Γ
+def selectField (s : Source) (x : Val bit × Val bit × Val bit) : Nat :=
+  let ref := match x.1 with
+    | Sum.inl _ => x.2.1
+    | Sum.inr _ => x.2.2
+  match ref with
+  | Sum.inl _ => s.onZero
+  | Sum.inr _ => s.onNonzero
 
-def bindInputs : (Γ : Ctx SortCode) → Env Value Nat (staticInputs Γ) → Bool → Env Value Nat Γ
-  | .prd (.atom .flag) :: _, ρ, b => ⟨⟨b⟩, ρ⟩
-  | [], ρ, _ => ρ
-  | .cns _ :: _, ρ, _ => ρ
-  | .prd (.atom .word) :: _, ρ, _ => ρ
-  | .prd (.tensor _ _) :: _, ρ, _ => ρ
-
-/-- The caller supplies the literals and selects a field of the ordered pair. -/
-def bindings (s : Source) : Env Value Nat (staticInputs inputs) :=
-  ⟨⟨s.onZero⟩, ⟨s.onNonzero⟩, (fun x => if (show Bool from x.1) then x.2.2 else x.2.1), ⟨⟩⟩
-
-/-- Only the inner split distinguishes the two occurrences of word. -/
-def send (order : Binding.Split [Port.prd word] [.prd word] [.prd word, .prd word]) :
-    Command inputs :=
+/-- Only the inner split distinguishes the two references. -/
+def send (order : Binding.Split [bit] [bit] [bit, bit]) :
+    Command (.tensor bit (.tensor bit bit)) [bit, bit, bit] :=
   .cut (.pair .var (.left (.right (.right .nil))) (.pair .var order .var))
-    (.left (.left (.left (.right .nil)))) .covar
+    (.left (.left (.left .nil))) .covar
 
-def direct : Command [.prd word, .cns word] :=
-  .cut .var (.left (.right .nil)) .covar
+def direct : Command .one [.one] :=
+  .cut .var (.left .nil) .covar
 
-/-- One open command with evidence for the two possible closing environments. -/
+/-- The caller and the static inputs are fixed for both flag values. -/
 structure Program (s : Source) where
-  ctx : Ctx SortCode
-  term : Command ctx
-  ρ : Env Value Nat (staticInputs ctx)
-  verified : (b : Bool) → s.eval b ≡ (term.run Value Nat (bindInputs ctx ρ b)) % 256
+  usesFlag : Bool
+  staticInputs : Ctx
+  output : Ty
+  term : Command output (inputs usesFlag staticInputs)
+  ρ : Env staticInputs
+  caller : Val output → Nat
+  verified : (b : Bool) → s.eval b ≡ caller (term.run (bindInputs ρ b usesFlag)) % 256
 
 def initial (s : Source) : Program s :=
-  ⟨inputs, send (.left (.right .nil)), bindings s, fun _ => .refl⟩
+  ⟨true, [bit, bit], _, send (.left (.right .nil)), refs, selectField s,
+    fun b => by cases b <;> exact .refl⟩
 
 variable {s : Source}
 
 def value (p : Program s) (b : Bool) : Nat :=
-  p.term.run Value Nat (bindInputs p.ctx p.ρ b)
+  p.caller (p.term.run (bindInputs p.ρ b p.usesFlag))
 
 def result (p : Program s) (b : Bool) := value p b % 256
 
@@ -87,14 +79,15 @@ def implements (p : Program s) (b : Bool) : s.eval b ≡ result p b :=
 
 def tests (s : Source) : Contextual.Tests (Program s) Nat := ⟨Bool, fun b p => result p b⟩
 
-/-- Replacing the whole command by a direct cut removes the flag and the
-second word from its context. Agreement is required on the observable byte. -/
+/-- A single entry needs only a unit reference. Folding requires agreement
+on the observable byte for both flag values. -/
 def fold (p : Program s) (same : result p false ≡ result p true) : Candidate (tests s) p :=
   let agree : (b : Bool) → result p b ≡ result p false
     | false => .refl
     | true => same.symm
+  let literal := value p false
   let d : Program s :=
-    ⟨[.prd word, .cns word], direct, ⟨⟨value p false⟩, id, ⟨⟩⟩,
+    ⟨false, [.one], .one, direct, ⟨(), ⟨⟩⟩, fun _ => literal,
       fun b => (implements p b).trans (agree b)⟩
   ⟨d, fun b => agree b⟩
 

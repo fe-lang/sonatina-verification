@@ -8,13 +8,17 @@ namespace Sonatina.Examples.Checks.Source
 open Prelude Sonatina.Examples.Branch
 open scoped Prelude
 
-/-- A reduction of the boundary must remove both the flag and the unused word. -/
+/-- Routing the flag and the two references uses three distinct occurrences. -/
 def initialInputs (s : Source) :
-    (initial s).ctx ≡
-      [.prd flag, .prd word, .prd word, .cns (.tensor flag (.tensor word word))] := .refl
+    inputs (initial s).usesFlag (initial s).staticInputs ≡ [bit, bit, bit] := .refl
 
 def foldedInputs {s : Source} (p : Program s) (h : result p false ≡ result p true) :
-    (fold p h).term.ctx ≡ [.prd word, .cns word] := .refl
+    let q := (fold p h).term
+    inputs q.usesFlag q.staticInputs ≡ [.one] := .refl
+
+/-- The caller retrieves full literals before applying the byte observer. -/
+def fullValues (s : Source) :
+    (value (initial s) false, value (initial s) true) ≡ (s.onZero, s.onNonzero) := .refl
 
 def sameByte (b : Bool) : result (initial ⟨7, 263⟩) b ≡ 7 := by
   cases b <;> exact .refl
@@ -24,7 +28,11 @@ def different : Refute (result (initial ⟨7, 42⟩) false ≡ result (initial �
 
 /-- Reversing only the split breaks the source contract at the zero input. -/
 def swapped : Refute ((b : Bool) → Source.eval ⟨0, 1⟩ b ≡
-    (send (.right (.left .nil))).run Value Nat (bindInputs inputs (bindings ⟨0, 1⟩) b) % 256) :=
+    selectField ⟨0, 1⟩ ((send (.right (.left .nil))).run (bindInputs refs b true)) % 256) :=
   fun h => Nat.noConfusion (h false).toEq
+
+/-- Check the three equal-typed occurrences before the caller looks up a literal. -/
+def routing (flag lo hi : Sonatina.Sequent.Val bit) :
+    (send (.left (.right .nil))).run ⟨flag, lo, hi, ⟨⟩⟩ ≡ (flag, lo, hi) := .refl
 
 end Sonatina.Examples.Checks.Source
