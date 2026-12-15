@@ -1,7 +1,7 @@
 import Sonatina.Core.Hole
 
 /-!
-# Choosing among certified realizations
+# Choosing a minimum-cost candidate
 
 All candidates answer to one source and one observer. The caller owns the
 alternatives and can compare them again under a different cost function.

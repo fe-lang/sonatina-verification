@@ -2,9 +2,9 @@
 
 The [core design brief](CHARTER.md#core-design-brief) sets the direction. **Sonatina has one intermediate language.** Start with [the seven sequent rules](docs/architecture/sequents.md#judgments-and-rules) to see how to construct a term. Read [verification](docs/architecture/verification.md) to see what licenses a change to it. The [roadmap](ROADMAP.md) records what Lean checks and which obligations remain.
 
-## Constructing a realization
+## From an IR term to a verified implementation
 
-A **realization** is a finite organization of a computation together with evidence that it implements a program under stated assumptions. For example, these two terms have the same type and the same free occurrences.
+An IR program is a [command](Sonatina/Sequent.lean#L55) indexed by its open ports. Consider two commands with the same context.
 
 ```text
 ⟨(x,y) | κ⟩             ⟨(y,x) | κ⟩
@@ -12,17 +12,19 @@ A **realization** is a finite organization of a computation together with eviden
 
 In both cases the [context](Sonatina/Sequent.lean#L32) contains two values of type A and a continuation for a pair. The [split at the pair](docs/architecture/sequents.md#how-a-split-routes-occurrences) determines which occurrence supplies each field. The interpreter follows the split to distribute the environment. Substitution follows it to distribute replacements. These decisions are available to an optimizer directly from the syntax.
 
-Formation checks types, binding and linear use. To establish that either term implements a program, we must also say what the caller can supply and what it can observe. For the pure fragment a [dependent specification](docs/architecture/sequents.md#execution-and-verification) relates an environment, its admission evidence and the answer. Deriving behavioral evidence compositionally from each formation rule is an open problem.
+Formation checks types, binding and linear use. A proof of [satisfaction](docs/architecture/sequents.md#execution-and-verification) \(c \models S\) establishes that the command meets the specification in every admitted environment. Deriving that proof compositionally from the formation rules is an open problem.
+
+A frontend must also explain how source inputs supply the open ports and how to observe the result. For example, the conditional compiler's [`Program s`](SonatinaExamples/Branch/Source.lean#L69) packages a context, a command, its static bindings and a proof that the low byte of its answer agrees with the source expression \(s\) for either runtime flag.
 
 ## What does sequentialization have to recover?
 
 Alan C. Lawrence, [*Optimizing compilation with the Value State Dependence Graph*](https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-705.pdf), University of Cambridge Computer Laboratory, UCAM-CL-TR-705 (2007), §§1.7–1.7.1, §5.3.1 n. 9 and ch. 8, describes a tradeoff. Leaving control order open can expose better schedules. Reconstructing a useful sharing decision, such as an existing short circuit, can be expensive. The [thesis study](docs/vsdg-sequentialization.md) follows both effects through examples.
 
-**Sonatina's hypothesis** is that retaining a feasible source realization and the means to refactor it can make better solutions affordable to find. Let a frontend supply one realization. Have the optimizer construct justified alternatives while retaining the original as a candidate. Compare their whole-program costs under target constraints. The [finite selector](Sonatina/Core/Choice.lean#L60) includes the original and proves minimality within the supplied pool. Whether retaining a factorization improves the pool under a fixed search budget is [an empirical question](ROADMAP.md#3-test-the-sequentialization-hypothesis).
+**Sonatina's hypothesis** is that an optimizer can find better code within a fixed search budget by retaining the frontend's IR term and the choices it records about order and sharing. A rewrite can change those choices while keeping the original term available. The [finite selector](Sonatina/Core/Choice.lean#L60) includes the original and proves minimality within the supplied pool. The [planned experiment](ROADMAP.md#3-test-the-sequentialization-hypothesis) measures whether keeping the original factorization improves the candidates the optimizer can find.
 
 ## Contextual equivalence
 
-A [test family](Sonatina/Core/Contextual.lean#L20) \(\Delta\) specifies the admitted ways to close a fragment and observe it. Two realizations agree when every test gives the same observation on both.
+A [test family](Sonatina/Core/Contextual.lean#L20) \(\Delta\) specifies the admitted ways to close a fragment and observe it. Two terms are [equivalent](Sonatina/Core/Contextual.lean#L26) when every test gives the same observation on both.
 
 $$
 d \simeq_\Delta e
@@ -31,13 +33,15 @@ d \simeq_\Delta e
   \big(\Delta.\mathrm{observe}(t,d)=\Delta.\mathrm{observe}(t,e)\big).
 $$
 
+An optimizer [candidate](Sonatina/Core/Choice.lean#L22) pairs a proposed replacement with evidence of this equivalence to the original. Satisfying the same specification can be weaker. Suppose the caller projects the first field and the specification permits either input as the answer. Both commands above satisfy it, yet on inputs 0 and 7 the caller observes different answers.
+
 ### What the continuation can distinguish
 
 With every input pair admitted, [the two commands agree](Sonatina/Checks/Hole.lean#L36) for a fixed continuation \(\kappa\) exactly when \(\kappa(x,y)=\kappa(y,x)\) for all \(x,y\). [Addition permits the swap](Sonatina/Checks/Hole.lean#L51). [First projection distinguishes it](Sonatina/Checks/Hole.lean#L45) on 0 and 7. If the [admission requires equal fields](Sonatina/Checks/Hole.lean#L67), even that projection permits it. The test family must come from the program's contract, independently of which transformation the compiler wants to apply.
 
 For effectful languages the observation policy must account for visible state, public interactions, failure and divergence. An operation may have a required order relative to another without having a fixed instruction position. The [two-exit model](Sonatina/Checks/Contextual.lean#L20) shows how an early halt can expose a write that a later operation would otherwise erase. These effects still need a sequent interpretation.
 
-## Factoring a realization
+## Factoring an IR term
 
 ### Pulling observations back through a context
 
@@ -49,7 +53,7 @@ $$
 x_0\simeq_{K^*\Delta}x \quad\Longleftrightarrow\quad d\simeq_\Delta K(x).
 $$
 
-The [verified refill rule](docs/architecture/verification.md#refilling-a-command) uses a supplied factorization. Discovering the factorization and computing a smaller sufficient condition from the continuation remain open. A pass can also [change the context and filler together](Sonatina/Core/Hole.lean#L31), provided it establishes agreement of the enclosing realizations.
+The [verified refill rule](docs/architecture/verification.md#refilling-a-command) uses a supplied factorization. Discovering the factorization and computing a smaller sufficient condition from the continuation remain open. A pass can also [change the context and filler together](Sonatina/Core/Hole.lean#L31), provided it establishes agreement of the two complete commands.
 
 ### Dependent separation at the hole
 
@@ -74,7 +78,7 @@ in \(\mathcal C=\mathrm{Int}(\mathrm{Poly}_\star)\) ([§2.2, eq. 15](https://arx
 
 ## Frontend and backend interfaces
 
-A frontend must give source semantics, a representation of inputs and exits, and an initial realization with evidence of source agreement. An optimizer must justify each replacement under the admitted observations. A backend must map the selected term to target locations, control transfers and instructions, then establish the promised behavior under explicit target assumptions.
+A frontend must give source semantics, a representation of inputs and exits, and an initial IR term with evidence of source agreement. An optimizer must justify each replacement under the admitted observations. A backend must map the selected term to target locations, control transfers and instructions, then establish the promised behavior under explicit target assumptions.
 
 The [conditional example](docs/architecture/verification.md#conditional-return-example) exercises all three responsibilities on two literals. Its environment implements selection, and lowering enumerates the two possible flags. The resulting theorem covers the local opcode machine. The [production clients](CHARTER.md#first-application) require richer source and target interfaces.
 

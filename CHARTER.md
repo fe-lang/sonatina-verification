@@ -12,7 +12,7 @@ Five sources guide different parts of this work. The [source guide](CITATIONS.md
 - **Aberlé supplies dependent specifications.** A postcondition can depend on the evidence that admitted a particular input. Our aim is to integrate her polynomial account into the same logic that forms terms, so that verification composes with the computation. See [§§5.1–5.2](https://arxiv.org/pdf/2604.01303v1#page=7).
 - **Kondyrev and Spivak supply the proposed graphical interpretation.** Use \(\mathrm{Int}(\mathrm{Poly}_\star)\) to explain the wiring denoted by a sequent and how diagrams compose. We must prove that this interpretation agrees with execution and substitution. See [§§3.2–3.3](https://arxiv.org/pdf/2509.05462v2#page=19).
 - **Schuster et al. inspire the sequent calculus.** Producers offer values, consumers receive them, and a cut brings the two together in a command. See [§2.1, Figs. 1–2](https://pl.cs.uni-tuebingen.de/publications/schuster25compiling.pdf#page=6).
-- **Lawrence supplies the compiler problem.** Normalization can expose alternatives while making useful choices about sharing and order expensive to recover. Can we retain a feasible source realization and discover better ones under a bounded search? See the [sequentialization study](docs/vsdg-sequentialization.md), especially [§5.3.1, footnote 9](https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-705.pdf#page=103) and [ch. 8](https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-705.pdf#page=162) of the thesis report.
+- **Lawrence supplies the compiler problem.** Normalization can expose alternatives while making useful choices about sharing and order expensive to recover. Can we keep the frontend's initial IR term available while searching for cheaper implementations within a fixed budget? See the [sequentialization study](docs/vsdg-sequentialization.md), especially [§5.3.1, footnote 9](https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-705.pdf#page=103) and [ch. 8](https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-705.pdf#page=162) of the thesis report.
 
 ## Develop the theory and the compiler together
 
@@ -31,7 +31,7 @@ Reserve [`Sonatina.Core`](Sonatina/Core.lean) for reusable operations on the com
 
 ## Keep compilation useful when search falls short
 
-Our [research hypothesis](ARCHITECTURE.md#what-does-sequentialization-have-to-recover) is that retaining the frontend's realization and alternative factorizations can lead to better code under a fixed search budget. Measure the benefit against the cost of retaining and verifying them.
+Our [research hypothesis](ARCHITECTURE.md#what-does-sequentialization-have-to-recover) is that retaining the frontend's IR term and alternative [factorizations](ARCHITECTURE.md#factoring-an-ir-term) can lead to better code under a fixed search budget. Measure the benefit against the cost of retaining and verifying them.
 
 For supported programs, the compiler needs a correct baseline lowering and practical conventional optimizations even if that hypothesis fails. Once a feasible implementation is available, exhausting an optimization budget must leave a valid choice. Correctness cannot depend on finding an optimum.
 

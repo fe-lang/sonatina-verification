@@ -10,13 +10,13 @@ The working prototype compiles a conditional through a single sequent calculus t
 
 A programmer may already have found a good way to short-circuit a test or share work between branches. A Value State Dependence Graph (VSDG) exposes alternatives by leaving execution order open. As [Alan Lawrence points out](docs/vsdg-sequentialization.md#where-the-source-can-help), recovering the programmer’s original choice can then require an expensive search.
 
-**Can we keep a good implementation available while searching for a better one?** We call a finite organization of a computation, together with evidence that it meets the program’s contract, a [realization](ARCHITECTURE.md#constructing-a-realization).
+**Can we keep a good implementation available while searching for a better one?**
 
-1. The **frontend** supplies an initial realization and establishes how it implements the source program.
-2. The **optimizer** proposes alternatives and justifies each change under the program’s [observable contract](ARCHITECTURE.md#contextual-equivalence).
-3. The **backend** estimates the cost of each alternative for its target and lowers the selected realization to instructions.
+1. The **frontend** translates the source into an [IR term](ARCHITECTURE.md#from-an-ir-term-to-a-verified-implementation) and establishes how it implements the source program.
+2. The **optimizer** proposes rewrites. Each [candidate](Sonatina/Core/Choice.lean#L22) carries a proof that the replacement preserves the [specified observations](ARCHITECTURE.md#contextual-equivalence).
+3. The **backend** estimates the cost of each candidate for its target and lowers the selected term to instructions.
 
-The [selector](Sonatina/Core/Choice.lean#L60) proves that its choice minimizes cost among the original and the supplied alternatives. Whether retaining the source realization helps us find better code within a fixed search budget is [an open empirical question](ROADMAP.md#3-test-the-sequentialization-hypothesis).
+The [selector](Sonatina/Core/Choice.lean#L60) proves that its choice minimizes cost among the original and the supplied alternatives. Whether retaining the frontend’s choices about order and sharing helps us find better code within a fixed search budget is [an open empirical question](ROADMAP.md#3-test-the-sequentialization-hypothesis).
 
 ## One language for constructing and changing programs
 

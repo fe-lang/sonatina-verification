@@ -79,13 +79,19 @@ The [construction](../../Sonatina/Sequent.lean#L120) combines the paired produce
 
 The [pure interpreter](../../Sonatina/Sequent.lean#L152) interprets atoms as values and tensors as pairs. An environment assigns a value to each `prd A` and a function from values of A to answers to each `cns A`. At a cut, the interpreter [partitions the environment](../../Sonatina/Binding.lean#L56) by the cut witness and runs the producer with the consumer as its continuation. A pair similarly partitions the environment and evaluates its left producer first.
 
-The polynomial used for **behavioral verification** is over the [observable interface](../../Sonatina/Sequent.lean#L174). Its shapes are environments ρ and its responses are answers. The split and two subterms above belong to the formation rule. A [dependent specification](../../Prelude/Container/Section.lean#L68) gives each environment a precondition. A command c satisfies it by providing [evidence](../../Prelude/Container/Section.lean#L125) of the following type.
+For **behavioral verification**, fix an interpretation `V` of atoms and an answer type `O`. The [observable interface](../../Sonatina/Sequent.lean#L174) of a command `c : Command Γ` has environments as shapes and answers as responses. A [dependent specification](../../Prelude/Container/Section.lean#L68) `S` over that interface says which environments are admissible and what the answer must satisfy.
+
+Write \(c \models S\) to say that **command \(c\) realizes specification \(S\)**. In Lean this is `Container.Evidence S (c.run V O)`. Applying the [definition of evidence](../../Prelude/Container/Section.lean#L125) to the [interpreter](../../Sonatina/Sequent.lean#L166) gives
 
 $$
+c \models S
+\;:=\;
 \prod_{\rho:\mathrm{Env}(\Gamma)}
-\prod_{h:\mathrm{Pre}(\rho)}
-\mathrm{Post}(\rho,h,\mathrm{run}(c,\rho)).
+\prod_{h:S.\mathrm{Pre}(\rho)}
+S.\mathrm{Post}(\rho,h,\mathrm{run}(c,\rho)).
 $$
+
+The proof must work for every admission \(h\), even when the same environment has several admissions with different postconditions.
 
 Lean checks three claims for the running example.
 

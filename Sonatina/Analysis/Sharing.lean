@@ -7,8 +7,8 @@ Several imports of the same type may be routed to a common destination.
 The port polynomial P describes data on wires. C describes an interpreted
 call and its possible responses. No equation between these two types is assumed.
 
-The proofs use total providers and a single visit to an entry. They impose no
-claim of soundness for feedback or of realization by machine instructions.
+The proofs assume total providers and a single visit to an entry.
+Feedback and lowering to machine instructions remain outside their scope.
 -/
 
 set_option autoImplicit false
@@ -127,7 +127,7 @@ def complete (f : I → Section C) (body : Section C)
 
 end Observations
 
-/-! ## A directed comparison of realizations at a fixed set of jump sites -/
+/-! ## A directed comparison of layouts at a fixed set of jump sites -/
 
 /-- A choice of destinations and bodies. An arrow separately certifies a change of layout. -/
 structure Layout (I : Type i) (C : Container.{s, p}) where
