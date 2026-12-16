@@ -32,7 +32,10 @@ jobs:
         run: lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false -DwarningAsError=true --run scripts/check_axioms.lean
       - name: Replay all workspace libraries with standalone leanchecker
         run: python3 scripts/verify.py --leanchecker-only
-      - name: Check selection at the default interpreter stack limit
+      - name: Check selection and lowering at the default interpreter stack limit
         run: |
-          lake env lean --run scripts/prototype_audit.lean rank 1000
-          lake env lean --run scripts/prototype_audit.lean rank 10000
+          lake env lean -DwarningAsError=true --run scripts/prototype_audit.lean rank 1000
+          lake env lean -DwarningAsError=true --run scripts/prototype_audit.lean rank 10000
+          lake env lean -DwarningAsError=true --run scripts/prototype_audit.lean lower 9000
+      - name: Check encoded branch programs
+        run: python3 scripts/check_branch_bytes.py

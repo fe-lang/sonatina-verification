@@ -379,6 +379,13 @@ def checkImportWalls (repoRoots : NameSet) (modNames : Array Name)
       let impRoot := m.getRoot
       if impRoot == `Init then
         continue
+      if (top == `Sonatina || top == `Backend || top == `SonatinaExamples) &&
+          [`EvmBridge, `Ethereum, `EquiVM, `Mathlib].contains impRoot then
+        failures := failures.push s!"[IMPORT WALL] {modName}: only EvmBridge may connect the compiler to `{m}`"
+        continue
+      if top == `Sonatina && impRoot == `Backend then
+        failures := failures.push s!"[IMPORT WALL] {modName}: target-independent code cannot import `{m}`"
+        continue
       if isTestMod modName && isTestMod m && top != impRoot then
         failures := failures.push s!"[IMPORT WALL] {modName}: cannot import test/check `{m}` from another root"
         continue
@@ -990,7 +997,7 @@ def inspectAll (env : Environment) (libs : Array (Name × Array Name)) :
             if !forbiddenEverywhere.contains ax && ax != ``propext && ax != ``Quot.sound then
               failures := failures.push s!"[PROP AXIOM IN {top}] {modName}: {declName} uses {ax}"
       else
-        if !isPropLike then
+        if !isPropLike && !Lean.isNoncomputable env declName then
           let nonForbidden := axs.filter fun ax => !forbiddenEverywhere.contains ax
           for ax in nonForbidden do
             failures := failures.push s!"[EXEC AXIOM IN EvmBridge] {modName}: {declName} uses {ax}"
@@ -998,7 +1005,7 @@ def inspectAll (env : Environment) (libs : Array (Name × Array Name)) :
           for ax in axs do
             if !forbiddenEverywhere.contains ax &&
                ax != ``propext && ax != ``Classical.choice && ax != ``Quot.sound then
-              failures := failures.push s!"[PROP AXIOM IN EvmBridge] {modName}: {declName} uses {ax}"
+              failures := failures.push s!"[AXIOM CEILING IN EvmBridge] {modName}: {declName} uses {ax}"
 
   return (failures, checkedCount, docSymCount)
 

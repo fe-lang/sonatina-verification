@@ -137,7 +137,8 @@ def check_runtime(records: BytesIO) -> None:
 if __name__ == "__main__":
     for mode, sweep in (("bytes", check), ("runtime", check_runtime)):
         data = subprocess.check_output(
-            ["lake", "env", "lean", "--run", "scripts/prototype_audit.lean", mode], cwd=ROOT
+            ["lake", "env", "lean", "-DwarningAsError=true", "--run", "scripts/prototype_audit.lean", mode],
+            cwd=ROOT,
         )
         stream = BytesIO(data)
         sweep(stream)

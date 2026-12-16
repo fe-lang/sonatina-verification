@@ -3,6 +3,7 @@ import Prelude
 /-! # Relational contracts for pairs of total functions -/
 
 set_option autoImplicit false
+set_option genInjectivity false
 
 universe x y w z o
 

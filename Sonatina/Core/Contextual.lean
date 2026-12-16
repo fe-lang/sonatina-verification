@@ -9,6 +9,7 @@ to inner tests and justification that the observations agree under that map.
 -/
 
 set_option autoImplicit false
+set_option genInjectivity false
 
 universe p q o t x y k
 

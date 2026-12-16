@@ -120,6 +120,6 @@ Suppose the caller holds an exclusive cell and a provider attempts to return own
 
 ## Lean derivation
 
-[`Poly.expose`](../../Prelude/Separation/Polynomial.lean) identifies a step with the first action. [`Poly.natural`](../../Prelude/Separation/Polynomial.lean) shows that mapping any family \(X(u)\to Y(u)\) commutes with the translation. [`Poly.verifyIso`](../../Prelude/Separation/Polynomial.lean) identifies the pair of an admission and a dependent wand with the second action. Both isomorphisms use identity in `Type` and reduce in both directions. [`adaptCaller`](../../Sonatina/Checks/Universes.lean) exercises verification at independent universe levels.
+[`Poly.expose`](../../Prelude/Separation/Polynomial.lean) identifies a step with the first action. [`Poly.natural`](../../Prelude/Separation/Polynomial.lean) shows that mapping any family \(X(u)\to Y(u)\) commutes with the translation. [`Poly.verifyIso`](../../Prelude/Separation/Polynomial.lean) identifies the pair of an admission and a dependent wand with the second action. Both maps of each [`Iso`](../../Prelude/Iso.lean) compute in `Type`. Their round-trip laws use Lean’s native `Eq` in `Prop`. [`adaptCaller`](../../Sonatina/Checks/Universes.lean) exercises verification at independent universe levels.
 
 The calculation uses discrete resource indices. Transport along the algebra’s resource equivalence and [coherence under reassociation](resource-lenses.md#why-fusion-needs-a-proof) require further laws.

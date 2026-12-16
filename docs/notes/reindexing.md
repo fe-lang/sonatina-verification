@@ -70,7 +70,7 @@ $$
 
 The transport on the left uses the family \(A_1(x,h,-)\). The one on the right moves the issue, the admission and the reply together. [`Action.move`](../../Prelude/Container/Action.lean) eliminates the issue identity and transports each decoded postcondition along the chosen reply identity. [`Action.Same`](../../Prelude/Container/Action.lean) then compares admissions and decoders at that common issue.
 
-The base cell in the paper expresses a property. Lean retains comparison witnesses in `Type` because their paths determine the transports. No proof irrelevance or uniqueness of paths is assumed. The verification evidence is additional structure supplied by Sonatina.
+The base cell in the paper expresses a property. In Lean, [`Lens.Agrees`](../../Prelude/Separation/Reindex.lean) and [`Lens.Square`](../../Prelude/Separation/Reindex.lean) are propositions. Their equalities guide the transports and erase at runtime. The verification evidence carried by the lifts remains data in `Type`.
 
 ## Construction and reuse
 
