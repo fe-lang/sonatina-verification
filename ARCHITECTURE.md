@@ -84,7 +84,7 @@ in \(\mathcal C=\mathrm{Int}(\mathrm{Poly}_\star)\) ([§2.2, eq. 15](https://arx
 
 A frontend must give source semantics, a representation of inputs and exits, and an initial IR term with evidence of source agreement. An optimizer must justify each replacement under the admitted observations. A backend must map the selected term to target locations, control transfers and instructions, then establish the promised behavior under explicit target assumptions.
 
-The [conditional example](docs/architecture/verification.md#conditional-return-example) exercises all three responsibilities on two literals. A case in the command selects the literal reference. The caller looks it up. Lowering evaluates both possible flags when emitting a branch. The resulting theorem covers the local opcode machine. The [production clients](CHARTER.md#first-application) require richer source and target interfaces.
+The [runtime conditional](docs/architecture/verification.md#conditional-returns-from-runtime-operands) gives each operand an open occurrence. The backend follows the selected term's splits to calldata loads and proves execution for arbitrary words. The [literal conditional](docs/architecture/verification.md#conditional-return-example) uses a different convention. Its caller looks up a reference and observes one byte. Both theorems cover the local opcode machine. The [production clients](CHARTER.md#first-application) require richer source and target interfaces.
 
 ### Intrinsically typed co-contextual bytecode
 

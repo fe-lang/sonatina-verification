@@ -24,7 +24,7 @@ abbrev Pair (A : Ty) := Ty.tensor A A
 abbrev Handler (A : Ty) := Consumer (Pair A) [Pair A]
 
 /-- The right occurrence supplies the first output field. -/
-def swap (A : Ty) : Handler A :=
+@[match_pattern] def swap (A : Ty) : Handler A :=
   .split (.cut (.pair .var (.right (.left .nil)) .var) (.left (.left .nil)) .covar)
 
 /-- The run either visits the hole with a particular pair, or bypasses
@@ -86,8 +86,7 @@ private def scan {A : Ty} : {Ω : Ctx} → (d : Command Ω) → {Γ : Ctx} →
     (e : Ω = Pair A :: Γ) → Option (Site (Eq.rec (motive := fun Ω _ => Command Ω) d e))
   | _, .cut p w (.caseSum l (.dropUnit body)), _, rfl =>
     (scan (A := A) body rfl).map (right p w l)
-  | _, .cut p w (.split (.cut (.pair .var (.right (.left .nil)) .var)
-      (.left (.left .nil)) .covar)), _, rfl => some (here p w)
+  | _, .cut p w (swap _), _, rfl => some (here p w)
   | _, _, _, _ => none
 
 /-- Search a chain of right unit arms, including a possible root exchange.

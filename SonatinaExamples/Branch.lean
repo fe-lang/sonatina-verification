@@ -1,8 +1,9 @@
 import SonatinaExamples.Branch.Code
+import SonatinaExamples.Branch.Runtime
 import SonatinaExamples.Branch.Source
 
 /-!
-# Compiling a conditional byte return to EVM opcodes
+# Compiling conditional byte and word returns to EVM opcodes
 
 The calling convention tests the first calldata word. The model starts at
 PC zero with an empty stack and memory. The result is a single word and
@@ -98,3 +99,43 @@ theorem correct (o : Objective) (s : Source) (cd : CallData) (st : Nat → Nat) 
   runCandidate o (initialCorrect s) (select s (cost o)).winner cd st
 
 end Sonatina.Examples.BranchCompiler
+
+namespace Sonatina.Examples.Runtime
+
+open BranchCode
+open BranchCompiler (Objective)
+
+/-- PUSH1 has fixed width for every supported load offset. -/
+def price (o : Objective) (shared : Bool) : Nat :=
+  match o with
+  | .bytes => codeSize (emitLoads shared xSlot ySlot)
+  | .gas => max (loadGas shared false) (loadGas shared true)
+
+def share (o : Objective) : Bool := decide (price o true < price o false)
+
+def cost (o : Objective) (p : Program) : Nat :=
+  match o with
+  | .bytes => codeSize (emit (share o) p)
+  | .gas => max (pathGas (share o) p false) (pathGas (share o) p true)
+
+def chosen (o : Objective) (s : Source) := (select s (cost o)).winner.term
+
+def compile (o : Objective) (s : Source) := emit (share o) (chosen o s)
+
+theorem correct (o : Objective) (s : Source) (cd : CallData) (st : Nat → Nat) :
+    Machine.run cd (compile o s) 16 ⟨0, [], [], 0, st⟩ =
+      some (pathGas (share o) (chosen o s) (flag cd), some ([s.eval cd], st)) :=
+  runSelected (share o) s (cost o) [reduced s] cd st
+
+/-- The byte size is bounded for either layout, including a folded branch.
+Every encoded jump operand fits and names an instruction boundary. -/
+theorem layout (o : Objective) (s : Source) :
+    ValidTargets (compile o s) ∧ (encode (compile o s)).length ≤ 24 := by
+  refine ⟨targets _ _, ?_⟩
+  unfold compile
+  rw [byteCount]
+  split
+  · decide
+  · split <;> decide
+
+end Sonatina.Examples.Runtime

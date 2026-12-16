@@ -164,6 +164,39 @@ On Lean 4.29, macOS arm64, the five-run median times across these fixtures range
 
 The runtime retains a plug closure and the syntax data needed to rebuild the path. The reachability predicate, equations and symmetry proof erase. The timings include constructing a certified term given that proof. They exclude Lean elaboration, proof search and the caller's cost function. Both descent and reconstruction use stack space with nesting depth. The largest measured depth is 512.
 
+## Conditional returns from runtime operands
+
+Consider `if word0 then return word2 else return word1`. Calldata at byte offsets 0, 32 and 64 supplies a flag and two independent operands. [`Runtime.Source.eval`](../../SonatinaExamples/Branch/Runtime.lean) tests the flag modulo \(2^{256}\) for zero and returns the selected word modulo \(2^{256}\). Either arm can also name the same operand as the other.
+
+### Which occurrence supplies the load?
+
+The word type \(W\) ([`Runtime.word`](../../SonatinaExamples/Branch/Word.lean)) uses eight tensor doublings of \(1 \oplus 1\), high half first. [`Runtime.unpack_pack`](../../SonatinaExamples/Branch/Word.lean) proves that interpreting a packed input recovers its full machine word. The codec supplies the semantics of the open inputs. Code generation moves a word with one load.
+
+The command ([`Runtime.Term`](../../SonatinaExamples/Branch/Runtime.lean)) has context \([W \otimes W, W, 1 \oplus 1, W]\). The result is at the head. The outer cut routes the middle input to the flag producer. Each arm retains both operands and returns a pair. The caller observes the first field, so each arm uses both linear inputs even when the caller needs only one.
+
+For this source, the initial IR ([`Runtime.initial`](../../SonatinaExamples/Branch/Runtime.lean)) has the following two routes.
+
+| Arm | Pair supplier | Consumer | Observed offset |
+| --- | --- | --- | ---: |
+| Zero | \((x,y)\) | Return the pair | 32 |
+| Nonzero | \((x,y)\) | Split and return \((y,x)\) | 64 |
+
+The rewrite ([`Runtime.reduced`](../../SonatinaExamples/Branch/Runtime.lean)) flips the supplier's split and replaces the exchanging consumer with `covar`. [`Runtime.fuse`](../../SonatinaExamples/Branch/Runtime.lean) proves equality of the whole pair by [`Split.partitionFlip`](../../Sonatina/Binding.lean). This explains why the rewrite works for unequal operands. [Removing the exchange alone](#eliminating-a-nested-exchange) would change the selected field.
+
+[`Runtime.route`](../../SonatinaExamples/Branch/Runtime.lean) checks that the cut uses the flag occurrence and partitions symbolic offsets with each arm's actual split. It accepts a pair of variables delivered directly or through the exchange consumer. Its result carries [`Runtime.Routes`](../../SonatinaExamples/Branch/Runtime.lean). For every assignment of values to offsets and either tag, reading the selected offset gives the first field of the interpreted command. Specializing to packed calldata gives [`Runtime.readsOperand`](../../SonatinaExamples/Branch/Runtime.lean). No input word is available to the compiler.
+
+### Which certificate reaches the machine?
+
+[`Runtime.Program`](../../SonatinaExamples/Branch/Runtime.lean) is a sequent with an erased proof that routing succeeds. Unsupported shapes ([`RuntimeBranch.unsupported`](../../SonatinaExamples/Checks/Branch.lean)) fail before selection. A routing proof establishes implementability. Admission to the candidate pool additionally requires agreement on the full returned word for every calldata input ([`Runtime.tests`](../../SonatinaExamples/Branch/Runtime.lean)). With operands 7 and 263, exchanging the offsets ([`RuntimeBranch.misrouted`](../../SonatinaExamples/Checks/Branch.lean)) and folding to the first input ([`RuntimeBranch.badFold`](../../SonatinaExamples/Checks/Branch.lean)) both violate this requirement.
+
+[`Runtime.runSelected`](../../SonatinaExamples/Branch/Runtime.lean) quantifies over either layout, any cost function on supported terms and any list of certified alternatives to the initial term. The original heads the pool. For every calldata and storage, [`Runtime.runCandidate`](../../SonatinaExamples/Branch/Runtime.lean) composes source agreement, the actual winner's equivalence and its emission proof. Neither the cost nor the layout depends on runtime inputs.
+
+The two IR terms route to the same offsets. Bytes and gas tie between them ([`RuntimeBranch.originalWins`](../../SonatinaExamples/Checks/Branch.lean)). Charging for an exchange instead selects the second term ([`RuntimeBranch.secondWins`](../../SonatinaExamples/Checks/Branch.lean)). The execution check ([`RuntimeBranch.fusedRun`](../../SonatinaExamples/Checks/Branch.lean)) applies the same theorem to that winner. Separately, the bytes objective chooses a shared suffix and the gas objective chooses duplicated returns ([`RuntimeBranch.prices`](../../SonatinaExamples/Checks/Branch.lean)). When both routes name the same offset, [`Runtime.emit`](../../SonatinaExamples/Branch/Runtime.lean) emits a single unconditional load and return.
+
+[`Runtime.correct`](../../SonatinaExamples/Branch.lean) starts the local opcode machine at PC zero with empty stack, empty memory and zero active words. Word-bounded storage makes this entry well formed ([`BranchCode.entryWellFormed`](../../SonatinaExamples/Branch/Code.lean)), including the 1,024-word stack limit. Both objectives return one word within 16 steps, preserve storage and report the path gas bound. [`Runtime.layout`](../../SonatinaExamples/Branch.lean) bounds the encoded size by 24 bytes. Every jump follows a fitting `PUSH1` whose byte offset resolves to a `JUMPDEST` ([`BranchCode.ValidTargets`](../../SonatinaExamples/Branch/Code.lean)). A target inside a push immediate fails ([`RuntimeBranch.intoImmediate`](../../SonatinaExamples/Checks/Branch.lean)).
+
+The proof starts with a parsed conditional and the model's calldata word function. The [independent byte sweep](../../scripts/check_branch_bytes.py) executes the serialized programs on boundary inputs. Parsing, a general register or stack allocator, byte decoding and EVMLean refinement remain open.
+
 ## Conditional return example
 
 For `if word0 then return 263 else return 7`, the source ([`Source.eval`](../../SonatinaExamples/Branch/Source.lean)) observes the selected literal modulo 256. The compiler client ([`Program`](../../SonatinaExamples/Branch/Source.lean)) holds the natural numbers outside the IR. Its command takes a flag of type \(1 \oplus 1\) and returns a reference of that type. The [`tests`](../../SonatinaExamples/Branch/Source.lean) compare the low bytes of the resulting literals for both flag values.

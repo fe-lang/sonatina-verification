@@ -36,9 +36,20 @@ private def branchBytes : IO Unit := do
         let header ← [code.length, gas o p false, gas o p true].mapM headerByte
         out.write (ByteArray.mk (header ++ code).toArray)
 
+private def runtimeBytes : IO Unit := do
+  let out ← IO.getStdout
+  let sources : List Examples.Runtime.Source := [⟨.x, .y⟩, ⟨.y, .x⟩, ⟨.x, .x⟩, ⟨.y, .y⟩]
+  for s in sources do
+    for o in [Objective.bytes, Objective.gas] do
+      let code := encode (Examples.Runtime.compile o s)
+      let g := Examples.Runtime.pathGas (Examples.Runtime.share o) (Examples.Runtime.chosen o s)
+      let header ← [code.length, g false, g true].mapM headerByte
+      out.write (ByteArray.mk (header ++ code).toArray)
+
 def main : List String → IO Unit
   | ["bytes"] => branchBytes
+  | ["runtime"] => runtimeBytes
   | ["rank", n] => do
     let some count := n.toNat? | throw (IO.userError "Expected a natural number")
     rank count
-  | _ => throw (IO.userError "Usage  lake env lean --run scripts/prototype_audit.lean (rank N|bytes)")
+  | _ => throw (IO.userError "Usage  lake env lean --run scripts/prototype_audit.lean (rank N|bytes|runtime)")

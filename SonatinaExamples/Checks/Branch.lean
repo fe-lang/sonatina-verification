@@ -1,7 +1,7 @@
 import SonatinaExamples.Branch
 import SonatinaExamples.Checks.Source
 
-/-! # Whole pipeline checks for conditional byte returns -/
+/-! # Whole pipeline checks for conditional byte and word returns -/
 
 set_option autoImplicit false
 set_option genInjectivity false
@@ -76,3 +76,78 @@ theorem certificateIndependent {p : Program} (o : Objective) (q : Candidate test
   ⟨rfl, rfl⟩
 
 end Sonatina.Examples.Checks.CompiledBranch
+
+namespace Sonatina.Examples.Checks.RuntimeBranch
+
+open Runtime BranchCode
+open BranchCompiler (Objective)
+
+def normal : Source := ⟨.x, .y⟩
+def reverseArgs : Source := ⟨.y, .x⟩
+
+theorem prices :
+    (price .bytes true, price .bytes false, price .gas true, price .gas false) =
+      (22, 24, 49, 38) := rfl
+
+theorem layouts :
+    compile .bytes normal = emitLoads true xSlot ySlot ∧
+    compile .gas normal = emitLoads false xSlot ySlot ∧
+    compile .bytes reverseArgs = emitLoads true ySlot xSlot ∧
+    compile .gas reverseArgs = emitLoads false ySlot xSlot :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+theorem oneLoad (o : Objective) :
+    compile o ⟨.x, .x⟩ = plainLoad xSlot ∧ compile o ⟨.y, .y⟩ = plainLoad ySlot := by
+  cases o <;> exact ⟨rfl, rfl⟩
+
+/-- Prefer a term without the terminal exchange. Both terms route to
+the same loads, so target-only costs leave the source first. -/
+private def preferFused (p : Program) : Nat :=
+  if (Sequent.Exchange.find p.val).isSome then 1 else 0
+
+theorem secondWins (s : Source) :
+    (select s preferFused).winner.term = (reduced s).term ∧
+    (select s preferFused).position = .there .here := ⟨rfl, rfl⟩
+
+theorem originalWins (o : Objective) (s : Source) : chosen o s = initial s := by
+  cases s with
+  | mk lo hi => cases lo <;> cases hi <;> cases o <;> rfl
+
+theorem fusedRun (o : Objective) (s : Source) (cd : CallData)
+    (st : Nat → Nat) (valid : ∀ k, st k < wordMod) :
+    let p := (select s preferFused).winner.term
+    Machine.WellFormed ⟨0, [], [], 0, st⟩ ∧
+    Machine.run cd (emit (share o) p) 16 ⟨0, [], [], 0, st⟩ =
+      some (pathGas (share o) p (flag cd), some ([s.eval cd], st)) :=
+  ⟨entryWellFormed st valid, runSelected (share o) s preferFused [reduced s] cd st⟩
+
+private def call (b : Nat) : CallData :=
+  ⟨0, 96, fun | 0 => b | 32 => 7 | 64 => 263 | _ => 0⟩
+
+private theorem unequal : (7 : Nat) ≠ 263 := by decide
+
+/-- Both words have low byte 7. A constant route still fails on the right. -/
+theorem badFold : ¬ Contextual.Equivalent tests (initial normal) (initial ⟨.x, .x⟩) :=
+  fun h => unequal (((initialCorrect normal (call 1)).trans (h (call 1))).trans
+    (initialCorrect ⟨.x, .x⟩ (call 1)).symm).symm
+
+theorem misrouted : ¬ Contextual.Equivalent tests (initial normal) (initial reverseArgs) :=
+  fun h => unequal (((initialCorrect normal (call 0)).trans (h (call 0))).trans
+    (initialCorrect reverseArgs (call 0)).symm)
+
+theorem rightWord (o : Objective) (st : Nat → Nat) :
+    Machine.run (call 1) (compile o normal) 16 ⟨0, [], [], 0, st⟩ =
+      some (pathGas (share o) (chosen o normal) true, some ([263], st)) :=
+  correct o normal (call 1) st
+
+theorem intoImmediate :
+    ¬ ValidTargets [.push ⟨0, by decide⟩ 1, .jump, .jumpdest] := by
+  rintro ⟨⟨a, k, prev, _, ok⟩, _⟩
+  cases prev
+  exact nomatch ok
+
+theorem unsupported :
+    route (A := word) (.cut (.mu (initial normal).val)
+      (.left (.left (.left .nil))) .covar) = none := rfl
+
+end Sonatina.Examples.Checks.RuntimeBranch

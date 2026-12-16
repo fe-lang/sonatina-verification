@@ -55,10 +55,30 @@ The compiler [derives proof obligations from the consumer](docs/architecture/ver
 
 ## Run the proof of concept
 
-The [example compiler](docs/architecture/verification.md#conditional-return-example) accepts a conditional that returns one of two literals. Run these commands from the repository root with [Lean 4.29.0](lean-toolchain).
+The [runtime conditional](docs/architecture/verification.md#conditional-returns-from-runtime-operands) returns a full calldata word. Run these commands from the repository root with [Lean 4.29.0](lean-toolchain).
 
 ```sh
 lake build
+lake env lean --run scripts/branch.lean bytes 1 7 263 if word0 then return word2 else return word1
+lake env lean --run scripts/branch.lean gas 0 7 263 if word0 then return word2 else return word1
+lake env lean --run scripts/branch.lean gas 1 7 263 if word0 then return word2 else return word2
+```
+
+The three numbers supply the flag, `word1` and `word2` at byte offsets 0, 32 and 64. The compiler routes the input occurrences to loads before the runner supplies calldata. The runs return 263, 7 and 263 respectively. The third program can skip the flag because both arms select the same occurrence.
+
+| Runtime layout | Bytes | Gas bound on zero | Gas bound on nonzero |
+| --- | ---: | ---: | ---: |
+| Shared return, selected by `bytes` | 22 | 49 | 39 |
+| Duplicated return, selected by `gas` | 24 | 37 | 38 |
+| One load, either objective | 9 | 19 | 19 |
+
+Lean checks the [selected program](docs/architecture/verification.md#conditional-returns-from-runtime-operands) in the local opcode model for arbitrary input words. Run `python3 scripts/check_branch_bytes.py` to exercise the emitted bytes independently.
+
+### Literal byte returns
+
+The [literal conditional](docs/architecture/verification.md#conditional-return-example) observes a single byte. Its only runtime input is the flag.
+
+```sh
 lake env lean --run scripts/branch.lean bytes 1 if word0 then return 263 else return 7
 lake env lean --run scripts/branch.lean bytes 0 if word0 then return 42 else return 7
 lake env lean --run scripts/branch.lean gas 0 if word0 then return 42 else return 7
@@ -86,7 +106,7 @@ All three runs return `7`. The Lean theorem ([`BranchCompiler.correct`](Sonatina
 
 ## Development and verification
 
-Lean checks [semantic substitution and principal cut reduction](docs/architecture/sequents.md#why-substitution-preserves-the-answer) for the pure language. At a cut the compiler can [derive the exact producer contract](docs/architecture/verification.md#what-must-a-replacement-producer-prove) from the consumer, split and enclosing specification. It can also [use a supplied contract](docs/architecture/verification.md#verifying-a-pure-cut) when that contract suffices. For one conditional we know [exactly when first projection permits a rewrite](docs/architecture/verification.md#what-does-a-case-require-of-both-arms). The [next IR test](ROADMAP.md#1-compose-verified-ir-terms) asks the compiler to locate a subterm under a binder, derive its replacement condition and rebuild the verified command.
+Lean checks [semantic substitution and principal cut reduction](docs/architecture/sequents.md#why-substitution-preserves-the-answer) for the pure language. At a cut the compiler can [derive the exact producer contract](docs/architecture/verification.md#what-must-a-replacement-producer-prove) from the consumer, split and enclosing specification. It can also [use a supplied contract](docs/architecture/verification.md#verifying-a-pure-cut) when that contract suffices. For one conditional we know [exactly when first projection permits a rewrite](docs/architecture/verification.md#what-does-a-case-require-of-both-arms).
 
 The [prototype audit](docs/notes/prototype-audit.md) gives checked counterexamples and replay commands. The [acceptance criteria](ROADMAP.md#audit-acceptance-criteria) cover execution, resource ownership and the proof connecting an optimized command to the source.
 
