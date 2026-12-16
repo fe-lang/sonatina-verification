@@ -3,6 +3,7 @@ import Prelude.Decision
 import Prelude.Indexed
 import Prelude.Relation
 import Prelude.Separation
+import Prelude.Separation.Free
 import Prelude.Separation.Pasting
 import Prelude.Container
 

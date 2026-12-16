@@ -1,8 +1,8 @@
 # Where is the polynomial in Rouvoet’s command rule?
 
-**One returning call.** Sonatina uses the same dependent polynomial action twice. Applied to the expanded resource interface, it gives the type of a command paired with a continuation. Applied to a specification of that interface, it gives the type of evidence for that particular continuation. Both applications retain the splits used to issue the command and resume the caller.
+**Returning calls.** Sonatina uses the same dependent polynomial action twice. Applied to the expanded resource interface, it gives the type of a command paired with a continuation. Applied to a specification of that interface, it gives the type of evidence for that particular continuation. Both applications retain the splits used to issue the command and resume the caller.
 
-This calculation concerns one layer of Rouvoet’s command trees. Sonatina’s [sequent language](../architecture/sequents.md#judgments-and-rules) uses a cut as its command. A [pure cut](../architecture/verification.md#verifying-a-pure-cut) splits syntactic occurrences. How to express a transfer of runtime resources at such a cut remains open.
+[Sequencing](#sequencing-returning-calls) repeats this rule at the resource index supplied by each reply. Sonatina’s [sequent language](../architecture/sequents.md#judgments-and-rules) uses a cut as its command. A [pure cut](../architecture/verification.md#verifying-a-pure-cut) splits syntactic occurrences. How to express a transfer of runtime resources at such a cut remains open.
 
 ## Start with the predicates
 
@@ -55,6 +55,62 @@ $$
 $$
 
 The admission \(h\) is chosen before the reply. With \(h\) fixed, [`Verify`](../../Prelude/Separation/Polynomial.lean#L106) expresses the product as a [dependent separating implication](../../Prelude/Separation.lean#L133) at \(f\). The postcondition and the continuation use the same split \(j\) and response \(y\). Referring to the issue grants no second ownership of the resources sent.
+
+## Sequencing returning calls
+
+A caller owns two exclusive cells. It lends one to an increment operation, lends the returned cell to a second increment, then adds the value of the cell it kept. What entitles the second call to use that resource? It needs the **first reply’s split** to issue the next request and the **first postcondition** to justify its admission.
+
+### Where the resource index goes
+
+A. J. Rouvoet, [*Correct by Construction Language Implementations*](https://doi.org/10.4233/uuid:f0312839-3444-41ee-9313-b07b21b59c11), TU Delft PhD dissertation, 2021, §4.8, pp. 95–96, puts the recursive occurrence of the command tree under the response wand. For a fixed interface \(P\) and result predicate \(X\), [Sonatina’s rules](../../Prelude/Separation/Free.lean#L30) are
+
+```text
+pure   : X t → P.Free X t
+step   : P.Step (P.Free X) t → P.Free X t
+```
+
+The [step rule](../../Prelude/Separation/Free.lean#L41) passes the command, split and continuation to the constructor `impure`. At a leaf the result must inhabit \(X(t)\). At an issue the continuation must supply a subtree at each resource \(u\) reached by a compatible reply. Thus each reply determines where the next computation starts.
+
+[`toFree`](../../Prelude/Separation/Free.lean#L45) interprets this family in the existing [ordinary free monad](../../Prelude/Container/Free.lean#L38). Its interface is the [sum](../../Prelude/Container/Core.lean#L268) of the signatures over all input indices. Its result is \(\sum_{u:R}X(u)\). The ordinary type has no starting index. A caller starting with a cell containing zero could supply an immediate return claiming a cell containing one. [`noJump`](../../PreludeTests/ResourceLens.lean#L400) excludes that term from the image of the interpretation.
+
+C. B. Aberlé, [*Compositional Program Verification with Polynomial Functors in Dependent Type Theory*](https://arxiv.org/pdf/2604.01303v1#page=26), arXiv:2604.01303v1, 2026, §5.2 and Appendix D, p. 26, gives `FreeDep` and its dependent bind. Sonatina [uses that evidence type directly](../../Prelude/Separation/Free.lean#L51) on the interpretation, with the [sum of the specifications](../../Prelude/Container/Section.lean#L141). For \(D(u,x)\) the required result evidence, the two rules read
+
+```text
+D t x                                     → Verified S D (pure x)
+Verify S (fun _ m => Verified S D m) s    → Verified S D (step s)
+```
+
+At a [call](../../Prelude/Separation/Free.lean#L70), the reply includes the actual resumption split. A [total returning provider](../../Prelude/Separation/Free.lean#L60) supplies the reply. Its specification evidence supplies the postcondition at the chosen admission. A proof quantified over compatible replies cannot by itself produce a reply.
+
+### What the continuation can retain
+
+Rouvoet distinguishes pointwise bind from internal bind for indexed state in §4.5, pp. 84–85. The same distinction matters for these trees.
+
+**Pointwise bind.** Given \(m:\mathrm{Free}_P(X)(t)\), the [continuation](../../Prelude/Separation/Free.lean#L78) starts at the returned index \(u\) with \(x:X(u)\). Its [verification](../../Prelude/Separation/Free.lean#L93) also receives \(D(u,x)\). This works for any specification \(S\) on the expanded interface. Lean checks [agreement with ordinary bind](../../Prelude/Separation/Free.lean#L84) and the [unit and associativity laws](../../Prelude/Separation/Free.lean#L103) across all replies. [`Verified.runBind`](../../Prelude/Separation/Free.lean#L130) identifies the exact witness computed by the continuation, transported along the [equality of final indices and values](../../Prelude/Separation/Free.lean#L120).
+
+**Internal bind.** The continuation owns a separate resource \(f\) while \(m\) runs. Given \(\sigma:\mathrm{Sep}(f,a,t)\), the [operation](../../Prelude/Separation/Free.lean#L144) and [proof](../../Prelude/Separation/Free.lean#L153) have the following types. Here \(S\) is a [local contract extended to every frame](../../Prelude/Separation/Polynomial.lean#L94).
+
+```text
+m  : P.Free X a
+k  : (X −∗ P.Free Y) f
+under m σ k : P.Free Y t
+
+h  : Verified S D m
+ok : DWand.At f X (fun j x => D _ x → Verified S E (k j x))
+Verified.under h σ ok : Verified S E (under m σ k)
+```
+
+At a leaf, the wand receives the incoming split unchanged. At a call, [`Step.under`](../../Prelude/Separation/Polynomial.lean#L133) joins the caller’s resource to the retained part of the issue. On return, [reassociation](resource-lenses.md#extend-across-the-caller) turns the reply’s split and the retained split into two witnesses. One resumes the subtree and the other keeps the caller’s resource alongside it. [`underOne`](../../Sonatina/Checks/Universes.lean#L180) checks that both the term and its evidence reduce to the one-step operations for a single interaction.
+
+**Why locality matters.** In the [tagged algebra](resource-lenses.md#why-fusion-needs-a-proof), a [contract](../../PreludeTests/ResourceLens.lean#L429) admits an issue only when its split’s second bit is false. Adding a frame changes the issue witness from \((0,0)\) to \((1,1)\). [`blocked`](../../PreludeTests/ResourceLens.lean#L441) verifies both premises separately and refutes verification of the composite. A more general rule needs evidence that admissions and postconditions survive the change of split.
+
+### What the two increments establish
+
+[`twice`](../../PreludeTests/ResourceLens.lean#L341) binds the first reply to the second request. [`valid`](../../PreludeTests/ResourceLens.lean#L348) passes the first proof to the second admission. [`program`](../../PreludeTests/ResourceLens.lean#L358) keeps a cell containing \(z\) in the outer continuation. Starting from \((z,n)\), the [verified execution](../../PreludeTests/ResourceLens.lean#L388) ends at \((z,n+2)\) and returns \(n+2+z\). [Exclusive ownership](../../PreludeTests/ResourceLens.lean#L395) rules out giving the same slot to both sides.
+
+The proof carries an extra natural number, initially zero. The [provider’s proof](../../PreludeTests/ResourceLens.lean#L382) updates it using an arbitrary function `record`. The [final witness](../../PreludeTests/ResourceLens.lean#L392) contains exactly `record (record 0 n) (n + 1)`. Recomputing the right value while discarding the first witness would fail this test.
+
+These are well-founded trees. Each execution with a total provider follows a finite path, potentially of input-dependent length. The interpreter follows the selected branch and carries the splits as data. Sequencing preserves verification for the given order. Exchanging calls, fusing frames, handling a nonreturning exit and proving correctness of a loop each require further laws.
 
 ## What would be needed at a sequent cut?
 

@@ -47,7 +47,7 @@ $$
 \mathrm{Step}_Q(Y)(t).
 $$
 
-For a value \(z:F(f)\), the continuation \((j,x)\mapsto\langle z,j,x\rangle\) gives strength with \(Y=F\ast X\). [retain](../../PreludeTests/ResourceLens.lean#L365) carries both \(z\) and its evidence through the call. [Local.extend](../../Prelude/Separation/Lens.lean#L129) uses \((j,x)\mapsto\langle j,x\rangle\) to make a reply to the original issue. This packages the decoded response with the split that lets the caller resume.
+For a value \(z:F(f)\), the continuation \((j,x)\mapsto\langle z,j,x\rangle\) gives strength with \(Y=F\ast X\). [retain](../../PreludeTests/ResourceLens.lean#L414) carries both \(z\) and its evidence through the call. [Local.extend](../../Prelude/Separation/Lens.lean#L129) uses \((j,x)\mapsto\langle j,x\rangle\) to make a reply to the original issue. This packages the decoded response with the split that lets the caller resume.
 
 Write \(p\cdot q\sim r\) for a witness of \(\mathrm{Sep}(p,q,r)\). The algebra need not determine \(r\) from \(p,q\). Two applications of associativity construct the necessary splits.
 
@@ -130,4 +130,4 @@ For a chain of \(n\) staged translations, issuing and then decoding a single cal
 
 For [occurrence splits](../../Sonatina/Binding.lean#L131), reassociation preserves each injection. Does that suffice to show that a continuation observes the same reply after fusion? The counterexample above shows why an answer must identify what the continuation can inspect.
 
-The [reindexing study](reindexing.md) compares these same stages under an invertible change of presentation and tests two lifts of the comparison. The present results concern one call, a fixed resource carrier and strict equality of the resumption index across translation. Calls that never return, iteration, translations between resource carriers and agreement with nested \(\mathrm{Int}(\mathrm{Poly}_\star)\) wiring need additional semantics.
+The [reindexing study](reindexing.md) compares these same stages under an invertible change of presentation and tests two lifts of the comparison. The present results concern one call, a fixed resource carrier and strict equality of the resumption index across translation. [Sequencing returning calls](resource-polynomials.md#sequencing-returning-calls) preserves verification at successive indices. Substitution of an entire verified computation for a single call, calls that never return, translations between resource carriers and agreement with nested \(\mathrm{Int}(\mathrm{Poly}_\star)\) wiring need additional semantics.

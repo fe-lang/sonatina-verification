@@ -317,42 +317,91 @@ end Tagged
 namespace Reuse
 open Cells
 
-abbrev request (b : Nat) := call (second b)
-abbrev increment (b : Nat) := (spec (second b) Nat.succ).framed
+/-- Sending the second slot exposes its current value. A reply can
+return that slot with a different value. -/
+abbrev slot (s : Store) := (n : Nat) × (s ≡ second n)
 
-/-- The caller keeps z. The first reply supplies both the input and the
-exclusive slot for the second call. Its split justifies the next issue. -/
-def twice (z b n : Nat) :
-    (request b).Step ((request b).Step (fun _ => Nat)) (both z b) :=
-  { left := second b, right := (some z, none, none)
-    px := ⟨n, .refl⟩, sep := outer z b
-    qx := fun j y => { px := y, sep := comm j, qx := fun _ y' => y'.1 + z } }
+abbrev request : Poly Store where
+  Pre := slot
+  Post _ _ := slot
 
-def result (z b n : Nat) (u : Store) (r : Nat) :=
-  (u ≡ both z b) × (r ≡ n + 2 + z)
+/-- Each admission records the expected value and a receipt from
+earlier calls. The next receipt is evidence, invisible to the program. -/
+def increment : Contract request := fun _ =>
+  { Pre := fun c => (n : Nat) × (c.1 ≡ n) × Nat
+    Post := fun _ h d => (d.2.1 ≡ h.1 + 1) × Nat }
 
-def valid (z b n : Nat) :
-    Verify (increment b) (fun _ next => Verify (increment b) (result z b n) next) (twice z b n) :=
-  ⟨⟨n, .refl⟩, fun _ _ h => ⟨⟨n + 1, h⟩, fun j y post =>
-    ⟨unique (Identity.transport (fun r => Sep (some z, none, none) r _) y.2 j)
-      (comm (outer z b)), Identity.cong (fun x => x + z) post⟩⟩⟩
+def first (n : Nat) : request.Issue (second n) :=
+  ⟨⟨n, .refl⟩, comm (inner n)⟩
 
-def provider (b : Nat) (t : Store) : Container.Section ((request b).signature t) :=
-  fun s => ⟨_, comm s.split, s.cmd.1 + 1, s.cmd.2⟩
+def again (n : Nat) (u : Store) (d : request.Reply (first n) u) :
+    request.Free (fun _ => Nat) u :=
+  .impure d.value (comm d.split) fun _ y => .pure y.1
 
-def providerOk (b : Nat) (t : Store) : Container.Evidence (increment b t) (provider b t) :=
-  fun _ h => Identity.cong Nat.succ h.2
+def twice (n : Nat) : request.Free (fun _ => Nat) (second n) :=
+  (Free.call (first n)).bind (again n)
 
-def execute (z b n : Nat) :=
-  let k := run (twice z b n) (provider b _)
-  run k.2 (provider b _)
+def updated (n : Nat) (s : Store) (x : Nat) :=
+  (s ≡ second (n + 2)) × (x ≡ n + 2) × Nat
 
-def restored (z b n : Nat) : result z b n (execute z b n).1 (execute z b n).2 :=
-  let w := ((verifyIso _ _ _).to (valid z b n)).run (providerOk b _)
-  ((verifyIso _ _ _).to w).run (providerOk b _)
+/-- The first reply supplies the next issue's split, command and admission. -/
+def valid (n : Nat) : Free.Verified increment.framed (updated n) (twice n) :=
+  let h := Free.Verified.call (S := increment.framed) (first n) ⟨n, .refl, 0⟩
+  Free.Verified.bind (k := again n) (E := updated n) h fun _ _ post =>
+    .request ⟨n + 1, post⟩ fun d done =>
+      let r := d.2.value.2.trans (Identity.cong second done.1)
+      .pure ⟨(unique d.2.split (idLeft _)).trans r, done⟩
 
-def noDuplicate {b : Nat} {t : Store} (e : Sep (second b) (second b) t) : Empty :=
+def add (z : Nat) : Wand (fun _ => Nat) (request.Free (fun _ => Nat)) (some z, none, none) :=
+  fun _ x => .pure (x + z)
+
+def program (z n : Nat) := (twice n).under (comm (outer z n)) (add z)
+
+def result (z n : Nat) (s : Store) (x : Nat) :=
+  (s ≡ both z (n + 2)) × (x ≡ n + 2 + z) × Nat
+
+def verified (z n : Nat) : Free.Verified increment.framed (result z n) (program z n) :=
+  Free.Verified.under (A := increment) (D := updated n) (E := result z n)
+    (k := add z) (valid n) (comm (outer z n)) fun j _ post =>
+      .pure ⟨unique (Identity.transport (fun r => Sep (some z, none, none) r _) post.1 j)
+        (comm (outer z _)), Identity.cong (fun x => x + z) post.2.1, post.2.2⟩
+
+private def replace {n : Nat} {s : Option Nat} :
+    {f : Option Nat} → Join (some n) f s → Join (some (n + 1)) f (some (n + 1))
+  | none, _ => .refl
+  | some _, h => h.elim
+
+def provider : Container.Section (Container.sigma request.signature) := fun t =>
+  let s := t.2
+  let n := s.cmd.1
+  let e := Identity.transport (fun r => Sep r s.frame t.1) s.cmd.2 s.split
+  ⟨(t.1.1, some (n + 1), t.1.2.2),
+    { received := second (n + 1), split := comm (e.1, replace e.2.1, e.2.2)
+      value := ⟨n + 1, .refl⟩ }⟩
+
+def providerOk (record : Nat → Nat → Nat) :
+    Container.Evidence (Container.DepPoly.sigma increment.framed) provider :=
+  fun _ h => (Identity.cong Nat.succ h.2.1, record h.2.2 h.1)
+
+def execute (z n : Nat) := (program z n).run provider
+
+def restored (z n : Nat) (record : Nat → Nat → Nat) :
+    result z n (execute z n).1 (execute z n).2 :=
+  (verified z n).run (providerOk record)
+
+def receipts (z n : Nat) (record : Nat → Nat → Nat) :
+    (restored z n record).2.2 ≡ record (record 0 n) (n + 1) := .refl
+
+def noDuplicate {a b : Nat} {t : Store} (e : Sep (second a) (second b) t) : Empty :=
   Join.exclusive e.2.1
+
+/-- An unindexed computation can return a different slot without issuing
+any command. This cannot be the interpretation of a tree starting at zero. -/
+def noJump (m : request.Free (fun _ => Nat) (second 0))
+    (h : m.toFree ≡ .pure ⟨second 1, 0⟩) : Empty := by
+  cases m with
+  | pure _ => nomatch h.toEq
+  | impure _ _ _ => nomatch h.toEq
 
 end Reuse
 
@@ -372,4 +421,33 @@ def retain {R : Type r} [PRSA R] {P : Poly.{r,c,b} R} {a f t : R}
   Verify.under (A := A) (D := D) w σ (fun _ _ post => ⟨e, post⟩)
 
 end Strength
+
+namespace Tagged
+
+/-- A split-sensitive admission holds at the original call. Adding a
+frame changes the issue from (false, false) to (true, true). -/
+private def restricted : one.Spec := fun _ =>
+  { Pre := fun s => s.split.2 ≡ false
+    Post := fun _ _ _ => Unit }
+
+private def send : one.Free (fun _ => Unit) .here :=
+  .impure (a := .here) (f := .here) () (false, false) fun _ _ => .pure ()
+
+private def finish : Wand (fun _ => Unit) (one.Free (fun _ => Unit)) .here :=
+  fun _ x => .pure x
+
+/-- Both premises succeed in isolation, yet the framed computation has
+no verification for this specification. -/
+def blocked :
+    let D := fun (_ : Point) (_ : Unit) => Unit
+    Free.Verified restricted D send ×
+      DWand.At Point.here (fun _ => Unit)
+        (fun {b _} j x => D b x → Free.Verified restricted D (finish j x)) ×
+      (Free.Verified restricted D
+        (send.under (f := .here) (t := .here) (true, false) finish) → Empty) :=
+  ⟨.request .refl (fun _ _ => .pure ()), fun _ _ h => .pure h, fun h =>
+    let e : true ≡ false := h.parts.1
+    nomatch e.toEq⟩
+
+end Tagged
 end PreludeTests.ResourceLens

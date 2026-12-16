@@ -171,4 +171,29 @@ def cutAction {A R : Ty} {Γ Δ Θ : Ctx}
 
 end
 
+section Iteration
+open PRSA PRSA.Poly
+universe cmd resp pre post result proof
+
+/-- Internal bind on a single interaction computes the original
+one-step operation, including the evidence for the chosen continuation. -/
+def underOne {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R}
+    {A : Contract.{r,cmd,resp,pre,post} P} {f a t : R}
+    {X : R → Type u} {Y : R → Type result}
+    {D : (i : R) → X i → Type v} {E : (i : R) → Y i → Type proof}
+    (s : P.Step X a) (w : Verify A.framed D s)
+    (σ : Sep f a t) (k : Wand X (P.Free Y) f)
+    (h : DWand.At f X (fun j x => D _ x → Free.Verified A.framed E (k j x))) :
+    let node := P.mapStep (fun _ x => Free.pure x) s
+    let lifted := Free.Verified.step (s := node) (S := A.framed) (D := D)
+      ⟨w.1, fun j y post => .pure (w.2 j y post)⟩
+    let direct := Verify.under (A := A) (D := D) (E := fun _ n => Free.Verified A.framed E n)
+      (k := k) w (comm σ) h
+    ((Free.step node).under σ k ≡ Free.step (s.under (comm σ) k)) ×
+      (Free.Verified.under (A := A) (D := D) (E := E) (k := k) lifted σ h ≡
+        Free.Verified.step (S := A.framed) (D := E) direct) :=
+  ⟨.refl, .refl⟩
+
+end Iteration
+
 end Sonatina.Checks.Universes
