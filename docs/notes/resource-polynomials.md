@@ -49,7 +49,7 @@ $$
 \big(\mathrm{Post}(s,h,d)\to Q(\mathrm{next}(d),k(d))\big).
 $$
 
-The continuation receives the actual reply. Its verification additionally receives the postcondition for the chosen admission \(h\). Fixing \(h\), the product is a [dependent separating implication](../../ARCHITECTURE.md#dependent-separation-at-the-hole) at \(f\). The conclusion can refer to the exact \(j\), \(y\) and \(k(j,y)\). In the derivation, `Pending` records the command, issue split, continuation and admission at the retained index. Recording which command was issued grants no second ownership of its resources.
+The continuation receives the actual reply. Its verification additionally receives the postcondition for the chosen admission \(h\). With the issue, continuation and \(h\) fixed, [Poly.Verify](../../Prelude/Separation/Polynomial.lean#L91) uses [dependent separating implication](../../Prelude/Separation.lean#L133) at \(f\). The extension supplies the resumption split \(j\) and response \(y\). The postcondition and \(k(j,y)\) use that same split and response. Referring to the issue grants no second ownership of the resources sent.
 
 ## What would be needed at a sequent cut?
 
@@ -59,4 +59,4 @@ A concrete failure distinguishes the continuation rule from a rule for linking a
 
 ## Lean derivation
 
-[Poly.Step](../../Prelude/Separation/Polynomial.lean#L34) uses the separating connectives directly. [Poly.expose](../../Prelude/Separation/Polynomial.lean#L58) identifies it with the indexed extension, and [Poly.natural](../../Prelude/Separation/Polynomial.lean#L73) checks the action on continuation results. [Poly.verifyIso](../../Prelude/Separation/Polynomial.lean#L106) identifies the dependent wand with the polynomial verification rule. Both isomorphisms use identity in `Type` and reduce in both directions. [adaptCaller](../../Sonatina/Checks/Universes.lean#L65) uses both directions at independently quantified universe levels.
+[Poly.Step](../../Prelude/Separation/Polynomial.lean#L34) uses the separating connectives directly. [Poly.expose](../../Prelude/Separation/Polynomial.lean#L58) identifies it with the indexed extension, and [Poly.natural](../../Prelude/Separation/Polynomial.lean#L73) checks the action on continuation results. [Poly.verifyIso](../../Prelude/Separation/Polynomial.lean#L96) identifies the dependent wand with the polynomial verification rule. Both isomorphisms use identity in `Type` and reduce in both directions. [adaptCaller](../../Sonatina/Checks/Universes.lean#L65) uses both directions at independently quantified universe levels.

@@ -48,7 +48,9 @@ def starSwapCheck {A B C : Option Nat → Type 1} {r : Option Nat} (h : Star A (
     Star B (Star A C) r :=
   Star.swap h
 
-def wandRoundTrip {A : Type} [PRSA A] {P Q R : A → Type}
+universe u v w z
+
+def wandRoundTrip {A : Type u} [PRSA A] {P : A → Type v} {Q : A → Type w} {R : A → Type z}
     (f : {c : A} → Star P Q c → R c) {c : A} (s : Star P Q c) :
     Wand.uncurry (Wand.curry f) s ≡ f s :=
   .refl
@@ -80,8 +82,18 @@ def curryCells (n : Nat) :
     PRSA.DWand.curry (D := output) recombine (consecutive n).px
       (consecutive n).sep (consecutive n).qx ≡ .refl := .refl
 
-def ordinaryWand {A : Type} [PRSA A] {P Q S : A → Type} {a : A} (p : P a) :
+variable {A : Type u} [PRSA A] {P : A → Type v} {Q : A → Type w} {S : A → Type z}
+
+def ordinaryStar {a : A} :
+    Star P Q a ≡ PRSA.Conj P (fun _ => Q) a := .refl
+
+def ordinaryWand {a : A} (p : P a) :
     PRSA.DWand (Q := fun _ => Q) (fun c _ => S c) p ≡ Wand Q S a := .refl
+
+/-- Dependent currying on an ordinary conjunction returns the very split supplied. -/
+def currySplit {c : A} (s : Star P Q c) :
+    PRSA.DWand.curry (Q := fun _ => Q) (D := fun t z => Sep z.left z.right t)
+      (fun _ z => z.sep) s.px s.sep s.qx ≡ s.sep := .refl
 
 end Dependent
 

@@ -62,7 +62,7 @@ The Data-L rule of Schuster et al. (§2.1, Fig. 2) gives each clause a common su
 
 ## How a split routes occurrences
 
-A [split witness](../../Sonatina/Binding.lean#L21) partitions a context into two subsequences, preserving the order within each. For the [disjoint list algebra](../../Sonatina/Binding.lean#L86), [separating conjunction](../../Prelude/Separation.lean#L123) expands to
+A [split witness](../../Sonatina/Binding.lean#L21) partitions a context into two subsequences, preserving the order within each. For the [disjoint list algebra](../../Sonatina/Binding.lean#L86), [separating conjunction](../../Prelude/Separation.lean#L170) expands to
 
 $$
 (P \ast Q)(\Gamma) =

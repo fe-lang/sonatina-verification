@@ -104,15 +104,15 @@ def reducePost {R : Ty} {Γ : Ctx}
     S.Post ρ admit (d.reduce.run ρ) :=
   d.reduceVerified good ρ admit
 
-/-- The producer and the whole command have independently sized contracts. -/
-def cutPost {A R : Ty} {Γ Δ Θ : Ctx}
-    (p : Producer A Γ) (witness : Binding.Split Γ Δ Θ) (k : Consumer A R Δ)
-    {P : Container.DepPoly.{_, _, u, w} (interaction A Γ)}
+/-- Uncurry verification on the formation witness at independent contract levels. -/
+def cutPost {A R : Ty} {Θ : Ctx}
+    (s : PRSA.Star (Producer A) (Consumer A R) Θ)
+    {P : Container.DepPoly.{_, _, u, w} (interaction A s.left)}
     {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)}
-    (good : Container.Evidence P p.run) (accept : k.Accepts witness P S)
+    (good : Container.Evidence P s.px.run) (accept : s.qx.Accepts s.sep P S)
     (ρ : Env Θ) (h : S.Pre ρ) :
-    S.Post ρ h ((Command.cut p witness k).run ρ) :=
-  p.verifyCut witness k (P := P) (S := S) good accept ρ h
+    S.Post ρ h ((cut s).run ρ) :=
+  PRSA.DWand.uncurry (Producer.verifyCut (A := A) (R := R)) Θ s good accept ρ h
 
 /-- Sending a consumer proof through the structural obligations recovers
 the same dependent postcondition witness for the actual producer. -/
@@ -123,8 +123,8 @@ def recoverPost {A R : Ty} {Γ Δ Θ : Ctx}
     (good : Container.Evidence P p.run) (accept : k.Accepts split P S)
     (ρ : Env Θ) (h : S.Pre ρ) :
     let recovered := k.toAccepts split P S (k.ofAccepts split P S accept)
-    cutPost p split k (P := P) (S := S) good recovered ρ h ≡
-      cutPost p split k (P := P) (S := S) good accept ρ h :=
+    cutPost ⟨p, split, k⟩ (P := P) (S := S) good recovered ρ h ≡
+      cutPost ⟨p, split, k⟩ (P := P) (S := S) good accept ρ h :=
   let r := split.partition ρ
   let step := accept ρ h
   let Q := fun x y => P.Post r.1 step.admit x → S.Post ρ h y

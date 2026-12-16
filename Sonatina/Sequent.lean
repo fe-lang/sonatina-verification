@@ -400,13 +400,12 @@ abbrev Consumer.Accepts (c : Consumer A R Δ) (w : Split Γ Δ Θ)
 exact same split. The consumer's obligation mentions the producer's contract
 and is independent of the choice of implementation satisfying it. -/
 def Producer.verifyCut (p : Producer A Γ) :
-    PRSA.DWand (P := Producer A) (Q := fun _ => Consumer A R)
-      (fun Θ s =>
-        {P : Container.DepPoly.{_, _, i, j} (interaction A s.left)} →
-        {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)} →
-        Container.Evidence P s.px.run →
-        s.qx.Accepts s.sep P S →
-        Container.Evidence S (Command.cut s.px s.sep s.qx).run) p :=
+    PRSA.DWand (fun Θ (s : (Producer A ∗ Consumer A R) Θ) =>
+      {P : Container.DepPoly.{_, _, i, j} (interaction A s.left)} →
+      {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)} →
+      Container.Evidence P s.px.run →
+      s.qx.Accepts s.sep P S →
+      Container.Evidence S (cut s).run) p :=
   fun {_ _} _ _ {_ _} good accept ρ h => (accept ρ h).eval good
 
 end Sonatina.Sequent

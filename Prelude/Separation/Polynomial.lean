@@ -86,22 +86,12 @@ def Check (m : P.Step X t) :=
   (h : (S t).Pre z.1) ×
     ((d : (P.signature t).Pos z.1) → (S t).Post z.1 h d → Q d.1 (z.2 d))
 
-/-- Parameters of the verification left at the continuation's index. -/
-structure Pending (X : R → Type x) (t f : R) where
-  {a : R}
-  cmd : P.Cmd a
-  split : Sep a f t
-  k : Wand (P.Resp cmd) X f
-  pre : (S t).Pre ⟨cmd, split⟩
-
-/-- The same obligation expressed inside the separation logic. -/
+/-- At the retained resource, a reply must establish the continuation's
+obligation using the postcondition for the chosen admission. -/
 def Verify (m : P.Step X t) :=
   (h : (S t).Pre ⟨m.px, m.sep⟩) ×
-    DWand (P := Pending S X t) (Q := fun w => P.Resp w.cmd)
-      (fun u z =>
-        (S t).Post ⟨z.px.cmd, z.px.split⟩ z.px.pre ⟨u, z.sep, z.qx⟩ →
-          Q u (z.px.k z.sep z.qx))
-      ⟨m.px, m.sep, m.qx, h⟩
+    DWand.At m.right (P.Resp m.px) (fun {_ u} σ y =>
+      (S t).Post ⟨m.px, m.sep⟩ h ⟨u, σ, y⟩ → Q u (m.qx σ y))
 
 def verifyIso (m : P.Step X t) : Iso (Verify S Q m) (Check S Q m) where
   to w := ⟨w.1, fun d => w.2 d.2.split d.2.value⟩

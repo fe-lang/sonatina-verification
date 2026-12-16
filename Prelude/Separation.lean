@@ -12,12 +12,14 @@ The laws are the left identity, its inverse, commutativity, and associativity, r
 equivalence `Eqv` of the carrier with values in `Type u`. The composition respects the equivalence
 in its three positions.
 
-A PRSA gives a separation logic on predicates `A → Type v`: `PRSA.Emp` is the unit predicate,
-`PRSA.Star P Q` is the separating conjunction (with commutativity, associativity, monotonicity,
-and `Emp` unit laws for `RespectsEqv` predicates), and `PRSA.Wand P Q` is separating implication
-(`-★`). In `PRSA.Conj` the right predicate depends on the left witness. `PRSA.DWand` lets
-the result depend on the entire conjunction. General instances cover `PUnit`, products `A × B`, single-owner `Option` cells
-(`PRSA.Join`), and dependent function spaces (`PRSA.pi`).
+In the separation logic on predicates `A → Type v`, `Conj` lets the right predicate depend
+on the left witness. Its ordinary specialization `Star` has commutativity, associativity,
+monotonicity and `Emp` unit laws for predicates respecting `Eqv`. Both forms of implication
+quantify over compatible extensions. `DWand` can inspect the whole conjunction and `Wand`
+requires a predicate at the combined resource.
+
+General instances cover `PUnit`, products `A × B`, single-owner `Option` cells (`PRSA.Join`)
+and dependent function spaces (`PRSA.pi`).
 
 ## References
 
@@ -118,19 +120,55 @@ def Emp : A → Type u :=
 abbrev RespectsEqv (P : A → Type v) : Type (max u v) :=
   {a b : A} → Eqv a b → P a → P b
 
-/-- The separating conjunction of `P` and `Q` at `a`: a composition of two parts into `a`, with
-`P` at the left part and `Q` at the right part. -/
-structure Star (P : A → Type v) (Q : A → Type w) (a : A) : Type (max u v w) where
-  /-- The left part. -/
+/-- The first witness determines the predicate required of the second resource. -/
+structure Conj (P : A → Type v) (Q : {a : A} → P a → A → Type w) (c : A) where
   {left : A}
-  /-- The right part. -/
   {right : A}
-  /-- The predicate `P` at the left part. -/
   px : P left
-  /-- The composition of the two parts. -/
-  sep : Sep left right a
-  /-- The predicate `Q` at the right part. -/
-  qx : Q right
+  sep : Sep left right c
+  qx : Q px right
+
+/-- Separating implication at a retained resource. Its conclusion may depend
+on the particular composition witness and the evidence supplied by the extension. -/
+def DWand.At (a : A) (Q : A → Type w)
+    (D : {b c : A} → Sep a b c → Q b → Type z) :=
+  {b c : A} → (σ : Sep a b c) → (q : Q b) → D σ q
+
+section Dependent
+
+variable {P : A → Type v} {Q : {a : A} → P a → A → Type w}
+  {D : (c : A) → Conj P Q c → Type z}
+
+/-- Fixing the left witness of a conjunction leaves an obligation on each
+compatible extension. The result can inspect the entire conjunction. -/
+abbrev DWand (D : (c : A) → Conj P Q c → Type z) {a : A} (p : P a) :=
+  DWand.At a (Q p) (fun σ q => D _ ⟨p, σ, q⟩)
+
+namespace DWand
+
+def curry (f : (c : A) → (s : Conj P Q c) → D c s) {a : A} (p : P a) : DWand D p :=
+  fun σ q => f _ { px := p, sep := σ, qx := q }
+
+def uncurry (g : {a : A} → (p : P a) → DWand D p)
+    (c : A) (s : Conj P Q c) : D c s :=
+  g s.px s.sep s.qx
+
+def uncurryCurry (f : (c : A) → (s : Conj P Q c) → D c s) (c : A) (s : Conj P Q c) :
+    uncurry (curry f) c s ≡ f c s := .refl
+
+def curryUncurry (g : {a : A} → (p : P a) → DWand D p) {a b c : A}
+    (p : P a) (σ : Sep a b c) (q : Q p b) :
+    curry (uncurry g) p σ q ≡ g p σ q := .refl
+
+end DWand
+
+end Dependent
+
+/-! ### Ordinary separating conjunction and implication -/
+
+/-- The right predicate is independent of the left witness. -/
+abbrev Star (P : A → Type v) (Q : A → Type w) (a : A) :=
+  Conj P (fun _ => Q) a
 
 namespace Star
 
@@ -197,10 +235,9 @@ def resp : RespectsEqv (Star P Q) :=
 
 end Star
 
-/-- Separating implication (magic wand): given any disjoint `P`-resource that composes with `a`
-into `c`, yields `Q c`. -/
-def Wand (P : A → Type v) (Q : A → Type w) (a : A) : Type (max u v w) :=
-  {b c : A} → Sep a b c → P b → Q c
+/-- The conclusion depends only on the combined resource. -/
+abbrev Wand (P : A → Type v) (Q : A → Type w) (a : A) :=
+  DWand.At a P (fun {_ c} _ _ => Q c)
 
 namespace Wand
 
@@ -212,57 +249,17 @@ def apply {a b c : A} (w : Wand P Q a) (σ : Sep a b c) (p : P b) : Q c :=
 
 /-- Currying for `Star` into `Wand`. -/
 def curry (f : {c : A} → Star P Q c → R c) {a : A} (p : P a) : Wand Q R a :=
-  fun σ q => f { px := p, sep := σ, qx := q }
+  DWand.curry (Q := fun _ => Q) (D := fun c _ => R c) (fun _ => f) p
 
 /-- Uncurrying `Wand` over `Star`. -/
 def uncurry (f : {a : A} → P a → Wand Q R a) {c : A} (s : Star P Q c) : R c :=
-  f s.px s.sep s.qx
+  DWand.uncurry (Q := fun _ => Q) (D := fun c _ => R c) f c s
 
 /-- `Wand P Q` unconditionally respects the carrier equivalence `Eqv`. -/
 def resp : RespectsEqv (Wand P Q) :=
   fun {_ _} e w {_ c} σ p => w (PRSA.resp (eqvSymm e) (eqvRefl _) (eqvRefl c) σ) p
 
 end Wand
-
-/-! ### Dependent separating conjunction and implication -/
-
-/-- The first witness determines the predicate required of the second resource. -/
-structure Conj (P : A → Type v) (Q : {a : A} → P a → A → Type w) (c : A) where
-  {left : A}
-  {right : A}
-  px : P left
-  sep : Sep left right c
-  qx : Q px right
-
-section Dependent
-
-variable {P : A → Type v} {Q : {a : A} → P a → A → Type w}
-  {D : (c : A) → Conj P Q c → Type z}
-
-/-- The result can inspect both witnesses and the particular way their resources compose. -/
-def DWand (D : (c : A) → Conj P Q c → Type z) {a : A} (p : P a) :=
-  {b c : A} → (σ : Sep a b c) → (q : Q p b) →
-    D c { px := p, sep := σ, qx := q }
-
-namespace DWand
-
-def curry (f : (c : A) → (s : Conj P Q c) → D c s) {a : A} (p : P a) : DWand D p :=
-  fun σ q => f _ { px := p, sep := σ, qx := q }
-
-def uncurry (g : {a : A} → (p : P a) → DWand D p)
-    (c : A) (s : Conj P Q c) : D c s :=
-  g s.px s.sep s.qx
-
-def uncurryCurry (f : (c : A) → (s : Conj P Q c) → D c s) (c : A) (s : Conj P Q c) :
-    uncurry (curry f) c s ≡ f c s := .refl
-
-def curryUncurry (g : {a : A} → (p : P a) → DWand D p) {a b c : A}
-    (p : P a) (σ : Sep a b c) (q : Q p b) :
-    curry (uncurry g) p σ q ≡ g p σ q := .refl
-
-end DWand
-
-end Dependent
 
 /-! ### Trivial and product algebras -/
 

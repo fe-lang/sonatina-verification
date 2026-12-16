@@ -57,14 +57,18 @@ The [verified refill rule](docs/architecture/verification.md#refilling-a-command
 
 ### Dependent separation at the hole
 
-There are two dependencies. The context can determine the type of filler. The obligation on the result can depend on the actual filler and the witness of composition. In [`PRSA.Conj`](Prelude/Separation.lean#L230), a context \(k:L(r)\), a split \(w:\mathrm{Sep}(r,s,t)\) and a filler \(x:U_k(s)\) form a decomposition of \(t\). For a requirement \(D\) on such decompositions, the [dependent separating implication](Prelude/Separation.lean#L243) at \(k\) is
+There are two dependencies. The context can determine the type of filler. The obligation on the result can depend on the actual filler and the witness of composition. In [`PRSA.Conj`](Prelude/Separation.lean#L124), a context \(k:L(r)\), a split \(w:\mathrm{Sep}(r,s,t)\) and a filler \(x:U_k(s)\) form a decomposition of \(t\). For a requirement \(D\) on such decompositions, the [dependent separating implication](Prelude/Separation.lean#L144) at \(k\) is
 
 $$
 \prod_{s,t}\prod_{w:\mathrm{Sep}(r,s,t)}\prod_{x:U_k(s)}
 D(t,\langle k,w,x\rangle).
 $$
 
-Lean checks [currying and uncurrying pointwise](Prelude/Separation.lean#L249). At a pure cut, the consumer and the split determine [exactly what the producer must guarantee](docs/architecture/verification.md#what-must-a-replacement-producer-prove). Extending this construction to arbitrary holes requires following the enclosing rules through binders. The [one-interaction calculation](docs/notes/resource-polynomials.md) studies how a postcondition indexed by admission evidence can enter this implication. A split of syntactic occurrences alone cannot establish ownership of runtime memory.
+[Currying](Prelude/Separation.lean#L149) fixes \(k\) and leaves a function of the compatible [extension](Prelude/Separation.lean#L133) \((w,x)\). Uncurrying applies this function to the remaining fields of the decomposition. Lean checks both round trips pointwise.
+
+The [ordinary conjunction](Prelude/Separation.lean#L170) applies when the filler predicate is independent of \(k\). The [ordinary implication](Prelude/Separation.lean#L239) applies when the required result type depends only on \(t\). These conditions are independent. At a [pure cut](docs/architecture/verification.md#verifying-a-pure-cut) the consumer judgment is fixed by the types, yet verification mentions the particular producer, split and consumer.
+
+The consumer and the split determine [exactly what the producer must guarantee](docs/architecture/verification.md#what-must-a-replacement-producer-prove). Extending this construction to arbitrary holes requires following the enclosing rules through binders. The [one-interaction calculation](docs/notes/resource-polynomials.md) studies how a postcondition indexed by admission evidence can enter this implication. A split of syntactic occurrences alone cannot establish ownership of runtime memory.
 
 ## Open diagrams and their interpretation
 

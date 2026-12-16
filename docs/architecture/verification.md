@@ -24,7 +24,7 @@ $$
 S.\mathrm{Post}(\rho,h,\mathrm{run}(k,v,x))\bigr).
 $$
 
-[`Producer.verifyCut`](../../Sonatina/Sequent.lean#L402) is a [dependent separating implication](../../Prelude/Separation.lean#L243). At each compatible consumer and split, [`Action.eval`](../../Prelude/Container/Action.lean#L52) applies the decoder to the actual response and its proof under the chosen admission. The split accounts for syntactic occurrences. Ownership of runtime memory needs a separate argument.
+[`Producer.verifyCut`](../../Sonatina/Sequent.lean#L402) is a [dependent separating implication](../../Prelude/Separation.lean#L144). Fixing the producer \(p\) leaves an obligation for each compatible split \(w\) and consumer \(k\). The [formation rule](../../Sonatina/Sequent.lean#L63) and the [uncurried proof](../../Sonatina/Checks/Universes.lean#L108) use the same triple \(\langle p,w,k\rangle\). [`Action.eval`](../../Prelude/Container/Action.lean#L52) applies the decoder to the actual response and its proof under the chosen admission. The split accounts for syntactic occurrences. Ownership of runtime memory needs a separate argument.
 
 This rule combines [Rouvoet’s quantification over compatible extensions](sequents.md#sources) (§4.4, p. 79) with the one-call case of C. B. Aberlé, [*Compositional Program Verification with Polynomial Functors in Dependent Type Theory*](https://arxiv.org/pdf/2604.01303v1#page=8), arXiv:2604.01303v1 (2026), §§5.1–5.2, Definitions 5.1–5.2. A lift [verifies the one-call implementation](../../Prelude/Container/Verified.lean#L227) and its [action can be recovered](../../Prelude/Container/Verified.lean#L232). The interpreter needs no intermediate call tree.
 
