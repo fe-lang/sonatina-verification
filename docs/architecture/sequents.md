@@ -13,23 +13,26 @@ A caller projecting the first field receives y in the first case and x in the se
 
 ## Judgments and rules
 
-The type grammar ([`Ty`](../../Sonatina/Sequent.lean)) and value interpretation ([`Val`](../../Sonatina/Sequent.lean)) are fixed by the language.
+Fix a signature L of type [`Sig`](../../Sonatina/Sequent.lean). It supplies names for base types (`L.Base`), values indexed by those names (`L.ValBase`), and operation symbols indexed by their argument and reply types (`L.Op`). These three families can live in independent universes. The grammar [`Ty`](../../Sonatina/Sequent.lean) `L.Base` and interpretation [`Val`](../../Sonatina/Sequent.lean) `L` extend the signature as follows.
 
 | Type | Lean syntax | Values |
 | --- | --- | --- |
+| \(a\) | `.base a` | A value of `L.ValBase a` |
 | \(1\) | `.one` | The unique unit value |
 | \(A \otimes B\) | `.tensor A B` | A pair containing both values |
 | \(A \oplus B\) | `.sum A B` | A left value of A or a right value of B |
 
-Following the [design brief](../../CHARTER.md#core-design-brief), each syntactic category is a predicate ([`Pred`](../../Sonatina/Sequent.lean)) on the input context Γ. Its inhabitants are terms. Both Γ and the exit interface Δ have type [`Ctx`](../../Sonatina/Sequent.lean), a list of types. The [`Mode`](../../Sonatina/Sequent.lean) index permits requests in `.eff` and excludes them in `.pure`.
+The [`Structural`](../../Sonatina/Sequent.lean) signature has no base types or operations. The [conditional compiler](verification.md#which-occurrence-supplies-the-load) uses its sums and tensors to represent bits and words. The [heap signature](#what-does-a-request-guarantee) has a base type for keys.
+
+Following the [design brief](../../CHARTER.md#core-design-brief), each syntactic category is a predicate ([`Pred`](../../Sonatina/Sequent.lean)) on the input context Γ. Its inhabitants are terms. Both Γ and the exit interface Δ have type [`Ctx`](../../Sonatina/Sequent.lean) `L.Base`, a list of types. The [`Mode`](../../Sonatina/Sequent.lean) index permits requests in `.eff` and excludes them in `.pure`.
 
 | Judgment | Meaning |
 | --- | --- |
-| [`Producer`](../../Sonatina/Sequent.lean) `A Γ` | Supply a pure value of type A from Γ. |
-| [`Consumer`](../../Sonatina/Sequent.lean) `m A Δ Γ` | Accept an A, with Γ available, and continue in mode m with exits Δ. |
-| [`Command`](../../Sonatina/Sequent.lean) `m Δ Γ` | Use Γ in mode m. On return choose one occurrence in Δ and deliver a value of its type. |
+| [`Producer`](../../Sonatina/Sequent.lean) `L A Γ` | Supply a pure value of type A from Γ. |
+| [`Consumer`](../../Sonatina/Sequent.lean) `L m A Δ Γ` | Accept an A, with Γ available, and continue in mode m with exits Δ. |
+| [`Command`](../../Sonatina/Sequent.lean) `L m Δ Γ` | Use Γ in mode m. On return choose one occurrence in Δ and deliver a value of its type. |
 
-These rules write `∗` for proof-relevant separating conjunction over inputs. Its [split witness](#how-a-split-routes-occurrences) implements co-de Bruijn binding. Exits are additive. A term offers several possible destinations and a return selects one.
+Below, we omit the fixed signature argument L and write `∗` for proof-relevant separating conjunction over inputs. Its [split witness](#how-a-split-routes-occurrences) implements co-de Bruijn binding. Exits are additive. A term offers several possible destinations and a return selects one.
 
 ```text
 Producer : Ty → Pred Ctx
@@ -37,6 +40,7 @@ Consumer : Mode → Ty → Ctx → Pred Ctx
 Command  : Mode → Ctx → Pred Ctx
 
 var      : Producer A [A]
+lit      : L.ValBase a → Producer (.base a) []
 mu       : Command .pure [A] Γ → Producer A Γ
 unit     : Producer 1 []
 inl      : Producer A Γ → Producer (A ⊕ B) Γ
@@ -45,20 +49,22 @@ pair     : (Producer A ∗ Producer B) Γ → Producer (A ⊗ B) Γ
 
 covar    : Elem A Δ → Consumer m A Δ []
 muTilde  : Command m Δ (A :: Γ) → Consumer m A Δ Γ
+dup      : Command m Δ (A :: A :: Γ) → Consumer m A Δ Γ
 drop     : Command m Δ Γ → Consumer m A Δ Γ
 caseSum  : Consumer m A Δ Γ → Consumer m B Δ Γ → Consumer m (A ⊕ B) Δ Γ
 split    : Command m Δ (A :: B :: Γ) → Consumer m (A ⊗ B) Δ Γ
 
 cut      : (Producer A ∗ Consumer m A Δ) Γ → Command m Δ Γ
 join     : (Command m (A :: Δ) ∗ Consumer m A Δ) Γ → Command m Δ Γ
-perform  : Op A B → (Producer A ∗ Consumer .eff B Δ) Γ → Command .eff Δ Γ
+perform  : L.Op A B → (Producer A ∗ Consumer .eff B Δ) Γ → Command .eff Δ Γ
 ```
 
-The singleton support of `var` implements [Rouvoet's](#sources) `Own [A]`. Context extension `(Ξ ⊢ P) Γ = P (Ξ ++ Γ)` explains the two input binders. The body of `muTilde` gains one input. The body of `split` gains two in field order. Both keep Δ fixed.
+The singleton support of `var` implements [Rouvoet's](#sources) `Own [A]`. A literal ([`Producer.lit`](../../Sonatina/Sequent.lean)) supplies a base value with empty support. Context extension `(Ξ ⊢ P) Γ = P (Ξ ++ Γ)` explains the input binders. The body of `muTilde` gains one input, `dup` binds the same value twice and `split` binds two fields in order. All three keep Δ fixed.
 
 ### When do two subterms use the same inputs?
 
 - **Separate inputs.** A pair uses both producers. A cut feeds the producer's value to its consumer. A request feeds the producer's value to an operation and the reply to the consumer. Each rule partitions Γ between its two subterms.
+- **Reusing a value.** [`Consumer.dup`](../../Sonatina/Sequent.lean) evaluates its body with `(x,x,ρ)`. The body can route the two occurrences to different children, each exactly once at a split. The [computed-value check](../../Sonatina/Checks/Sequent.lean) substitutes a producer, publishes one copy and returns the other ([`dupComputed`](../../Sonatina/Checks/Sequent.lean)). Duplicating a reply does not repeat its request. Duplicating a key confers no extra authority over the cell.
 - **Alternative uses.** Both arms of [`Consumer.caseSum`](../../Sonatina/Sequent.lean) have the same Γ and Δ. Only the selected arm receives the retained environment and its own payload. This follows the shared context of [Schuster et al.'s Data-L rule](#sources). A conditional on \(1 \oplus 1\) can use `caseSum (drop l) (drop r)`.
 - **Discarding a value.** [`Consumer.drop`](../../Sonatina/Sequent.lean) ignores the offered value of any type and continues with all of Γ. Discarding a reply still issues the request. A discarded read ([`HeapUpdate.hiddenRead`](../../Sonatina/Checks/HeapUpdate.lean)) can violate ownership even if the final answer agrees.
 
@@ -74,9 +80,44 @@ In `join body w k` the split w reserves inputs for k. The body gains a new head 
 | `.there .here` | Forward the payload to the outer exit `.here`. Skip k and its reserved inputs. |
 | `.there (.there .here)` | Forward the payload to the outer exit `.there .here`. Skip k and its reserved inputs. |
 
-In general [`ExitVal.dispatch`](../../Sonatina/Sequent.lean) removes exactly one `there` when forwarding an outer exit. A join partitions the inputs once, even on a path that bypasses the handler. The compound example checks both handler execution ([`Join.handles`](../../Sonatina/Checks/Sequent.lean)) and bypass ([`Join.bypasses`](../../Sonatina/Checks/Sequent.lean)) against the heap and publication log. The [`PrivateWrite.earlyExit`](../../Sonatina/Checks/PrivateWrite.lean) check takes the last route with A equal to unit. A write in k cannot overwrite a value on this path, so deleting the earlier write would change the observed heap.
+In general [`ExitVal.dispatch`](../../Sonatina/Sequent.lean) removes exactly one `there` when forwarding an outer exit. A join partitions the inputs once, even on a path that bypasses the handler.
+
+The [`Join.program`](../../Sonatina/Checks/Sequent.lean) example uses `dup` on a runtime key and routes one occurrence to the body and one to the handler. Suppose the heap already contains that key. The body stores and publishes unit, then sends a payload x along one of two routes.
+
+- On the local exit ([`Join.handles`](../../Sonatina/Checks/Sequent.lean)), the handler overwrites the cell with x and publishes a retained input y.
+- On the second outer exit ([`Join.bypasses`](../../Sonatina/Checks/Sequent.lean)), the caller receives x. The cell still contains unit and the log has only the first publication.
+
+Bypass matters for optimization. In [`PrivateWrite.Branch.overwrite`](../../Sonatina/Checks/PrivateWrite.lean) both arms of the handler overwrite the same key, so the pass can delete an earlier store. Changing just the exit skips both arms. Deleting the store would now change the observed heap ([`PrivateWrite.Branch.bypass`](../../Sonatina/Checks/PrivateWrite.lean)). The selector keeps the original for every cost function ([`PrivateWrite.Branch.earlyExit`](../../Sonatina/Checks/PrivateWrite.lean)).
 
 The producer rule `mu` admits only a pure body with one exit. This makes its result available as a value, for instance in `Command.cut (.mu d) w k` ([`observeCut`](../../Sonatina/Checks/Universes.lean)). Use [`Command.join`](../../Sonatina/Sequent.lean) when the body can also leave through another exit or issue effects.
+
+### Rewriting joins
+
+Write `d ≈ e` when the [answers agree](#why-substitution-preserves-the-answer) at every input environment. In either mode this preserves the selected exit and its payload. In effectful mode it also preserves each request for every possible sequence of replies. The equations suppress input splits.
+
+```text
+join ⟨p | here⟩ k          ≈ ⟨p | k⟩
+join ⟨p | there i⟩ k       ≈ ⟨p | i⟩                            (k has no free inputs)
+join ⟨p | case l r⟩ k      ≈ ⟨p | case (follow l k) (follow r k)⟩
+join (join d k₁) k₂        ≈ join (route d pack) (cascade k₁ k₂)
+```
+
+- [`Command.joinBeta`](../../Sonatina/Sequent.lean) feeds p directly to k using their original partition. [`Command.joinBypass`](../../Sonatina/Sequent.lean) removes a skipped handler when there are no reserved inputs to account for.
+- [`Command.joinCase`](../../Sonatina/Sequent.lean) reassociates the split to make k available in both alternatives. [`Consumer.follow`](../../Sonatina/Sequent.lean) binds the head exit of each arm. Only the selected arm runs, and it can still bypass k.
+
+The last equation ([`Command.joinAssoc`](../../Sonatina/Sequent.lean)) needs both input reassociation and exit routing. The body d has exits `A :: B :: Δ`. The first handler k₁ accepts A and may exit through `B :: Δ`. The second accepts B and has exits Δ. [`Route.pack`](../../Sonatina/Sequent.lean) combines the first two exits into one of type \(A \oplus B\). The new handler [`Consumer.cascade`](../../Sonatina/Sequent.lean) retains the inputs of both handlers.
+
+| Exit from d | Path after reassociation |
+| --- | --- |
+| `.here` | Tag the A payload on the left. Run k₁, following it with k₂ on its B exit. |
+| `.there .here` | Tag the B payload on the right. Discard k₁’s reserved inputs and enter k₂ directly. |
+| `.there (.there i)` | Forward to i in Δ, bypassing both handlers. |
+
+The middle path explains why nesting k₂ inside k₁ alone would lose a destination. The [`Join.reassociate`](../../Sonatina/Checks/Sequent.lean) example reserves a different key occurrence for each handler. Given an existing second key, [`Join.directJump`](../../Sonatina/Checks/Sequent.lean) allows any first key, even an absent one. Both programs write to the second key and publish once. Accidentally executing k₁ could trap or add a publication.
+
+The [direct-jump check](../../Sonatina/Checks/Sequent.lean) applies the general law to interleaved input occurrences ([`Join.reassociate`](../../Sonatina/Checks/Sequent.lean)). The unused key can be absent from the heap because the first handler is skipped ([`Join.directJump`](../../Sonatina/Checks/Sequent.lean)).
+
+A [`Route`](../../Sonatina/Sequent.lean) assigns each exit occurrence a new destination and a pure producer adapting the payload. [`Command.route`](../../Sonatina/Sequent.lean) and [`Consumer.route`](../../Sonatina/Sequent.lean) propagate that assignment to covariables, keeping locally bound exits fixed under a join ([`Route.lift`](../../Sonatina/Sequent.lean)). Routing the syntax and then evaluating agrees with evaluating and then routing the result ([`Command.evalRoute`](../../Sonatina/Sequent.lean), [`Consumer.evalRoute`](../../Sonatina/Sequent.lean)).
 
 ## How a split routes occurrences
 
@@ -114,7 +155,7 @@ Command.subst : Command m Δ Γ → Sub Γ Θ → Command m Δ Θ
 
 At an empty list `Stars` lifts the unit witness `Emp` to the universe of the conjunction. At a nonempty list `Sub (A :: Γ)` unfolds to `Producer A ∗ Sub Γ`.
 
-Substitution preserves the mode and exit interface. [`Producer.subst`](../../Sonatina/Sequent.lean) replaces `var` with its assigned producer. [`Consumer.subst`](../../Sonatina/Sequent.lean) preserves the selected exit of `covar` and passes the same substitution to both case arms. [`Sub.lift`](../../Sonatina/Sequent.lean) maps fresh inputs to themselves once under `muTilde` and twice under `split`. At each pair, cut, join or request, [`Sub.divide`](../../Sonatina/Sequent.lean) follows the node's witness and regroups the replacements into two substitutions and a split of Θ. A join binds an exit, so its body needs no extra input replacement.
+Substitution preserves the mode and exit interface. [`Producer.subst`](../../Sonatina/Sequent.lean) replaces `var` with its assigned producer and leaves `lit` unchanged. [`Consumer.subst`](../../Sonatina/Sequent.lean) preserves the selected exit of `covar` and passes the same substitution to both case arms. [`Sub.lift`](../../Sonatina/Sequent.lean) maps fresh inputs to themselves once under `muTilde` and twice under `dup` or `split`. At each pair, cut, join or request, [`Sub.divide`](../../Sonatina/Sequent.lean) follows the node's witness and regroups the replacements into two substitutions and a split of Θ. A join binds an exit, so its body needs no extra input replacement.
 
 [`Command.reduce`](../../Sonatina/Sequent.lean) contracts one principal cut at the root of a **pure, single-exit command**. A join or any other unmatched root stays intact.
 
@@ -144,15 +185,24 @@ An [`ExitVal`](../../Sonatina/Sequent.lean) carries an exit occurrence and a val
 
 ### What does a request guarantee?
 
-[`Command.perform`](../../Sonatina/Sequent.lean) forms a [`Request`](../../Sonatina/Sequent.lean) from a typed operation and a pure argument. The response type of [`Eff`](../../Sonatina/Sequent.lean) determines what the consumer accepts. The heap interpretation ([`lowerRequests`](../../Sonatina/Sequent/Heap.lean)) stores a type and value together as a [`Cell`](../../Sonatina/Sequent.lean).
+[`Command.perform`](../../Sonatina/Sequent.lean) forms a [`Request`](../../Sonatina/Sequent.lean) from an operation `op : L.Op A B` and the argument produced at type A. In the container [`Eff`](../../Sonatina/Sequent.lean) `L`, such a request has a continuation for each reply in `Val L B`. The signature specifies what a reply must contain. Each implementation determines which replies can occur.
 
-| [`Op`](../../Sonatina/Sequent.lean) | Argument | Reply on success |
+In [`HeapSig`](../../Sonatina/Sequent/Heap.lean), a [`Key`](../../Sonatina/Sequent/Heap.lean) denotes a natural number. A load or store can take its key from a literal ([`Producer.key`](../../Sonatina/Sequent/Heap.lean)), a free input or a bound value. The heap implementation stores a type and value together as a [`Cell`](../../Sonatina/Sequent/Heap.lean).
+
+| [`HeapOp`](../../Sonatina/Sequent/Heap.lean) | Argument | Reply on success |
 | --- | --- | --- |
-| `load A i` | \(1\) | \(A \oplus 1\). A matching cell gives its value on the left. A different stored type gives unit on the right ([`Cell.read`](../../Sonatina/Sequent/Heap.lean)). |
-| `store i` | \(A\) | Unit after replacing the owned cell with the typed value. |
+| `load A` | Key | \(A \oplus 1\). A matching cell gives its value on the left. A different stored type gives unit on the right ([`Cell.read`](../../Sonatina/Sequent/Heap.lean)). |
+| `store` | \(\mathrm{Key}\otimes A\) | Unit after replacing the owned cell with the typed value. |
 | `publish` | \(A\) | Unit after recording the typed value in the publication log. |
 
-[`Command.lower`](../../Sonatina/Sequent/Heap.lean) translates requests to heap operations and collects publications in order on successful return. The [`Heap.machine`](../../Sonatina/Resources/HeapMachine.lean) traps on an absent key. Such a trap carries only unit. No heap or publication prefix is available on that exit. The input split establishes occurrence routing. Access to an owned key requires a [separate argument](verification.md#private-writes).
+This command loads from its only input and forwards the entire reply to its only exit.
+
+```lean
+example (A : Ty HeapSig.Base) : Command HeapSig .eff [.sum A .one] [Key] :=
+  .perform (HeapOp.load A) .var (.left .nil) (.covar .here)
+```
+
+[`Command.lower`](../../Sonatina/Sequent/Heap.lean) uses [`lowerRequests`](../../Sonatina/Sequent/Heap.lean) to translate requests into heap operations and collect publications in order on successful return. The [`Heap.machine`](../../Sonatina/Resources/HeapMachine.lean) traps on an absent key. Such a trap carries only unit. No heap or publication prefix is available on that exit. The input split establishes occurrence routing. Access to an owned key requires a [separate argument](verification.md#private-writes).
 
 ### What does a pure caller verify?
 

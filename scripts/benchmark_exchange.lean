@@ -6,9 +6,9 @@ The symmetry proof is erased. The certified phase times building the candidate t
 set_option autoImplicit false
 open Sonatina.Sequent Sonatina.Sequent.Exchange
 
-private abbrev Tag := Ty.sum .one .one
-private abbrev Term := Command .pure [Pair Tag] [Tag, Tag]
-private abbrev Sibling := Consumer .pure .one [Pair Tag] [Tag, Tag]
+private abbrev Tag : Ty Structural.Base := .sum .one .one
+private abbrev Term := Command Structural .pure [Pair Tag] [Tag, Tag]
+private abbrev Sibling := Consumer Structural .pure .one [Pair Tag] [Tag, Tag]
 private abbrev Hit := (d : Term) × Site d
 
 private def terminal : Term :=
@@ -19,12 +19,12 @@ private def branch (left : Sibling) (right : Term) : Term :=
 
 private def wrap (x : Term) : Term := .cut (.mu x) (.left (.left .nil)) (.covar .here)
 
-private def bit : Val Tag → Nat
+private def bit : Val Structural Tag → Nat
   | .inl _ => 0
   | .inr _ => 1
 
-private def observe (xy : Val (Pair Tag)) := bit xy.1 + bit xy.2
-private def admit (_ : Env [Tag, Tag]) := True
+private def observe (xy : Val Structural (Pair Tag)) := bit xy.1 + bit xy.2
+private def admit (_ : Env Structural [Tag, Tag]) := True
 
 private def certified (x : Hit) : Term :=
   (x.2.certify admit observe (x.2.symmetric admit observe fun _ => Nat.add_comm _ _)).term
@@ -35,7 +35,7 @@ private def certified (x : Hit) : Term :=
 
 private def checkArms (left : Sibling) : Nat → Term → Bool
   | 0, _ => true
-  | n + 1, .cut (@Producer.inr .one .one [] .unit) (.right (.right .nil)) (.caseSum l (.drop r)) =>
+  | n + 1, .cut (@Producer.inr _ .one .one [] .unit) (.right (.right .nil)) (.caseSum l (.drop r)) =>
     track "copied left arm" left l && checkArms left n r
   | _, _ => false
 

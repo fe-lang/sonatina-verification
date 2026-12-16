@@ -103,48 +103,69 @@ end ResourceLenses
 
 section
 open Sonatina.Sequent
+universe code value op
+variable {L : Sig.{code, value, op}}
+
+/-- Substitution crosses both binders of dup. The literal for the retained
+input lands between the two copies even when all three types coincide. -/
+theorem dupSubst {a : L.Base} (x y : L.ValBase a) :
+    let A := Ty.base a
+    let k : Consumer L .pure A [.tensor A (.tensor A A)] [A] :=
+      .dup (.cut (.pair .var (.left (.right (.right .nil)))
+        (.pair .var (.right (.left .nil)) .var)) (.left (.left (.left .nil))) (.covar .here))
+    let s : Sub L [A] [] := ⟨.lit y, .nil, Sub.identity []⟩
+    (k.subst s).run ⟨⟩ x = (x, y, x) := by
+  intro A k s
+  exact (k.substSound s ⟨⟩ x).symm
+
+/-- The operation symbol and its base argument live at independent levels.
+The result carries the response itself to the chosen exit. -/
+theorem issueLiteral {a : L.Base} {B : Ty L.Base} (op : L.Op (.base a) B) (x : L.ValBase a) :
+    let d : Command L .eff [B] [] := .perform op (.lit x) .nil (.covar .here)
+    d.eval ⟨⟩ = Container.Free.request (C := Eff L) ⟨op, x⟩ (fun y => .pure ⟨.here, y⟩) :=
+  rfl
 
 /-- Apply any observer to a command composed with a receiving consumer. -/
-theorem observeCut {A R : Ty} {Γ Δ Θ : Ctx} {O : Type y}
-    (d : Command .pure [A] Γ) (w : Binding.Split Γ Δ Θ) (k : Consumer .pure A [R] Δ)
-    (ρ : Env Θ) (observe : Val R → O) :
+theorem observeCut {A R : Ty L.Base} {Γ Δ Θ : Ctx L.Base} {O : Type y}
+    (d : Command L .pure [A] Γ) (w : Binding.Split Γ Δ Θ) (k : Consumer L .pure A [R] Δ)
+    (ρ : Env L Θ) (observe : Val L R → O) :
     let r := w.partition ρ
     observe ((Command.cut (.mu d) w k).run ρ) = observe (k.run r.2 (d.run r.1)) :=
   rfl
 
 /-- The result of a reduction satisfies the postcondition at the original admission. -/
-def reducePost {R : Ty} {Γ : Ctx}
-    (d : Command .pure [R] Γ) {S : Container.DepPoly.{_, _, a, b} (interaction R Γ)}
-    (good : Container.Evidence S d.run) (ρ : Env Γ) (admit : S.Pre ρ) :
+def reducePost {R : Ty L.Base} {Γ : Ctx L.Base}
+    (d : Command L .pure [R] Γ) {S : Container.DepPoly.{_, _, a, b} (interaction L R Γ)}
+    (good : Container.Evidence S d.run) (ρ : Env L Γ) (admit : S.Pre ρ) :
     S.Post ρ admit (d.reduce.run ρ) :=
   d.reduceVerified good ρ admit
 
 /-- A refilled path retains the original admission at independent evidence levels. -/
-def exchangePost {A : Ty} {Γ : Ctx}
-    {d : Command .pure [.tensor A A] Γ} (s : Sequent.Exchange.Site d)
-    {S : Container.DepPoly.{_, _, a, b} (interaction (.tensor A A) Γ)}
+def exchangePost {A : Ty L.Base} {Γ : Ctx L.Base}
+    {d : Command L .pure [.tensor A A] Γ} (s : Sequent.Exchange.Site d)
+    {S : Container.DepPoly.{_, _, a, b} (interaction L (.tensor A A) Γ)}
     (ok : s.Need (fun ρ => Nonempty (S.Pre ρ)) id) (good : Container.Evidence S d.run)
-    (ρ : Env Γ) (h : S.Pre ρ) : S.Post ρ h ((s.plug (.covar .here)).run ρ) :=
+    (ρ : Env L Γ) (h : S.Pre ρ) : S.Post ρ h ((s.plug (.covar .here)).run ρ) :=
   s.refill S ok good ρ h
 
 /-- Uncurry verification on the formation witness at independent contract levels. -/
-def cutPost {A R : Ty} {Θ : Ctx}
-    (s : PRSA.Star (Producer A) (Consumer .pure A [R]) Θ)
-    {P : Container.DepPoly.{_, _, u, w} (interaction A s.left)}
-    {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)}
+def cutPost {A R : Ty L.Base} {Θ : Ctx L.Base}
+    (s : PRSA.Star (Producer L A) (Consumer L .pure A [R]) Θ)
+    {P : Container.DepPoly.{_, _, u, w} (interaction L A s.left)}
+    {S : Container.DepPoly.{_, _, a, b} (interaction L R Θ)}
     (good : Container.Evidence P s.px.run) (accept : s.qx.Accepts s.sep P S)
-    (ρ : Env Θ) (h : S.Pre ρ) :
+    (ρ : Env L Θ) (h : S.Pre ρ) :
     S.Post ρ h ((cut s).run ρ) :=
-  PRSA.DWand.uncurry (Producer.verifyCut (A := A) (R := R)) Θ s good accept ρ h
+  PRSA.DWand.uncurry (Producer.verifyCut (L := L) (A := A) (R := R)) Θ s good accept ρ h
 
 /-- Sending a consumer proof through the structural obligations recovers
 the same dependent postcondition witness for the actual producer. -/
-theorem recoverPost {A R : Ty} {Γ Δ Θ : Ctx}
-    (p : Producer A Γ) (split : Binding.Split Γ Δ Θ) (k : Consumer .pure A [R] Δ)
-    {P : Container.DepPoly.{_, _, u, w} (interaction A Γ)}
-    {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)}
+theorem recoverPost {A R : Ty L.Base} {Γ Δ Θ : Ctx L.Base}
+    (p : Producer L A Γ) (split : Binding.Split Γ Δ Θ) (k : Consumer L .pure A [R] Δ)
+    {P : Container.DepPoly.{_, _, u, w} (interaction L A Γ)}
+    {S : Container.DepPoly.{_, _, a, b} (interaction L R Θ)}
     (good : Container.Evidence P p.run) (accept : k.Accepts split P S)
-    (ρ : Env Θ) (h : S.Pre ρ) :
+    (ρ : Env L Θ) (h : S.Pre ρ) :
     let recovered := k.toAccepts split P S (k.ofAccepts split P S accept)
     cutPost ⟨p, split, k⟩ (P := P) (S := S) good recovered ρ h =
       cutPost ⟨p, split, k⟩ (P := P) (S := S) good accept ρ h :=
@@ -156,10 +177,10 @@ theorem recoverPost {A R : Ty} {Γ Δ Θ : Ctx}
 
 /-- Linking a verified producer through a specification map or as a
 one-call implementation gives exactly the evidence of the separating rule. -/
-theorem cutEvidence {A R : Ty} {Γ Δ Θ : Ctx}
-    (p : Producer A Γ) (witness : Binding.Split Γ Δ Θ) (k : Consumer .pure A [R] Δ)
-    {P : Container.DepPoly.{_, _, u, w} (interaction A Γ)}
-    {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)}
+theorem cutEvidence {A R : Ty L.Base} {Γ Δ Θ : Ctx L.Base}
+    (p : Producer L A Γ) (witness : Binding.Split Γ Δ Θ) (k : Consumer L .pure A [R] Δ)
+    {P : Container.DepPoly.{_, _, u, w} (interaction L A Γ)}
+    {S : Container.DepPoly.{_, _, a, b} (interaction L R Θ)}
     (good : Container.Evidence P p.run) (accept : k.Accepts witness P S) :
     let l := k.lens witness
     let proof := p.verifyCut witness k (P := P) (S := S) good accept
@@ -169,11 +190,11 @@ theorem cutEvidence {A R : Ty} {Γ Δ Θ : Ctx}
 
 /-- The consumer's premise specializes the dependent action at exactly
 the producer inputs chosen by the split. -/
-theorem cutAction {A R : Ty} {Γ Δ Θ : Ctx}
-    (k : Consumer .pure A [R] Δ) (s : Binding.Split Γ Δ Θ)
-    (P : Container.DepPoly.{_, _, u, w} (interaction A Γ))
-    (S : Container.DepPoly.{_, _, a, b} (interaction R Θ)) :
-    k.Accepts s P S = ((ρ : Env Θ) → (h : S.Pre ρ) →
+theorem cutAction {A R : Ty L.Base} {Γ Δ Θ : Ctx L.Base}
+    (k : Consumer L .pure A [R] Δ) (s : Binding.Split Γ Δ Θ)
+    (P : Container.DepPoly.{_, _, u, w} (interaction L A Γ))
+    (S : Container.DepPoly.{_, _, a, b} (interaction L R Θ)) :
+    k.Accepts s P S = ((ρ : Env L Θ) → (h : S.Pre ρ) →
       P.act (s.partition ρ).1 (fun x => S.Post ρ h (k.run (s.partition ρ).2 x))) :=
   rfl
 

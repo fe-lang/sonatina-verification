@@ -28,7 +28,7 @@ theorem swapped : ¬ (∀ b : Bool, Source.eval ⟨0, 1⟩ b =
   fun h => Nat.noConfusion (h false)
 
 /-- The selected arm supplies the reference before the caller looks it up. -/
-theorem routing (lo hi : Producer bit []) :
+theorem routing (lo hi : Producer Structural bit []) :
     let c := branch lo hi
     (c.run (bindInputs false true), c.run (bindInputs true true)) =
       (lo.run ⟨⟩, hi.run ⟨⟩) := rfl

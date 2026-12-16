@@ -21,40 +21,40 @@ structure Source where
 def Source.eval (s : Source) (nonzero : Bool) : Nat :=
   (if nonzero then s.onNonzero else s.onZero) % 256
 
-abbrev bit : Ty := .sum .one .one
+abbrev bit : Ty Structural.Base := .sum .one .one
 
 /-- Calldata supplies the sole input of a conditional. -/
-def inputs (usesFlag : Bool) : Ctx := if usesFlag then [bit] else []
+def inputs (usesFlag : Bool) : Ctx Structural.Base := if usesFlag then [bit] else []
 
-def bindInputs (b : Bool) : (usesFlag : Bool) → Env (inputs usesFlag)
+def bindInputs (b : Bool) : (usesFlag : Bool) → Env Structural (inputs usesFlag)
   | true => ⟨if b then Sum.inr () else Sum.inl (), ⟨⟩⟩
   | false => ⟨⟩
 
 /-- The source is the static table. Left and right name its two entries. -/
-def lookup (s : Source) : Val bit → Nat
+def lookup (s : Source) : Val Structural bit → Nat
   | Sum.inl _ => s.onZero
   | Sum.inr _ => s.onNonzero
 
 /-- Each arm consumes the unit payload and returns its own reference. -/
-def arms (onZero onNonzero : Producer bit []) : Consumer .pure bit [bit] [] :=
+def arms (onZero onNonzero : Producer Structural bit []) : Consumer Structural .pure bit [bit] [] :=
   .caseSum
     (.drop (.cut onZero .nil (.covar .here)))
     (.drop (.cut onNonzero .nil (.covar .here)))
 
-def branch (lo hi : Producer bit []) : Command .pure [bit] [bit] :=
+def branch (lo hi : Producer Structural bit []) : Command Structural .pure [bit] [bit] :=
   .cut .var (.left .nil) (arms lo hi)
 
-def zeroRef : Producer bit [] := .inl .unit
-def nonzeroRef : Producer bit [] := .inr .unit
+def zeroRef : Producer Structural bit [] := .inl .unit
+def nonzeroRef : Producer Structural bit [] := .inr .unit
 
-def direct : Command .pure [.one] [] := .cut .unit .nil (.covar .here)
+def direct : Command Structural .pure [.one] [] := .cut .unit .nil (.covar .here)
 
 /-- An open command with its input convention and caller. -/
 structure Program where
   usesFlag : Bool
-  output : Ty
-  term : Command .pure [output] (inputs usesFlag)
-  caller : Val output → Nat
+  output : Ty Structural.Base
+  term : Command Structural .pure [output] (inputs usesFlag)
+  caller : Val Structural output → Nat
 
 def initial (s : Source) : Program :=
   ⟨true, bit, branch zeroRef nonzeroRef, lookup s⟩
@@ -80,11 +80,11 @@ def fold (p : Program) (same : result p false = result p true) : Candidate tests
   ⟨returnLiteral (value p false), agree⟩
 
 /-- Decide whether the zero arm can replace every arm under this observation. -/
-def decideFold (lo hi : Producer bit []) (obs : Val bit → Nat) :
-    Dec (PLift (∀ x : Val bit, obs (lo.run ⟨⟩) = obs ((branch lo hi).run ⟨x, ⟨⟩⟩))) :=
+def decideFold (lo hi : Producer Structural bit []) (obs : Val Structural bit → Nat) :
+    Dec (PLift (∀ x : Val Structural bit, obs (lo.run ⟨⟩) = obs ((branch lo hi).run ⟨x, ⟨⟩⟩))) :=
   let k := arms lo hi
   let baseline := obs (lo.run ⟨⟩)
-  let Q := fun (_ : Val bit) (r : Val bit) => PLift (baseline = obs r)
+  let Q := fun (_ : Val Structural bit) (r : Val Structural bit) => PLift (baseline = obs r)
   let check := k.decideFinite ⟨⟩ Q fun _ r => Dec.ofDecidable (baseline = obs r)
   check.map
     (fun h => ⟨fun x => (k.atInput ⟨⟩ Q h x).down⟩)

@@ -15,13 +15,13 @@ namespace Sonatina.Examples.Runtime
 
 open Sonatina.Sequent Sonatina.Binding
 
-variable {A : Ty}
+variable {A : Ty Structural.Base}
 
-abbrev Order (A : Ty) := Split [A] [A] [A, A]
-abbrev Arm (A : Ty) := Command .pure [.tensor A A] [A, A]
-abbrev Term (A : Ty) := Command .pure [.tensor A A] [A, Branch.bit, A]
+abbrev Order (A : Ty Structural.Base) := Split [A] [A] [A, A]
+abbrev Arm (A : Ty Structural.Base) := Command Structural .pure [.tensor A A] [A, A]
+abbrev Term (A : Ty Structural.Base) := Command Structural .pure [.tensor A A] [A, Branch.bit, A]
 
-@[match_pattern] def pairWith (w : Order A) (k : Exchange.Handler A) : Arm A :=
+@[match_pattern] def pairWith (w : Order A) (k : Exchange.Handler Structural A) : Arm A :=
   .cut (.pair .var w .var) (.left (.left .nil)) k
 
 @[match_pattern] def branchOn (l r : Arm A) : Term A :=
@@ -36,7 +36,7 @@ private def slots (w : Order A) (x y : Fin 256) :=
   (p.1.1, p.2.1)
 
 private def tracks (d : Arm A) (x y a : Fin 256) : Prop :=
-  ∀ read : Fin 256 → Val A, (d.run ⟨read x, read y, ⟨⟩⟩).1 = read a
+  ∀ read : Fin 256 → Val Structural A, (d.run ⟨read x, read y, ⟨⟩⟩).1 = read a
 
 private theorem direct (x y : Fin 256) : (w : Order A) →
     tracks (pairWith w (.covar .here)) x y (slots w x y).1
@@ -58,11 +58,11 @@ abbrev Loads := Fin 256 × Fin 256
 
 def atFlag (a : Loads) (b : Bool) := if b then a.2 else a.1
 
-def bind (b : Bool) (x y : Val A) : Env [A, Branch.bit, A] :=
+def bind (b : Bool) (x y : Val Structural A) : Env Structural [A, Branch.bit, A] :=
   ⟨x, if b then Sum.inr () else Sum.inl (), y, ⟨⟩⟩
 
 def Routes (d : Term A) (a : Loads) : Prop :=
-  ∀ (read : Fin 256 → Val A) (b : Bool),
+  ∀ (read : Fin 256 → Val Structural A) (b : Bool),
     (d.run (bind (A := A) b (read xSlot) (read ySlot))).1 = read (atFlag a b)
 
 set_option backward.match.sparseCases false in
@@ -134,9 +134,9 @@ theorem initialCorrect (s : Source) (cd : CallData) :
 
 /-- Move a field exchange into the pair's input split. This is valid even
 on unequal operands because the supplier changes with the consumer. -/
-theorem fuse (w : Order A) (ρ : Env [A, A]) :
+theorem fuse (w : Order A) (ρ : Env Structural [A, A]) :
     (pairWith w (Exchange.swap A)).run ρ = (pairWith w.flip (.covar .here)).run ρ :=
-  (congrArg (fun r : Env [A] × Env [A] => (r.1.1, r.2.1)) (w.partitionFlip ρ)).symm
+  (congrArg (fun r : Env Structural [A] × Env Structural [A] => (r.1.1, r.2.1)) (w.partitionFlip ρ)).symm
 
 def reduced (s : Source) : Candidate tests (initial s) :=
   let w := (order (A := word) s.onNonzero).flip
@@ -148,7 +148,7 @@ def reduced (s : Source) : Candidate tests (initial s) :=
     cases BranchCode.flag cd with
     | false => rfl
     | true =>
-      exact congrArg (fun z : Val (Exchange.Pair word) => unpack z.1)
+      exact congrArg (fun z : Val Structural (Exchange.Pair word) => unpack z.1)
         (fuse w ⟨pack (cd.word 32), pack (cd.word 64), ⟨⟩⟩)⟩
 
 def select (s : Source) (cost : Program → Nat) :=

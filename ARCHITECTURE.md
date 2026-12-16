@@ -4,23 +4,27 @@ The [core design brief](CHARTER.md#core-design-brief) sets the direction. **Sona
 
 ## From an IR term to a verified implementation
 
-An IR program is a [`Command`](Sonatina/Sequent.lean) indexed by a mode, a list of alternative exits and a list of free inputs. Consider two commands that return a pair, with κ marking the output.
+An IR program is a [`Command`](Sonatina/Sequent.lean) over a [`Sig`](Sonatina/Sequent.lean) supplying base types, their interpretations and typed operation symbols. Its indices give the mode, alternative exits and free inputs. Consider two commands that return a pair, with κ marking the output.
 
 ```text
 ⟨(x,y) | κ⟩             ⟨(y,x) | κ⟩
 ```
 
-Both have judgment `Command .pure [A ⊗ A] [A, A]`. The environment supplies the two inputs of type A. The [split at the pair](docs/architecture/sequents.md#how-a-split-routes-occurrences) determines which occurrence supplies each field. The interpreter follows the split to distribute the environment. Substitution follows it to distribute replacements. These decisions are available to an optimizer directly from the syntax.
+Both have judgment `Command L .pure [A ⊗ A] [A, A]` for signature L. The environment supplies the two inputs of type A. The [split at the pair](docs/architecture/sequents.md#how-a-split-routes-occurrences) determines which occurrence supplies each field. The interpreter follows the split to distribute the environment. Substitution follows it to distribute replacements. These decisions are available to an optimizer directly from the syntax.
 
 Formation checks types, binding and linear use. A proof of [satisfaction](docs/architecture/sequents.md#execution-and-verification) \(c \models S\) establishes that the command meets the specification in every admitted environment. The [pure cut rule](docs/architecture/verification.md#verifying-a-pure-cut) composes a producer proof with a consumer obligation at the same split as the term. Deriving such evidence for all formation rules remains open.
 
 A frontend must also explain how source inputs supply the open ports and how to observe the result. The conditional compiler’s [`Program`](SonatinaExamples/Branch/Source.lean) packages a command, its input convention and a caller. The frontend proves source agreement ([`initialCorrect`](SonatinaExamples/Branch/Source.lean)) for the initial program. The lowering proof ([`runCandidate`](SonatinaExamples/Branch.lean)) composes that evidence with the selected rewrite and the backend’s execution theorem.
+
+The [structural signature](Sonatina/Sequent.lean) suffices for the conditional compiler. The [heap signature](Sonatina/Sequent/Heap.lean) gives a load one address operand and a store an address and a value. A split can route two distinct address occurrences to different operations even when they denote the same cell. The [alias criterion](docs/architecture/verification.md#private-writes) shows how a continuation and its observer determine whether that alias matters.
 
 ## What does sequentialization have to recover?
 
 Alan C. Lawrence, [*Optimizing compilation with the Value State Dependence Graph*](https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-705.pdf), University of Cambridge Computer Laboratory, UCAM-CL-TR-705 (2007), §§1.7–1.7.1, §5.3.1 n. 9 and ch. 8, describes a tradeoff. Leaving control order open can expose better schedules. Reconstructing a useful sharing decision, such as an existing short circuit, can be expensive. The [thesis study](docs/vsdg-sequentialization.md) follows both effects through examples.
 
 **Sonatina's hypothesis** is that an optimizer can find better code within a fixed search budget by retaining the frontend's IR term and the choices it records about order and sharing. A rewrite can change those choices while keeping the original term available. The finite selector ([`Candidate.choose`](Sonatina/Core/Choice.lean)) includes the original and proves minimality within the supplied pool. The [planned experiment](ROADMAP.md#3-test-the-sequentialization-hypothesis) measures whether keeping the original factorization improves the candidates the optimizer can find.
+
+The calculus expresses two sharing choices directly. [`Consumer.dup`](Sonatina/Sequent.lean) gives a computed value two uses. [`Command.join`](Sonatina/Sequent.lean) binds a shared continuation. The [join laws](docs/architecture/sequents.md#rewriting-joins) justify splitting a tail across case arms and reordering local bindings with explicit routing. The proof covers both modes and every possible reply. Measuring when sharing improves generated code still requires target layout and cost information.
 
 ## Contextual equivalence
 

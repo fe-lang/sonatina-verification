@@ -12,31 +12,31 @@ split and every skipped arm can be shared with the input command.
 set_option autoImplicit false
 set_option genInjectivity false
 
-universe o a b
+universe s o a b
 
 namespace Sonatina.Sequent.Exchange
 
 open Prelude Sonatina.Binding Sonatina.Contextual
 
-variable {A B : Ty} {Γ Δ Θ : Ctx}
+variable {L : Sig} {A B : Ty L.Base} {Γ Δ Θ : Ctx L.Base}
 
-abbrev Pair (A : Ty) := Ty.tensor A A
-abbrev Handler (A : Ty) := Consumer .pure (Pair A) [Pair A] []
+abbrev Pair {Base : Type s} (A : Ty Base) := Ty.tensor A A
+abbrev Handler (L : Sig) (A : Ty L.Base) := Consumer L .pure (Pair A) [Pair A] []
 
 /-- The right occurrence supplies the first output field. -/
-@[match_pattern] def swap (A : Ty) : Handler A :=
+@[match_pattern] def swap (A : Ty L.Base) : Handler L A :=
   .split (.cut (.pair .var (.right (.left .nil)) .var) (.left (.left .nil)) (.covar .here))
 
 /-- The run either visits the hole with a particular pair, or bypasses
 it. Both laws quantify over every filler. Only the plug function is live. -/
-structure Site (d : Command .pure [Pair A] Γ) where
-  plug : Handler A → Command .pure [Pair A] Γ
+structure Site (d : Command L .pure [Pair A] Γ) where
+  plug : Handler L A → Command L .pure [Pair A] Γ
   rebuild : plug (swap A) = d
-  reaches : Env Γ → Val (Pair A) → Prop
+  reaches : Env L Γ → Val L (Pair A) → Prop
   visit : ∀ ρ xy, reaches ρ xy → ∀ k, (plug k).run ρ = k.run All.nil xy
   cover : ∀ ρ, (∃ xy, reaches ρ xy) ∨ ∀ k, (plug k).run ρ = d.run ρ
 
-private def here (p : Producer (Pair A) Γ) (w : Split Γ [] Θ) :
+private def here (p : Producer L (Pair A) Γ) (w : Split Γ [] Θ) :
     Site (.cut p w (swap A)) where
   plug := fun k => .cut p w k
   rebuild := rfl
@@ -46,8 +46,8 @@ private def here (p : Producer (Pair A) Γ) (w : Split Γ [] Θ) :
 
 -- Keep D abstract when building the plug closure so every level reuses
 -- the same exit context. Specialize to the singleton only in the proofs.
-private def right {D : Ctx} (e : D = [Pair A]) (p : Producer (.sum B .one) Γ) (w : Split Γ Δ Θ)
-    (l : Consumer .pure B D Δ) {d : Command .pure D Δ}
+private def right {D : Ctx L.Base} (e : D = [Pair A]) (p : Producer L (.sum B .one) Γ) (w : Split Γ Δ Θ)
+    (l : Consumer L .pure B D Δ) {d : Command L .pure D Δ}
     (s : Site (A := A) (Γ := Δ) (e ▸ d)) :
     Site (A := A) (Γ := Θ) (e ▸ Command.cut p w (.caseSum l (.drop d))) where
   plug := fun k => e ▸ Command.cut p w (.caseSum l (.drop (e.symm ▸ s.plug k)))
@@ -56,11 +56,11 @@ private def right {D : Ctx} (e : D = [Pair A]) (p : Producer (.sum B .one) Γ) (
     exact congrArg (fun x => Command.cut p w (.caseSum l (.drop x))) s.rebuild
   reaches := fun ρ xy =>
     let r := w.partition ρ
-    p.run r.1 = Sum.inr () ∧ s.reaches r.2 xy
+    p.run r.1 = Sum.inr ⟨⟩ ∧ s.reaches r.2 xy
   visit := by
     cases e
     intro ρ xy hit k
-    dsimp only [Command.run, Command.eval]
+    dsimp only [Command.run, Command.eval, ← Producer.run.eq_def]
     rw [hit.1]
     exact s.visit _ _ hit.2 k
   cover := by
@@ -70,7 +70,7 @@ private def right {D : Ctx} (e : D = [Pair A]) (p : Producer (.sum B .one) Γ) (
     | inl x =>
       right
       intro k
-      dsimp only [Command.run, Command.eval]
+      dsimp only [Command.run, Command.eval, ← Producer.run.eq_def]
       rw [h]
       rfl
     | inr x =>
@@ -81,14 +81,14 @@ private def right {D : Ctx} (e : D = [Pair A]) (p : Producer (.sum B .one) Γ) (
       | inr same =>
         right
         intro k
-        dsimp only [Command.run, Command.eval]
+        dsimp only [Command.run, Command.eval, ← Producer.run.eq_def]
         rw [h]
         exact same k
 
 -- Structural recursion needs variable mode and exit indices. Both
 -- equalities erase. Match only discarded unit payloads in the right arm.
 set_option backward.match.sparseCases false in
-private def scan {A : Ty} : {m : Mode} → {D Γ : Ctx} → (d : Command m D Γ) →
+private def scan {A : Ty L.Base} : {m : Mode} → {D Γ : Ctx L.Base} → (d : Command L m D Γ) →
     (h : m = .pure) → (e : D = [Pair A]) →
       Option (Site (A := A) (Γ := Γ) (h ▸ e ▸ d))
   | _, _, _, .cut p w (.caseSum l (.drop (A := .one) body)), rfl, e =>
@@ -99,19 +99,19 @@ private def scan {A : Ty} : {m : Mode} → {D Γ : Ctx} → (d : Command m D Γ)
 /-- Search a chain of right unit arms, including a possible root exchange.
 A different consumer ends the search. Skip the tag producers, pair supplier
 and left arms. -/
-def find (d : Command .pure [Pair A] Γ) : Option (Site d) :=
+def find (d : Command L .pure [Pair A] Γ) : Option (Site d) :=
   scan (A := A) d rfl rfl
 
-variable {O : Type o} {d : Command .pure [Pair A] Γ}
+variable {O : Type o} {d : Command L .pure [Pair A] Γ}
 
-def tests (admit : Env Γ → Prop) (observe : Val (Pair A) → O) :
-    Tests (Command .pure [Pair A] Γ) O where
+def tests (admit : Env L Γ → Prop) (observe : Val L (Pair A) → O) :
+    Tests (Command L .pure [Pair A] Γ) O where
   Test := {ρ // admit ρ}
   observe t c := observe (c.run t.val)
 
 namespace Site
 
-variable (s : Site d) (admit : Env Γ → Prop) (observe : Val (Pair A) → O)
+variable (s : Site d) (admit : Env L Γ → Prop) (observe : Val L (Pair A) → O)
 
 def factor : Hole.Factor s.plug d := ⟨swap A, s.rebuild⟩
 
@@ -119,7 +119,7 @@ def factor : Hole.Factor s.plug d := ⟨swap A, s.rebuild⟩
 def Need : Prop :=
   ∀ ρ, admit ρ → ∀ xy, s.reaches ρ xy → observe xy.swap = observe xy
 
-theorem symmetric (symm : ∀ xy : Val (Pair A), observe xy.swap = observe xy) :
+theorem symmetric (symm : ∀ xy : Val L (Pair A), observe xy.swap = observe xy) :
     s.Need admit observe :=
   fun _ _ xy _ => symm xy
 
@@ -155,7 +155,7 @@ theorem samePair (h : s.Need admit Prod.fst) : s.Need admit id := by
 
 /-- Transport arbitrary result evidence only under full pair equality.
 A weaker observation can still justify a candidate via `certify`. -/
-def refill (S : Container.DepPoly.{_, _, a, b} (interaction (Pair A) Γ))
+def refill (S : Container.DepPoly.{_, _, a, b} (interaction L (Pair A) Γ))
     (h : s.Need (fun ρ => Nonempty (S.Pre ρ)) id)
     (good : Container.Evidence S d.run) : Container.Evidence S (s.plug (.covar .here)).run :=
   Command.refill S s.factor (.covar .here)
@@ -163,7 +163,7 @@ def refill (S : Container.DepPoly.{_, _, a, b} (interaction (Pair A) Γ))
 
 end Site
 
-variable (admit : Env Γ → Prop) (observe : Val (Pair A) → O)
+variable (admit : Env L Γ → Prop) (observe : Val L (Pair A) → O)
 
 /-- A miss needs no proof and produces no alternative. -/
 def obligation : Option (Site d) → Prop
@@ -171,7 +171,7 @@ def obligation : Option (Site d) → Prop
   | some s => s.Need admit observe
 
 /-- A symmetric observer discharges the obligation for any command. -/
-theorem bySymmetry (symm : ∀ xy : Val (Pair A), observe xy.swap = observe xy)
+theorem bySymmetry (symm : ∀ xy : Val L (Pair A), observe xy.swap = observe xy)
     (found : Option (Site d)) : obligation admit observe found := by
   cases found with
   | none => exact True.intro
@@ -188,7 +188,7 @@ def alternatives : (found : Option (Site d)) → Option (Decidable (obligation a
 The original heads the pool, including on a miss or a refutation. -/
 def select (found : Option (Site d))
     (check : Option (Decidable (obligation admit observe found)))
-    (cost : Command .pure [Pair A] Γ → Nat) :=
+    (cost : Command L .pure [Pair A] Γ → Nat) :=
   Candidate.choose cost (alternatives admit observe found check)
 
 end Sonatina.Sequent.Exchange

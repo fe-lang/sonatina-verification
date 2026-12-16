@@ -23,19 +23,19 @@ The selector ([`Candidate.choose`](Sonatina/Core/Choice.lean)) proves that its c
 Sonatina’s intermediate language is an **intrinsically typed sequent calculus expressed in dependent separation logic**. Its formation rules ([`Producer`](Sonatina/Sequent.lean), [`Consumer`](Sonatina/Sequent.lean), [`Command`](Sonatina/Sequent.lean)) follow a pattern inspired by [Schuster et al.](docs/architecture/sequents.md#sources). A producer offers a value. A consumer says what to do with it. A cut connects them to form a command.
 
 ```text
-Ctx      = List Ty
-Producer : Ty → Pred Ctx
-Consumer : Mode → Ty → Ctx → Pred Ctx
-Command  : Mode → Ctx → Pred Ctx
+Ctx B      = List (Ty B)
+Producer L : Ty L.Base → Pred (Ctx L.Base)
+Consumer L : Mode → Ty L.Base → Ctx L.Base → Pred (Ctx L.Base)
+Command L  : Mode → Ctx L.Base → Pred (Ctx L.Base)
 
-cut : (Producer A ∗ Consumer m A Δ) Γ → Command m Δ Γ
+cut : (Producer L A ∗ Consumer L m A Δ) Γ → Command L m Δ Γ
 ```
 
-Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over a list Γ of input types. A producer is pure. A consumer or command can also name alternative exits Δ. For example, `var : Producer A [A]` reads one input and `covar i : Consumer m A Δ []` forwards its argument to exit `i`.
+The [signature](docs/architecture/sequents.md#judgments-and-rules) L supplies base types, values and primitive operations. Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over a list Γ of input types. A producer is pure. A consumer or command can also name alternative exits Δ. For example, `var : Producer L A [A]` reads one input and `covar i : Consumer L m A Δ []` forwards its argument to exit `i`.
 
 At a cut, the separating conjunction `∗` divides the inputs between the two sides. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), both arms require the same inputs and only the selected arm runs. The interpreter ([`Command.eval`](Sonatina/Sequent.lean)) and substitution algorithm ([`Command.subst`](Sonatina/Sequent.lean)) use those same assignments. A `join` binds a local exit to a handler. The other exits bypass it.
 
-Effectful commands can load, store and publish values. The [private-write pass](docs/architecture/verification.md#private-writes) removes an overwritten store and preserves the caller’s frame at every access. This path runs on a heap model. The EVM example below uses the pure fragment.
+The [heap signature](Sonatina/Sequent/Heap.lean) supports loads and stores at runtime addresses and publication of values. A `dup` gives two occurrences of a computed value without repeating its computation. The [private-write pass](docs/architecture/verification.md#private-writes) removes an overwritten store and preserves the caller’s frame at every access. This path runs on a heap model. The EVM example below uses the pure fragment.
 
 For example, let x and y name two inputs of the same type. Changing only the split at the pair ([`Exchange.send`](Sonatina/Checks/Sequent.lean)) changes the pair returned at κ.
 

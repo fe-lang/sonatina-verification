@@ -15,12 +15,12 @@ namespace Sonatina.Examples.Runtime
 
 open Sonatina.Sequent
 
-private def bits : Nat → Ty
+private def bits : Nat → Ty Structural.Base
   | 0 => .sum .one .one
   | d + 1 => .tensor (bits d) (bits d)
 
 /-- Eight tensor doublings of a single bit. -/
-def word : Ty := bits 8
+def word : Ty Structural.Base := bits 8
 
 private def radix : Nat → Nat
   | 0 => 2
@@ -36,20 +36,20 @@ private theorem span_succ (d w : Nat) : span (d + 1) w = span d (span d w) := by
   | succ w ih => rw [Nat.mul_succ, ih, Nat.mul_succ (radix d) w, Nat.mul_add]
 
 /-- Remove the high bits of n and return the remaining low part unchanged. -/
-private def takeBits : (d : Nat) → Nat → Nat → Val (bits d) × Nat
+private def takeBits : (d : Nat) → Nat → Nat → Val Structural (bits d) × Nat
   | 0, w, n => if n < w then ⟨Sum.inl (), n⟩ else ⟨Sum.inr (), n - w⟩
   | d + 1, w, n =>
     let hi := takeBits d (span d w) n
     let lo := takeBits d w hi.2
     ⟨(hi.1, lo.1), lo.2⟩
 
-private def readBits : (d : Nat) → Nat → Val (bits d) → Nat
+private def readBits : (d : Nat) → Nat → Val Structural (bits d) → Nat
   | 0, w, b => match b with | .inl _ => 0 | .inr _ => w
   | d + 1, w, p => readBits d (span d w) p.1 + readBits d w p.2
 
-def pack (n : Nat) : Val word := (takeBits 8 1 (wrap256 n)).1
+def pack (n : Nat) : Val Structural word := (takeBits 8 1 (wrap256 n)).1
 
-def unpack (x : Val word) : Nat := readBits 8 1 x
+def unpack (x : Val Structural word) : Nat := readBits 8 1 x
 
 private theorem restore : (w n : Nat) → w ≤ n → w + (n - w) = n
   | 0, n, _ => Nat.zero_add n
