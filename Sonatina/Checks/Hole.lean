@@ -16,7 +16,6 @@ universe o a b i j
 namespace Sonatina.Checks.Hole
 
 open Prelude Sonatina.Contextual Sonatina.Hole Sonatina.Sequent Exchange
-open scoped Prelude
 
 variable {A : Ty} {O : Type o}
 
@@ -25,7 +24,7 @@ def plug (body : Command [.tensor A A, A, A]) : Command [.tensor A A, A, A] :=
   .cut (.pair .var (first A) .var) (connect A) (.split body)
 
 def factor (A : Ty) : Factor plug (program (first A) (first A)) :=
-  ⟨send (first A), .refl⟩
+  ⟨send (first A), rfl⟩
 
 variable (k : Val A × Val A → O)
 
@@ -34,26 +33,26 @@ def tests {Γ : Ctx} : Tests (Command (.tensor A A :: Γ)) O where
   observe ρ c := k (c.run ρ)
 
 /-- Compare a replacement body with the incoming pair under the caller's observer. -/
-private def preserves (xy out : Val A × Val A) := k xy ≡ k out
+private def preserves (xy out : Val A × Val A) : Type := PLift (k xy = k out)
 
-def exchange (h : (x y : Val A) → k (x, y) ≡ k (y, x)) :
+def exchange (h : ∀ x y : Val A, k (x, y) = k (y, x)) :
     Candidate (tests k) (program (first A) (first A)) :=
   let c := Consumer.split (send (second A))
-  let proof : c.Obligation ⟨⟩ (preserves k) := h
+  let proof : c.Obligation ⟨⟩ (preserves k) := fun x y => ⟨h x y⟩
   Candidate.refill (factor A) (send (second A)) fun ρ =>
-    c.atInput ⟨⟩ (preserves k) proof (ρ.1, ρ.2.1)
+    (c.atInput ⟨⟩ (preserves k) proof (ρ.1, ρ.2.1)).down
 
-def necessary (h : Equivalent (tests k)
+theorem necessary (h : Equivalent (tests k)
     (program (first A) (first A)) (plug (send (second A)))) (x y : Val A) :
-    k (x, y) ≡ k (y, x) :=
+    k (x, y) = k (y, x) :=
   let c := Consumer.split (send (second A))
   let proof := c.ofInputs ⟨⟩ (preserves k) fun xy =>
-    (factor A).necessary (Δ := tests k) (x := send (second A)) h ⟨xy.1, xy.2, ⟨⟩⟩
-  proof x y
+    ⟨(factor A).necessary (Δ := tests k) (x := send (second A)) h ⟨xy.1, xy.2, ⟨⟩⟩⟩
+  (proof x y).down
 
-def firstDistinguishes (h : Equivalent (tests (A := Tag) Prod.fst)
-    (program (first Tag) (first Tag)) (plug (send (second Tag)))) : Empty :=
-  nomatch (necessary (A := Tag) Prod.fst h (Sum.inl ()) (Sum.inr ())).toEq
+theorem firstDistinguishes (h : Equivalent (tests (A := Tag) Prod.fst)
+    (program (first Tag) (first Tag)) (plug (send (second Tag)))) : False :=
+  nomatch necessary (A := Tag) Prod.fst h (Sum.inl ()) (Sum.inr ())
 
 -- The observer assigns a number to each tag before adding.
 private def label : Val Tag → Nat
@@ -63,23 +62,23 @@ private def label : Val Tag → Nat
 def sum (xy : Val Tag × Val Tag) := label xy.1 + label xy.2
 
 def swapped := exchange (A := Tag) sum fun x y =>
-  show label x + label y ≡ label y + label x from Nat.add_comm (label x) (label y) ▸ .refl
+  Nat.add_comm (label x) (label y)
 
-def tie : (Candidate.choose (fun _ => 0) [swapped]).winner.term ≡
-    program (first Tag) (first Tag) := .refl
+theorem tie : (Candidate.choose (fun _ => 0) [swapped]).winner.term =
+    program (first Tag) (first Tag) := rfl
 
-def empty : (Candidate.choose (Δ := tests (A := Tag) sum)
-    (source := program (first Tag) (first Tag)) (fun _ => 0) []).winner.term ≡
-    program (first Tag) (first Tag) := .refl
+theorem empty : (Candidate.choose (Δ := tests (A := Tag) sum)
+    (source := program (first Tag) (first Tag)) (fun _ => 0) []).winner.term =
+    program (first Tag) (first Tag) := rfl
 
 /-- If the admission guarantees that the two fields agree, the entire
 result pair is preserved, so every observer accepts the exchange. -/
 def equalInputs (S : Container.DepPoly.{_, _, a, b} (interaction (.tensor A A) [A, A]))
-    (equal : (ρ : Env [A, A]) → S.Pre ρ → ρ.1 ≡ ρ.2.1)
+    (equal : ∀ ρ : Env [A, A], S.Pre ρ → ρ.1 = ρ.2.1)
     (good : Container.Evidence S (program (first A) (first A)).run) :
     Container.Evidence S (plug (send (second A))).run :=
   Command.refill S (factor A) (send (second A))
-    (fun ρ h => let e := equal ρ h; Identity.pair e e.symm) good
+    (fun ρ h => let e := equal ρ h; Prod.ext e e.symm) good
 
 /-- Both arms receive the same two inputs. Filling the right arm with
 `first A` makes the arms identical while still consuming the tag. -/
@@ -92,25 +91,25 @@ private def flagSplit (A : Ty) : Binding.Split [Tag] [A, A] [Tag, A, A] :=
 def branch (right : Order A) : Command [.tensor A A, Tag, A, A] :=
   .cut .var (flagSplit A) (selectOrder right)
 
-def bothArms (x y : Val A) :
+theorem bothArms (x y : Val A) :
     let c := branch (second A)
-    (c.run ⟨Sum.inl (), x, y, ⟨⟩⟩ ≡ (x, y)) × (c.run ⟨Sum.inr (), x, y, ⟨⟩⟩ ≡ (y, x)) :=
-  ⟨.refl, .refl⟩
+    (c.run ⟨Sum.inl (), x, y, ⟨⟩⟩ = (x, y)) ∧ (c.run ⟨Sum.inr (), x, y, ⟨⟩⟩ = (y, x)) :=
+  ⟨rfl, rfl⟩
 
 def sameSum : Candidate (tests (A := Tag) sum) (branch (second Tag)) :=
-  .refill (K := branch) ⟨second Tag, .refl⟩ (first Tag) fun ⟨flag, ρ⟩ =>
+  .refill (K := branch) ⟨second Tag, rfl⟩ (first Tag) fun ⟨flag, ρ⟩ =>
     match flag with
-    | .inl _ => .refl
+    | .inl _ => rfl
     | .inr _ => (swapped.correct ρ).symm
 
-def differentFirst (h : Equivalent (tests (A := Tag) Prod.fst)
-    (branch (second Tag)) (branch (first Tag))) : Empty :=
+theorem differentFirst (h : Equivalent (tests (A := Tag) Prod.fst)
+    (branch (second Tag)) (branch (first Tag))) : False :=
   firstDistinguishes fun ρ => (h ⟨Sum.inr (), ρ⟩).symm
 
 private def keepFirst (A : Ty) (admit : Env [Tag, A, A] → Type a) :
     Container.DepPoly (interaction (.tensor A A) [Tag, A, A]) where
   Pre := admit
-  Post ρ _ out := out.1 ≡ ρ.2.1
+  Post ρ _ out := PLift (out.1 = ρ.2.1)
 
 section
 variable (P : Container.DepPoly.{_, _, i, j} (interaction Tag [Tag]))
@@ -118,23 +117,23 @@ variable (P : Container.DepPoly.{_, _, i, j} (interaction Tag [Tag]))
 
 /-- Pick one admission for the tag. Only the right arm imposes a condition
 on the retained fields, and only if that admission permits the right tag. -/
-def requirement (ρ : Env [Tag, A, A]) :=
-  let u : Env [Tag] := ⟨ρ.1, ⟨⟩⟩
-  (a : P.Pre u) × (P.Post u a (Sum.inr ()) → ρ.2.1 ≡ ρ.2.2.1)
+structure requirement (ρ : Env [Tag, A, A]) where
+  admit : P.Pre ⟨ρ.1, ⟨⟩⟩
+  onRight : P.Post ⟨ρ.1, ⟨⟩⟩ admit (Sum.inr ()) → ρ.2.1 = ρ.2.2.1
 
 def sufficient (derive : (ρ : Env [Tag, A, A]) → admit ρ → requirement P ρ) :
     (selectOrder (second A)).Accepts (flagSplit A) P (keepFirst A admit) :=
   (selectOrder (second A)).toAccepts (flagSplit A) P (keepFirst A admit)
     fun ρ h =>
       let req := derive ρ h
-      ⟨req.1, (fun _ => .refl), (fun e => (req.2 e).symm)⟩
+      ⟨req.admit, (fun _ => ⟨rfl⟩), (fun e => ⟨(req.onRight e).symm⟩)⟩
 
 def required (accept :
     (selectOrder (second A)).Accepts (flagSplit A) P (keepFirst A admit))
     (ρ : Env [Tag, A, A]) (h : admit ρ) : requirement P ρ :=
   let arms := (selectOrder (second A)).ofAccepts (flagSplit A) P
     (keepFirst A admit) accept ρ h
-  ⟨arms.1, fun e => (arms.2.2 e).symm⟩
+  ⟨arms.1, fun e => (arms.2.2 e).down.symm⟩
 
 end
 
@@ -146,34 +145,34 @@ variable (p : Producer Tag [Tag]) (admit : Env [Tag, A, A] → Type a)
 
 /-- The producer sees only the flag. Every admitted caller for which it
 returns the right tag must supply equal fields. -/
-def flagCondition :=
-  (ρ : Env [Tag, A, A]) → admit ρ → p.run ⟨ρ.1, ⟨⟩⟩ ≡ Sum.inr () → ρ.2.1 ≡ ρ.2.2.1
+def flagCondition : Prop :=
+  ∀ (ρ : Env [Tag, A, A]), admit ρ → p.run ⟨ρ.1, ⟨⟩⟩ = Sum.inr () → ρ.2.1 = ρ.2.2.1
 
 def demandSufficient (right : flagCondition p admit) :
     Container.Evidence ((flagLens A).demand (keepFirst A admit)) p.run :=
   let provider : Container.Section (interaction Tag [Tag]) := p.run
-  let accept := sufficient provider.graph admit (fun ρ h => ⟨⟨⟩, right ρ h⟩)
+  let accept := sufficient provider.graph admit (fun ρ h => ⟨⟨⟩, fun e => right ρ h e.down⟩)
   Container.Evidence.map ((flagLens A).demandMap accept) provider.graphEvidence
 
-def demandNecessary (ok : Container.Evidence ((flagLens A).demand (keepFirst A admit)) p.run) :
+theorem demandNecessary (ok : Container.Evidence ((flagLens A).demand (keepFirst A admit)) p.run) :
     flagCondition p admit :=
   fun ρ h e =>
-    let result := (flagLens A).ofDemand ok ρ h
-    result.symm.trans (Identity.cong (fun t => ((selectOrder (second A)).run ρ.2 t).1) e)
+    let result := ((flagLens A).ofDemand ok ρ h).down
+    result.symm.trans (congrArg (fun t => ((selectOrder (second A)).run ρ.2 t).1) e)
 
 end
 
-def sameFirst (flag : Val Tag) (x y : Val A) (right : flag ≡ Sum.inr () → x ≡ y) :
+theorem sameFirst (flag : Val Tag) (x y : Val A) (right : flag = Sum.inr () → x = y) :
     let ρ : Env [Tag, A, A] := ⟨flag, x, y, ⟨⟩⟩
-    ((branch (second A)).run ρ).1 ≡ ((branch (first A)).run ρ).1 :=
-  let admit := fun ρ : Env [Tag, A, A] => ρ.1 ≡ Sum.inr () → ρ.2.1 ≡ ρ.2.2.1
-  let ok := (flagLens A).ofDemand (demandSufficient .var admit (fun _ h => h))
-  let fixed : ((branch (first A)).run ⟨flag, x, y, ⟨⟩⟩).1 ≡ x := by cases flag <;> exact .refl
-  (ok ⟨flag, x, y, ⟨⟩⟩ right).trans fixed.symm
+    ((branch (second A)).run ρ).1 = ((branch (first A)).run ρ).1 :=
+  let admit := fun ρ : Env [Tag, A, A] => PLift (ρ.1 = Sum.inr () → ρ.2.1 = ρ.2.2.1)
+  let ok := (flagLens A).ofDemand (demandSufficient .var admit (fun _ h => h.down))
+  let fixed : ((branch (first A)).run ⟨flag, x, y, ⟨⟩⟩).1 = x := by cases flag <;> rfl
+  (ok ⟨flag, x, y, ⟨⟩⟩ ⟨right⟩).down.trans fixed.symm
 
-def equalFields (flag : Val Tag) (x y : Val A) (e : x ≡ y) :
+theorem equalFields (flag : Val Tag) (x y : Val A) (e : x = y) :
     let ρ : Env [Tag, A, A] := ⟨flag, x, y, ⟨⟩⟩
-    ((branch (second A)).run ρ).1 ≡ ((branch (first A)).run ρ).1 :=
+    ((branch (second A)).run ρ).1 = ((branch (first A)).run ρ).1 :=
   sameFirst flag x y (fun _ => e)
 
 /-- A producer can meet the unrestricted demand while consuming its flag. -/
@@ -183,23 +182,23 @@ def alwaysLeft : Producer Tag [Tag] :=
 
 def alwaysLeftMeets (A : Ty) :
     Container.Evidence ((flagLens A).demand (keepFirst A (fun _ => Unit))) alwaysLeft.run :=
-  demandSufficient alwaysLeft _ fun ⟨t, _⟩ _ e => by cases t <;> exact nomatch e.toEq
+  demandSufficient alwaysLeft _ fun ⟨t, _⟩ _ e => by cases t <;> exact nomatch e
 
 /-- With unrestricted callers, the same flag can arrive alongside distinct
 fields. The producer cannot safely select the right arm on any input. -/
-def onlyLeft (p : Producer Tag [Tag])
+theorem onlyLeft (p : Producer Tag [Tag])
     (ok : Container.Evidence ((flagLens Tag).demand (keepFirst Tag (fun _ => Unit))) p.run)
-    (t : Val Tag) : p.run ⟨t, ⟨⟩⟩ ≡ Sum.inl () := by
+    (t : Val Tag) : p.run ⟨t, ⟨⟩⟩ = Sum.inl () := by
   cases e : p.run ⟨t, ⟨⟩⟩ with
-  | inl _ => exact .refl
+  | inl _ => rfl
   | inr _ =>
-    nomatch (demandNecessary p (fun _ => Unit) ok
-      ⟨t, Sum.inl (), Sum.inr (), ⟨⟩⟩ () (e ▸ .refl)).toEq
+    nomatch demandNecessary p (fun _ => Unit) ok
+      ⟨t, Sum.inl (), Sum.inr (), ⟨⟩⟩ () e
 
 /-! Both direct sends remove the tensor elimination and preserve the sum. -/
 
 private def straight : Candidate (tests (A := Tag) sum) (program (first Tag) (first Tag)) :=
-  ⟨send (first Tag), fun _ => .refl⟩
+  ⟨send (first Tag), fun _ => rfl⟩
 
 private def reversed : Candidate (tests (A := Tag) sum) (program (first Tag) (first Tag)) :=
   ⟨send (second Tag), swapped.correct⟩
@@ -211,15 +210,15 @@ private def consumerCost {T : Ty} {Γ : Ctx} : Consumer T Γ → Nat
 private def cost {Γ : Ctx} : Command Γ → Nat
   | .cut _ _ c => consumerCost c
 
-def cheaperTie :
+theorem cheaperTie :
     let m := Candidate.choose cost [reversed, straight]
-    (m.winner.term ≡ send (second Tag)) × (m.position ≡ .there .here) :=
-  ⟨.refl, .refl⟩
+    (m.winner.term = send (second Tag)) ∧ (m.position = .there .here) :=
+  ⟨rfl, rfl⟩
 
-def uniqueLast :
+theorem uniqueLast :
     let m := Candidate.choose cost [swapped, straight]
-    (m.winner.term ≡ send (first Tag)) × (m.position ≡ .there (.there .here)) ×
-      PLift (cost m.winner.term ≤ cost swapped.term) :=
-  ⟨.refl, .refl, (Candidate.choose cost [swapped, straight]).least swapped (.there .here)⟩
+    (m.winner.term = send (first Tag)) ∧ (m.position = .there (.there .here)) ∧
+      (cost m.winner.term ≤ cost swapped.term) :=
+  ⟨rfl, rfl, (Candidate.choose cost [swapped, straight]).least swapped (.there .here)⟩
 
 end Sonatina.Checks.Hole

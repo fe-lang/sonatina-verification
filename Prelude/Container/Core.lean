@@ -1,4 +1,4 @@
-import Prelude.Identity
+import Prelude.Iso
 
 /-!
 # Containers, extensions, and morphisms
@@ -10,33 +10,6 @@ Its extension at a type `α` is `C.Ext α = (s : C.Shape) × (C.Pos s → α)`: 
 each position. The shapes, the positions, and the values have independent universe levels. A
 morphism `Hom C D` has a map of the shapes and a backward map of the positions, and
 `Hom.apply` is its action on an extension.
-
-```lean
-abbrev binary : Container where
-  Shape := Unit
-  Pos _ := Fin 2
-
-def operands : binary.Ext Nat := ⟨(), fun _ => 3⟩
-
-example : (binary.map (fun n => n + 1) operands).2 ⟨0, by decide⟩ ≡ 4 := .refl
-```
-
-A signature that is an `abbrev` shows its types of shapes and of positions to Lean's instance
-search.
-
-## Constructions
-
-Each construction has a conversion between its extension and the extensions of its parts.
-
-* `Container.const α` has a shape in `α` and no position.
-* `Container.identity` has one shape and one position.
-* `C.sum D` has the extension `Sum (C.Ext α) (D.Ext α)`, by `sumIn`, `sumOut`, and `sumIso`.
-* `C.product D` has the extension `C.Ext α × D.Ext α`, by `productIn` and `productOut`.
-* `C.comp D` has the extension `C.Ext (D.Ext α)`, by `flatten`, `unflatten`, and `compIso`.
-* `Container.sigma F` is the sum of a family, with `Hom.inj` and `Hom.copair`.
-
-`Hom.comp` is the action of two morphisms on a composite, and `Hom.unitLeft`, `Hom.unitRight`,
-and `Hom.assoc` are the unit and associativity morphisms of composition.
 -/
 
 set_option autoImplicit false
@@ -69,12 +42,12 @@ universes. -/
 def map (f : α → β) (x : C.Ext α) : C.Ext β :=
   ⟨x.1, fun i => f (x.2 i)⟩
 
-/-- The map by the identity function is the identity, as an identity in `Type`. -/
-def mapId (x : C.Ext α) : C.map id x ≡ x := .refl
+/-- The map by the identity function is the identity. -/
+theorem mapId (x : C.Ext α) : C.map id x = x := rfl
 
-/-- The map by a composite is the composite of the maps, as an identity in `Type`. -/
-def mapComp (f : α → β) (g : β → γ) (x : C.Ext α) :
-    C.map g (C.map f x) ≡ C.map (g ∘ f) x := .refl
+/-- The map by a composite is the composite of the maps. -/
+theorem mapComp (f : α → β) (g : β → γ) (x : C.Ext α) :
+    C.map g (C.map f x) = C.map (g ∘ f) x := rfl
 
 /-- Lean's `Functor` interface of an extension, with `map`. -/
 instance : Functor C.Ext where
@@ -122,25 +95,25 @@ def apply (f : Hom C D) (x : C.Ext α) : D.Ext α :=
   ⟨f.shape x.1, fun i => x.2 (f.position x.1 i)⟩
 
 /-- The action of a morphism commutes with a map of the values. -/
-def natural (f : Hom C D) (g : α → β) (x : C.Ext α) :
-    f.apply (C.map g x) ≡ D.map g (f.apply x) := .refl
+theorem natural (f : Hom C D) (g : α → β) (x : C.Ext α) :
+    f.apply (C.map g x) = D.map g (f.apply x) := rfl
 
 /-- The identity morphism is a left unit of composition. -/
-def idTrans (f : Hom C D) : (id C).trans f ≡ f := .refl
+theorem idTrans (f : Hom C D) : (id C).trans f = f := rfl
 
 /-- The identity morphism is a right unit of composition. -/
-def transId (f : Hom C D) : f.trans (id D) ≡ f := .refl
+theorem transId (f : Hom C D) : f.trans (id D) = f := rfl
 
 /-- Composition of morphisms is associative. -/
-def transAssoc {F : Container} (f : Hom C D) (g : Hom D E) (h : Hom E F) :
-    (f.trans g).trans h ≡ f.trans (g.trans h) := .refl
+theorem transAssoc {F : Container} (f : Hom C D) (g : Hom D E) (h : Hom E F) :
+    (f.trans g).trans h = f.trans (g.trans h) := rfl
 
 /-- The action of the identity morphism is the identity. -/
-def applyId (x : C.Ext α) : (id C).apply x ≡ x := .refl
+theorem applyId (x : C.Ext α) : (id C).apply x = x := rfl
 
 /-- The action of a composite is the composite of the actions. -/
-def applyTrans (f : Hom C D) (g : Hom D E) (x : C.Ext α) :
-    (f.trans g).apply x ≡ g.apply (f.apply x) := .refl
+theorem applyTrans (f : Hom C D) (g : Hom D E) (x : C.Ext α) :
+    (f.trans g).apply x = g.apply (f.apply x) := rfl
 
 end Hom
 
@@ -194,17 +167,16 @@ def sumOut : (C.sum D).Ext α → Sum (C.Ext α) (D.Ext α)
   | ⟨.inl s, f⟩ => .inl ⟨s, fun i => f ⟨i⟩⟩
   | ⟨.inr s, f⟩ => .inr ⟨s, fun i => f ⟨i⟩⟩
 
-/-- The extension of a sum is the sum of the extensions. The fields `invTo` and `toInv` are
-the round-trip identities of `sumIn` and `sumOut`. -/
+/-- The extension of a sum is the sum of the extensions. -/
 def sumIso : Iso (Sum (C.Ext α) (D.Ext α)) ((C.sum D).Ext α) where
   to := sumIn
   inv := sumOut
   invTo
-    | .inl _ => .refl
-    | .inr _ => .refl
+    | .inl _ => rfl
+    | .inr _ => rfl
   toInv
-    | ⟨.inl _, _⟩ => .refl
-    | ⟨.inr _, _⟩ => .refl
+    | ⟨.inl _, _⟩ => rfl
+    | ⟨.inr _, _⟩ => rfl
 
 /-- A pair of extensions of two containers, as an extension of their product. -/
 def productIn (x : C.Ext α × D.Ext α) : (C.product D).Ext α :=
@@ -216,9 +188,8 @@ def productIn (x : C.Ext α × D.Ext α) : (C.product D).Ext α :=
 def productOut (x : (C.product D).Ext α) : C.Ext α × D.Ext α :=
   (⟨x.1.1, fun i => x.2 (.inl i)⟩, ⟨x.1.2, fun i => x.2 (.inr i)⟩)
 
-/-- The first round trip of the product is an identity. The second round trip is the agreement
-`productInOut`. -/
-def productOutIn (x : C.Ext α × D.Ext α) : productOut (productIn x) ≡ x := .refl
+/-- The first round trip of the product holds by computation. -/
+theorem productOutIn (x : C.Ext α × D.Ext α) : productOut (productIn x) = x := rfl
 
 /-- Flatten two layers into the composite container. -/
 def flatten (x : C.Ext (D.Ext α)) : (C.comp D).Ext α :=
@@ -229,14 +200,13 @@ def unflatten (x : (C.comp D).Ext α) : C.Ext (D.Ext α) :=
   ⟨x.1.1, fun i => ⟨x.1.2 i, fun j => x.2 ⟨i, j⟩⟩⟩
 
 /-- The extension of a composite is the extension of the outer container at the extension of
-the inner container. The fields `invTo` and `toInv` are the round-trip identities of `flatten`
-and `unflatten`. -/
+the inner container. -/
 def compIso : Iso (C.Ext (D.Ext α)) ((C.comp D).Ext α) :=
-  ⟨flatten, unflatten, fun _ => .refl, fun _ => .refl⟩
+  ⟨flatten, unflatten, fun _ => rfl, fun _ => rfl⟩
 
 /-- A map of the values of a composite is the map through the two layers. -/
-def flattenMap (f : α → β) (x : C.Ext (D.Ext α)) :
-    flatten (C.map (D.map f) x) ≡ (C.comp D).map f (flatten x) := .refl
+theorem flattenMap (f : α → β) (x : C.Ext (D.Ext α)) :
+    flatten (C.map (D.map f) x) = (C.comp D).map f (flatten x) := rfl
 
 namespace Hom
 
@@ -283,13 +253,11 @@ def copair (f : (i : ι) → Hom (F i) D) : Hom (sigma F) D where
   shape a := (f a.1).shape a.2
   position a := (f a.1).position a.2
 
-/-- The copairing after the inclusion of one member is the morphism at that index. This
-identity and `copairInj` are the two equations of the coproduct, and each holds by
-computation. -/
-def injCopair (f : (i : ι) → Hom (F i) D) (i : ι) : (inj F i).trans (copair f) ≡ f i := .refl
+/-- The copairing after the inclusion of one member is the morphism at that index. -/
+theorem injCopair (f : (i : ι) → Hom (F i) D) (i : ι) : (inj F i).trans (copair f) = f i := rfl
 
 /-- A morphism out of a family sum is the copairing of its restrictions. -/
-def copairInj (f : Hom (sigma F) D) : copair (fun i => (inj F i).trans f) ≡ f := .refl
+theorem copairInj (f : Hom (sigma F) D) : copair (fun i => (inj F i).trans f) = f := rfl
 
 end Hom
 

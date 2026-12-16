@@ -12,48 +12,47 @@ universe k v f r x a
 namespace Sonatina.Checks.StateSeparation
 
 open Prelude Prelude.Container
-open scoped Prelude
 
 /-! ### Partial-map separation -/
 
-def checkFrameFreeHigh {a b c : Option (ULift.{1} Nat)} (j : PRSA.Join a b c) (h : a ≠ none) :
-    b ≡ none :=
+theorem checkFrameFreeHigh {a b c : Option (ULift.{1} Nat)} (j : PRSA.Join a b c) (h : a ≠ none) :
+    b = none :=
   PMap.frameFree j h
 
-def checkSetSepUpdated (v w u : Nat) :
+theorem checkSetSepUpdated (v w u : Nat) :
     ((PMap.setSep (A := fun _ : Bool => Nat)
-      (PMap.singleSep true v (PMap.single false w) .refl) true u .refl) false) ≡
-      .refl :=
-  .refl
+      (PMap.singleSep true v (PMap.single false w) rfl) true u rfl) false) =
+      ⟨⟨rfl⟩⟩ :=
+  rfl
 
-def checkSetSepUpdatedTrue (v w u : Nat) :
+theorem checkSetSepUpdatedTrue (v w u : Nat) :
     ((PMap.setSep (A := fun _ : Bool => Nat)
-      (PMap.singleSep true v (PMap.single false w) .refl) true u .refl) true) ≡
-      .refl :=
-  .refl
+      (PMap.singleSep true v (PMap.single false w) rfl) true u rfl) true) =
+      ⟨⟨rfl⟩⟩ :=
+  rfl
 
-def checkSetSepRead (w u : Nat) :
-    ((PMap.single (A := fun _ : Bool => Nat) false w).set true u) true ≡ some u :=
-  .refl
+theorem checkSetSepRead (w u : Nat) :
+    ((PMap.single (A := fun _ : Bool => Nat) false w).set true u) true = some u :=
+  rfl
 
 def checkHighHeapSingle (k : ULift.{1} Nat) (v : ULift.{1} Nat) :
     Heap.PointsTo k v (PMap.single k v) :=
   Heap.PointsTo.single k v
 
-def checkPMapSetSame (p : PMap (fun _ : Bool => Nat)) (i : Bool) (v : Nat) :
-    p.set i v i ≡ some v :=
+theorem checkPMapSetSame (p : PMap (fun _ : Bool => Nat)) (i : Bool) (v : Nat) :
+    p.set i v i = some v :=
   PMap.set_same p i v
 
-def checkPMapSetOther (p : PMap (fun _ : Bool => Nat)) {i j : Bool} (h : Refute (j ≡ i)) (v : Nat) :
-    p.set i v j ≡ p j :=
+theorem checkPMapSetOther (p : PMap (fun _ : Bool => Nat)) {i j : Bool} (h : j ≠ i) (v : Nat) :
+    p.set i v j = p j :=
   PMap.set_other p h v
 
-def checkPMapSingleSame (i : Bool) (v : Nat) :
-    PMap.single (A := fun _ : Bool => Nat) i v i ≡ some v :=
+theorem checkPMapSingleSame (i : Bool) (v : Nat) :
+    PMap.single (A := fun _ : Bool => Nat) i v i = some v :=
   PMap.single_same (A := fun _ : Bool => Nat) i v
 
-def checkPMapSingleOther {i j : Bool} (h : Refute (j ≡ i)) (v : Nat) :
-    PMap.single (A := fun _ : Bool => Nat) i v j ≡ none :=
+theorem checkPMapSingleOther {i j : Bool} (h : j ≠ i) (v : Nat) :
+    PMap.single (A := fun _ : Bool => Nat) i v j = none :=
   PMap.single_other (A := fun _ : Bool => Nat) h v
 
 /-! ### Framed heap load, store, separation refutation, and commutation -/
@@ -67,35 +66,35 @@ def checkLoadUnder {F : Heap Nat Nat → Type f} (k w : Nat) {p : Heap Nat Nat}
 
 example (w : Nat) :
     (Heap.loadUnder (k := 5) (w := w) (F := PRSA.Emp)
-      { px := fun _ => .refl
+      { px := ⟨fun _ => rfl⟩
         sep := PRSA.idRight (PMap.single (A := fun _ : Nat => Nat) 5 w)
-        qx := fun _ => .refl } id).1.down ≡ .refl :=
-  .refl
+        qx := ⟨fun _ => rfl⟩ } id).1 = ⟨rfl⟩ :=
+  rfl
 
 def checkStoreUnder {F : Heap Nat Nat → Type f} (k w v : Nat) {p : Heap Nat Nat}
     (h : PRSA.Star (Heap.PointsTo k w) F p) :
     Heap.StoreOk (PRSA.Star (Heap.PointsTo k v) F) (Heap.machine (.store k v, p)) :=
   Heap.storeUnder v h id
 
-def checkDisjointKeys {i j v₁ v₂ : Nat} {p : Heap Nat Nat}
-    (h : PRSA.Star (Heap.PointsTo i v₁) (Heap.PointsTo j v₂) p) : Refute (i ≡ j) :=
+theorem checkDisjointKeys {i j v₁ v₂ : Nat} {p : Heap Nat Nat}
+    (h : PRSA.Star (Heap.PointsTo i v₁) (Heap.PointsTo j v₂) p) : i ≠ j :=
   Heap.pointsToStarNe h
 
-def checkCollidingKeysEmpty {v₁ v₂ : Nat} {p : Heap Nat Nat}
-    (h : PRSA.Star (Heap.PointsTo 5 v₁) (Heap.PointsTo 5 v₂) p) : Empty :=
-  Heap.pointsToStarNe h .refl
+theorem checkCollidingKeysEmpty {v₁ v₂ : Nat} {p : Heap Nat Nat}
+    (h : PRSA.Star (Heap.PointsTo 5 v₁) (Heap.PointsTo 5 v₂) p) : False :=
+  Heap.pointsToStarNe h rfl
 
 def checkJoinExclusiveEmpty {x y : Nat} {c : Option Nat} (j : PRSA.Join (some x) (some y) c) :
     Empty :=
   j.elim
 
-def checkCommute {α : Type a} {i j v₁ v₂ : Nat} {p : Heap Nat Nat}
+theorem checkCommute {α : Type a} {i j v₁ v₂ : Nat} {p : Heap Nat Nat}
     (h : PRSA.Star (Heap.PointsTo i v₁) (Heap.PointsTo j v₂) p) (v : Nat) :
     (Heap.machine (K := Nat) (V := Nat)).congruence (α := α) |>.Commute (.store i v) (.load j) :=
   Heap.commuteOfStar h v
 
-example : Heap.machine (.load 7, PMap.single (A := fun _ : Nat => Nat) 5 42) ≡ Sum.inl () :=
-  .refl
+example : Heap.machine (.load 7, PMap.single (A := fun _ : Nat => Nat) 5 42) = Sum.inl () :=
+  rfl
 
 def checkPointsToResp {k v : Nat} {a b : Heap Nat Nat}
     (e : PRSA.Eqv a b) (h : Heap.PointsTo k v a) : Heap.PointsTo k v b :=
@@ -107,25 +106,23 @@ variable {K : Type k} {V : Type v} [DecidableEq K]
   {k : K} {w : V} {F : Heap K V → Type f} {p : Heap K V}
 
 def checkLoadOkElim (h : PRSA.Star (Heap.PointsTo k w) F p) :
-    (res : V × Heap K V) × (Heap.machine (.load k, p) ≡ .inr res) ×
-      ULift.{v} (res.1 ≡ w) × ULift.{v} (PRSA.Star (Heap.PointsTo k w) F res.2) :=
+    Heap.LoadOk.Witness w (PRSA.Star (Heap.PointsTo k w) F) (Heap.machine (.load k, p)) :=
   Heap.LoadOk.elim (Heap.loadUnder h id)
 
 def checkStoreOkElim (v : V) (h : PRSA.Star (Heap.PointsTo k w) F p) :
-    (res : PUnit.{v + 1} × Heap K V) × (Heap.machine (.store k v, p) ≡ .inr res) ×
-      PRSA.Star (Heap.PointsTo k v) F res.2 :=
+    Heap.StoreOk.Witness (PRSA.Star (Heap.PointsTo k v) F) (Heap.machine (.store k v, p)) :=
   Heap.StoreOk.elim (Heap.storeUnder v h id)
 
 end Elimination
 
-def checkMachineLoadStar {k w : Nat} {F : Heap Nat Nat → Type f} {p : Heap Nat Nat}
+theorem checkMachineLoadStar {k w : Nat} {F : Heap Nat Nat → Type f} {p : Heap Nat Nat}
     (h : PRSA.Star (Heap.PointsTo k w) F p) :
-    Heap.machine (.load k, p) ≡ .inr (w, p) :=
+    Heap.machine (.load k, p) = .inr (w, p) :=
   Heap.machine_load_of_star h
 
-def checkMachineStoreStar {k w : Nat} (v : Nat) {F : Heap Nat Nat → Type f} {p : Heap Nat Nat}
+theorem checkMachineStoreStar {k w : Nat} (v : Nat) {F : Heap Nat Nat → Type f} {p : Heap Nat Nat}
     (h : PRSA.Star (Heap.PointsTo k w) F p) :
-    Heap.machine (.store k v, p) ≡ .inr (⟨⟩, PMap.set p k v) :=
+    Heap.machine (.store k v, p) = .inr (⟨⟩, PMap.set p k v) :=
   Heap.machine_store_of_star v h
 
 def checkLoadUnderEq {k w : Nat} {F : Heap Nat Nat → Type f} {p : Heap Nat Nat}
@@ -146,42 +143,42 @@ section IteratedChecks
 
 variable {R : Type r} [PRSA R] {X : Type x}
 
-def checkFocusUnfocusHere (P : X → R → Type a) (x : X) (xs : List X) {r : R}
+theorem checkFocusUnfocusHere (P : X → R → Type a) (x : X) (xs : List X) {r : R}
     (h : Stars P (x :: xs) r) :
-    Stars.unfocus P (x :: xs) .here (Stars.focus P (x :: xs) .here h) ≡ h :=
+    Stars.unfocus P (x :: xs) .here (Stars.focus P (x :: xs) .here h) = h :=
   Stars.unfocusFocus_here P x xs h
 
 def threeHeap : Heap Nat Nat :=
   (((PMap.single (A := fun _ : Nat => Nat) 30 31).set 20 21).set 10 11)
 
 def threeStars : Stars (fun k => Heap.PointsTo k (k + 1)) [10, 20, 30] threeHeap :=
-  { px := fun _ => .refl
-    sep := PMap.singleSep 10 11 ((PMap.single 30 31).set 20 21) .refl
+  { px := ⟨fun _ => rfl⟩
+    sep := PMap.singleSep 10 11 ((PMap.single 30 31).set 20 21) rfl
     qx :=
-      { px := fun _ => .refl
-        sep := PMap.singleSep 20 21 (PMap.single 30 31) .refl
+      { px := ⟨fun _ => rfl⟩
+        sep := PMap.singleSep 20 21 (PMap.single 30 31) rfl
         qx :=
-          { px := fun _ => .refl
+          { px := ⟨fun _ => rfl⟩
             sep := PRSA.idRight (PMap.single 30 31)
-            qx := ⟨PRSA.eqvRefl (fun _ => none)⟩ } } }
+            qx := ⟨⟨PRSA.eqvRefl (fun _ => none)⟩⟩ } } }
 
-def checkUnfocusThereAllCells :
+theorem checkUnfocusThereAllCells :
     let rt :=
       Stars.unfocus (fun k => Heap.PointsTo k (k + 1)) [10, 20, 30] (.there .here)
         (Stars.focus (fun k => Heap.PointsTo k (k + 1)) [10, 20, 30] (.there .here) threeStars)
-    (rt.px 10, rt.qx.px 20, rt.qx.qx.px 30) ≡ (.refl, .refl, .refl) :=
-  .refl
+    (rt.left 10 = some 11) ∧ (rt.qx.left 20 = some 21) ∧ (rt.qx.qx.left 30 = some 31) :=
+  ⟨rfl, rfl, rfl⟩
 
-def checkFocusThereValue :
-    ((Stars.focus (fun k => Heap.PointsTo k (k + 1)) [10, 20, 30] (.there .here)
-      threeStars).px 20) ≡ .refl :=
-  .refl
+theorem checkFocusThereValue :
+    (Stars.focus (fun k => Heap.PointsTo k (k + 1)) [10, 20, 30] (.there .here)
+      threeStars).left 20 = some 21 :=
+  rfl
 
-def checkUnfocusThereValue :
-    ((Stars.unfocus (fun k => Heap.PointsTo k (k + 1)) [10, 20, 30] (.there .here)
+theorem checkUnfocusThereValue :
+    (Stars.unfocus (fun k => Heap.PointsTo k (k + 1)) [10, 20, 30] (.there .here)
       (Stars.focus (fun k => Heap.PointsTo k (k + 1)) [10, 20, 30] (.there .here)
-        threeStars)).qx.px 20) ≡ .refl :=
-  .refl
+        threeStars)).qx.left 20 = some 21 :=
+  rfl
 
 def checkStarsMapWith :
     Stars (fun k s => ULift.{1} (Heap.PointsTo k (k + 1) s)) [10, 20, 30] threeHeap :=
@@ -340,19 +337,19 @@ def kept (b : Nat) : Heap Bool Nat := PMap.single true b
 def whole (a b : Nat) : Heap Bool Nat := (kept b).set false a
 
 def split (a b : Nat) : PRSA.Sep (sent a) (kept b) (whole a b) :=
-  PMap.singleSep (A := fun _ : Bool => Nat) false a (kept b) .refl
+  PMap.singleSep (A := fun _ : Bool => Nat) false a (kept b) rfl
 
 private def readDiscard (key : Bool) : Free (Heap.container Bool Nat) Unit :=
   .request (.load key) fun _ => .pure ()
 
-def indistinguishable (a b : Nat) :
-    Heap.machine.run (readDiscard false) (whole a b) ≡
-    Heap.machine.run (readDiscard true) (whole a b) := .refl
+theorem indistinguishable (a b : Nat) :
+    Heap.machine.run (readDiscard false) (whole a b) =
+    Heap.machine.run (readDiscard true) (whole a b) := rfl
 
-def allowed (a : Nat) :
-    Heap.machine.run (readDiscard false) (sent a) ≡ .inr ((), sent a) := .refl
+theorem allowed (a : Nat) :
+    Heap.machine.run (readDiscard false) (sent a) = .inr ((), sent a) := rfl
 
-def denied (a : Nat) : Heap.machine.run (readDiscard true) (sent a) ≡ .inl () := .refl
+theorem denied (a : Nat) : Heap.machine.run (readDiscard true) (sent a) = .inl () := rfl
 
 /-- Locality holds even for the call that fails on the sent heap. -/
 def stillLocal (a b : Nat) :
@@ -365,10 +362,10 @@ def onlyOwn (a b : Nat) :
     FreeDep (outside (kept b)) (fun _ => Unit) ((readDiscard false).thread (whole a b)) :=
   avoids (readDiscard false) (split a b) (allowed a)
 
-def cannotPeek (a b : Nat)
+theorem cannotPeek (a b : Nat)
     (h : FreeDep (outside (kept b)) (fun _ => Unit) ((readDiscard true).thread (whole a b))) :
-    Empty :=
-  Identity.someNotNone h.parts.1
+    False :=
+  nomatch h.parts.1.down
 
 end HiddenRead
 

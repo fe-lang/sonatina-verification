@@ -12,13 +12,12 @@ universe s p o a i w
 namespace Sonatina.Checks.Sharing
 
 open Prelude Prelude.Container Sonatina.Contextual Sonatina.Sharing
-open scoped Prelude
 
 /-- The reverse label map would have to send one label to both original destinations. -/
-def noSplit {C : Container.{s, p}} {O : Type o} {old : Bool → Section C} {body : Section C}
+theorem noSplit {C : Container.{s, p}} {O : Type o} {old : Bool → Section C} {body : Section C}
     {p : Bool → C.Shape → Type a} {obs : Bool → (x : C.Shape) → C.Pos x → O}
-    (a : Arrow p obs (single Bool body) (duplicated old)) : Empty :=
-  Bool.noConfusion ((a.commutes true).symm.trans (a.commutes false)).toEq
+    (a : Arrow p obs (single Bool body) (duplicated old)) : False :=
+  Bool.noConfusion ((a.commutes true).symm.trans (a.commutes false))
 
 abbrev bit : Container where
   Shape := Bool
@@ -26,23 +25,23 @@ abbrev bit : Container where
 
 def requireBit (i : Bool) : DepPoly bit where
   Pre _ := Unit
-  Post _ _ y := y ≡ i
+  Post _ _ y := PLift (y = i)
 
 /-- Each original body exists. -/
-def separate (i : Bool) : Evidence (requireBit i) (fun _ => i) := fun _ _ => .refl
+def separate (i : Bool) : Evidence (requireBit i) (fun _ => i) := fun _ _ => ⟨rfl⟩
 
 /-- Same entry shape, same real input, incompatible demands. -/
-def cannotShare (body : Section bit) : Refute (Evidence (shared requireBit) body) :=
-  fun h => Bool.noConfusion ((h false ⟨true, ()⟩).symm.trans (h false ⟨false, ()⟩)).toEq
+theorem cannotShare (body : Section bit) : Evidence (shared requireBit) body → False :=
+  fun h => Bool.noConfusion ((h false ⟨true, ()⟩).down.symm.trans (h false ⟨false, ()⟩).down)
 
 /-- If each incoming edge supplies its own bit as data, a single body suffices. -/
-def admitted (i x : Bool) : Type := x ≡ i
+def admitted (i x : Bool) : Type := PLift (x = i)
 
-def canShare :
+theorem canShare :
     Equivalent (tests (C := bit) admitted (fun _ _ v => v))
       (fun i _ => i) (fun _ x => x) :=
   sound (C := bit) admitted (fun _ _ v => v) (fun i _ => i) (fun x => x)
-    (fun _ c => c.2.symm)
+    (fun _ c => ⟨c.2.down.symm⟩)
 
 def checkedMerge :
     Arrow (C := bit) admitted (fun _ _ v => v)
@@ -85,10 +84,10 @@ def observer (site : I → Tag) (i : I) (_ : Unit) := sees (site i)
 def needs (site : I → Tag) :=
   shared (obligation (C := call) (fun _ _ => Unit) (observer site) (original site))
 
-def agrees (i t : Tag) := sees i (nextTag i) ≡ sees i t
+def agrees (i t : Tag) : Type := PLift (sees i (nextTag i) = sees i t)
 
 def checkSite (i t : Tag) : Dec (agrees i t) :=
-  Prelude.decideEq (sees i (nextTag i)) (sees i t)
+  Dec.ofDecidable (sees i (nextTag i) = sees i t)
 
 def checkAll (site : I → Tag) (t : Tag) (d : Dec ((i : I) → agrees (site i) t)) :
     Dec (Evidence (needs site) (emit t)) :=
@@ -117,21 +116,21 @@ def chosen {s : DepPoly call} (d : Dec (Selection emit s pool)) : Option Tag :=
   | .yes w => some w.1.code
   | .no _ => none
 
-def ab : chosen (tryPair a b) ≡ some c := .refl
-def bc : chosen (tryPair b c) ≡ some a := .refl
-def ca : chosen (tryPair c a) ≡ some b := .refl
+theorem ab : chosen (tryPair a b) = some c := rfl
+theorem bc : chosen (tryPair b c) = some a := rfl
+theorem ca : chosen (tryPair c a) = some b := rfl
 
 def triple := select (run := emit) (spec := needs (I := Tag) id) checkTriple pool
 
-def rejected : triple.isYes ≡ false := .refl
+theorem rejected : triple.isYes = false := rfl
 
 /-- Use the evidence returned by search to justify the change of destinations. -/
-def extract {W : Type w} (d : Dec W) : d.isYes ≡ true → W :=
+def extract {W : Type w} (d : Dec W) : d.isYes = true → W :=
   match d with
   | .yes w => fun _ => w
-  | .no _ => fun h => nomatch h.toEq
+  | .no _ => fun h => nomatch h
 
-def selectedAB := (extract (tryPair a b) .refl).1
+def selectedAB := (extract (tryPair a b) rfl).1
 
 def mergeAB :
     Arrow (C := call) (fun _ _ => Unit) (observer (pairSites a b))
@@ -139,11 +138,11 @@ def mergeAB :
   selectedAB.mergeArrow
 
 /-- The obstruction holds for any total provider, independently of the candidate pool. -/
-def conflicts (t : Tag) : Refute (agrees t t) :=
+theorem conflicts (t : Tag) : agrees t t → False :=
   match t with
-  | a | b | c => fun h => Bool.noConfusion h.toEq
+  | a | b | c => fun h => Bool.noConfusion h.down
 
-def impossible (body : Section call) : Refute (Evidence (needs (I := Tag) id) body) :=
+theorem impossible (body : Section call) : Evidence (needs (I := Tag) id) body → False :=
   fun h => conflicts (body ()) (h () ⟨body (), ()⟩)
 
 /-! A first step can coalesce a and b, leaving c alone. The second step would
@@ -165,14 +164,14 @@ def siteProof (i : Tag) : Evidence (req i) (bodies (group i)) :=
   match i with
   | a => fun x pre => selectedAB.evidence x ⟨false, pre⟩
   | b => fun x pre => selectedAB.evidence x ⟨true, pre⟩
-  | c => fun _ _ => .refl
+  | c => fun _ _ => ⟨rfl⟩
 
 abbrev Change := Arrow (C := call) (I := Tag) (fun _ _ => Unit) (observer id)
 
 def firstStep : Change source partialMerge :=
   regroup source group bodies (gatherAt group (S := req) (bodies := bodies) siteProof)
 
-def noSecondStep (body : Section call) : Refute (Change partialMerge (single Tag body)) :=
+theorem noSecondStep (body : Section call) : Change partialMerge (single Tag body) → False :=
   fun step => impossible body (complete (C := call) (fun _ _ => Unit)
     (observer id) source.run body (firstStep.trans step).correct)
 

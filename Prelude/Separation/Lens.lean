@@ -35,42 +35,42 @@ abbrev trans (l : Lens P Q) (m : Lens Q T) : Lens P T :=
 
 abbrev send (l : Lens P Q) {t : R} (s : P.Issue t) : Q.Issue t := (l t s).1
 
-def idTrans (l : Lens P Q) : (id P).trans l ≡ l := .refl
-def transId (l : Lens P Q) : l.trans (id Q) ≡ l := .refl
-def transAssoc (l : Lens P Q) (m : Lens Q T) (n : Lens T U) :
-    (l.trans m).trans n ≡ l.trans (m.trans n) := .refl
+theorem idTrans (l : Lens P Q) : (id P).trans l = l := rfl
+theorem transId (l : Lens P Q) : l.trans (id Q) = l := rfl
+theorem transAssoc (l : Lens P Q) (m : Lens Q T) (n : Lens T U) :
+    (l.trans m).trans n = l.trans (m.trans n) := rfl
 
-def homTrans (l : Lens P Q) (m : Lens Q T) (t : R) :
-    (l.trans m).hom t ≡ (l.hom t).trans (m.hom t) := .refl
+theorem homTrans (l : Lens P Q) (m : Lens Q T) (t : R) :
+    (l.trans m).hom t = (l.hom t).trans (m.hom t) := rfl
 
 /-- Keep the caller's continuation. Supply the reply chosen by the backward map. -/
 def apply (l : Lens P Q) (a : P.Step X t) : Q.Step X t :=
   let z := (P.expose X t).to a
   (Q.expose X t).inv (z.comp (fun u => u) (l t z.1))
 
-def applyId (a : P.Step X t) : (id P).apply a ≡ a := .refl
+theorem applyId (a : P.Step X t) : (id P).apply a = a := rfl
 
-def applyTrans (l : Lens P Q) (m : Lens Q T) (a : P.Step X t) :
-    (l.trans m).apply a ≡ m.apply (l.apply a) := .refl
+theorem applyTrans (l : Lens P Q) (m : Lens Q T) (a : P.Step X t) :
+    (l.trans m).apply a = m.apply (l.apply a) := rfl
 
 /-- Translating a caller or wrapping its provider gives the same next index
 and result, for every returning provider. -/
-def runApply (l : Lens P Q) (a : P.Step X t) (p : Container.Section (Q.signature t)) :
-    run (l.apply a) p ≡ run a ((l.hom t).run p) := .refl
+theorem runApply (l : Lens P Q) (a : P.Step X t) (p : Container.Section (Q.signature t)) :
+    run (l.apply a) p = run a ((l.hom t).run p) := rfl
 
 /-- It suffices to compare the outgoing issue and backward routing at this
 call site. No equality of functions or of unrelated issues is needed. -/
-def runAgreement {l m : Lens P Q} (a : P.Step X t)
+theorem runAgreement {l m : Lens P Q} (a : P.Step X t)
     (same : Container.Ext.Agreement (Q.signature t)
       ((l.hom t).component ⟨a.px, a.sep⟩) ((m.hom t).component ⟨a.px, a.sep⟩))
     (p : Container.Section (Q.signature t)) :
-    run (l.apply a) p ≡ run (m.apply a) p :=
-  Identity.cong (fun d : (P.signature t).Pos ⟨a.px, a.sep⟩ =>
+    run (l.apply a) p = run (m.apply a) p :=
+  congrArg (fun d : (P.signature t).Pos ⟨a.px, a.sep⟩ =>
     Sigma.mk (β := X) d.1 (a.qx d.2.split d.2.value))
-    (same.run (f := p) (g := p) (fun _ => .refl))
+    (same.run (f := p) (g := p) (fun _ => rfl))
 
-def natural (l : Lens P Q) (g : (u : R) → X u → Y u) (a : P.Step X t) :
-    l.apply (P.mapStep g a) ≡ Q.mapStep g (l.apply a) := .refl
+theorem natural (l : Lens P Q) (g : (u : R) → X u → Y u) (a : P.Step X t) :
+    l.apply (P.mapStep g a) = Q.mapStep g (l.apply a) := rfl
 
 /-- A verified morphism at each input index. The underlying lens preserves
 the resumption index of each reply. -/
@@ -94,9 +94,9 @@ def check (f : l.Lift A B) {D : (u : R) → X u → Type v} {a : P.Step X t}
   let s := ((P.expose X t).to a).1
   w.comp ((l.hom t).position s) (f t s w.1)
 
-def checkTrans (f : l.Lift A B) (g : m.Lift B C)
+theorem checkTrans (f : l.Lift A B) (g : m.Lift B C)
     {D : (u : R) → X u → Type v} {a : P.Step X t} (w : Check A D a) :
-    (f.trans g).check w ≡ g.check (f.check w) := .refl
+    (f.trans g).check w = g.check (f.check w) := rfl
 
 /-- A returning provider supplies the actual resumption split. A proof about
 all compatible replies alone cannot supply that split. -/
@@ -105,9 +105,9 @@ def provider (f : l.Lift A B) {p : Container.Section (Q.signature t)}
     Container.Evidence (A t) ((l.hom t).run p) :=
   fun s h => (f t s h).eval ok
 
-def runCheck (f : l.Lift A B) {D : (u : R) → X u → Type v} {a : P.Step X t}
+theorem runCheck (f : l.Lift A B) {D : (u : R) → X u → Type v} {a : P.Step X t}
     (w : Check A D a) {p : Container.Section (Q.signature t)} (ok : Container.Evidence (B t) p) :
-    (f.check w).run ok ≡ w.run (f.provider ok) := .refl
+    (f.check w).run ok = w.run (f.provider ok) := rfl
 
 end Lift
 end Lens

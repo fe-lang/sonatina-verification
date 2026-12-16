@@ -13,7 +13,6 @@ set_option genInjectivity false
 namespace Sonatina.Examples.Branch
 
 open Prelude Sonatina.Sequent
-open scoped Prelude
 
 structure Source where
   onZero : Nat
@@ -67,33 +66,33 @@ def value (p : Program) (b : Bool) : Nat :=
 
 def result (p : Program) (b : Bool) := value p b % 256
 
-def initialCorrect (s : Source) (b : Bool) : s.eval b ≡ result (initial s) b := by
-  cases b <;> exact .refl
+theorem initialCorrect (s : Source) (b : Bool) : s.eval b = result (initial s) b := by
+  cases b <;> rfl
 
 def tests : Contextual.Tests Program Nat := ⟨Bool, fun b p => result p b⟩
 
 /-- A single entry needs only a unit reference. Folding requires agreement
 on the observable byte for both flag values. -/
-def fold (p : Program) (same : result p false ≡ result p true) : Candidate tests p :=
-  let agree : (b : Bool) → result p b ≡ result p false
-    | false => .refl
+def fold (p : Program) (same : result p false = result p true) : Candidate tests p :=
+  let agree : ∀ b : Bool, result p b = result p false
+    | false => rfl
     | true => same.symm
   ⟨returnLiteral (value p false), agree⟩
 
 /-- Decide whether the zero arm can replace every arm under this observation. -/
 def decideFold (lo hi : Producer bit []) (obs : Val bit → Nat) :
-    Dec ((x : Val bit) → obs (lo.run ⟨⟩) ≡ obs ((branch lo hi).run ⟨x, ⟨⟩⟩)) :=
+    Dec (PLift (∀ x : Val bit, obs (lo.run ⟨⟩) = obs ((branch lo hi).run ⟨x, ⟨⟩⟩))) :=
   let k := arms lo hi
   let baseline := obs (lo.run ⟨⟩)
-  let Q := fun (_ : Val bit) (r : Val bit) => baseline ≡ obs r
-  let check := k.decideFinite ⟨⟩ Q fun _ r =>
-    if h : baseline = obs r then .yes (show baseline ≡ obs r from h ▸ .refl)
-    else .no fun e => (h e.toEq).elim
-  check.map (k.atInput ⟨⟩ Q) (k.ofInputs ⟨⟩ Q)
+  let Q := fun (_ : Val bit) (r : Val bit) => PLift (baseline = obs r)
+  let check := k.decideFinite ⟨⟩ Q fun _ r => Dec.ofDecidable (baseline = obs r)
+  check.map
+    (fun h => ⟨fun x => (k.atInput ⟨⟩ Q h x).down⟩)
+    (fun h => k.ofInputs ⟨⟩ Q fun x => ⟨h.down x⟩)
 
 def alternatives (s : Source) : List (Candidate tests (initial s)) :=
   match decideFold zeroRef nonzeroRef (fun r => lookup s r % 256) with
-  | .yes agree => [fold (initial s) (agree (.inr ()))]
+  | .yes agree => [fold (initial s) (agree.down (.inr ()))]
   | .no _ => []
 
 def select (s : Source) (cost : Program → Nat) :=

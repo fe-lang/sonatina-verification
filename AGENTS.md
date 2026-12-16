@@ -5,7 +5,7 @@ Lean 4.29 verified compiler workspace. Read [ROADMAP.md](ROADMAP.md) first for c
 ## Boundaries
 
 - `Prelude` is a general-purpose, `Init`-only library with nothing compiler- or EVM-specific; domain code belongs in `Sonatina.*`, `Backend.*`, `Frontend.*`, and `EvmBridge.*`.
-- Compiler libraries stay computable and zero-axiom in `Type`. Only `EvmBridge` (bridging to Mathlib-backed `EVMLean`/`EquiVM`) may use `noncomputable` or classical `Prop`.
+- Compiler libraries stay computable and zero-axiom in `Type`. Use Lean's native `Eq` (`=`) and zero-axiom `Prop` for equations, forded structure fields, and erased proofs; keep proof-relevant witnesses in `Type` (using `PLift`/`ULift` only at `Type`-indexed slots such as `DepPoly` or `PRSA`). Only `EvmBridge` (bridging to Mathlib-backed `EVMLean`/`EquiVM`) may use `noncomputable` or classical `Prop`.
 - Keep reusable APIs universe-polymorphic. Give independent data and evidence independent levels. Document any required coupling and [test clients at different levels](Sonatina/Checks/Universes.lean). Concrete examples may use small types.
 - Apply the [charter's design questions](CHARTER.md#develop-the-theory-and-the-compiler-together) before adding to `Sonatina.Core`. Keep fixtures in `Sonatina.Checks` and executable examples in `SonatinaExamples`.
 - Keep `Sonatina.Core` and `Backend.Evm` free of test imports. Register checks through a separate root in [lakefile.toml](lakefile.toml) or import them from an existing check root.

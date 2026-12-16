@@ -25,21 +25,21 @@ namespace Lift.Above
 variable {l m n : Lens P Q} {A : P.Spec} {B : Q.Spec} {C : T.Spec}
   {e : l.Agrees m} {f : m.Agrees n} {a : l.Lift A B} {b : m.Lift A B} {c : n.Lift A B}
 
-def trans (h : Above e a b) (k : Above f b c) : Above (e.trans f) a c :=
+theorem trans (h : Above e a b) (k : Above f b c) : Above (e.trans f) a c :=
   fun t s w => (Action.moveTrans (e t s) (f t s) (a t s w)).trans
     ((Action.Same.moveAlong (f t s) (h t s w)).trans (k t s w))
 
-def symm (h : Above e a b) : Above e.symm b a :=
+theorem symm (h : Above e a b) : Above e.symm b a :=
   fun t s w => (Action.Same.moveAlong (e t s).symm (h t s w).symm).trans
     (Action.moveBack (e t s) (a t s w))
 
-def before {u v : Lens Q T} {d : u.Agrees v} {j : u.Lift B C} {k : v.Lift B C}
+theorem before {u v : Lens Q T} {d : u.Agrees v} {j : u.Lift B C} {k : v.Lift B C}
     (a : l.Lift A B) (h : Above d j k) :
     Above (Agrees.before l d) (a.trans j) (a.trans k) :=
   fun t s w => Action.before (a t s w) (d t (l.send s))
     (h t (l.send s) (a t s w).admit)
 
-def after {u : Lens Q T} (h : Above e a b) (j : u.Lift B C) :
+theorem after {u : Lens Q T} (h : Above e a b) (j : u.Lift B C) :
     Above (e.whisker (.refl u)) (a.trans j) (b.trans j) :=
   fun t s w => Action.after (l := u.hom t) (j t) (e t s) (h t s w)
 
@@ -53,7 +53,7 @@ variable {l : Lens P Q} {m : Lens P' Q'} {u : Lens P P'} {v : Lens Q Q'}
 /-- The displayed square compares the two composite verifications over the
 chosen paths of the base square. -/
 def Verified (s : Square l m u v) (a : l.Lift A B) (b : m.Lift A' B')
-    (i : u.Lift A A') (j : v.Lift B B') :=
+    (i : u.Lift A A') (j : v.Lift B B') : Prop :=
   Lift.Above s (a.trans j) (i.trans b)
 
 namespace Verified
@@ -61,13 +61,13 @@ namespace Verified
 variable {s : Square l m u v} {a : l.Lift A B} {b : m.Lift A' B'}
   {i : u.Lift A A'} {j : v.Lift B B'}
 
-def horizontal {l' : Lens Q T} {m' : Lens Q' T'} {w : Lens T T'}
+theorem horizontal {l' : Lens Q T} {m' : Lens Q' T'} {w : Lens T T'}
     {s' : Square l' m' v w} {a' : l'.Lift B C} {b' : m'.Lift B' C'} {k : w.Lift C C'}
     (h : Verified s a b i j) (h' : Verified s' a' b' j k) :
     Verified (Square.horizontal s s') (a.trans a') (b.trans b') i k :=
   (Lift.Above.before a h').trans (Lift.Above.after h b')
 
-def vertical {n : Lens T T'} {w : Lens P' T} {z : Lens Q' T'}
+theorem vertical {n : Lens T T'} {w : Lens P' T} {z : Lens Q' T'}
     {s' : Square m n w z} {b' : n.Lift C C'} {i' : w.Lift A' C} {j' : z.Lift B' C'}
     (h : Verified s a b i j) (h' : Verified s' b b' i' j') :
     Verified (Square.vertical s s') a b' (i.trans i') (j.trans j') :=
@@ -93,7 +93,7 @@ def Verified.trans {u : Rename P Q} {v : Rename Q T} {A : P.Spec} {B : Q.Spec} {
 
 /-- Conjugating the implementation and its evidence gives a commuting
 verified square, using the very inverse law that constructed the base cell. -/
-def Verified.square {u : Rename P P'} {v : Rename Q Q'} {l : Lens P Q}
+theorem Verified.square {u : Rename P P'} {v : Rename Q Q'} {l : Lens P Q}
     {A : P.Spec} {B : Q.Spec} {A' : P'.Spec} {B' : Q'.Spec}
     (a : u.Verified A A') (b : v.Verified B B') (g : l.Lift A B) :
     Square.Verified (u.square v l) g ((a.inv.trans g).trans b.to) a.to b.to :=

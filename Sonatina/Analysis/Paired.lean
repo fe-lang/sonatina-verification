@@ -9,9 +9,8 @@ universe x y w z o
 namespace Sonatina.Contextual
 
 open Prelude Prelude.Container
-open scoped Prelude
 
-def Kernel {O : Type o} {Y : Type y} (T : Y → O) (y z : Y) := T y ≡ T z
+def Kernel {O : Type o} {Y : Type y} (T : Y → O) (y z : Y) : Prop := T y = T z
 
 variable {X : Type x} {Y : Type y}
 
@@ -32,20 +31,20 @@ abbrev Result (r : Spec X Y) (i : Entry r) := (y : Y × Y) × r.Post i.1 i.2 y
 /-- A joint run projects to each underlying function. -/
 structure Lift (r : Spec X Y) (f g : X → Y) where
   run : (i : Entry r) → Result r i
-  left : (i : Entry r) → (run i).1.1 ≡ f i.1.1
-  right : (i : Entry r) → (run i).1.2 ≡ g i.1.2
+  left : ∀ i : Entry r, (run i).1.1 = f i.1.1
+  right : ∀ i : Entry r, (run i).1.2 = g i.1.2
 
 variable {r : Spec X Y} {l m : X → Y}
 
 def makeLift (h : Evidence r (pair l m)) : Lift r l m where
   run i := ⟨pair l m i.1, h i.1 i.2⟩
-  left _ := .refl
-  right _ := .refl
+  left _ := rfl
+  right _ := rfl
 
 def Lift.evidence (w : Lift r l m) : Evidence r (pair l m) :=
   fun x pre =>
     let i : Entry r := ⟨x, pre⟩
-    Identity.transport (r.Post x pre)
-      (Identity.cong₂ Prod.mk (w.left i) (w.right i)) (w.run i).2
+    Eq.rec (motive := fun y _ => r.Post x pre y)
+      (w.run i).2 (Prod.ext (w.left i) (w.right i))
 
 end Sonatina.Contextual

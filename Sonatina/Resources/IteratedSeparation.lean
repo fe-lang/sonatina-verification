@@ -9,9 +9,9 @@ condition `P x` at each element `x` of a list: the unit condition at the empty l
 the position `i`.
 
 - `Stars.focus` gives the condition at a position and the conditions at the other positions,
-  and `Stars.unfocus` gives the conjunction over the list from them (round-tripping up to
-  `Identity` at `.here` via `Stars.unfocusFocus_here` and `Stars.focusUnfocus_here`; `.there`
-  round-trips preserve element values on concrete algebras while general `Identity` would require
+  and `Stars.unfocus` gives the conjunction over the list from them (round-tripping definitionally
+  at `.here` via `Stars.unfocusFocus_here` and `Stars.focusUnfocus_here`; `.there`
+  round-trips preserve element values on concrete algebras while general equality would require
   associativity/commutativity coherence laws not assumed by minimal `PRSA`).
 - `Stars.mapWith` and `Others.mapWith` map the condition at each element. The map of an element
   has a composition of the part of that element with a fixed part `l` that composes with the
@@ -31,7 +31,6 @@ universe u v w z w₁ w₂
 namespace Sonatina
 
 open Prelude
-open scoped Prelude
 
 variable {R : Type u} [PRSA R]
 
@@ -58,7 +57,7 @@ variable {X : Type v}
 
 /-- The separating conjunction of a condition at each element of a list. -/
 def Stars (P : X → R → Type w) : List X → R → Type (max u w)
-  | [] => fun r => ULift.{w} (PRSA.Emp r)
+  | [] => fun r => ULift.{max u w} (PRSA.Emp r)
   | x :: xs => PRSA.Star (P x) (Stars P xs)
 
 /-- The separating conjunction of the condition at each other position of a list. -/
@@ -92,16 +91,16 @@ def Stars.unfocus (P : X → R → Type w) : (xs : List X) → {x : X} → (i : 
         h
 
 /-- Focusing and immediately refocusing the head element is the identity. -/
-def Stars.unfocusFocus_here (P : X → R → Type w) (x : X) (xs : List X) {a : R}
+theorem Stars.unfocusFocus_here (P : X → R → Type w) (x : X) (xs : List X) {a : R}
     (h : Stars P (x :: xs) a) :
-    Stars.unfocus P (x :: xs) .here (Stars.focus P (x :: xs) .here h) ≡ h :=
-  .refl
+    Stars.unfocus P (x :: xs) .here (Stars.focus P (x :: xs) .here h) = h :=
+  rfl
 
 /-- Refocusing and immediately focusing the head element is the identity. -/
-def Stars.focusUnfocus_here (P : X → R → Type w) (x : X) (xs : List X) {a : R}
+theorem Stars.focusUnfocus_here (P : X → R → Type w) (x : X) (xs : List X) {a : R}
     (h : PRSA.Star (P x) (Others P (x :: xs) .here) a) :
-    Stars.focus P (x :: xs) .here (Stars.unfocus P (x :: xs) .here h) ≡ h :=
-  .refl
+    Stars.focus P (x :: xs) .here (Stars.unfocus P (x :: xs) .here h) = h :=
+  rfl
 
 /-- A map of the condition at each element, with a composition of its part and a fixed
 part. -/

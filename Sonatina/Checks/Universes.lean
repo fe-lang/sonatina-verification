@@ -16,7 +16,6 @@ universe y w r a b c u v k
 namespace Sonatina.Checks.Universes
 
 open Prelude
-open scoped Prelude
 
 /-- Small identity runs can support independently sized admissions and results. -/
 def identitySpec (P : Nat → Type u) (Q : (n : Nat) → P n → Nat → Type v) :
@@ -26,7 +25,7 @@ def identitySpec (P : Nat → Type u) (Q : (n : Nat) → P n → Nat → Type v)
 
 def identityValid (P : Nat → Type u) (Q : (n : Nat) → P n → Nat → Type v)
     (h : (n : Nat) → (a : P n) → Q n a n) : Verification.Valid (identitySpec P Q) :=
-  fun x a _ run => Identity.transport (Q x a) run (h x a)
+  fun x a _ run => Eq.rec (motive := fun y _ => Q x a y) (h x a) run.down
 
 /-- A dependent wand accepts an extension at any witness level. -/
 def extend {R : Type r} [PRSA R] (A : R → Type a) (B : {i : R} → A i → R → Type b)
@@ -45,11 +44,11 @@ def keep : Container.Section box := fun _ => id
 
 /-- The source labels range over types. The merged destination has a single small label. -/
 def merge : Sharing.Arrow (C := box) (fun (i : Type) _ => i)
-    (fun _ X f => (a : X) × (f a ≡ a))
+    (fun _ X f => { a : X // f a = a })
     (Sharing.duplicated (fun _ => keep)) (Sharing.single Type keep) :=
-  Sharing.share _ _ (fun _ _ => .refl)
+  Sharing.share _ _ (fun _ _ => ⟨rfl⟩)
 
-def checkFrame {K : Type k} {V : Type v} [DecidableEq K] {A : Type a}
+theorem checkFrame {K : Type k} {V : Type v} [DecidableEq K] {A : Type a}
     (j : K) (old new : V) (F : Heap K V → Type w) (value : A) :
     Contextual.Equivalent (Store.tests (Store.Own j old F) (Store.update j new)
       (Store.finish value)) (.write value) .skip :=
@@ -86,7 +85,7 @@ def changeBoundary {R : Type r} [PRSA R]
 
 /-- Carry the caller through the local call directly. Lifting the map first
 must give the same result and the same postcondition witness. -/
-def adaptCallerDirect {R : Type r} [PRSA R]
+theorem adaptCallerDirect {R : Type r} [PRSA R]
     {P : PRSA.Poly.{r,cmd,resp} R} {Q : PRSA.Poly.{r,cmd',resp'} R}
     {A : Contract.{r,cmd,resp,pre,post} P} {B : Contract.{r,cmd',resp',pre',post'} Q}
     {f : Local P Q} (ok : f.Verified A B)
@@ -95,9 +94,9 @@ def adaptCallerDirect {R : Type r} [PRSA R]
     let H := fun u y => (A m.left).Post m.px w.1 ⟨u, y⟩
     let inner := (verifyIso B.framed H (f.issue m.px)).inv (ok m.left m.px w.1)
     let direct := Verify.under (A := B) (E := D) (k := m.qx) inner m.sep w.2
-    ((f.issue m.px).under m.sep m.qx ≡ f.extend.apply m) ×
-      (direct ≡ adaptCaller ok w) :=
-  ⟨.refl, .refl⟩
+    ((f.issue m.px).under m.sep m.qx = f.extend.apply m) ∧
+      (direct = adaptCaller ok w) :=
+  ⟨rfl, rfl⟩
 
 end ResourceLenses
 
@@ -105,12 +104,12 @@ section
 open Sonatina.Sequent
 
 /-- Apply any observer to a command composed with a receiving consumer. -/
-def observeCut {A R : Ty} {Γ Δ Θ : Ctx} {O : Type y}
+theorem observeCut {A R : Ty} {Γ Δ Θ : Ctx} {O : Type y}
     (d : Command (A :: Γ)) (w : Binding.Split Γ Δ Θ) (k : Consumer A (R :: Δ))
     (ρ : Env Θ) (observe : Val R → O) :
     let r := w.partition ρ
-    observe ((Command.cut (.mu d) w k).run ρ) ≡ observe (k.run r.2 (d.run r.1)) :=
-  .refl
+    observe ((Command.cut (.mu d) w k).run ρ) = observe (k.run r.2 (d.run r.1)) :=
+  rfl
 
 /-- The result of a reduction satisfies the postcondition at the original admission. -/
 def reducePost {R : Ty} {Γ : Ctx}
@@ -131,43 +130,43 @@ def cutPost {A R : Ty} {Θ : Ctx}
 
 /-- Sending a consumer proof through the structural obligations recovers
 the same dependent postcondition witness for the actual producer. -/
-def recoverPost {A R : Ty} {Γ Δ Θ : Ctx}
+theorem recoverPost {A R : Ty} {Γ Δ Θ : Ctx}
     (p : Producer A Γ) (split : Binding.Split Γ Δ Θ) (k : Consumer A (R :: Δ))
     {P : Container.DepPoly.{_, _, u, w} (interaction A Γ)}
     {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)}
     (good : Container.Evidence P p.run) (accept : k.Accepts split P S)
     (ρ : Env Θ) (h : S.Pre ρ) :
     let recovered := k.toAccepts split P S (k.ofAccepts split P S accept)
-    cutPost ⟨p, split, k⟩ (P := P) (S := S) good recovered ρ h ≡
+    cutPost ⟨p, split, k⟩ (P := P) (S := S) good recovered ρ h =
       cutPost ⟨p, split, k⟩ (P := P) (S := S) good accept ρ h :=
   let r := split.partition ρ
   let step := accept ρ h
   let Q := fun x y => P.Post r.1 step.admit x → S.Post ρ h y
-  Identity.cong (fun f => f (good r.1 step.admit))
+  congrArg (fun f => f (good r.1 step.admit))
     (k.atInput_ofInputs r.2 Q step.decode (p.run r.1))
 
 /-- Linking a verified producer through a specification map or as a
 one-call implementation gives exactly the evidence of the separating rule. -/
-def cutEvidence {A R : Ty} {Γ Δ Θ : Ctx}
+theorem cutEvidence {A R : Ty} {Γ Δ Θ : Ctx}
     (p : Producer A Γ) (witness : Binding.Split Γ Δ Θ) (k : Consumer A (R :: Δ))
     {P : Container.DepPoly.{_, _, u, w} (interaction A Γ)}
     {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)}
     (good : Container.Evidence P p.run) (accept : k.Accepts witness P S) :
     let l := k.lens witness
     let proof := p.verifyCut witness k (P := P) (S := S) good accept
-    (l.ofDemand (Container.Evidence.map (l.demandMap accept) good) ≡ proof) ×
-    ((l.toImplDep accept).run good ≡ proof) :=
-  ⟨.refl, .refl⟩
+    (l.ofDemand (Container.Evidence.map (l.demandMap accept) good) = proof) ∧
+    ((l.toImplDep accept).run good = proof) :=
+  ⟨rfl, rfl⟩
 
 /-- The consumer's premise specializes the dependent action at exactly
 the producer inputs chosen by the split. -/
-def cutAction {A R : Ty} {Γ Δ Θ : Ctx}
+theorem cutAction {A R : Ty} {Γ Δ Θ : Ctx}
     (k : Consumer A (R :: Δ)) (s : Binding.Split Γ Δ Θ)
     (P : Container.DepPoly.{_, _, u, w} (interaction A Γ))
     (S : Container.DepPoly.{_, _, a, b} (interaction R Θ)) :
-    k.Accepts s P S ≡ ((ρ : Env Θ) → (h : S.Pre ρ) →
+    k.Accepts s P S = ((ρ : Env Θ) → (h : S.Pre ρ) →
       P.act (s.partition ρ).1 (fun x => S.Post ρ h (k.run (s.partition ρ).2 x))) :=
-  .refl
+  rfl
 
 end
 
@@ -177,7 +176,7 @@ universe cmd resp pre post result proof
 
 /-- Internal bind on a single interaction computes the original
 one-step operation, including the evidence for the chosen continuation. -/
-def underOne {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R}
+theorem underOne {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R}
     {A : Contract.{r,cmd,resp,pre,post} P} {f a t : R}
     {X : R → Type u} {Y : R → Type result}
     {D : (i : R) → X i → Type v} {E : (i : R) → Y i → Type proof}
@@ -189,26 +188,26 @@ def underOne {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R}
       ⟨w.1, fun j y post => .pure (w.2 j y post)⟩
     let direct := Verify.under (A := A) (D := D) (E := fun _ n => Free.Verified A.framed E n)
       (k := k) w (comm σ) h
-    ((Free.step node).under σ k ≡ Free.step (s.under (comm σ) k)) ×
-      (Free.Verified.under (A := A) (D := D) (E := E) (k := k) lifted σ h ≡
+    ((Free.step node).under σ k = Free.step (s.under (comm σ) k)) ∧
+      (Free.Verified.under (A := A) (D := D) (E := E) (k := k) lifted σ h =
         Free.Verified.step (S := A.framed) (D := E) direct) :=
-  ⟨.refl, .refl⟩
+  ⟨rfl, rfl⟩
 
 universe cmd' resp' pre' post' cmd'' resp'' pre'' post''
 
 /-- Embedding a one-call adapter before or after extending to a caller
 computes the same implementation and verification for every split. -/
-def extendOne {R : Type r} [PRSA R]
+theorem extendOne {R : Type r} [PRSA R]
     {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cmd',resp'} R}
     {A : Contract.{r,cmd,resp,pre,post} P} {B : Contract.{r,cmd',resp',pre',post'} Q}
     {f : Local P Q} (ok : f.Verified A B) :
-    ((Impl.ofMap f).extend ≡ Impl.ofMap f.extend) ×
-      ((Impl.Verified.ofLift ok).extend ≡ Impl.Verified.ofLift ok.extend) :=
-  ⟨.refl, .refl⟩
+    ((Impl.ofMap f).extend = Impl.ofMap f.extend) ∧
+      ((Impl.Verified.ofLift ok).extend = Impl.Verified.ofLift ok.extend) :=
+  ⟨rfl, rfl⟩
 
 /-- Two successive lowerings give the same provider evidence as running
 the first implementation against the provider supplied by the second. -/
-def runComposite {R : Type r} [PRSA R]
+theorem runComposite {R : Type r} [PRSA R]
     {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cmd',resp'} R} {U : Poly.{r,cmd'',resp''} R}
     {A : Contract.{r,cmd,resp,pre,post} P} {B : Spec.{r,cmd',resp',pre',post'} Q}
     {C : Spec.{r,cmd'',resp'',pre'',post''} U}
@@ -217,27 +216,28 @@ def runComposite {R : Type r} [PRSA R]
     {p : Container.Section (Container.sigma U.signature)}
     (e : Container.Evidence (Container.DepPoly.sigma C) p)
     (a : R) (c : P.Cmd a) (h : (A a).Pre c) :
-    Identity.transport ((A a).Post c h) (Free.runSubst g p (f a c))
-      (Container.ImplDep.run (Impl.Verified.trans ff gg) e ⟨a, c⟩ h) ≡
+    Eq.rec (motive := fun z _ => (A a).Post c h z)
+      (Container.ImplDep.run (Impl.Verified.trans ff gg) e ⟨a, c⟩ h)
+      (Free.runSubst g p (f a c)) =
       Container.ImplDep.run ff (Container.ImplDep.run gg e) ⟨a, c⟩ h :=
   Free.Verified.runSubst gg e (m := f a c)
     (D := fun u y => (A a).Post c h ⟨u, y⟩) (ff ⟨a, c⟩ h)
 
 /-- Two indexed lenses embedded as single requests compose exactly
 as their dependent polynomial maps, including the decoded evidence. -/
-def composeOne {R : Type r} [PRSA R]
+theorem composeOne {R : Type r} [PRSA R]
     {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cmd',resp'} R} {U : Poly.{r,cmd'',resp''} R}
     {A : Spec.{r,cmd,resp,pre,post} P} {B : Spec.{r,cmd',resp',pre',post'} Q}
     {C : Spec.{r,cmd'',resp'',pre'',post''} U}
     {f : Lens P Q} {g : Lens Q U} (ff : f.Lift A B) (gg : g.Lift B C) :
-    ((Impl.ofMap f).trans (Impl.ofMap g) ≡ Impl.ofMap (f.trans g)) ×
-      (Impl.Verified.trans (Impl.Verified.ofLift ff) (Impl.Verified.ofLift gg) ≡
+    ((Impl.ofMap f).trans (Impl.ofMap g) = Impl.ofMap (f.trans g)) ∧
+      (Impl.Verified.trans (Impl.Verified.ofLift ff) (Impl.Verified.ofLift gg) =
         Impl.Verified.ofLift (ff.trans gg)) :=
-  ⟨.refl, .refl⟩
+  ⟨rfl, rfl⟩
 
 /-- A site selects an issue and sends each reply to its remaining computation.
 At a selected issue the pure lens demand gives the exact bind postcondition. -/
-def siteDemand {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cmd',resp'} R}
+theorem siteDemand {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cmd',resp'} R}
     {X : R → Type result} {t : R} {I : Type u} (site : I → P.Step (Q.Free X) t)
     (T : Spec.{r,cmd',resp',pre',post'} Q) (A : I → Type v)
     (D : (i : I) → A i → (u : R) → X u → Type proof) (i : I) (h : A i) :
@@ -246,33 +246,33 @@ def siteDemand {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cmd'
     let l : Container.Hom C (P.signature t) :=
       ⟨fun i => (layer i).1, fun i d => ⟨d.1, (layer i).2 d.1 d.2⟩⟩
     let S : Container.DepPoly C := ⟨A, fun j a m => Free.Verified T (D j a) m.2⟩
-    (u : R) → (d : P.Reply (l.shape i) u) →
-      (l.demand S).Post (l.shape i) ⟨i, h, .refl⟩ ⟨u, d⟩ ≡
+    ∀ (u : R) (d : P.Reply (l.shape i) u),
+      (l.demand S).Post (l.shape i) ⟨i, h, rfl⟩ ⟨u, d⟩ =
         Free.demand T (D i h) (layer i).2 u d :=
-  fun _ _ => .refl
+  fun _ _ => rfl
 
 /-- Factor the proof through the source and substitute back. The resulting
 verification computes exactly the original witness at each total provider. -/
-def recoverSubst {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cmd',resp'} R}
+theorem recoverSubst {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cmd',resp'} R}
     {X : R → Type result} {t : R} {m : P.Free X t}
     {T : Spec.{r,cmd',resp',pre',post'} Q} {D : (u : R) → X u → Type proof}
     (f : Impl P.expanded Q) (h : Free.Verified T D (m.subst f))
     {p : Container.Section (Container.sigma Q.signature)}
     (good : Container.Evidence (Container.DepPoly.sigma T) p) :
     let recovered := Free.Verified.toSpec f (m := m) h
-    (Free.Verified.subst (f.specDep T) recovered).run good ≡ h.run good :=
+    (Free.Verified.subst (f.specDep T) recovered).run good = h.run good :=
   Free.Verified.recoverSubst f (m := m) h good
 
 /-- Extract the continuation obligation and bind it back. Both executions
 compute the same dependent witness at the actual return index. -/
-def recoverBind {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R}
+theorem recoverBind {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R}
     {X : R → Type u} {Y : R → Type result} {t : R} {m : P.Free X t}
     {S : Spec.{r,cmd,resp,pre,post} P} {E : (u : R) → Y u → Type proof}
     (k : (u : R) → X u → P.Free Y u) (h : Free.Verified S E (m.bind k))
     {p : Container.Section (Container.sigma P.signature)}
     (good : Container.Evidence (Container.DepPoly.sigma S) p) :
     let recovered := Free.Verified.toDemand k (m := m) h
-    (Free.Verified.ofDemand (k := k) recovered).run good ≡ h.run good :=
+    (Free.Verified.ofDemand (k := k) recovered).run good = h.run good :=
   Free.Verified.recoverBind k (m := m) h good
 
 end Iteration

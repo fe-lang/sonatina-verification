@@ -24,7 +24,7 @@ roots = ["SonatinaExamples.Branch", "SonatinaExamples.Checks.Source", "SonatinaE
 
 [[lean_lib]]
 name = "PreludeTests"
-roots = ["PreludeTests.Prelude", "PreludeTests.Relation", "PreludeTests.Container", "PreludeTests.Runtime", "PreludeTests.Frame", "PreludeTests.Separation", "PreludeTests.ResourceLens", "PreludeTests.Eq", "PreludeTests.Axiom"]
+roots = ["PreludeTests.Prelude", "PreludeTests.Relation", "PreludeTests.Container", "PreludeTests.Runtime", "PreludeTests.Frame", "PreludeTests.Separation", "PreludeTests.ResourceLens", "PreludeTests.Axiom"]
 
 [[require]]
 name = "evmlean"

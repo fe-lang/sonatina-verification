@@ -15,7 +15,6 @@ universe x y f g p q p' q' r a b c u v
 namespace Sonatina.Checks.Verification
 
 open Prelude
-open scoped Prelude
 
 variable {X : Type x} {Y : Type y} {F : Rel.{x, y, f} X Y} {G : Rel.{x, y, g} X Y}
 
@@ -40,8 +39,8 @@ def Lift.verify {e : Rel.Agreement F G}
     (l : Lift e P Q) (v : Valid P) : Valid Q :=
   fun x a y w =>
     let u := (e x y).inv w
-    Identity.transport (Q.Post x a y) ((e x y).toInv w)
-      (l.post x a y u (v x (l.pre x a) y u))
+    Eq.rec (motive := fun r _ => Q.Post x a y r)
+      (l.post x a y u (v x (l.pre x a) y u)) ((e x y).toInv w)
 
 section Separation
 
@@ -71,7 +70,6 @@ end Sonatina.Checks.Verification
 namespace Sonatina.Checks.Reassociation
 
 open Prelude
-open scoped Prelude
 
 namespace Frame
 
@@ -89,10 +87,10 @@ abbrev R := Right First Second Third
 
 /-- The evidence names the original third resource as well as its value. -/
 def leftPost (frame : Mem) {t : Mem} (z : L t) :=
-  (frame ≡ z.right) × (frame 2 ≡ some (z.px.px.1 + z.px.qx.1))
+  PLift (frame = z.right ∧ frame 2 = some (z.px.px.1 + z.px.qx.1))
 
 def rightPost (frame : Mem) {t : Mem} (z : R t) :=
-  (frame ≡ z.qx.right) × (frame 2 ≡ some (z.px.1 + z.qx.px.1))
+  PLift (frame = z.qx.right ∧ frame 2 = some (z.px.1 + z.qx.px.1))
 
 def preserve (frame : Mem) {t : Mem} (ab : PRSA.Conj First Second t) :
     Rule First Second Third (leftPost frame) (rightPost frame) ab :=
@@ -101,14 +99,14 @@ def preserve (frame : Mem) {t : Mem} (ab : PRSA.Conj First Second t) :
 def pair : Mem := (PMap.single 1 42).set 0 7
 
 def parts : PRSA.Conj First Second pair :=
-  ⟨⟨7, Heap.PointsTo.single 0 7⟩, PMap.singleSep 0 7 (PMap.single 1 42) .refl,
+  ⟨⟨7, Heap.PointsTo.single 0 7⟩, PMap.singleSep 0 7 (PMap.single 1 42) rfl,
     ⟨42, Heap.PointsTo.single 1 42⟩⟩
 
 def joined : L (pair.set 2 49) :=
-  ⟨parts, PRSA.comm (PMap.singleSep 2 49 pair .refl), Heap.PointsTo.single 2 49⟩
+  ⟨parts, PRSA.comm (PMap.singleSep 2 49 pair rfl), Heap.PointsTo.single 2 49⟩
 
 def checked : rightPost (PMap.single 2 49) (assoc First Second Third joined) :=
-  preserve (PMap.single 2 49) parts joined.sep joined.qx ⟨.refl, .refl⟩
+  preserve (PMap.single 2 49) parts joined.sep joined.qx ⟨rfl, rfl⟩
 
 end Frame
 

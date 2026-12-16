@@ -15,7 +15,6 @@ set_option genInjectivity false
 namespace Sonatina.Checks.Alternatives
 
 open Prelude Contextual Hole
-open scoped Prelude
 
 abbrev Storage := Nat → Nat
 abbrev Input := CallData × Storage
@@ -29,7 +28,7 @@ unchanged storage for every input. It leaves the value of the word open. -/
 structure ReturnsWord (code : List Opcode) where
   word : Nat
   gas : Nat
-  runs : (i : Input) → execute 8 code i ≡ some (gas, some ([word], i.2))
+  runs : ∀ i : Input, execute 8 code i = some (gas, some ([word], i.2))
 
 abbrev Program := (code : List Opcode) × ReturnsWord code
 
@@ -39,18 +38,18 @@ def suffix : List Opcode := [.push0, .mstore, .push ⟨0, by decide⟩ 32, .push
 abbrev Choice := (ops : List Opcode) × ReturnsWord (ops ++ suffix)
 
 def literal : Choice :=
-  ⟨[.push ⟨31, by decide⟩ (wordMod - 1)], wordMod - 1, 16, fun _ => by with_unfolding_all exact .refl⟩
+  ⟨[.push ⟨31, by decide⟩ (wordMod - 1)], wordMod - 1, 16, fun _ => by with_unfolding_all rfl⟩
 
 def subtract : Choice :=
-  ⟨[.push ⟨0, by decide⟩ 1, .push0, .sub], wordMod - 1, 21, fun _ => by with_unfolding_all exact .refl⟩
+  ⟨[.push ⟨0, by decide⟩ 1, .push0, .sub], wordMod - 1, 21, fun _ => by with_unfolding_all rfl⟩
 
-def zero : Choice := ⟨[.push0], 0, 15, fun _ => by with_unfolding_all exact .refl⟩
+def zero : Choice := ⟨[.push0], 0, 15, fun _ => by with_unfolding_all rfl⟩
 
 def fill (c : Choice) : Program := ⟨c.1 ++ suffix, c.2⟩
 
 def source := fill literal
 
-def factor : Factor fill source := ⟨literal, .refl⟩
+def factor : Factor fill source := ⟨literal, rfl⟩
 
 def results (fuel : Nat) : Tests Program (Option Outcome) where
   Test := Input
@@ -59,9 +58,9 @@ def results (fuel : Nat) : Tests Program (Option Outcome) where
 def metered : Tests Program (Option (Nat × Outcome)) :=
   ⟨Input, fun i d => execute 8 d.1 i⟩
 
-def returned (d : Program) (i : Input) :
-    (results 8).observe i d ≡ some (some ([d.2.word], i.2)) :=
-  Identity.cong (Option.map Prod.snd) (d.2.runs i)
+theorem returned (d : Program) (i : Input) :
+    (results 8).observe i d = some (some ([d.2.word], i.2)) :=
+  congrArg (Option.map Prod.snd) (d.2.runs i)
 
 def shorter : Candidate (results 8) source :=
   Candidate.refill factor subtract
@@ -73,27 +72,27 @@ def bytes (d : Program) := (encode d.1).length
 
 def bound (d : Program) := d.2.gas
 
-def sizes : (bytes source, bytes shorter.term, bytes (fill zero)) ≡ (39, 10, 7) := .refl
+theorem sizes : (bytes source, bytes shorter.term, bytes (fill zero)) = (39, 10, 7) := rfl
 
-def bySize : (Candidate.choose bytes pool).winner.term ≡ fill subtract := .refl
+theorem bySize : (Candidate.choose bytes pool).winner.term = fill subtract := rfl
 
-def byGas : (Candidate.choose bound pool).winner.term ≡ source := .refl
+theorem byGas : (Candidate.choose bound pool).winner.term = source := rfl
 
 def sample : Input := (⟨0, 0, fun _ => 0⟩, fun _ => 0)
 
 /-- Admitted and cheaper under both scores, but returns a different word. -/
-def wrongWord : Refute (Equivalent (results 8) source (fill zero)) :=
+theorem wrongWord : ¬ Equivalent (results 8) source (fill zero) :=
   fun h =>
     let p := (returned source sample).symm.trans ((h sample).trans (returned (fill zero) sample))
-    Bool.noConfusion (Identity.cong
-      (fun r : Option Outcome => r.map (fun v => v.map Prod.fst) == some (some [0])) p).toEq
+    Bool.noConfusion (congrArg
+      (fun r : Option Outcome => r.map (fun v => v.map Prod.fst) == some (some [0])) p)
 
-def gasVisible : Refute (Equivalent metered source shorter.term) :=
+theorem gasVisible : ¬ Equivalent metered source shorter.term :=
   fun h =>
     let p := (source.2.runs sample).symm.trans ((h sample).trans (shorter.term.2.runs sample))
-    Bool.noConfusion (Identity.cong (fun v => v.1 == 16) (Identity.someInject p)).toEq
+    Bool.noConfusion (congrArg (fun v => v.1 == 16) (Option.some.inj p))
 
-def sixSteps : Refute (Equivalent (results 6) source shorter.term) :=
-  fun h => by with_unfolding_all exact Identity.someNotNone (h sample)
+theorem sixSteps : ¬ Equivalent (results 6) source shorter.term :=
+  fun h => by with_unfolding_all exact Bool.noConfusion (congrArg Option.isSome (h sample))
 
 end Sonatina.Checks.Alternatives

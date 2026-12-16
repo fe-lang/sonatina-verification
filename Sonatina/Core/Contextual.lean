@@ -15,7 +15,6 @@ universe p q o t x y k
 namespace Sonatina.Contextual
 
 open Prelude
-open scoped Prelude
 
 structure Tests (P : Type p) (O : Type o) where
   Test : Type t
@@ -23,26 +22,26 @@ structure Tests (P : Type p) (O : Type o) where
 
 variable {P : Type p} {Q : Type q} {O : Type o} {Γ : Tests P O} {Δ : Tests Q O} {d e f : P}
 
-def Equivalent (Γ : Tests P O) (d e : P) :=
-  (t : Γ.Test) → Γ.observe t d ≡ Γ.observe t e
+def Equivalent (Γ : Tests P O) (d e : P) : Prop :=
+  ∀ t : Γ.Test, Γ.observe t d = Γ.observe t e
 
-def Equivalent.refl (Γ : Tests P O) (d : P) : Equivalent Γ d d := fun _ => .refl
+theorem Equivalent.refl (Γ : Tests P O) (d : P) : Equivalent Γ d d := fun _ => rfl
 
-def Equivalent.symm (h : Equivalent Γ d e) : Equivalent Γ e d := fun t => (h t).symm
+theorem Equivalent.symm (h : Equivalent Γ d e) : Equivalent Γ e d := fun t => (h t).symm
 
-def Equivalent.trans (h : Equivalent Γ d e) (k : Equivalent Γ e f) : Equivalent Γ d f :=
+theorem Equivalent.trans (h : Equivalent Γ d e) (k : Equivalent Γ e f) : Equivalent Γ d f :=
   fun t => (h t).trans (k t)
 
 /-- The same inner experiment must work for every occupant of the hole. -/
 structure Admissible (Γ : Tests P O) (Δ : Tests Q O) (plug : P → Q) where
   inside : Δ.Test → Γ.Test
-  agrees : (t : Δ.Test) → (x : P) → Δ.observe t (plug x) ≡ Γ.observe (inside t) x
+  agrees : ∀ (t : Δ.Test) (x : P), Δ.observe t (plug x) = Γ.observe (inside t) x
 
-def Equivalent.plug {B : P → Q} (h : Equivalent Γ d e) (w : Admissible Γ Δ B) :
+theorem Equivalent.plug {B : P → Q} (h : Equivalent Γ d e) (w : Admissible Γ Δ B) :
     Equivalent Δ (B d) (B e) :=
   fun t => (w.agrees t d).trans ((h (w.inside t)).trans (w.agrees t e).symm)
 
-def Equivalent.restrictTests {Γ' : Tests P O} (h : Equivalent Γ d e)
+theorem Equivalent.restrictTests {Γ' : Tests P O} (h : Equivalent Γ d e)
     (w : Admissible Γ Γ' id) : Equivalent Γ' d e :=
   h.plug w
 
@@ -52,18 +51,18 @@ def Tests.pull (Δ : Tests Q O) (K : P → Q) : Tests P O where
   observe t x := Δ.observe t (K x)
 
 def Tests.pullAdmissible (Δ : Tests Q O) (K : P → Q) : Admissible (Δ.pull K) Δ K :=
-  ⟨id, fun _ _ => .refl⟩
+  ⟨id, fun _ _ => rfl⟩
 
 /-- If assembly commutes with interpretation, the same outer test observes either path. -/
 def Tests.pullSquare {X : Type x} {Y : Type y} (Δ : Tests Q O) (insert : X → Y)
     (part : X → P) (whole : Y → Q) (evaluate : P → Q)
-    (commutes : (x : X) → whole (insert x) ≡ evaluate (part x)) :
+    (commutes : ∀ x : X, whole (insert x) = evaluate (part x)) :
     Admissible ((Δ.pull evaluate).pull part) (Δ.pull whole) insert :=
-  ⟨id, fun t x => Identity.cong (Δ.observe t) (commutes x)⟩
+  ⟨id, fun t x => congrArg (Δ.observe t) (commutes x)⟩
 
 /-- Each generator is checked in the same ambient family. -/
-def soundPath {step : P → P → Type k}
-    (sound : {x y : P} → step x y → Equivalent Γ x y) :
+theorem soundPath {step : P → P → Type k}
+    (sound : ∀ {x y : P}, step x y → Equivalent Γ x y) :
     {x y : P} → Steps step x y → Equivalent Γ x y
   | _, _, .refl => .refl _ _
   | _, _, .cons first rest => (sound first).trans (soundPath sound rest)

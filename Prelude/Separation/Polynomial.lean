@@ -69,8 +69,8 @@ abbrev Layer (X : R → Type x) (t : R) := P.expanded.act t X
 def expose (X : R → Type x) (t : R) : Iso (P.Step X t) (P.Layer X t) where
   to m := ⟨⟨m.px, m.sep⟩, fun _ d => m.qx d.split d.value⟩
   inv z := ⟨z.1.cmd, z.1.split, fun {_ u} σ y => z.2 u ⟨σ, y⟩⟩
-  invTo _ := .refl
-  toInv _ := .refl
+  invTo _ := rfl
+  toInv _ := rfl
 
 section
 variable {X : R → Type x} {Y : R → Type y} {t : R} (g : (u : R) → X u → Y u)
@@ -81,8 +81,8 @@ def mapStep (m : P.Step X t) : P.Step Y t :=
 def mapLayer (z : P.Layer X t) : P.Layer Y t :=
   ⟨z.1, fun u d => g u (z.2 u d)⟩
 
-def natural (m : P.Step X t) :
-    (P.expose Y t).to (P.mapStep g m) ≡ P.mapLayer g ((P.expose X t).to m) := .refl
+theorem natural (m : P.Step X t) :
+    (P.expose Y t).to (P.mapStep g m) = P.mapLayer g ((P.expose X t).to m) := rfl
 end
 
 /-- A contract on the expanded interface can inspect both splits. -/
@@ -111,8 +111,8 @@ def Verify (m : P.Step X t) :=
 def verifyIso (m : P.Step X t) : Iso (Verify S D m) (Check S D m) where
   to w := ⟨w.1, fun d => w.2 d.2.split d.2.value⟩
   inv w := ⟨w.1, fun e y => w.2 ⟨_, e, y⟩⟩
-  invTo _ := .refl
-  toInv _ := .refl
+  invTo _ := rfl
+  toInv _ := rfl
 
 /-- Execute one interaction with a total returning provider. -/
 def run (m : P.Step X t) (p : Container.Section (P.signature t)) : (u : R) × X u :=

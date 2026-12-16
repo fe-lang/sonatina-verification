@@ -15,18 +15,19 @@ set_option genInjectivity false
 namespace Sonatina.Examples.BranchCompiler
 
 open Prelude Branch
-open scoped Prelude
 
 inductive Objective where
   | bytes
   | gas
 
 /-- Omitting the flag gives the same environment for either calldata input. -/
-def constant? : (p : Program) → Option ((b : Bool) → result p false ≡ result p b)
-  | ⟨true, _, _, _⟩ => none
-  | ⟨false, _, _, _⟩ => some fun _ => .refl
+def constant : Program → Bool
+  | ⟨true, _, _, _⟩ => false
+  | ⟨false, _, _, _⟩ => true
 
-def constant (p : Program) := (constant? p).isSome
+theorem constant_sound : ∀ (p : Program), constant p = true → ∀ b : Bool, result p false = result p b
+  | ⟨false, _, _, _⟩, _, _ => rfl
+  | ⟨true, _, _, _⟩, h, _ => nomatch h
 
 def worst (shared : Bool) :=
   max (BranchCode.gas shared false) (BranchCode.gas shared true)
@@ -57,42 +58,42 @@ def compile (o : Objective) (s : Source) := emit o (chosen o s)
 
 def bytes (o : Objective) (s : Source) := encode (compile o s)
 
-def byteCount (o : Objective) (s : Source) :
-    (bytes o s).length ≡ if constant (chosen o s) then 8 else price .bytes (share o) := by
+theorem byteCount (o : Objective) (s : Source) :
+    (bytes o s).length = if constant (chosen o s) then 8 else price .bytes (share o) := by
   unfold bytes compile emit
-  cases constant (chosen o s) <;> cases o <;> exact .refl
+  cases constant (chosen o s) <;> cases o <;> rfl
 
-private def literal (p : Program) (b : Bool) :
-    (if b then value p true else value p false) % 256 ≡ result p b := by
-  cases b <;> exact .refl
+private theorem literal (p : Program) (b : Bool) :
+    (if b then value p true else value p false) % 256 = result p b := by
+  cases b <;> rfl
 
 /-- Emission implements the byte observation of the given term. -/
-def run (o : Objective) (p : Program) (cd : CallData) (st : Nat → Nat) :
-    Machine.run cd (emit o p) 16 ⟨0, [], [], 0, st⟩ ≡
+theorem run (o : Objective) (p : Program) (cd : CallData) (st : Nat → Nat) :
+    Machine.run cd (emit o p) 16 ⟨0, [], [], 0, st⟩ =
       some (gas o p (BranchCode.flag cd), some ([result p (BranchCode.flag cd)], st)) := by
   let b := BranchCode.flag cd
   unfold emit gas
   cases h : constant p with
   | true =>
     exact (BranchCode.plainRun (value p false) cd st).trans
-      (Identity.cong (fun v => some (16, some ([v], st))) ((constant? p).get h b))
+      (congrArg (fun v => some (16, some ([v], st))) (constant_sound p h b))
   | false =>
     exact (BranchCode.run (share o) (value p false) (value p true) cd st).trans
-      (Identity.cong (fun v => some (BranchCode.gas (share o) b, some ([v], st))) (literal p b))
+      (congrArg (fun v => some (BranchCode.gas (share o) b, some ([v], st))) (literal p b))
 
 /-- Transfer the input certificate through any certified rewrite and its emission. -/
-def runCandidate {s : Source} {p : Program} (o : Objective)
-    (input : (b : Bool) → s.eval b ≡ result p b) (q : Candidate tests p)
+theorem runCandidate {s : Source} {p : Program} (o : Objective)
+    (input : ∀ b : Bool, s.eval b = result p b) (q : Candidate tests p)
     (cd : CallData) (st : Nat → Nat) :
-    Machine.run cd (emit o q.term) 16 ⟨0, [], [], 0, st⟩ ≡
+    Machine.run cd (emit o q.term) 16 ⟨0, [], [], 0, st⟩ =
       some (gas o q.term (BranchCode.flag cd), some ([s.eval (BranchCode.flag cd)], st)) :=
   let b := BranchCode.flag cd
   let same := (input b).trans (q.correct b)
   (run o q.term cd st).trans
-    (Identity.cong (fun v => some (gas o q.term b, some ([v], st))) same.symm)
+    (congrArg (fun v => some (gas o q.term b, some ([v], st))) same.symm)
 
-def correct (o : Objective) (s : Source) (cd : CallData) (st : Nat → Nat) :
-    Machine.run cd (compile o s) 16 ⟨0, [], [], 0, st⟩ ≡
+theorem correct (o : Objective) (s : Source) (cd : CallData) (st : Nat → Nat) :
+    Machine.run cd (compile o s) 16 ⟨0, [], [], 0, st⟩ =
       some (gas o (chosen o s) (BranchCode.flag cd), some ([s.eval (BranchCode.flag cd)], st)) :=
   runCandidate o (initialCorrect s) (select s (cost o)).winner cd st
 

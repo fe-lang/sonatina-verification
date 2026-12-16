@@ -9,10 +9,7 @@ open Sonatina Sonatina.Examples.Branch Sonatina.Examples.BranchCompiler
 private def parity : Contextual.Tests Nat Nat := ⟨Unit, fun _ n => n % 2⟩
 
 private def evenCandidate (n : Nat) : Candidate parity 0 :=
-  ⟨2 * n, fun _ => by
-    show Prelude.Identity 0 ((2 * n) % 2)
-    rw [Nat.mul_mod_right]
-    exact .refl⟩
+  ⟨2 * n, fun _ => (Nat.mul_mod_right 2 n).symm⟩
 
 private def rank (count : Nat) : IO Unit := do
   let pool := (List.range count).map evenCandidate

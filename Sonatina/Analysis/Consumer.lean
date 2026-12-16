@@ -16,7 +16,6 @@ universe u i j a b
 namespace Sonatina.Sequent.Consumer
 
 open Prelude Sonatina.Binding
-open scoped Prelude
 
 /-- A case requires both arms. A tensor exposes the two fields separately.
 Unit discharges the input quantifier, leaving just the goal for the body. -/
@@ -60,18 +59,18 @@ def ofInputs : {A : Ty} → {Ω : Ctx} → (k : Consumer A Ω) →
 
 /-- Compiling a pointwise proof into obligations and selecting an input
 recovers the original evidence at that input. -/
-def atInput_ofInputs : {A : Ty} → {Ω : Ctx} → (k : Consumer A Ω) →
+theorem atInput_ofInputs : {A : Ty} → {Ω : Ctx} → (k : Consumer A Ω) →
     Ctx.withResult k (fun R Γ k => (ρ : Env Γ) →
       (Q : Val A → Val R → Type u) → (h : (x : Val A) → Q x (k.run ρ x)) →
-      (x : Val A) → k.atInput ρ Q (k.ofInputs ρ Q h) x ≡ h x)
-  | _, _, .covar => fun _ _ _ _ => .refl
-  | _, _, .muTilde _ => fun _ _ _ _ => .refl
-  | _, _, .dropUnit _ => fun _ _ _ () => .refl
+      (x : Val A) → k.atInput ρ Q (k.ofInputs ρ Q h) x = h x)
+  | _, _, .covar => fun _ _ _ _ => rfl
+  | _, _, .muTilde _ => fun _ _ _ _ => rfl
+  | _, _, .dropUnit _ => fun _ _ _ () => rfl
   | _, _, .caseSum l r => fun ρ Q h x =>
     match x with
     | .inl a => l.atInput_ofInputs ρ (fun y => Q (.inl y)) (fun y => h (.inl y)) a
     | .inr b => r.atInput_ofInputs ρ (fun y => Q (.inr y)) (fun y => h (.inr y)) b
-  | _, _, .split _ => fun _ _ _ _ => .refl
+  | _, _, .split _ => fun _ _ _ _ => rfl
 
 variable {A R : Ty} {Γ Δ Θ : Ctx} (k : Consumer A (R :: Δ)) (w : Split Γ Δ Θ)
     (P : Container.DepPoly.{_, _, i, j} (interaction A Γ))

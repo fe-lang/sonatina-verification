@@ -16,7 +16,6 @@ universe u v
 namespace Sonatina.Binding
 
 open Prelude
-open scoped Prelude
 
 inductive Split {S : Type u} : List S → List S → List S → Type u where
   | nil : Split [] [] []
@@ -63,9 +62,9 @@ def partition {F : S → Type v} :
     let r := partition w ρ.2
     ⟨r.1, ⟨ρ.1, r.2⟩⟩
 
-private def emptyLeftInv : {A B : List S} → Split [] A B → A ≡ B
-  | _, _, .nil => .refl
-  | x :: _, _, .right w => Identity.cong (x :: ·) (emptyLeftInv w)
+private theorem emptyLeftInv : {A B : List S} → Split [] A B → A = B
+  | _, _, .nil => rfl
+  | x :: _, _, .right w => congrArg (x :: ·) (emptyLeftInv w)
 
 /-- Each outer occurrence belongs to exactly one of the three subcontexts.
 Rebracket the choices in one traversal, preserving the order inside each. -/
@@ -84,8 +83,8 @@ private def regroup : {AB C Z : List S} → Split AB C Z → {A B : List S} → 
 
 /-- Disjoint ordered contexts. A repeated type still has distinct occurrences. -/
 @[reducible] def disjoint {S : Type u} : PRSA (List S) where
-  Eqv a b := a ≡ b
-  eqvRefl _ := .refl
+  Eqv a b := a = b
+  eqvRefl _ := rfl
   eqvSymm h := h.symm
   eqvTrans h k := h.trans k
   Sep := Split
@@ -99,107 +98,107 @@ private def regroup : {AB C Z : List S} → Split AB C Z → {A B : List S} → 
   assoc w t := regroup t w
   resp a b c w := by cases a; cases b; cases c; exact w
 
-private def first : {AB C Z : List S} → (t : Split AB C Z) → {A B : List S} →
+private theorem first : {AB C Z : List S} → (t : Split AB C Z) → {A B : List S} →
     (w : Split A B AB) → {x : S} → (i : Elem x A) →
-    (regroup t w).2.1.fromLeft i ≡ t.fromLeft (w.fromLeft i)
+    (regroup t w).2.1.fromLeft i = t.fromLeft (w.fromLeft i)
   | _, _, _, .nil, _, _, .nil, _, i => i.ofNil
-  | _, _, _, .left _, _, _, .left _, _, .here => .refl
-  | _, _, _, .left t, _, _, .left w, _, .there i => Identity.cong Elem.there (first t w i)
-  | _, _, _, .left t, _, _, .right w, _, i => Identity.cong Elem.there (first t w i)
-  | _, _, _, .right t, _, _, w, _, i => Identity.cong Elem.there (first t w i)
+  | _, _, _, .left _, _, _, .left _, _, .here => rfl
+  | _, _, _, .left t, _, _, .left w, _, .there i => congrArg Elem.there (first t w i)
+  | _, _, _, .left t, _, _, .right w, _, i => congrArg Elem.there (first t w i)
+  | _, _, _, .right t, _, _, w, _, i => congrArg Elem.there (first t w i)
 
-private def middle : {AB C Z : List S} → (t : Split AB C Z) → {A B : List S} →
+private theorem middle : {AB C Z : List S} → (t : Split AB C Z) → {A B : List S} →
     (w : Split A B AB) → {x : S} → (i : Elem x B) →
-    (regroup t w).2.1.fromRight ((regroup t w).2.2.fromLeft i) ≡ t.fromLeft (w.fromRight i)
+    (regroup t w).2.1.fromRight ((regroup t w).2.2.fromLeft i) = t.fromLeft (w.fromRight i)
   | _, _, _, .nil, _, _, .nil, _, i => i.ofNil
-  | _, _, _, .left t, _, _, .left w, _, i => Identity.cong Elem.there (middle t w i)
-  | _, _, _, .left _, _, _, .right _, _, .here => .refl
-  | _, _, _, .left t, _, _, .right w, _, .there i => Identity.cong Elem.there (middle t w i)
-  | _, _, _, .right t, _, _, w, _, i => Identity.cong Elem.there (middle t w i)
+  | _, _, _, .left t, _, _, .left w, _, i => congrArg Elem.there (middle t w i)
+  | _, _, _, .left _, _, _, .right _, _, .here => rfl
+  | _, _, _, .left t, _, _, .right w, _, .there i => congrArg Elem.there (middle t w i)
+  | _, _, _, .right t, _, _, w, _, i => congrArg Elem.there (middle t w i)
 
-private def last : {AB C Z : List S} → (t : Split AB C Z) → {A B : List S} →
+private theorem last : {AB C Z : List S} → (t : Split AB C Z) → {A B : List S} →
     (w : Split A B AB) → {x : S} → (i : Elem x C) →
-    (regroup t w).2.1.fromRight ((regroup t w).2.2.fromRight i) ≡ t.fromRight i
+    (regroup t w).2.1.fromRight ((regroup t w).2.2.fromRight i) = t.fromRight i
   | _, _, _, .nil, _, _, .nil, _, i => i.ofNil
-  | _, _, _, .left t, _, _, .left w, _, i => Identity.cong Elem.there (last t w i)
-  | _, _, _, .left t, _, _, .right w, _, i => Identity.cong Elem.there (last t w i)
-  | _, _, _, .right _, _, _, _, _, .here => .refl
-  | _, _, _, .right t, _, _, w, _, .there i => Identity.cong Elem.there (last t w i)
+  | _, _, _, .left t, _, _, .left w, _, i => congrArg Elem.there (last t w i)
+  | _, _, _, .left t, _, _, .right w, _, i => congrArg Elem.there (last t w i)
+  | _, _, _, .right _, _, _, _, _, .here => rfl
+  | _, _, _, .right t, _, _, w, _, .there i => congrArg Elem.there (last t w i)
 
 /-- The three occurrence injections computed by the algebra agree with the original
 ones, including when all the occurrences have the same type. -/
-def assocPreserves {AB Z : List S} (w : Split A B AB) (t : Split AB C Z) (x : S) :
+theorem assocPreserves {AB Z : List S} (w : Split A B AB) (t : Split AB C Z) (x : S) :
     let r := disjoint.assoc w t
-    ((i : Elem x A) → r.2.1.fromLeft i ≡ t.fromLeft (w.fromLeft i)) ×
-    ((i : Elem x B) → r.2.1.fromRight (r.2.2.fromLeft i) ≡ t.fromLeft (w.fromRight i)) ×
-    ((i : Elem x C) → r.2.1.fromRight (r.2.2.fromRight i) ≡ t.fromRight i) :=
+    (∀ i : Elem x A, r.2.1.fromLeft i = t.fromLeft (w.fromLeft i)) ∧
+    (∀ i : Elem x B, r.2.1.fromRight (r.2.2.fromLeft i) = t.fromLeft (w.fromRight i)) ∧
+    (∀ i : Elem x C, r.2.1.fromRight (r.2.2.fromRight i) = t.fromRight i) :=
   ⟨first t w, middle t w, last t w⟩
 
 variable {F : S → Type v}
 
-def partitionAllRight : {A : List S} → (ρ : All F A) →
-    (allRight A).partition ρ ≡ (⟨⟩, ρ)
-  | [], _ => .refl
-  | _ :: _, ρ => Identity.cong (fun r => (r.1, ρ.1, r.2)) (partitionAllRight ρ.2)
+theorem partitionAllRight : {A : List S} → (ρ : All F A) →
+    (allRight A).partition ρ = (⟨⟩, ρ)
+  | [], _ => rfl
+  | _ :: _, ρ => congrArg (fun r => (r.1, ρ.1, r.2)) (partitionAllRight ρ.2)
 
-private def transportCons {x : S} (h : A ≡ B) (v : F x) (ρ : All F A) :
-    Identity.transport (All F) (Identity.cong (x :: ·) h) (v, ρ) ≡
-      (v, Identity.transport (All F) h ρ) := by
+private theorem transportCons {x : S} (h : A = B) (v : F x) (ρ : All F A) :
+    @Eq.rec (List S) (x :: A) (fun L _ => All F L) (v, ρ) (x :: B) (congrArg (x :: ·) h) =
+      (v, Eq.rec (motive := fun L _ => All F L) ρ h) := by
   cases h
-  exact .refl
+  rfl
 
-def partitionFlip : {A B C : List S} → (w : Split A B C) → (ρ : All F C) →
-    w.flip.partition ρ ≡ ((w.partition ρ).2, (w.partition ρ).1)
-  | _, _, _, .nil, _ => .refl
-  | _, _, _, .left w, ρ => Identity.cong (fun r => (r.1, ρ.1, r.2)) (partitionFlip w ρ.2)
-  | _, _, _, .right w, ρ => Identity.cong (fun r : _ × _ => ((ρ.1, r.1), r.2)) (partitionFlip w ρ.2)
+theorem partitionFlip : {A B C : List S} → (w : Split A B C) → (ρ : All F C) →
+    w.flip.partition ρ = ((w.partition ρ).2, (w.partition ρ).1)
+  | _, _, _, .nil, _ => rfl
+  | _, _, _, .left w, ρ => congrArg (fun r => (r.1, ρ.1, r.2)) (partitionFlip w ρ.2)
+  | _, _, _, .right w, ρ => congrArg (fun r : _ × _ => ((ρ.1, r.1), r.2)) (partitionFlip w ρ.2)
 
 /-- A cut with a closed producer leaves the entire environment to the consumer. -/
-def partitionEmptyLeft : {A Z : List S} → (w : Split [] A Z) → (ρ : All F Z) →
-    Identity.transport (All F) (disjoint.idLeftInv w) (w.partition ρ).2 ≡ ρ
-  | _, _, .nil, _ => .refl
+theorem partitionEmptyLeft : {A Z : List S} → (w : Split [] A Z) → (ρ : All F Z) →
+    Eq.rec (motive := fun L _ => All F L) (w.partition ρ).2 (disjoint.idLeftInv w) = ρ
+  | _, _, .nil, _ => rfl
   | _, _, .right w, ρ =>
     (transportCons (disjoint.idLeftInv w) ρ.1 (w.partition ρ.2).2).trans
-      (Identity.cong (ρ.1, ·) (partitionEmptyLeft w ρ.2))
+      (congrArg (ρ.1, ·) (partitionEmptyLeft w ρ.2))
 
 /-- Eliminating an empty right support leaves the entire environment on the left. -/
-def partitionEmptyRight (w : Split A [] B) (ρ : All F B) :
-    Identity.transport (All F) (disjoint.idRightInv w) (w.partition ρ).1 ≡ ρ :=
-  (Identity.cong (fun r : _ × _ => Identity.transport (All F) (disjoint.idRightInv w) r.2)
+theorem partitionEmptyRight (w : Split A [] B) (ρ : All F B) :
+    Eq.rec (motive := fun L _ => All F L) (w.partition ρ).1 (disjoint.idRightInv w) = ρ :=
+  (congrArg (fun r : _ × _ => Eq.rec (motive := fun L _ => All F L) r.2 (disjoint.idRightInv w))
     (partitionFlip w ρ).symm).trans (partitionEmptyLeft w.flip ρ)
 
 /-- Reassociating the witnesses preserves the environment at each of the three children. -/
-def partitionAssoc : {A B C AB Z : List S} → (w : Split A B AB) → (t : Split AB C Z) →
+theorem partitionAssoc : {A B C AB Z : List S} → (w : Split A B AB) → (t : Split AB C Z) →
     (ρ : All F Z) →
     let r := disjoint.assoc w t
     let a := t.partition ρ
     let b := partition r.2.1 ρ
-    ((w.partition a.1).1, (w.partition a.1).2, a.2) ≡
+    ((w.partition a.1).1, (w.partition a.1).2, a.2) =
       (b.1, (partition r.2.2 b.2).1, (partition r.2.2 b.2).2)
-  | _, _, _, _, _, .nil, .nil, _ => .refl
+  | _, _, _, _, _, .nil, .nil, _ => rfl
   | _, _, _, _, _, .left w, .left t, ρ =>
-    Identity.cong (fun r : _ × _ => ((ρ.1, r.1), r.2)) (partitionAssoc w t ρ.2)
+    congrArg (fun r : _ × _ => ((ρ.1, r.1), r.2)) (partitionAssoc w t ρ.2)
   | _, _, _, _, _, .right w, .left t, ρ =>
-    Identity.cong (fun r => (r.1, (ρ.1, r.2.1), r.2.2)) (partitionAssoc w t ρ.2)
+    congrArg (fun r => (r.1, (ρ.1, r.2.1), r.2.2)) (partitionAssoc w t ρ.2)
   | _, _, _, _, _, w, .right t, ρ =>
-    Identity.cong (fun r => (r.1, r.2.1, ρ.1, r.2.2)) (partitionAssoc w t ρ.2)
+    congrArg (fun r => (r.1, r.2.1, ρ.1, r.2.2)) (partitionAssoc w t ρ.2)
 
 /-- The reverse regrouping is used when distributing a substitution over a binary node. -/
-def partitionAssocLeft : {A B C BC Z : List S} → (w : Split A BC Z) → (t : Split B C BC) →
+theorem partitionAssocLeft : {A B C BC Z : List S} → (w : Split A BC Z) → (t : Split B C BC) →
     (ρ : All F Z) →
     let p := disjoint.assocLeftOuter (fun _ => w) (fun _ => t)
     let q := disjoint.assocLeftInner (fun _ => w) (fun _ => t)
     let a := w.partition ρ
     let b := partition q ρ
-    (a.1, (t.partition a.2).1, (t.partition a.2).2) ≡
+    (a.1, (t.partition a.2).1, (t.partition a.2).2) =
       ((partition p b.1).1, (partition p b.1).2, b.2)
-  | _, _, _, _, _, .nil, .nil, _ => .refl
+  | _, _, _, _, _, .nil, .nil, _ => rfl
   | _, _, _, _, _, .left w, t, ρ =>
-    Identity.cong (fun r : _ × _ => ((ρ.1, r.1), r.2)) (partitionAssocLeft w t ρ.2)
+    congrArg (fun r : _ × _ => ((ρ.1, r.1), r.2)) (partitionAssocLeft w t ρ.2)
   | _, _, _, _, _, .right w, .left t, ρ =>
-    Identity.cong (fun r => (r.1, (ρ.1, r.2.1), r.2.2)) (partitionAssocLeft w t ρ.2)
+    congrArg (fun r => (r.1, (ρ.1, r.2.1), r.2.2)) (partitionAssocLeft w t ρ.2)
   | _, _, _, _, _, .right w, .right t, ρ =>
-    Identity.cong (fun r => (r.1, r.2.1, ρ.1, r.2.2)) (partitionAssocLeft w t ρ.2)
+    congrArg (fun r => (r.1, r.2.1, ρ.1, r.2.2)) (partitionAssocLeft w t ρ.2)
 
 end Split
 

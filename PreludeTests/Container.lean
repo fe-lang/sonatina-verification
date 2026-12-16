@@ -1,9 +1,9 @@
 import Prelude
 
 set_option autoImplicit false
+set_option genInjectivity false
 
 open Prelude
-open scoped Prelude
 
 namespace PreludeTests.Containers
 
@@ -31,7 +31,7 @@ def duplicate : Container.Hom Container.identity pair where
 #guard ((fun n => n + 1) <$> values).2 true == 12
 
 -- Mapping also crosses universe levels.
-def mapAcrossUniverses : (pair.map (fun n => Fin n) values).2 true ≡ Fin 11 := .refl
+theorem mapAcrossUniverses : (pair.map (fun n => Fin n) values).2 true = Fin 11 := rfl
 
 abbrev sequence : Container where
   Shape := Nat
@@ -67,41 +67,35 @@ abbrev typePorts : Container.{0, 1} where
 def mixed : (pair.sum typePorts).Ext Nat :=
   Container.sumIn (.inr ⟨(), fun _ => 23⟩)
 
-def mixedSumRoundTrip : Container.sumOut mixed ≡ .inr ⟨(), fun _ => 23⟩ := .refl
+theorem mixedSumRoundTrip : Container.sumOut mixed = .inr ⟨(), fun _ => 23⟩ := rfl
 
--- The round trips of the sum and of the composite are `.refl` at arbitrary extensions.
-def sumRoundTrip (x : pair.Ext Nat) :
-    (Container.sumIso (C := sequence) (D := pair)).invTo (.inr x) ≡ .refl := .refl
+-- The round trips of the sum and of the composite hold definitionally at arbitrary extensions.
+theorem sumRoundTrip (x : pair.Ext Nat) :
+    (Container.sumIso (C := sequence) (D := pair)).inv
+      ((Container.sumIso (C := sequence) (D := pair)).to (.inr x)) = .inr x := rfl
 
-def sumRoundTripBack (n : Nat) (f : Fin n → Nat) :
-    (Container.sumIso (C := sequence) (D := pair)).toInv ⟨.inl n, fun i => f i.down⟩ ≡ .refl :=
-  .refl
+theorem sumRoundTripBack (n : Nat) (f : Fin n → Nat) :
+    (Container.sumIso (C := sequence) (D := pair)).to
+      ((Container.sumIso (C := sequence) (D := pair)).inv ⟨.inl n, fun i => f i.down⟩) =
+      ⟨.inl n, fun i => f i.down⟩ := rfl
 
-def compRoundTrip (x : sequence.Ext (sequence.Ext Nat)) :
-    (Container.compIso (C := sequence) (D := sequence)).invTo x ≡ .refl := .refl
+theorem compRoundTrip (x : sequence.Ext (sequence.Ext Nat)) :
+    (Container.compIso (C := sequence) (D := sequence)).inv
+      ((Container.compIso (C := sequence) (D := sequence)).to x) = x := rfl
 
-def compRoundTripBack (x : (sequence.comp sequence).Ext Nat) :
-    (Container.compIso (C := sequence) (D := sequence)).toInv x ≡ .refl := .refl
+theorem compRoundTripBack (x : (sequence.comp sequence).Ext Nat) :
+    (Container.compIso (C := sequence) (D := sequence)).to
+      ((Container.compIso (C := sequence) (D := sequence)).inv x) = x := rfl
 
 /-- An agreement between two extensions that are not syntactically equal. -/
-def addZero (f : Bool → Nat) :
+theorem addZero (f : Bool → Nat) :
     Container.Ext.Agreement pair (⟨(), f⟩ : pair.Ext Nat) ⟨(), fun b => f b + 0⟩ :=
-  ⟨.refl, fun _ => .refl⟩
-
--- Symmetry and composition of agreements give value witnesses that reduce to `.refl`.
-def symmValue (f : Bool → Nat) (b : Bool) : (addZero f).symm.values b ≡ .refl := .refl
-
-def transValue (f : Bool → Nat) (b : Bool) :
-    ((addZero f).trans (addZero _)).values b ≡ .refl := .refl
-
-def transSymmValue (f : Bool → Nat) (b : Bool) :
-    (((addZero f).trans (addZero _)).trans ((addZero f).trans (addZero _)).symm).values b ≡
-      .refl := .refl
+  ⟨rfl, fun _ => rfl⟩
 
 -- Evidence at each position moves along a composed agreement into a dependent payload.
-def allValue (f : Bool → Nat) (b : Bool) :
+theorem allValue (f : Bool → Nat) (b : Bool) :
     (((addZero f).trans (addZero _)).all (fun n => Fin (n + 1))
-      (fun i => ⟨0, Nat.zero_lt_succ (f i)⟩) b).val ≡ 0 := .refl
+      (fun i => ⟨0, Nat.zero_lt_succ (f i)⟩) b).val = 0 := rfl
 
 namespace FreeChecks
 
@@ -120,53 +114,52 @@ def pick : Container.Free all Type :=
     | true => .pure Nat
     | false => .pure Unit
 
-def pickRun : Identity (pick.run echo) Nat := .refl
+theorem pickRun : pick.run echo = Nat := rfl
 
 def twice : (A : Type) → Container.Impl (each A) all :=
   fun A a => .request ⟨A, a⟩ fun b => .request ⟨A, b⟩ .pure
 
 def joined : Container.Impl all all := Container.Impl.copair twice
 
-def joinedRun (A : Type) (a : A) : Identity (joined.run echo ⟨A, a⟩) a := .refl
+theorem joinedRun (A : Type) (a : A) : joined.run echo ⟨A, a⟩ = a := rfl
 
-def substituted (A : Type) (a : A) :
-    Identity ((joined.trans joined).run echo ⟨A, a⟩) (joined.run (joined.run echo) ⟨A, a⟩) :=
+theorem substituted (A : Type) (a : A) :
+    (joined.trans joined).run echo ⟨A, a⟩ = joined.run (joined.run echo) ⟨A, a⟩ :=
   Container.Impl.runTrans joined joined echo ⟨A, a⟩
 
-def inclusion (A : Type) :
-    Identity ((Container.Hom.inj each A).trans (Container.Hom.copair (Container.Hom.inj each)))
-      (Container.Hom.inj each A) := .refl
+theorem inclusion (A : Type) :
+    (Container.Hom.inj each A).trans (Container.Hom.copair (Container.Hom.inj each)) =
+      Container.Hom.inj each A := rfl
 
 /-- A specification with its admissions in `Type 1`. An admission is a type, and the response
-of a call is identical to the value of its shape. -/
+of a call is equal to the value of its shape. -/
 def echoSpec : Container.DepPoly all where
   Pre _ := Type
-  Post a _ response := Identity response a.2
+  Post a _ response := PLift (response = a.2)
 
-def echoEvidence : Container.Evidence echoSpec echo := fun _ _ => .refl
+def echoEvidence : Container.Evidence echoSpec echo := fun _ _ => ⟨rfl⟩
 
 /-- Each response is the shape of the next call, and the evidence composes the two
-identities. -/
+equalities. -/
 def twiceDep (A : Type) (a : A) :
-    Container.FreeDep echoSpec (fun b => Identity b a) (twice A a) :=
-  .request Nat fun _ first => .request Unit fun _ second => .pure (second.trans first)
+    Container.FreeDep echoSpec (fun b => PLift (b = a)) (twice A a) :=
+  .request Nat fun _ first => .request Unit fun _ second => .pure ⟨second.down.trans first.down⟩
 
-def twiceDepRun (A : Type) (a : A) : Identity ((twiceDep A a).run echoEvidence) .refl := .refl
+theorem twiceDepRun (A : Type) (a : A) : (twiceDep A a).run echoEvidence = ⟨rfl⟩ := rfl
 
 /-- A bind passes the evidence of the first computation to the second computation. -/
 def boundDep (A : Type) (a : A) :
-    Container.FreeDep echoSpec (fun b => Identity b a) ((twice A a).bind (twice A)) :=
+    Container.FreeDep echoSpec (fun b => PLift (b = a)) ((twice A a).bind (twice A)) :=
   (twiceDep A a).bind fun b same =>
-    Identity.transport (fun c => Container.FreeDep echoSpec (fun d => Identity d c) (twice A b))
-      same (twiceDep A b)
+    Eq.rec (motive := fun c _ => Container.FreeDep echoSpec (fun d => PLift (d = c)) (twice A b))
+      (twiceDep A b) same.down
 
-def boundDepRun (A : Type) (a : A) : Identity ((boundDep A a).run echoEvidence) .refl := .refl
+theorem boundDepRun (A : Type) (a : A) : (boundDep A a).run echoEvidence = ⟨rfl⟩ := rfl
 
-def movedDepRun (A : Type) (a : A) :
-    Identity
-      (((boundDep A a).bind (fun _ same => .pure same)).reindex
+theorem movedDepRun (A : Type) (a : A) :
+    (((boundDep A a).bind (f := Container.Free.pure) (fun _ same => .pure same)).reindex
         (Container.Free.bindPure ((twice A a).bind (twice A)))
-        |>.run echoEvidence) .refl := .refl
+        |>.run echoEvidence) = ⟨rfl⟩ := rfl
 
 /-- info: 'Prelude.Container.FreeDep.bind' does not depend on any axioms -/
 #guard_msgs in
@@ -182,19 +175,18 @@ def movedDepRun (A : Type) (a : A) :
 
 /-- The specification of each interface of the family. Their family sum is `echoSpec`. -/
 def eachSpec (A : Type) : Container.DepPoly (each A) :=
-  ⟨fun _ => Type, fun a _ response => Identity response a⟩
+  ⟨fun _ => Type, fun a _ response => PLift (response = a)⟩
 
 def twiceLift (A : Type) : Container.ImplDep (eachSpec A) echoSpec (twice A) :=
   fun _ _ => .request Nat fun _ first => .request Unit fun _ second =>
-    .pure (second.trans first)
+    .pure ⟨second.down.trans first.down⟩
 
 /-- The lift of the copairing, and the lift of its composite with itself. -/
 def joinedLift : Container.ImplDep (Container.DepPoly.sigma eachSpec) echoSpec joined :=
   Container.ImplDep.copair twiceLift
 
-def composedRun (A : Type) (a : A) :
-    Identity ((joinedLift.trans (t := echoSpec) joinedLift).run echoEvidence ⟨A, a⟩ Nat)
-      .refl := .refl
+theorem composedRun (A : Type) (a : A) :
+    (joinedLift.trans (t := echoSpec) joinedLift).run echoEvidence ⟨A, a⟩ Nat = ⟨rfl⟩ := rfl
 
 /-- info: 'Prelude.Container.FreeDep.runSubst' does not depend on any axioms -/
 #guard_msgs in
@@ -208,46 +200,44 @@ def composedRun (A : Type) (a : A) :
 needs no evidence of a provider. -/
 def still (A : Type) : Container.Impl (each A) Container.zero.{1, 0} := fun a => .pure a
 
-def stillRun (A : Type) (a : A) : Identity ((still A).run Container.Section.zero a) a := .refl
+theorem stillRun (A : Type) (a : A) : (still A).run Container.Section.zero a = a := rfl
 
 def stillLift (A : Type) :
     Container.ImplDep (eachSpec A) Container.DepPoly.zero.{1, 0, 0, 0} (still A) :=
-  fun _ _ => .pure .refl
+  fun _ _ => .pure ⟨rfl⟩
 
-def stillLiftRun (A : Type) (a : A) :
-    Identity ((stillLift A).run (Container.Evidence.zero _) a Nat) .refl := .refl
+theorem stillLiftRun (A : Type) (a : A) :
+    (stillLift A).run (Container.Evidence.zero _) a Nat = ⟨rfl⟩ := rfl
 
 /-- The implementation has evidence for the specification that admits no call. -/
 def stillReturns (A : Type) (a : A) :
     Container.FreeDep (Container.DepPoly.noCall.{1, 0, 0, 0} Container.zero)
-      (fun i => Identity a i) ((still A) a) := .pure .refl
+      (fun i => PLift (a = i)) ((still A) a) := .pure ⟨rfl⟩
 
 /-- The returned value has the condition of the evidence. -/
-def stillReturned (A : Type) (a : A) : Identity a (stillReturns A a).returned.1 :=
-  (stillReturns A a).returned.2.2
+theorem stillReturned (A : Type) (a : A) : a = (stillReturns A a).returned.value :=
+  (stillReturns A a).returned.result.down
 
 /-- A computation that makes no call gives its value to the continuation. -/
-def stillBind (A : Type) (a : A) (k : A → Container.Free Container.zero.{1, 0} Nat) :
+theorem stillBind (A : Type) (a : A) (k : A → Container.Free Container.zero.{1, 0} Nat) :
     Container.Free.Agreement (((still A) a).bind k) (k a) := (stillReturns A a).returnedBind k
 
-def stillBindRun (A : Type) (a : A) (n : Nat) :
-    (Identity.transport (fun k => Fin (k + 1))
-      (((stillBind A a fun _ => .pure n).trans (.pure .refl)).run
-        (f := Container.Section.zero) (fun _ => .refl))
-      ⟨n, Nat.lt_succ_self _⟩).val ≡ n := .refl
+theorem stillBindRun (A : Type) (a : A) (n : Nat) :
+    (Eq.rec (motive := fun k _ => Fin (k + 1)) ⟨n, Nat.lt_succ_self _⟩
+      (((stillBind A a fun _ => .pure n).trans (.pure rfl)).run
+        (f := Container.Section.zero) (fun _ => rfl))).val = n := rfl
 
 /-- The run of the two calls along the evidence: each response is the value of its shape. -/
 def twiceRuns (A : Type) (a : A) : Container.FreeDep.Runs (twice A a) (twiceDep A a) a :=
-  ⟨a, .refl, a, .refl, ⟨.refl⟩⟩
+  ⟨a, ⟨rfl⟩, a, ⟨rfl⟩, ⟨⟨rfl⟩⟩⟩
 
--- The condition at the result of that run is the composite of its two identities.
-def twiceAtRun (A : Type) (a : A) :
-    Identity (Container.FreeDep.atRun (twice A a) (twiceDep A a) (twiceRuns A a)) .refl := .refl
+-- The condition at the result of that run is the composite of its two equalities.
+theorem twiceAtRun (A : Type) (a : A) :
+    Container.FreeDep.atRun (twice A a) (twiceDep A a) (twiceRuns A a) = ⟨rfl⟩ := rfl
 
 -- The evidence of the runs, with the provider, gives that run.
-def twiceOwnRun (A : Type) (a : A) :
-    Identity ((Container.FreeDep.own (twice A a) (twiceDep A a)).run echoEvidence)
-      (twiceRuns A a) := .refl
+theorem twiceOwnRun (A : Type) (a : A) :
+    (Container.FreeDep.own (twice A a) (twiceDep A a)).run echoEvidence = twiceRuns A a := rfl
 
 /-- The specification of the implementation, from the specification of its calls. Its
 precondition is one level above its postcondition. -/
@@ -255,16 +245,13 @@ def twiceSpec (A : Type) : Container.DepPoly.{0, 0, 1, 0} (each A) := (twice A).
 
 -- The implementation is verified for its specification. The run of that lift with the
 -- provider is the run along the witness, for an arbitrary witness.
-def twiceSpecRun (A : Type) (a : A) (pre : (twiceSpec A).Pre a) :
-    Identity (((twice A).specDep echoSpec).run echoEvidence a pre)
-      ⟨a, .refl, a, .refl, ⟨.refl⟩⟩ := .refl
+theorem twiceSpecRun (A : Type) (a : A) (pre : (twiceSpec A).Pre a) :
+    ((twice A).specDep echoSpec).run echoEvidence a pre = ⟨a, ⟨rfl⟩, a, ⟨rfl⟩, ⟨⟨rfl⟩⟩⟩ := rfl
 
 -- A specification with a lift of the implementation maps to it: the run along the witness
 -- of the lift has the postcondition of that specification.
-def twiceSpecPost (A : Type) (a : A) :
-    Identity
-      ((Container.Impl.specMap (twiceLift A) a Nat).2 a ⟨a, .refl, a, .refl, ⟨.refl⟩⟩) .refl :=
-  .refl
+theorem twiceSpecPost (A : Type) (a : A) :
+    (Container.Impl.specMap (twiceLift A) a Nat).2 a ⟨a, ⟨rfl⟩, a, ⟨rfl⟩, ⟨⟨rfl⟩⟩⟩ = ⟨rfl⟩ := rfl
 
 /-- info: 'PreludeTests.Containers.FreeChecks.twiceAtRun' does not depend on any axioms -/
 #guard_msgs in
@@ -303,19 +290,19 @@ universe w z w' z' w'' z''
 variable {C : Container.{s, p}} {P : DepPoly.{s, p, w, z} C}
   {Q : DepPoly.{s, p, w', z'} C} {T : DepPoly.{s, p, w'', z''} C}
 
-def mapRoundPost (f : P.Map Q) (g : Q.Cartesian T) (a : C.Shape) (pre : P.Pre a)
+theorem mapRoundPost (f : P.Map Q) (g : Q.Cartesian T) (a : C.Shape) (pre : P.Pre a)
     (o : C.Pos a) (post : T.Post a (g a (f a pre).1).1 o) :
-    (((f.trans g.toMap).toImplDep.toMap a pre).2 o post) ≡
-      (f a pre).2 o (((g a (f a pre).1).2 o).to post) := .refl
+    ((f.trans g.toMap).toImplDep.toMap a pre).2 o post =
+      (f a pre).2 o (((g a (f a pre).1).2 o).to post) := rfl
 
-def liftRoundPost (h : ImplDep P Q (Impl.id C)) (a : C.Shape) (pre : P.Pre a)
+theorem liftRoundPost (h : ImplDep P Q (Impl.id C)) (a : C.Shape) (pre : P.Pre a)
     (o : C.Pos a) (post : Q.Post a (h a pre).parts.1 o) :
-    ((h.toMap.toImplDep a pre).parts.2 o post).result ≡ ((h a pre).parts.2 o post).result := .refl
+    ((h.toMap.toImplDep a pre).parts.2 o post).result = ((h a pre).parts.2 o post).result := rfl
 
-def mapTransLift (f : P.Map Q) (g : Q.Map T) (a : C.Shape) (pre : P.Pre a)
+theorem mapTransLift (f : P.Map Q) (g : Q.Map T) (a : C.Shape) (pre : P.Pre a)
     (o : C.Pos a) (post : T.Post a (g a (f a pre).1).1 o) :
-    ((f.toImplDep.trans g.toImplDep a pre).parts.2 o post).result ≡
-      ((f.trans g).toImplDep.toMap a pre).2 o post := .refl
+    ((f.toImplDep.trans g.toImplDep a pre).parts.2 o post).result =
+      ((f.trans g).toImplDep.toMap a pre).2 o post := rfl
 
 end SpecificationMaps
 
@@ -327,26 +314,26 @@ variable {C : Container.{s,p}} {D : Container.{a,b}} {E : Container.{c,d}}
   {A : DepPoly.{s,p,i,j} C} {B : DepPoly.{a,b,k,n} D} (l : Hom C D)
 
 /-- Both presentations retain the admission and the whole decoder. -/
-def recoverAction (act : l.Lift A B) :
-    (l.ofDemandMap (l.demandMap act) ≡ act) × ((l.toImplDep act).action ≡ act) :=
-  ⟨.refl, .refl⟩
+theorem recoverAction (act : l.Lift A B) :
+    (l.ofDemandMap (l.demandMap act) = act) ∧ ((l.toImplDep act).action = act) :=
+  ⟨rfl, rfl⟩
 
-def recoverMap (m : (l.demand A).Map B) (t : D.Shape) (h : (l.demand A).Pre t) :
-    l.demandMap (l.ofDemandMap m) t h ≡ m t h := by
+theorem recoverMap (m : (l.demand A).Map B) (t : D.Shape) (h : (l.demand A).Pre t) :
+    l.demandMap (l.ofDemandMap m) t h = m t h := by
   obtain ⟨_, _, e⟩ := h
   cases e
-  exact .refl
+  rfl
 
 /-- Demanding through the composite or through its factors gives the
 same witness at the caller, in either direction of the comparison. -/
-def nestedDemand (m : Hom D E) {g : Section E}
+theorem nestedDemand (m : Hom D E) {g : Section E}
     (direct : Evidence ((l.trans m).demand A) g)
     (staged : Evidence (m.demand (l.demand A)) g) :
-    ((l.trans m).ofDemand (Evidence.map (l.demandTrans m A) staged) ≡
-      l.ofDemand (m.ofDemand staged)) ×
-    (l.ofDemand (m.ofDemand (Evidence.map (l.demandTransInv m A) direct)) ≡
+    ((l.trans m).ofDemand (Evidence.map (l.demandTrans m A) staged) =
+      l.ofDemand (m.ofDemand staged)) ∧
+    (l.ofDemand (m.ofDemand (Evidence.map (l.demandTransInv m A) direct)) =
       (l.trans m).ofDemand direct) :=
-  ⟨.refl, .refl⟩
+  ⟨rfl, rfl⟩
 
 end OneCall
 
@@ -362,13 +349,13 @@ def conforms (p : Section identity) : Evidence forbidden p := fun _ a => nomatch
 def witness : (p : Section identity) × Evidence forbidden p :=
   ⟨fun _ => (), conforms _⟩
 
-def everyRunOK (p : Section identity) : ask.run p ≡ () := .refl
+theorem everyRunOK (p : Section identity) : ask.run p = () := rfl
 
-def byGraph (p : Section identity) : FreeDep p.graph (fun x => x ≡ ()) ask :=
-  FixedProvider.ofRun p ask (everyRunOK p)
+def byGraph (p : Section identity) : FreeDep p.graph (fun x => PLift (x = ())) ask :=
+  FixedProvider.ofRun p ask ⟨everyRunOK p⟩
 
 /-- Observing the expected result supplies no permission to issue the call. -/
-def noAdmission (h : FreeDep forbidden (fun x => x ≡ ()) ask) : Empty :=
+def noAdmission (h : FreeDep forbidden (fun x => PLift (x = ())) ask) : Empty :=
   nomatch h.parts.1
 
 end Permission
@@ -379,7 +366,7 @@ open Container Container.FixedProvider
 /-- Only the query false is permitted. Its abstract answer must be false. -/
 private abbrev bits : Container := ⟨Bool, fun _ => Bool⟩
 private def allowed (b : Bool) : Type := if b then Empty else Unit
-private def source : DepPoly bits := ⟨allowed, fun _ _ b => b ≡ false⟩
+private def source : DepPoly bits := ⟨allowed, fun _ _ b => PLift (b = false)⟩
 private def target : DepPoly bits := ⟨allowed, fun _ _ _ => Unit⟩
 
 def conforms (p : Section bits) : Evidence target p := fun _ _ => ()
@@ -391,11 +378,10 @@ def caller (guard : Bool) : Free bits Bool :=
   .request false fun b =>
     if b == guard then .request true fun _ => .pure false else .pure false
 
-def verified : FreeDep source (fun b => b ≡ false) (caller true) :=
+def verified : FreeDep source (fun b => PLift (b = false)) (caller true) :=
   .request () fun b h => by
-    change b ≡ false at h
-    cases h
-    exact .pure .refl
+    cases h.down
+    exact .pure ⟨rfl⟩
 
 /-- Two identical queries implement the constant false by taking their XOR. -/
 def twice : Impl bits bits
@@ -407,8 +393,8 @@ def separate : (a : bits.Shape) → (h : source.Pre a) →
     FreeDep target (fun _ => Unit) (twice a) ×
     ((p : Section bits) → Evidence target p → source.Post a h ((twice a).run p))
   | false, _ => ⟨.request () fun _ _ => .request () fun _ _ => .pure (), fun p _ => by
-    change (p false ^^ p false) ≡ false
-    cases p false <;> exact .refl⟩
+    change PLift ((p false ^^ p false) = false)
+    cases p false <;> exact ⟨rfl⟩⟩
   | true, h => nomatch h
 
 /-- The independent choices false then true reach a request with no admission. -/
@@ -422,19 +408,19 @@ def implementation : implements source target twice :=
     (FreeDep.mapSpec (specialize e) _ (separate a h).1) ((separate a h).2 p e)
 
 def linked (p : Section bits) (e : Evidence target p) :
-    FreeDep (along target p) (fun b => b ≡ false) ((caller true).subst twice) :=
+    FreeDep (along target p) (fun b => PLift (b = false)) ((caller true).subst twice) :=
   lower implementation (fun _ good => FreeDep.mapSpec (specialize good) _ verified) p e
 
 /-- Reversing the guard preserves the answer and always reaches the forbidden request. -/
-def sameResult (p : Section bits) : ((caller false).subst twice).run p ≡ false := by
+theorem sameResult (p : Section bits) : ((caller false).subst twice).run p = false := by
   refine (Free.runSubst twice p (caller false)).trans ?_
   unfold caller
   rw [Free.run]
-  split <;> exact .refl
+  split <;> rfl
 
-def rejected (p : Section bits) (h : FreeDep (along target p) (fun b => b ≡ false)
+def rejected (p : Section bits) (h : FreeDep (along target p) (fun b => PLift (b = false))
     ((caller false).subst twice)) : Empty := by
-  have bad := (h.parts.2 (p false) .refl).parts.2 (p false) .refl
+  have bad := (h.parts.2 (p false) ⟨rfl⟩).parts.2 (p false) ⟨rfl⟩
   cases hp : p false <;> rw [hp] at bad <;> exact bad.parts.1
 
 end GuardedCall
@@ -444,7 +430,7 @@ open Container
 
 /-- Restricting replies to a provider never creates the missing admission. -/
 def stillForbidden (p : Section identity)
-    (h : FreeDep (FixedProvider.along forbidden p) (fun x => x ≡ ()) ask) : Empty :=
+    (h : FreeDep (FixedProvider.along forbidden p) (fun x => PLift (x = ())) ask) : Empty :=
   nomatch h.parts.1
 
 end Permission
@@ -465,9 +451,9 @@ private def echo : Section GuardedCall.bits := fun b => b
 
 /-- These providers even agree on the first reply, yet the admission already differs. -/
 def dependsOnLater :
-    Evidence alternatives zero × Evidence alternatives echo × (zero false ≡ echo false) ×
-    ((anticipates zero).parts.1 ≡ (anticipates echo).parts.1 → Empty) :=
-  ⟨fun _ _ => (), fun _ _ => (), .refl, fun h => nomatch (show false ≡ true from h).toEq⟩
+    Evidence alternatives zero × Evidence alternatives echo × PLift (zero false = echo false) ×
+    PLift ((anticipates zero).parts.1 ≠ (anticipates echo).parts.1) :=
+  ⟨fun _ _ => (), fun _ _ => (), ⟨rfl⟩, ⟨fun h => nomatch (show false = true from h)⟩⟩
 
 /-- The same computation also has a proof with provider-independent admissions. -/
 def uniform : FreeDep alternatives (fun _ => Unit) queries :=
@@ -479,40 +465,44 @@ universe w z v v' z'
 variable {C : Container.{s,p}} {S : DepPoly.{s,p,w,z} C} {α : Type u} {Q : α → Type v}
 
 /-- If a request is reached, its existing admission rules out a negative decision. -/
-private def choose {A : Type w} : (d : Dec A) → A → (h : A) × (d ≡ .yes h)
-  | .yes h, _ => ⟨h, .refl⟩
+private structure Chosen {A : Type w} (d : Dec A) where
+  val : A
+  eq : d = .yes val
+
+private def choose {A : Type w} : (d : Dec A) → A → Chosen d
+  | .yes h, _ => ⟨h, rfl⟩
   | .no refute, h => (refute h).elim
 
 /-- The specialized reply only identifies the answer. Changing the admission preserves it. -/
 private def useDecision (d : (a : C.Shape) → Dec (S.Pre a)) (f : Section C) :
     (along S f).Map (along S f) :=
-  fun a h => ⟨(choose (d a) h).1, fun _ same => same⟩
+  fun a h => ⟨(choose (d a) h).val, fun _ same => same⟩
 
 /-- The executable choice is d a alone. The continuation uses the same decision procedure. -/
-def atRequest (d : (a : C.Shape) → Dec (S.Pre a)) {f : Section C}
+theorem atRequest (d : (a : C.Shape) → Dec (S.Pre a)) {f : Section C}
     {a : C.Shape} {k : C.Pos a → Free C α}
     (h : FreeDep (along S f) Q (.request a k)) :
     let m := useDecision d f
     let step := (FreeDep.mapSpec m _ h).parts
-    (d a ≡ .yes step.1) × ((i : C.Pos a) → (e : f a ≡ i) →
-      step.2 i e ≡ FreeDep.mapSpec m (k i) (h.parts.2 i e)) :=
-  ⟨(choose (d a) h.parts.1).2, fun _ _ => .refl⟩
+    (d a = .yes step.1) ∧ (∀ (i : C.Pos a) (e : PLift (f a = i)),
+      step.2 i e = FreeDep.mapSpec m (k i) (h.parts.2 i e)) :=
+  ⟨(choose (d a) h.parts.1).eq, fun _ _ => rfl⟩
 
 /-- Equal issues give equal choices even if the providers, proofs and continuations differ. -/
-def sameChoice {β : Type v'} {P : β → Type z'} (d : (a : C.Shape) → Dec (S.Pre a))
+theorem sameChoice {β : Type v'} {P : β → Type z'} (d : (a : C.Shape) → Dec (S.Pre a))
     {f g : Section C} {a : C.Shape} {k : C.Pos a → Free C α} {l : C.Pos a → Free C β}
     (h : FreeDep (along S f) Q (.request a k)) (h' : FreeDep (along S g) P (.request a l)) :
-    (FreeDep.mapSpec (useDecision d f) _ h).parts.1 ≡
+    (FreeDep.mapSpec (useDecision d f) _ h).parts.1 =
       (FreeDep.mapSpec (useDecision d g) _ h').parts.1 :=
   let read : Dec (S.Pre a) → S.Pre a
     | .yes x => x
     | .no refute => (refute h.parts.1).elim
-  Identity.cong read ((atRequest d h).1.symm.trans (atRequest d h').1)
+  congrArg read ((atRequest d h).1.symm.trans (atRequest d h').1)
 
 /-- Replacing admissions preserves the computed dependent result, including witness data. -/
-def runDecision (d : (a : C.Shape) → Dec (S.Pre a)) {f : Section C}
+theorem runDecision (d : (a : C.Shape) → Dec (S.Pre a)) {f : Section C}
     {x : Free C α} (h : FreeDep (along S f) Q x) :
-    (FreeDep.mapSpec (useDecision d f) x h).run (actual S f) ≡ h.run (actual S f) :=
+    (FreeDep.mapSpec (useDecision d f) x h).run (actual S f) = h.run (actual S f) :=
   FreeDep.runMapSpec (useDecision d f) (actual S f) _ h
 
 universe obs act
@@ -525,45 +515,45 @@ private def action {B : Type act} (emit : (a : C.Shape) → S.Pre a → B) (a : 
 
 /-- Distinct internal requests can have the same visible inputs. A policy that
 agrees with the projected decision on every input gives them the same action. -/
-def sameVisible {V : Type obs} {B : Type act} (view : C.Shape → V)
+theorem sameVisible {V : Type obs} {B : Type act} (view : C.Shape → V)
     (emit : (a : C.Shape) → S.Pre a → B) (policy : V → Option B)
     (d : (a : C.Shape) → Dec (S.Pre a))
-    (agrees : (a : C.Shape) → policy (view a) ≡ action (S := S) emit a (d a))
+    (agrees : ∀ a : C.Shape, policy (view a) = action (S := S) emit a (d a))
     {f g : Section C} {a b : C.Shape} {k : C.Pos a → Free C α} {l : C.Pos b → Free C α}
     (h : FreeDep (along S f) Q (.request a k)) (j : FreeDep (along S g) Q (.request b l))
-    (same : view a ≡ view b) :
-    emit a (FreeDep.mapSpec (useDecision d f) _ h).parts.1 ≡
+    (same : view a = view b) :
+    emit a (FreeDep.mapSpec (useDecision d f) _ h).parts.1 =
       emit b (FreeDep.mapSpec (useDecision d g) _ j).parts.1 :=
-  let left := (agrees a).trans (Identity.cong (action (S := S) emit a) (atRequest d h).1)
-  let right := (agrees b).trans (Identity.cong (action (S := S) emit b) (atRequest d j).1)
-  Identity.someInject (left.symm.trans ((Identity.cong policy same).trans right))
+  let left := (agrees a).trans (congrArg (action (S := S) emit a) (atRequest d h).1)
+  let right := (agrees b).trans (congrArg (action (S := S) emit b) (atRequest d j).1)
+  Option.some.inj (left.symm.trans ((congrArg policy same).trans right))
 
 /-- Each provider sees its own replies, but the first choice can be made before either. -/
-def beforeLink (p : Section GuardedCall.bits) :
+theorem beforeLink (p : Section GuardedCall.bits) :
     (FreeDep.mapSpec (useDecision (S := alternatives) (fun _ => .yes false) p)
-      _ (anticipates p)).parts.1 ≡ false := .refl
+      _ (anticipates p)).parts.1 = false := rfl
 
 /-- Replacing the admission can change data that reads the old proof. -/
-def changed (h : (anticipates echo).parts.1 ≡ false) : Empty := nomatch h.toEq
+theorem changed (h : (anticipates echo).parts.1 = false) : False := nomatch h
 
 /-- If the tag is hidden, selecting it as the emitted bit cannot factor through
 the unit view. The decision is still independent of the provider. -/
-def noVisiblePolicy (policy : Unit → Option Bool)
-    (ok : (a : GuardedCall.bits.Shape) → policy () ≡
-      action (S := alternatives) (fun _ bit => bit) a (.yes a)) : Empty :=
-  let bad : false ≡ true := Identity.someInject ((ok false).symm.trans (ok true))
-  nomatch bad.toEq
+theorem noVisiblePolicy (policy : Unit → Option Bool)
+    (ok : ∀ a : GuardedCall.bits.Shape, policy () =
+      action (S := alternatives) (fun _ bit => bit) a (.yes a)) : False :=
+  let bad : false = true := Option.some.inj ((ok false).symm.trans (ok true))
+  nomatch bad
 
 /-- The constant policy works for both tags, even under different providers. -/
-def ignoreTag (p q : Section GuardedCall.bits) :
+theorem ignoreTag (p q : Section GuardedCall.bits) :
     let m := useDecision (S := alternatives) (fun _ => .yes false)
-    let second := (anticipates q).parts.2 (q false) .refl
-    (FreeDep.mapSpec (m p) _ (anticipates p)).parts.1 ≡
+    let second := (anticipates q).parts.2 (q false) ⟨rfl⟩
+    (FreeDep.mapSpec (m p) _ (anticipates p)).parts.1 =
       (FreeDep.mapSpec (m q) _ second).parts.1 :=
   sameVisible (S := alternatives) (Q := fun _ => Unit)
     (fun _ => ()) (fun _ bit => bit) (fun _ => some false)
-    (fun _ => .yes false) (fun _ => .refl)
-    (anticipates p) ((anticipates q).parts.2 (q false) .refl) .refl
+    (fun _ => .yes false) (fun _ => rfl)
+    (anticipates p) ((anticipates q).parts.2 (q false) ⟨rfl⟩) rfl
 
 end AdmissionChoice
 
@@ -577,10 +567,10 @@ private def authorize : (a : bits.Shape) → Dec (target.Pre a)
 /-- This decision can be executed uniformly even though noAdmissionTree refutes
 the structural permission premise for the lowered caller. -/
 def decided (p : Section bits) :
-    FreeDep (along target p) (fun b => b ≡ false) ((caller true).subst twice) :=
+    FreeDep (along target p) (fun b => PLift (b = false)) ((caller true).subst twice) :=
   FreeDep.mapSpec (AdmissionChoice.useDecision (S := target) authorize p) _ (linked p (conforms p))
 
-def forbiddenRejected : authorize true ≡ .no (fun h => h) := .refl
+theorem forbiddenRejected : authorize true = .no (fun h => h) := rfl
 
 end GuardedCall
 

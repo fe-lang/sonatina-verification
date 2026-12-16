@@ -35,7 +35,7 @@ def isTestMod (m : Name) : Bool :=
 def isCoreModule (m : Name) : Bool := (`Sonatina.Core).isPrefixOf m
 
 def isPreludeOptIn (modName : Name) : Bool :=
-  modName == `Prelude.Axiom || modName == `Prelude.Eq
+  modName == `Prelude.Axiom
 
 private def stripTomlComments (raw : String) : String := Id.run do
   let chars := raw.toList
@@ -659,7 +659,7 @@ def runCheckAxioms (cliRoots : Array String := #[]) : IO UInt32 := do
         seen := seen.insert m
 
   if seen.contains `Prelude then
-    for (relPath, modName) in [("Prelude/Eq.lean", `Prelude.Eq), ("Prelude/Axiom.lean", `Prelude.Axiom)] do
+    for (relPath, modName) in [("Prelude/Axiom.lean", `Prelude.Axiom)] do
       if (← System.FilePath.mk relPath |>.pathExists) && !seen.contains modName then
         roots := roots.push { module := modName }
         seen := seen.insert modName

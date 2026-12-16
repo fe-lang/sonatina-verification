@@ -14,17 +14,16 @@ set_option genInjectivity false
 namespace Sonatina.Checks.Admissions
 
 open Prelude Sonatina.Sequent Exchange
-open scoped Prelude
 
 private def offered : Container.DepPoly (interaction (.sum Tag Tag) []) where
   Pre _ := Bool
   Post _ a t := match t with
-    | .inl x => if a then Unit else x ≡ Sum.inl ()
-    | .inr y => if a then y ≡ Sum.inl () else Unit
+    | .inl x => if a then Unit else PLift (x = Sum.inl ())
+    | .inr y => if a then PLift (y = Sum.inl ()) else Unit
 
 private def zero : Container.DepPoly (interaction Tag []) where
   Pre _ := Unit
-  Post _ _ x := x ≡ Sum.inl ()
+  Post _ _ x := PLift (x = Sum.inl ())
 
 private def forget : Consumer (.sum Tag Tag) [Tag] := .caseSum .covar .covar
 private def leftZero : Producer (.sum Tag Tag) [] := .inl (.inl .unit)
@@ -32,7 +31,7 @@ private def leftZero : Producer (.sum Tag Tag) [] := .inl (.inl .unit)
 /-- The actual producer meets both admissions and the cut returns zero. -/
 def inhabited : Container.Evidence offered leftZero.run ×
     Container.Evidence zero (Command.cut leftZero .nil forget).run :=
-  ⟨fun _ a => by cases a <;> constructor, fun _ _ => .refl⟩
+  ⟨fun _ a => by cases a; exact ⟨rfl⟩; exact (), fun _ _ => ⟨rfl⟩⟩
 
 /-- Choosing independently lets the left arm pick false and the right pick true. -/
 def independent :
@@ -41,17 +40,17 @@ def independent :
   ⟨⟨false, fun _ e => e⟩, ⟨true, fun _ e => e⟩⟩
 
 /-- Under either shared admission the unconstrained arm may return one. -/
-def noShared (req : forget.Requirements .nil offered zero) : Empty :=
+theorem noShared (req : forget.Requirements .nil offered zero) : False :=
   match req ⟨⟩ () with
-  | ⟨false, _, right⟩ => nomatch (right (Sum.inr ()) ()).toEq
-  | ⟨true, left, _⟩ => nomatch (left (Sum.inr ()) ()).toEq
+  | ⟨false, _, right⟩ => nomatch (right (Sum.inr ()) ()).down
+  | ⟨true, left, _⟩ => nomatch (left (Sum.inr ()) ()).down
 
 /-- Keeping the tag lets each caller admission select its matching witness. -/
 def perAdmission : Consumer.covar.Requirements .nil offered offered :=
   fun _ h => ⟨h, fun _ e => e⟩
 
-def noFixed (a : Bool) (handle : (h : Bool) → (t : Val (.sum Tag Tag)) →
-    offered.Post ⟨⟩ a t → offered.Post ⟨⟩ h t) : Empty :=
+theorem noFixed (a : Bool) (handle : (h : Bool) → (t : Val (.sum Tag Tag)) →
+    offered.Post ⟨⟩ a t → offered.Post ⟨⟩ h t) : False :=
   noShared fun _ _ => ⟨a, fun x => handle false (.inl x), fun y => handle true (.inr y)⟩
 
 end Sonatina.Checks.Admissions
@@ -59,7 +58,6 @@ end Sonatina.Checks.Admissions
 namespace Sonatina.Checks.Consumer
 
 open Prelude Sonatina.Sequent Exchange
-open scoped Prelude
 
 -- A nested case preserves the pair on the first two routes. The last
 -- route splits the payload and exchanges the fields.
@@ -72,24 +70,25 @@ private def choose : Consumer Input [PairTy] :=
 private def payload : Val Input → Val PairTy
   | .inl xy | .inr (.inl xy) | .inr (.inr xy) => xy
 
-/-- A projection fails only on the last route with unequal fields. -/
-def projectionRejected :
-    (choose.decideFinite ⟨⟩ (fun t out => (payload t).1 ≡ out.1)
-      (fun t out => decideEq (α := Sum Unit Unit) (payload t).1 out.1)).isYes ≡ false := .refl
+private instance : DecidableEq (Val Tag) := inferInstanceAs (DecidableEq (Sum Unit Unit))
 
-private def same (xy : Val PairTy) : Bool := (decideEq (α := Sum Unit Unit) xy.1 xy.2).isYes
+/-- A projection fails only on the last route with unequal fields. -/
+theorem projectionRejected :
+    (choose.decideFinite ⟨⟩ (fun t out => PLift ((payload t).1 = out.1))
+      (fun t out => Dec.ofDecidable ((payload t).1 = out.1))).isYes = false := rfl
+
+private def same (xy : Val PairTy) : Bool := decide (xy.1 = xy.2)
 
 /-- The same case preserves whether the two fields agree. -/
-def symmetryAccepted :
-    (choose.decideFinite ⟨⟩ (fun t out => same (payload t) ≡ same out)
-      (fun t out => decideEq (same (payload t)) (same out))).isYes ≡ true := .refl
+theorem symmetryAccepted :
+    (choose.decideFinite ⟨⟩ (fun t out => PLift (same (payload t) = same out))
+      (fun t out => Dec.ofDecidable (same (payload t) = same out))).isYes = true := rfl
 
 end Sonatina.Checks.Consumer
 
 namespace Sonatina.Checks.Admissions
 
 open Prelude Sonatina.Sequent Exchange
-open scoped Prelude
 
 universe s p i j a b
 
@@ -102,8 +101,8 @@ def regroup {C : Container.{s,p}} (P : Container.DepPoly.{s,p,i,j} C) (f : Conta
     Iso (Container.Evidence P f) (Container.Evidence (together P) f) where
   to h u _ := h u
   inv h u := h u ()
-  invTo _ := .refl
-  toInv _ := .refl
+  invTo _ := rfl
+  toInv _ := rfl
 
 /-- The existing cut consumes the regrouped proof at the term's original split. -/
 def verifyTogether {A R : Ty} {Γ Δ Θ : Ctx} (p : Producer A Γ)
@@ -137,11 +136,11 @@ private def rightOne : Producer (.sum Tag Tag) [] := .inr (.inr .unit)
 
 /-- Without the right guarantee, a conforming producer returns one. -/
 def missingRight : Container.Evidence leftOnly rightOne.run ×
-    (forget.Requirements .nil (together leftOnly) zero → Empty) :=
-  ⟨fun _ _ => (), fun req =>
+    PLift (forget.Requirements .nil (together leftOnly) zero → False) :=
+  ⟨fun _ _ => (), ⟨fun req =>
     let bad := verifyTogether rightOne .nil forget (P := leftOnly) (S := zero)
       (fun _ _ => ()) req
-    nomatch (bad ⟨⟩ ()).toEq⟩
+    nomatch (bad ⟨⟩ ()).down⟩⟩
 
 /-- Regrouping a provider's evidence cannot justify changing a request's permission. -/
 def admitsForbidden :

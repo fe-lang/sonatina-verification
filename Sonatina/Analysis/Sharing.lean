@@ -19,7 +19,6 @@ universe i j s p w z w' z' l r e f a o x k s' p'
 namespace Sonatina.Sharing
 
 open Prelude Prelude.Container Sonatina.Contextual
-open scoped Prelude
 
 variable {I : Type i} {P : Container.{s', p'}} {C : Container.{s, p}}
 
@@ -27,8 +26,8 @@ variable {I : Type i} {P : Container.{s', p'}} {C : Container.{s, p}}
 def merge (I : Type i) (P : Container.{s', p'}) : Hom (sigma (fun _ : I => P)) P :=
   Hom.copair fun _ => Hom.id P
 
-def route (i : I) :
-    (Hom.inj (fun _ : I => P) i).trans (merge I P) ≡ Hom.id P := .refl
+theorem route (i : I) :
+    (Hom.inj (fun _ : I => P) i).trans (merge I P) = Hom.id P := rfl
 
 /-- The incoming occurrence survives only in the evidence. -/
 def shared (S : I → DepPoly.{s, p, w, z} C) : DepPoly.{s, p, max i w, z} C where
@@ -51,13 +50,13 @@ def copair (f : (i : I) → DepPoly.Map (S i) T) : DepPoly.Map (shared S) T :=
 def restrict (f : DepPoly.Map (shared S) T) (i : I) : DepPoly.Map (S i) T :=
   fun x c => f x ⟨i, c⟩
 
-def restrictCopair (f : (i : I) → DepPoly.Map (S i) T) (i : I)
+theorem restrictCopair (f : (i : I) → DepPoly.Map (S i) T) (i : I)
     (x : C.Shape) (c : (S i).Pre x) :
-    restrict (copair f) i x c ≡ f i x c := .refl
+    restrict (copair f) i x c = f i x c := rfl
 
-def copairRestrict (f : DepPoly.Map (shared S) T)
+theorem copairRestrict (f : DepPoly.Map (shared S) T)
     (x : C.Shape) (c : (shared S).Pre x) :
-    copair (restrict f) x c ≡ f x c := .refl
+    copair (restrict f) x c = f x c := rfl
 
 section Groups
 
@@ -65,18 +64,18 @@ variable {J : Type j} (q : I → J) {bodies : J → Section C}
 
 /-- A destination is responsible for exactly the sites routed to it. -/
 def atLabel (s : I → DepPoly.{s, p, w, z} C) (j : J) :=
-  shared (fun edge : (i : I) × (q i ≡ j) => s edge.1)
+  shared (fun edge : { i : I // q i = j } => s edge.1)
 
 def gatherAt (h : (i : I) → Evidence (S i) (bodies (q i))) (j : J) :
     Evidence (atLabel q S j) (bodies j) :=
   fun x pre =>
     let i := pre.1.1
-    let proof := Identity.transport (fun l => Evidence (S i) (bodies l)) pre.1.2 (h i)
+    let proof := Eq.rec (motive := fun l _ => Evidence (S i) (bodies l)) (h i) pre.1.2
     proof x pre.2
 
 def distributeAt (h : (j : J) → Evidence (atLabel q S j) (bodies j)) (i : I) :
     Evidence (S i) (bodies (q i)) :=
-  fun x pre => h (q i) x ⟨⟨i, .refl⟩, pre⟩
+  fun x pre => h (q i) x ⟨⟨i, rfl⟩, pre⟩
 
 end Groups
 
@@ -91,12 +90,12 @@ def frameIn : DepPoly.Map ((shared s).frame F) (shared fun i => (s i).frame F) :
 def frameOut : DepPoly.Map (shared fun i => (s i).frame F) ((shared s).frame F) :=
   fun _ w => ⟨{ px := ⟨w.1, w.2.px⟩, sep := w.2.sep, qx := w.2.qx }, fun _ post => post⟩
 
-def frameRound (x : (C.runtime R E).Shape) (c : ((shared s).frame F).Pre x) :
-    DepPoly.Map.trans (frameIn s F) (frameOut s F) x c ≡ DepPoly.Map.id _ x c := .refl
+theorem frameRound (x : (C.runtime R E).Shape) (c : ((shared s).frame F).Pre x) :
+    DepPoly.Map.trans (frameIn s F) (frameOut s F) x c = DepPoly.Map.id _ x c := rfl
 
-def sharedRound (x : (C.runtime R E).Shape)
+theorem sharedRound (x : (C.runtime R E).Shape)
     (c : (shared fun i => (s i).frame F).Pre x) :
-    DepPoly.Map.trans (frameOut s F) (frameIn s F) x c ≡ DepPoly.Map.id _ x c := .refl
+    DepPoly.Map.trans (frameOut s F) (frameIn s F) x c = DepPoly.Map.id _ x c := rfl
 
 end Frame
 
@@ -111,19 +110,19 @@ def tests : Tests (I → Section C) O where
   observe t f := observe t.1 t.2.1 (f t.1 t.2.1)
 
 /-- The source body at each site determines the required observation there. -/
-def obligation (f : I → Section C) (i : I) : DepPoly.{s, p, a, o} C where
+def obligation (f : I → Section C) (i : I) : DepPoly.{s, p, a, 0} C where
   Pre := A i
-  Post x _ y := observe i x (f i x) ≡ observe i x y
+  Post x _ y := PLift (observe i x (f i x) = observe i x y)
 
-def sound (f : I → Section C) (body : Section C)
+theorem sound (f : I → Section C) (body : Section C)
     (h : Evidence (shared (obligation A observe f)) body) :
     Equivalent (tests A observe) f (fun _ => body) :=
-  fun t => h t.2.1 ⟨t.1, t.2.2⟩
+  fun t => (h t.2.1 ⟨t.1, t.2.2⟩).down
 
 def complete (f : I → Section C) (body : Section C)
     (h : Equivalent (tests A observe) f (fun _ => body)) :
     Evidence (shared (obligation A observe f)) body :=
-  fun x c => h ⟨c.1, x, c.2⟩
+  fun x c => ⟨h ⟨c.1, x, c.2⟩⟩
 
 end Observations
 
@@ -152,26 +151,26 @@ variable {O : Type o} {A : I → C.Shape → Type a}
 structure Arrow (A : I → C.Shape → Type a) (observe : I → (x : C.Shape) → C.Pos x → O)
     (d : Layout I C) (e : Layout I C) where
   onLabel : d.Label → e.Label
-  commutes : (i : I) → onLabel (d.target i) ≡ e.target i
+  commutes : ∀ i : I, onLabel (d.target i) = e.target i
   correct : Equivalent (tests A observe) d.run e.run
 
 variable {d : Layout I C} {e : Layout I C} {f : Layout I C}
 
 /-- The routing square commutes on every port, including all its data. -/
-def Arrow.wire (a : Arrow A observe d e) (P : Container.{s', p'}) {X : Type x}
+theorem Arrow.wire (a : Arrow A observe d e) (P : Container.{s', p'}) {X : Type x}
     (v : (sigma (fun _ : I => P)).Ext X) :
-    (routing a.onLabel P).apply ((routing d.target P).apply v) ≡
+    (routing a.onLabel P).apply ((routing d.target P).apply v) =
       (routing e.target P).apply v :=
-  Identity.cong (fun j : e.Label =>
+  congrArg (fun j : e.Label =>
     (⟨⟨j, v.1.2⟩, v.2⟩ : (sigma (fun _ : e.Label => P)).Ext X)) (a.commutes v.1.1)
 
 def Arrow.identity (A : I → C.Shape → Type a) (obs : I → (x : C.Shape) → C.Pos x → O)
     (d : Layout I C) : Arrow A obs d d :=
-  ⟨id, fun _ => .refl, .refl _ _⟩
+  ⟨id, fun _ => rfl, .refl _ _⟩
 
 def Arrow.trans (a : Arrow A observe d e) (b : Arrow A observe e f) : Arrow A observe d f :=
   ⟨b.onLabel ∘ a.onLabel,
-    fun i => (Identity.cong b.onLabel (a.commutes i)).trans (b.commutes i),
+    fun i => (congrArg b.onLabel (a.commutes i)).trans (b.commutes i),
     a.correct.trans b.correct⟩
 
 def duplicated (old : I → Section C) : Layout I C := ⟨I, id, old⟩
@@ -182,16 +181,16 @@ def single (I : Type i) (body : Section C) : Layout I C :=
 def share (old : I → Section C) (body : Section C)
     (h : Evidence (shared (obligation A observe old)) body) :
     Arrow A observe (duplicated old) (single I body) :=
-  ⟨fun _ => (), fun _ => .refl, sound A observe old body h⟩
+  ⟨fun _ => (), fun _ => rfl, sound A observe old body h⟩
 
 /-- A further merge must satisfy all the original sites that reach each new label. -/
 def regroup (d : Layout I C) {J : Type j} (m : d.Label → J) (bodies : J → Section C)
     (h : (j : J) → Evidence (atLabel (m ∘ d.target) (obligation A observe d.run) j)
       (bodies j)) :
     Arrow A observe d ⟨J, m ∘ d.target, bodies⟩ :=
-  ⟨m, fun _ => .refl, fun t =>
-    distributeAt (m ∘ d.target) (S := obligation A observe d.run) (bodies := bodies)
-      h t.1 t.2.1 t.2.2⟩
+  ⟨m, fun _ => rfl, fun t =>
+    (distributeAt (m ∘ d.target) (S := obligation A observe d.run) (bodies := bodies)
+      h t.1 t.2.1 t.2.2).down⟩
 
 end Arrows
 
@@ -227,7 +226,7 @@ def select (check : (c : Code) → Dec (Evidence spec (run c))) :
       | .yes w => .yes ⟨w.1, .there w.2⟩
       | .no rest => .no fun w =>
         match w.2.uncons with
-        | .inl eq => bad (Identity.transport (fun c => Evidence spec (run c)) eq w.1.evidence)
+        | .inl eq => bad (Eq.rec (motive := fun c _ => Evidence spec (run c)) w.1.evidence eq.down)
         | .inr tail => rest ⟨w.1, tail⟩
 
 /-- Applying a selected block with the observational specification certifies the merge. -/

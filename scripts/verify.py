@@ -353,7 +353,7 @@ def compute_dynamic_groups_and_roots(active_roots: dict[str, list[str]]) -> tupl
         prelude_mods: list[str] = []
         if "Prelude" in active_roots:
             prelude_mods.extend(active_roots["Prelude"])
-            for opt_in in ("Prelude.Eq", "Prelude.Axiom"):
+            for opt_in in ("Prelude.Axiom",):
                 if (ROOT / (opt_in.replace(".", "/") + ".lean")).is_file() and opt_in not in prelude_mods:
                     prelude_mods.append(opt_in)
         if "PreludeTests" in active_roots:

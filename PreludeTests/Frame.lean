@@ -1,35 +1,11 @@
 import Prelude
 
-/-! The frame rule of specifications with a runtime.
-
-The runtime has two cells of numbers, each with at most one owner. Its separation algebra is
-the algebra of the functions from the two keys to cells. The interface has a read and a write
-of a cell, and its machine stops at a cell that the runtime does not own. The specification
-has a small footprint: a call needs the owner of its cell only.
-
-The first group has the machine, its locality, and the evidence of the specification. The
-frame rule gives the evidence of the specification with each frame.
-
-The second group has a program: a write of `9` at the first cell, and then a read of it. Its
-evidence is from the part with the first cell. The frame rule moves it to the whole runtime,
-with a condition of the frame that depends on the second cell, and the run on the machine
-gives the evidence at the result. Each check eliminates a part of that evidence at arbitrary
-values of the two cells: the part of the last runtime, the composition with the frame, and the
-two identities of the postcondition.
-
-The third group has a verified implementation: a call that adds one to the first cell and
-returns its value before. The frame rule gives the verified implementation with the frame, and
-the machine of the implementation has its evidence. The machine of the implementation is local.
-
-The fourth group has a loop: a round adds one to the first cell, and a counter gives the number
-of the rounds after the first. The body is local, and the frame rule moves a run of two rounds
-from the part to the whole runtime. -/
+/-! The frame rule of specifications with a runtime. -/
 
 set_option autoImplicit false
 set_option genInjectivity false
 
 open Prelude Container
-open scoped Prelude
 
 namespace PreludeTests.Frame
 
@@ -83,29 +59,31 @@ def getLocal {p₁ p₂ p : Cells} (σ : Sep p₁ p₂ p) :
     (x₁ x₂ x : Option Nat) → Join x₁ x₂ x →
       LocalAt (fun _ : Unit => Unit) p₂ (getOut x₁ p₁) (getOut x p)
   | none, _, _, _ => .inl ()
-  | some v, none, _, j => ⟨p, σ, ⟨Identity.transport (fun x => getOut x p ≡ .inr (v, p)) j .refl⟩⟩
+  | some v, none, _, j =>
+      ⟨⟨p, σ, Eq.rec (motive := fun y _ => getOut y p = .inr (v, p)) rfl j.down.down⟩⟩
   | some _, some _, _, j => j.elim
 
 /-- A write at a cell that the frame does not own keeps the composition. -/
 def putJoin (v : Nat) {x₁ x₂ x : Option Nat} :
-    (b c : Bool) → Join x₁ x₂ x → (c ≡ b → x₂ ≡ none) →
+    (b c : Bool) → Join x₁ x₂ x → (c = b → x₂ = none) →
       Join (putCell v x₁ b c) x₂ (putCell v x b c)
   | true, true, _, free =>
-      Identity.transport (fun y => Join (some v) y (some v)) (free .refl).symm (Join.owned v)
+      Eq.rec (motive := fun y _ => Join (some v) y (some v)) (Join.owned v) (free rfl).symm
   | false, false, _, free =>
-      Identity.transport (fun y => Join (some v) y (some v)) (free .refl).symm (Join.owned v)
+      Eq.rec (motive := fun y _ => Join (some v) y (some v)) (Join.owned v) (free rfl).symm
   | true, false, j, _ => j
   | false, true, j, _ => j
 
 def putLocal {p₁ p₂ p : Cells} (σ : Sep p₁ p₂ p) (b : Bool) (v : Nat) :
-    (x₁ x₂ x : Option Nat) → p₂ b ≡ x₂ → Join x₁ x₂ x →
+    (x₁ x₂ x : Option Nat) → p₂ b = x₂ → Join x₁ x₂ x →
       LocalAt (fun _ : Unit => Unit) p₂ (putOut x₁ (write p₁ b v)) (putOut x (write p b v))
   | none, _, _, _, _ => .inl ()
   | some _, none, _, free, j =>
-      ⟨write p b v,
+      ⟨⟨write p b v,
         fun c => putJoin v b c (σ c)
-          (fun same => Identity.transport (fun i => p₂ i ≡ none) same.symm free),
-        ⟨Identity.transport (fun x => putOut x (write p b v) ≡ .inr (⟨⟩, write p b v)) j .refl⟩⟩
+          (fun same => same ▸ free),
+        Eq.rec (motive := fun y _ => putOut y (write p b v) = .inr (⟨⟩, write p b v))
+          rfl j.down.down⟩⟩
   | some _, some _, _, _, j => j.elim
 
 /-- The machine is local: a stop on a part has no condition on the whole. -/
@@ -113,37 +91,39 @@ def storeLocal : store.Local (fun _ => Unit) :=
   fun {p₁ p₂ p} σ a =>
     match a with
     | .get b => getLocal σ (p₁ b) (p₂ b) (p b) (σ b)
-    | .put b v => putLocal σ b v (p₁ b) (p₂ b) (p b) .refl (σ b)
+    | .put b v => putLocal σ b v (p₁ b) (p₂ b) (p b) rfl (σ b)
 
 /-- The condition at the response of a read. -/
 def GetPost (b : Bool) (w : Nat) : Unit ⊕ (Nat × Cells) → Type
   | .inl _ => Empty
-  | .inr y => (y.1 ≡ w) × (y.2 b ≡ some w)
+  | .inr y => PLift (y.1 = w) × PLift (y.2 b = some w)
 
 /-- The condition at the response of a write. -/
 def PutPost (b : Bool) (v : Nat) : Unit ⊕ (PUnit.{1} × Cells) → Type
   | .inl _ => Empty
-  | .inr y => y.2 b ≡ some v
+  | .inr y => PLift (y.2 b = some v)
 
 /-- The specification with the owner of the cell of each call. -/
 def owns : DepPoly (Store.runtime Cells Unit) where
   Pre
-    | (.get b, p) => (w : Nat) × (p b ≡ some w)
-    | (.put b _, p) => (w : Nat) × (p b ≡ some w)
+    | (.get b, p) => { w : Nat // p b = some w }
+    | (.put b _, p) => { w : Nat // p b = some w }
   Post
     | (.get b, _), pre => GetPost b pre.1
     | (.put b v, _), _ => PutPost b v
 
-def writeSelf (p : Cells) (v : Nat) : (b : Bool) → write p b v b ≡ some v
-  | true => .refl
-  | false => .refl
+theorem writeSelf (p : Cells) (v : Nat) : (b : Bool) → write p b v b = some v
+  | true => rfl
+  | false => rfl
 
 /-- The machine has the evidence of the specification. -/
 def ownsEvidence : Evidence owns store
   | (.get b, p), ⟨w, h⟩ =>
-      Identity.transport (fun x => GetPost b w (getOut x p)) h.symm (.refl, h)
-  | (.put b v, p), ⟨_, h⟩ =>
-      Identity.transport (fun x => PutPost b v (putOut x (write p b v))) h.symm (writeSelf p v b)
+      @Eq.rec (Option Nat) (some w) (fun x _ => GetPost b w (getOut x p))
+        (⟨rfl⟩, ⟨h⟩) (p b) h.symm
+  | (.put b v, p), ⟨w, h⟩ =>
+      @Eq.rec (Option Nat) (some w) (fun x _ => PutPost b v (putOut x (write p b v)))
+        ⟨writeSelf p v b⟩ (p b) h.symm
 
 /-- No postcondition of the specification holds at a stop. -/
 def ownsSafe : (a : (Store.runtime Cells Unit).Shape) → (pre : owns.Pre a) → (stopped : Unit) →
@@ -173,8 +153,8 @@ def both (v w : Nat) : Cells
   | false => some w
 
 def bothSep (v w : Nat) : Sep (first v) (second w) (both v w)
-  | true => .refl
-  | false => .refl
+  | true => ⟨⟨rfl⟩⟩
+  | false => ⟨⟨rfl⟩⟩
 
 /-- A write of `9` at the first cell, and then a read of it. -/
 def prog : Free Store Nat :=
@@ -182,49 +162,49 @@ def prog : Free Store Nat :=
 
 /-- The evidence of the program from the part with the first cell. -/
 def progEvidence (v : Nat) : FreeDep owns (GetPost true 9) (prog.thread (E := Unit) (first v)) :=
-  FreeDep.request (r := owns) (shape := (.put true 9, first v)) ⟨v, .refl⟩ fun b =>
+  FreeDep.request (r := owns) (shape := (.put true 9, first v)) ⟨v, rfl⟩ fun b =>
     match b with
     | .inl _ => fun post => post.elim
     | .inr y => fun post =>
-        FreeDep.request (r := owns) (shape := (.get true, y.2)) ⟨9, post⟩ fun b' =>
+        FreeDep.request (r := owns) (shape := (.get true, y.2)) ⟨9, post.down⟩ fun b' =>
           match b' with
           | .inl _ => fun post' => post'.elim
           | .inr _ => fun post' => .pure post'
 
 /-- A condition of the frame that depends on the frame part: the word of the second cell. -/
-abbrev Second (w : Nat) : Cells → Type := fun q => q false ≡ some w
+abbrev Second (w : Nat) : Cells → Type := fun q => PLift (q false = some w)
 
 /-- The frame rule of computations: the evidence of the program from the two cells. -/
 def progFramed (v w : Nat) :
     FreeDep (owns.frame (Second w)) (Framed (GetPost true 9) (second w))
       (prog.thread (both v w)) :=
-  FreeDep.frame prog (bothSep v w) .refl (progEvidence v)
+  FreeDep.frame prog (bothSep v w) ⟨rfl⟩ (progEvidence v)
 
 /-- The run of the program from the two cells. -/
-def progRun (v w : Nat) : store.run prog (both v w) ≡ .inr (9, write (both v w) true 9) := .refl
+theorem progRun (v w : Nat) : store.run prog (both v w) = .inr (9, write (both v w) true 9) := rfl
 
 /-- The evidence at the result of the run: a part of the last runtime, its composition with
 the frame part, and the postcondition at that part. -/
 def progResult (v w : Nat) :
     (part : Cells) × Sep part (second w) (write (both v w) true 9) ×
-      ((9 : Nat) ≡ 9) × (part true ≡ some 9) :=
+      PLift ((9 : Nat) = 9) × PLift (part true = some 9) :=
   (progFramed v w).run (ownsFramed (Second w))
 
-def progPartFirst (v w : Nat) : (progResult v w).1 true ≡ some 9 := .refl
+theorem progPartFirst (v w : Nat) : (progResult v w).1 true = some 9 := rfl
 
-def progPartSecond (v w : Nat) : (progResult v w).1 false ≡ none := .refl
+theorem progPartSecond (v w : Nat) : (progResult v w).1 false = none := rfl
 
 /-- The composition with the frame part at the second cell. -/
-def progJoin (v w : Nat) : some w ≡ some w := (progResult v w).2.1 false
+theorem progJoin (v w : Nat) : some w = some w := ((progResult v w).2.1 false).down.down
 
-def progJoinRefl (v w : Nat) : progJoin v w ≡ .refl := .refl
+theorem progJoinRefl (v w : Nat) : (progResult v w).2.1 false = ⟨⟨rfl⟩⟩ := rfl
 
-def progValueRefl (v w : Nat) : (progResult v w).2.2.1 ≡ .refl := .refl
+theorem progValueRefl (v w : Nat) : (progResult v w).2.2.1 = ⟨rfl⟩ := rfl
 
-/-- The identity of the first cell of the part. -/
-def progCell (v w : Nat) : some 9 ≡ some 9 := (progResult v w).2.2.2
+/-- The equality of the first cell of the part. -/
+theorem progCell (v w : Nat) : some 9 = some 9 := (progResult v w).2.2.2.down
 
-def progCellRefl (v w : Nat) : progCell v w ≡ .refl := .refl
+theorem progCellRefl (v w : Nat) : (progResult v w).2.2.2 = ⟨rfl⟩ := rfl
 
 /-! ### A verified implementation with the frame -/
 
@@ -238,11 +218,11 @@ def bump : Impl Bump Store := fun _ =>
 /-- The condition at the response of the call. -/
 def BumpPost (w : Nat) : Unit ⊕ (Nat × Cells) → Type
   | .inl _ => Empty
-  | .inr y => (y.1 ≡ w) × (y.2 true ≡ some (w + 1))
+  | .inr y => PLift (y.1 = w) × PLift (y.2 true = some (w + 1))
 
 /-- The specification of the call: the runtime owns the first cell. -/
 def bumps : DepPoly (Bump.runtime Cells Unit) where
-  Pre a := (w : Nat) × (a.2 true ≡ some w)
+  Pre a := { w : Nat // a.2 true = some w }
   Post _ pre := BumpPost pre.1
 
 /-- The implementation is verified, with the owner of the cell of each call as the
@@ -252,13 +232,12 @@ def bumpDep : ImplDep bumps owns bump.thread := fun a pre =>
     match b with
     | .inl _ => fun post => post.elim
     | .inr y => fun post =>
-        FreeDep.request (r := owns) (shape := (.put true (y.1 + 1), y.2)) ⟨pre.1, post.2⟩
+        FreeDep.request (r := owns) (shape := (.put true (y.1 + 1), y.2)) ⟨pre.1, post.2.down⟩
           fun b' =>
             match b' with
             | .inl _ => fun post' => post'.elim
             | .inr _ => fun post' =>
-                .pure (post.1,
-                  Identity.transport (fun n => _ ≡ some (n + 1)) post.1 post')
+                .pure (post.1, ⟨post.1.down ▸ post'.down⟩)
 
 /-- The frame rule of implementations, and the evidence of the machine of the
 implementation. -/
@@ -268,48 +247,48 @@ def bumpFramed (F : Cells → Type) : Evidence (bumps.frame F) (store.impl bump)
 /-- The machine of the implementation is local. -/
 def bumpLocal : (store.impl bump).Local (fun _ => Unit) := storeLocal.impl bump
 
-def bumpRun (v w : Nat) :
-    store.impl bump ((), both v w) ≡ .inr (v, write (both v w) true (v + 1)) := .refl
+theorem bumpRun (v w : Nat) :
+    store.impl bump ((), both v w) = .inr (v, write (both v w) true (v + 1)) := rfl
 
 /-- The evidence at the response of the call from the two cells. -/
 def bumpResult (v w : Nat) :
     (part : Cells) × Sep part (second w) (write (both v w) true (v + 1)) ×
-      (v ≡ v) × (part true ≡ some (v + 1)) :=
-  bumpFramed (Second w) ((), both v w) { px := ⟨v, .refl⟩, sep := bothSep v w, qx := .refl }
+      PLift (v = v) × PLift (part true = some (v + 1)) :=
+  bumpFramed (Second w) ((), both v w) { px := ⟨v, rfl⟩, sep := bothSep v w, qx := ⟨rfl⟩ }
 
-def bumpPartFirst (v w : Nat) : (bumpResult v w).1 true ≡ some (v + 1) := .refl
+theorem bumpPartFirst (v w : Nat) : (bumpResult v w).1 true = some (v + 1) := rfl
 
 /-- The composition with the frame part at the second cell. -/
-def bumpJoin (v w : Nat) : some w ≡ some w := (bumpResult v w).2.1 false
+theorem bumpJoin (v w : Nat) : some w = some w := ((bumpResult v w).2.1 false).down.down
 
-def bumpJoinRefl (v w : Nat) : bumpJoin v w ≡ .refl := .refl
+theorem bumpJoinRefl (v w : Nat) : (bumpResult v w).2.1 false = ⟨⟨rfl⟩⟩ := rfl
 
-/-- The identity of the first cell of the part. -/
-def bumpCell (v w : Nat) : some (v + 1) ≡ some (v + 1) := (bumpResult v w).2.2.2
+/-- The equality of the first cell of the part. -/
+theorem bumpCell (v w : Nat) : some (v + 1) = some (v + 1) := (bumpResult v w).2.2.2.down
 
-def bumpCellRefl (v w : Nat) : bumpCell v w ≡ .refl := .refl
+theorem bumpCellRefl (v w : Nat) : (bumpResult v w).2.2.2 = ⟨rfl⟩ := rfl
 
 /-- The relation of the two responses of the machine of the implementation, from its
 locality. -/
 def bumpLocalAt (v w : Nat) :
-    (whole : Cells) × Sep (write (first v) true (v + 1)) (second w) whole ×
-      (store.impl bump ((), both v w) ≡ .inr (v, whole)) :=
-  let r := bumpLocal (bothSep v w) ()
-  ⟨r.1, r.2.1, r.2.2.down⟩
+    LocalStep (second w) (v, write (first v) true (v + 1)) (store.impl bump ((), both v w)) :=
+  (bumpLocal (bothSep v w) ()).down
 
-def bumpLocalWhole (v w : Nat) : (bumpLocalAt v w).1 false ≡ some w := .refl
+theorem bumpLocalWhole (v w : Nat) : (bumpLocalAt v w).whole false = some w := rfl
 
-def bumpLocalSame (v w : Nat) : (bumpLocalAt v w).2.2 ≡ .refl := .refl
+theorem bumpLocalSame (v w : Nat) :
+    store.impl bump ((), both v w) = .inr (v, (bumpLocalAt v w).whole) :=
+  (bumpLocalAt v w).eq
 
 /-! ### A loop with the frame -/
 
 /-- One round, from the counter and the response of the call: the counter `0` exits, and the
 counter `n + 1` continues with `n`. -/
 def Round : Nat → Unit ⊕ (Nat × Cells) → (Unit × Cells) ⊕ (Nat × Cells) → Type
-  | 0, .inr y, .inl z => y.2 ≡ z.2
+  | 0, .inr y, .inl z => PLift (y.2 = z.2)
   | 0, .inr _, .inr _ => Empty
   | 0, .inl _, _ => Empty
-  | n + 1, .inr y, .inr x => (n ≡ x.1) × (y.2 ≡ x.2)
+  | n + 1, .inr y, .inr x => PLift (n = x.1) × PLift (y.2 = x.2)
   | _ + 1, .inr _, .inl _ => Empty
   | _ + 1, .inl _, _ => Empty
 
@@ -322,16 +301,18 @@ def roundLocal {s₂ : Cells} : (n : Nat) → (small big : Unit ⊕ (Nat × Cell
     LocalAt (fun _ : Unit => Unit) s₂ small big → (out₁ : (Unit × Cells) ⊕ (Nat × Cells)) →
     Round n small out₁ →
       (out : (Unit × Cells) ⊕ (Nat × Cells)) × Round n big out × RoundFramed s₂ out₁ out
-  | 0, .inr _, _, ⟨s', σ', same⟩, .inl _, r =>
+  | 0, .inr y, big, ⟨⟨s', σ', same⟩⟩, .inl _, r =>
       ⟨.inl ((), s'),
-        Identity.transport (fun b => Round 0 b (.inl ((), s'))) same.down.symm .refl,
-        (⟨.refl⟩, Identity.transport (fun q => Sep q s₂ s') r σ')⟩
+        @Eq.rec (Unit ⊕ Nat × Cells) (.inr (y.1, s')) (fun b _ => Round 0 b (.inl ((), s')))
+          ⟨rfl⟩ big same.symm,
+        ⟨rfl, Eq.rec (motive := fun q _ => Sep q s₂ s') σ' r.down⟩⟩
   | 0, .inr _, _, _, .inr _, r => r.elim
   | 0, .inl _, _, _, _, r => r.elim
-  | n + 1, .inr _, _, ⟨s', σ', same⟩, .inr _, r =>
+  | n + 1, .inr y, big, ⟨⟨s', σ', same⟩⟩, .inr _, r =>
       ⟨.inr (n, s'),
-        Identity.transport (fun b => Round (n + 1) b (.inr (n, s'))) same.down.symm (.refl, .refl),
-        (⟨r.1.symm⟩, Identity.transport (fun q => Sep q s₂ s') r.2 σ')⟩
+        @Eq.rec (Unit ⊕ Nat × Cells) (.inr (y.1, s')) (fun b _ => Round (n + 1) b (.inr (n, s')))
+          (⟨rfl⟩, ⟨rfl⟩) big same.symm,
+        ⟨r.1.down.symm, Eq.rec (motive := fun q _ => Sep q s₂ s') σ' r.2.down⟩⟩
   | _ + 1, .inr _, _, _, .inl _, r => r.elim
   | _ + 1, .inl _, _, _, _, r => r.elim
 
@@ -343,7 +324,7 @@ def bodyLocal (s₂ : Cells) : Rel.LocalBody body s₂ :=
 /-- A run of two rounds from the part with the first cell: the counter `1`, and then `0`. -/
 def twoRounds (v : Nat) :
     Loop body (1, first v) ((), write (write (first v) true (v + 1)) true (v + 1 + 1)) :=
-  .next (a' := (0, write (first v) true (v + 1))) (.refl, .refl) (.exit .refl)
+  .next (a' := (0, write (first v) true (v + 1))) (⟨rfl⟩, ⟨rfl⟩) (.exit ⟨rfl⟩)
 
 /-- The frame rule of the loop: the run from the two cells. -/
 def twoRoundsFramed (v w : Nat) :
@@ -351,16 +332,16 @@ def twoRoundsFramed (v w : Nat) :
       Sep (write (write (first v) true (v + 1)) true (v + 1 + 1)) (second w) last :=
   Loop.frame (bodyLocal (second w)) (twoRounds v) (bothSep v w)
 
-def loopLastFirst (v w : Nat) : (twoRoundsFramed v w).1 true ≡ some (v + 1 + 1) := .refl
+theorem loopLastFirst (v w : Nat) : (twoRoundsFramed v w).1 true = some (v + 1 + 1) := rfl
 
-def loopLastSecond (v w : Nat) : (twoRoundsFramed v w).1 false ≡ some w := .refl
+theorem loopLastSecond (v w : Nat) : (twoRoundsFramed v w).1 false = some w := rfl
 
-def loopLength (v w : Nat) : (twoRoundsFramed v w).2.1.length ≡ 2 := .refl
+theorem loopLength (v w : Nat) : (twoRoundsFramed v w).2.1.length = 2 := rfl
 
 /-- The composition of the last part with the frame part at the second cell. -/
-def loopJoin (v w : Nat) : some w ≡ some w := (twoRoundsFramed v w).2.2 false
+theorem loopJoin (v w : Nat) : some w = some w := ((twoRoundsFramed v w).2.2 false).down.down
 
-def loopJoinRefl (v w : Nat) : loopJoin v w ≡ .refl := .refl
+theorem loopJoinRefl (v w : Nat) : (twoRoundsFramed v w).2.2 false = ⟨⟨rfl⟩⟩ := rfl
 
 end PreludeTests.Frame
 

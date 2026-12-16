@@ -6,7 +6,7 @@
 
 ## Start with the predicates
 
-For an interface \(I=(A,D)\), a [dependent polynomial](../../Prelude/Container/Section.lean#L68) \(S\) gives a family \(S_0(a)\) at each input and a family \(S_1(a,h,d)\) at each witness \(h:S_0(a)\) and reply \(d:D(a)\). Let \(K(d)\) be the goal after that reply. The [dependent action](../../Prelude/Container/Section.lean#L83) is
+For an interface \(I=(A,D)\), a [dependent polynomial](../../Prelude/Container/Section.lean#L65) \(S\) gives a family \(S_0(a)\) at each input and a family \(S_1(a,h,d)\) at each witness \(h:S_0(a)\) and reply \(d:D(a)\). Let \(K(d)\) be the goal after that reply. The [dependent action](../../Prelude/Container/Section.lean#L80) is
 
 $$
 \mathrm{act}(S,a,K)
@@ -27,7 +27,7 @@ A. J. Rouvoet, [*Correct by Construction Language Implementations*](https://doi.
 
 ## Expand the two connectives
 
-Expand [conjunction](../../Prelude/Separation.lean#L124) and [implication](../../Prelude/Separation.lean#L239) at an initial index \(t\). Sending \(a\) leaves \(f\) with the caller. A reply supplies \(b\), which combines with \(f\) to resume at \(u\). Sonatina records both compositions in the [expanded interface](../../Prelude/Separation/Polynomial.lean#L62) \(\widehat P\) over \(I_R\).
+Expand [conjunction](../../Prelude/Separation.lean#L116) and [implication](../../Prelude/Separation.lean#L231) at an initial index \(t\). Sending \(a\) leaves \(f\) with the caller. A reply supplies \(b\), which combines with \(f\) to resume at \(u\). Sonatina records both compositions in the [expanded interface](../../Prelude/Separation/Polynomial.lean#L62) \(\widehat P\) over \(I_R\).
 
 $$
 \begin{aligned}
@@ -43,7 +43,7 @@ An [issue](../../Prelude/Separation/Polynomial.lean#L48) \(s\) remembers the com
 
 ## Specify the same interaction
 
-At a fixed input \(t\), [`atIndex`](../../Prelude/Container/Section.lean#L95) turns \(\widehat P\) into an ordinary [container](../../Prelude/Separation/Polynomial.lean#L64). Its shapes are issues \(s\) and its directions are pairs \(d=(u,r)\) in \(D_t(s)=\sum_{u:R}\widehat P_1(t,s,u)\). A [specification](../../Prelude/Separation/Polynomial.lean#L89) gives a dependent polynomial \(S_t\) over this container for every \(t\). This time the two families are a precondition on the issue and a postcondition on the reply, dependent on the chosen admission.
+At a fixed input \(t\), [`atIndex`](../../Prelude/Container/Section.lean#L92) turns \(\widehat P\) into an ordinary [container](../../Prelude/Separation/Polynomial.lean#L64). Its shapes are issues \(s\) and its directions are pairs \(d=(u,r)\) in \(D_t(s)=\sum_{u:R}\widehat P_1(t,s,u)\). A [specification](../../Prelude/Separation/Polynomial.lean#L89) gives a dependent polynomial \(S_t\) over this container for every \(t\). This time the two families are a precondition on the issue and a postcondition on the reply, dependent on the chosen admission.
 
 Fix the issue and write \(k(d)\) for its continuation applied to the indexed reply. For a requirement \(Q(u,x)\) on the result, [`Check`](../../Prelude/Separation/Polynomial.lean#L101) is the second application of the action.
 
@@ -54,7 +54,7 @@ $$
 \big(\mathrm{Post}(s,h,d)\to Q(d_1,k(d))\big).
 $$
 
-The admission \(h\) is chosen before the reply. With \(h\) fixed, [`Verify`](../../Prelude/Separation/Polynomial.lean#L106) expresses the product as a [dependent separating implication](../../Prelude/Separation.lean#L133) at \(f\). The postcondition and the continuation use the same split \(j\) and response \(y\). Referring to the issue grants no second ownership of the resources sent.
+The admission \(h\) is chosen before the reply. With \(h\) fixed, [`Verify`](../../Prelude/Separation/Polynomial.lean#L106) expresses the product as a [dependent separating implication](../../Prelude/Separation.lean#L125) at \(f\). The postcondition and the continuation use the same split \(j\) and response \(y\). Referring to the issue grants no second ownership of the resources sent.
 
 ## Sequencing returning calls
 
@@ -62,33 +62,33 @@ A caller owns two exclusive cells. It lends one to an increment operation, lends
 
 ### Where the resource index goes
 
-A. J. Rouvoet, [*Correct by Construction Language Implementations*](https://doi.org/10.4233/uuid:f0312839-3444-41ee-9313-b07b21b59c11), TU Delft PhD dissertation, 2021, §4.8, pp. 95–96, puts the recursive occurrence of the command tree under the response wand. For a fixed interface \(P\) and result predicate \(X\), [Sonatina’s rules](../../Prelude/Separation/Free.lean#L30) are
+A. J. Rouvoet, [*Correct by Construction Language Implementations*](https://doi.org/10.4233/uuid:f0312839-3444-41ee-9313-b07b21b59c11), TU Delft PhD dissertation, 2021, §4.8, pp. 95–96, puts the recursive occurrence of the command tree under the response wand. For a fixed interface \(P\) and result predicate \(X\), [Sonatina’s rules](../../Prelude/Separation/Free.lean#L29) are
 
 ```text
 pure   : X t → P.Free X t
 step   : P.Step (P.Free X) t → P.Free X t
 ```
 
-The [step rule](../../Prelude/Separation/Free.lean#L41) passes the command, split and continuation to the constructor `impure`. At a leaf the result must inhabit \(X(t)\). At an issue the continuation must supply a subtree at each resource \(u\) reached by a compatible reply. Thus each reply determines where the next computation starts.
+The [step rule](../../Prelude/Separation/Free.lean#L40) passes the command, split and continuation to the constructor `impure`. At a leaf the result must inhabit \(X(t)\). At an issue the continuation must supply a subtree at each resource \(u\) reached by a compatible reply. Thus each reply determines where the next computation starts.
 
-[`toFree`](../../Prelude/Separation/Free.lean#L45) interprets this family in the existing [ordinary free monad](../../Prelude/Container/Free.lean#L38). Its interface is the [sum](../../Prelude/Container/Core.lean#L268) of the signatures over all input indices. Its result is \(\sum_{u:R}X(u)\). The ordinary type has no starting index. A caller starting with a cell containing zero could supply an immediate return claiming a cell containing one. [`noJump`](../../PreludeTests/ResourceLens.lean#L415) excludes that term from the image of the interpretation.
+[`toFree`](../../Prelude/Separation/Free.lean#L44) interprets this family in the existing [ordinary free monad](../../Prelude/Container/Free.lean#L21). Its interface is the [sum](../../Prelude/Container/Core.lean#L238) of the signatures over all input indices. Its result is \(\sum_{u:R}X(u)\). The ordinary type has no starting index. A caller starting with a cell containing zero could supply an immediate return claiming a cell containing one. [`noJump`](../../PreludeTests/ResourceLens.lean#L415) excludes that term from the image of the interpretation.
 
-C. B. Aberlé, [*Compositional Program Verification with Polynomial Functors in Dependent Type Theory*](https://arxiv.org/pdf/2604.01303v1#page=26), arXiv:2604.01303v1, 2026, §5.2 and Appendix D, p. 26, gives `FreeDep` and its dependent bind. Sonatina [uses that evidence type directly](../../Prelude/Separation/Free.lean#L51) on the interpretation, with the [sum of the specifications](../../Prelude/Container/Section.lean#L141). For \(D(u,x)\) the required result evidence, the two rules read
+C. B. Aberlé, [*Compositional Program Verification with Polynomial Functors in Dependent Type Theory*](https://arxiv.org/pdf/2604.01303v1#page=26), arXiv:2604.01303v1, 2026, §5.2 and Appendix D, p. 26, gives `FreeDep` and its dependent bind. Sonatina [uses that evidence type directly](../../Prelude/Separation/Free.lean#L50) on the interpretation, with the [sum of the specifications](../../Prelude/Container/Section.lean#L136). For \(D(u,x)\) the required result evidence, the two rules read
 
 ```text
 D t x                                     → Verified S D (pure x)
 Verify S (fun _ m => Verified S D m) s    → Verified S D (step s)
 ```
 
-At a [call](../../Prelude/Separation/Free.lean#L70), the reply includes the actual resumption split. A [total returning provider](../../Prelude/Separation/Free.lean#L60) supplies the reply. Its specification evidence supplies the postcondition at the chosen admission. A proof quantified over compatible replies cannot by itself produce a reply.
+At a [call](../../Prelude/Separation/Free.lean#L69), the reply includes the actual resumption split. A [total returning provider](../../Prelude/Separation/Free.lean#L59) supplies the reply. Its specification evidence supplies the postcondition at the chosen admission. A proof quantified over compatible replies cannot by itself produce a reply.
 
 ### What the continuation can retain
 
 Rouvoet distinguishes pointwise bind from internal bind for indexed state in §4.5, pp. 84–85. The same distinction matters for these trees.
 
-**Pointwise bind.** Given \(m:\mathrm{Free}_P(X)(t)\), the [continuation](../../Prelude/Separation/Free.lean#L78) starts at the returned index \(u\) with \(x:X(u)\). Its [verification](../../Prelude/Separation/Free.lean#L101) also receives \(D(u,x)\). This works for any specification \(S\) on the expanded interface. Lean checks [agreement with ordinary bind](../../Prelude/Separation/Free.lean#L96) and the [unit and associativity laws](../../Prelude/Separation/Free.lean#L108) across all replies. [`Verified.runBind`](../../Prelude/Separation/Free.lean#L132) identifies the exact witness computed by the continuation, transported along the [equality of final indices and values](../../Prelude/Separation/Free.lean#L125).
+**Pointwise bind.** Given \(m:\mathrm{Free}_P(X)(t)\), the [continuation](../../Prelude/Separation/Free.lean#L77) starts at the returned index \(u\) with \(x:X(u)\). Its [verification](../../Prelude/Separation/Free.lean#L107) also receives \(D(u,x)\). This works for any specification \(S\) on the expanded interface. Lean checks [agreement with ordinary bind](../../Prelude/Separation/Free.lean#L102) and the [unit and associativity laws](../../Prelude/Separation/Free.lean#L114) across all replies. [`Verified.runBind`](../../Prelude/Separation/Free.lean#L138) identifies the exact witness computed by the continuation, transported along the [equality of final indices and values](../../Prelude/Separation/Free.lean#L131).
 
-**Internal bind.** The continuation owns a separate resource \(f\) while \(m\) runs. Given \(\sigma:\mathrm{Sep}(f,a,t)\), the [operation](../../Prelude/Separation/Free.lean#L178) and [proof](../../Prelude/Separation/Free.lean#L181) have the following types. Here \(S\) is a [local contract extended to every frame](../../Prelude/Separation/Polynomial.lean#L94).
+**Internal bind.** The continuation owns a separate resource \(f\) while \(m\) runs. Given \(\sigma:\mathrm{Sep}(f,a,t)\), the [operation](../../Prelude/Separation/Free.lean#L184) and [proof](../../Prelude/Separation/Free.lean#L187) have the following types. Here \(S\) is a [local contract extended to every frame](../../Prelude/Separation/Polynomial.lean#L94).
 
 ```text
 m  : P.Free X a
@@ -100,7 +100,7 @@ ok : DWand.At f X (fun j x => D _ x → Verified S E (k j x))
 Verified.under h σ ok : Verified S E (under m σ k)
 ```
 
-At a leaf, the wand receives the incoming split unchanged. At a call, [`Step.under`](../../Prelude/Separation/Polynomial.lean#L133) joins the caller’s resource to the retained part of the issue. On return, [reassociation](resource-lenses.md#extend-across-the-caller) turns the reply’s split and the retained split into two witnesses. One resumes the subtree and the other keeps the caller’s resource alongside it. [`underOne`](../../Sonatina/Checks/Universes.lean#L180) checks that both the term and its evidence reduce to the one-step operations for a single interaction.
+At a leaf, the wand receives the incoming split unchanged. At a call, [`Step.under`](../../Prelude/Separation/Polynomial.lean#L133) joins the caller’s resource to the retained part of the issue. On return, [reassociation](resource-lenses.md#extend-across-the-caller) turns the reply’s split and the retained split into two witnesses. One resumes the subtree and the other keeps the caller’s resource alongside it. [`underOne`](../../Sonatina/Checks/Universes.lean#L179) checks that both the term and its evidence reduce to the one-step operations for a single interaction.
 
 **Why locality matters.** In the [tagged algebra](resource-lenses.md#why-fusion-needs-a-proof), a [contract](../../PreludeTests/ResourceLens.lean#L532) admits an issue only when its split’s second bit is false. Adding a frame changes the issue witness from \((0,0)\) to \((1,1)\). [`blocked`](../../PreludeTests/ResourceLens.lean#L544) verifies both premises separately and refutes verification of the composite. A more general rule needs evidence that admissions and postconditions survive the change of split.
 
@@ -120,6 +120,6 @@ Suppose the caller holds an exclusive cell and a provider attempts to return own
 
 ## Lean derivation
 
-[Poly.expose](../../Prelude/Separation/Polynomial.lean#L69) identifies a step with the first action. [Poly.natural](../../Prelude/Separation/Polynomial.lean#L84) shows that mapping any family \(X(u)\to Y(u)\) commutes with the translation. [Poly.verifyIso](../../Prelude/Separation/Polynomial.lean#L111) identifies the pair of an admission and a dependent wand with the second action. Both isomorphisms use identity in `Type` and reduce in both directions. [adaptCaller](../../Sonatina/Checks/Universes.lean#L65) exercises verification at independent universe levels.
+[Poly.expose](../../Prelude/Separation/Polynomial.lean#L69) identifies a step with the first action. [Poly.natural](../../Prelude/Separation/Polynomial.lean#L84) shows that mapping any family \(X(u)\to Y(u)\) commutes with the translation. [Poly.verifyIso](../../Prelude/Separation/Polynomial.lean#L111) identifies the pair of an admission and a dependent wand with the second action. Both isomorphisms use identity in `Type` and reduce in both directions. [adaptCaller](../../Sonatina/Checks/Universes.lean#L64) exercises verification at independent universe levels.
 
 The calculation uses discrete resource indices. Transport along the algebra’s resource equivalence and [coherence under reassociation](resource-lenses.md#why-fusion-needs-a-proof) require further laws.

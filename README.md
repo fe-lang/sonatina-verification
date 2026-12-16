@@ -13,14 +13,14 @@ A programmer may already have found a good way to short-circuit a test or share 
 **Can we keep a good implementation available while searching for a better one?**
 
 1. The **frontend** translates the source into an [IR term](ARCHITECTURE.md#from-an-ir-term-to-a-verified-implementation) and establishes how it implements the source program.
-2. The **optimizer** proposes rewrites. Each [candidate](Sonatina/Core/Choice.lean#L22) carries a proof that the replacement preserves the [specified observations](ARCHITECTURE.md#contextual-equivalence).
+2. The **optimizer** proposes rewrites. Each [candidate](Sonatina/Core/Choice.lean#L21) carries a proof that the replacement preserves the [specified observations](ARCHITECTURE.md#contextual-equivalence).
 3. The **backend** estimates the cost of each candidate for its target and lowers the selected term to instructions.
 
-The [selector](Sonatina/Core/Choice.lean#L81) proves that its choice minimizes cost among the original and the supplied alternatives. Whether retaining the frontend’s choices about order and sharing helps us find better code within a fixed search budget is [an open empirical question](ROADMAP.md#3-test-the-sequentialization-hypothesis).
+The [selector](Sonatina/Core/Choice.lean#L80) proves that its choice minimizes cost among the original and the supplied alternatives. Whether retaining the frontend’s choices about order and sharing helps us find better code within a fixed search budget is [an open empirical question](ROADMAP.md#3-test-the-sequentialization-hypothesis).
 
 ## One language for constructing and changing programs
 
-Sonatina’s intermediate language is an **intrinsically typed sequent calculus expressed in dependent separation logic**. Its [formation rules](Sonatina/Sequent.lean#L39) follow a pattern inspired by [Schuster et al.](docs/architecture/sequents.md#sources). A producer offers a value. A consumer says what to do with it. A cut connects them to form a command.
+Sonatina’s intermediate language is an **intrinsically typed sequent calculus expressed in dependent separation logic**. Its [formation rules](Sonatina/Sequent.lean#L38) follow a pattern inspired by [Schuster et al.](docs/architecture/sequents.md#sources). A producer offers a value. A consumer says what to do with it. A cut connects them to form a command.
 
 ```text
 Ctx      = List Ty
@@ -31,11 +31,11 @@ Command  : Pred Ctx
 cut : (Producer A ∗ (fun Δ => Consumer A (R :: Δ))) Γ → Command (R :: Γ)
 ```
 
-Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over one list of [types](Sonatina/Sequent.lean#L23). A producer uses its list for inputs. A consumer or command has the result type at the head and the inputs in the tail. For example, `var : Producer A [A]` reads one input, while `covar : Consumer A [A]` forwards its argument to the result.
+Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over one list of [types](Sonatina/Sequent.lean#L22). A producer uses its list for inputs. A consumer or command has the result type at the head and the inputs in the tail. For example, `var : Producer A [A]` reads one input, while `covar : Consumer A [A]` forwards its argument to the result.
 
 At a cut, the separating conjunction `∗` divides the inputs between the two sides. The result stays with the consumer. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), both arms require the same inputs and only the selected arm runs. The [interpreter](Sonatina/Sequent.lean#L189) and [substitution algorithm](Sonatina/Sequent.lean#L119) use those same assignments.
 
-For example, let x and y name two inputs of the same type. Changing only the [split at the pair](Sonatina/Checks/Sequent.lean#L28) changes the pair returned at κ.
+For example, let x and y name two inputs of the same type. Changing only the [split at the pair](Sonatina/Checks/Sequent.lean#L27) changes the pair returned at κ.
 
 ```text
 ⟨(x, y) | κ⟩         ⟨(y, x) | κ⟩
@@ -45,9 +45,9 @@ Both commands are well typed. Whether the optimizer may exchange the fields depe
 
 | Continuation and admitted inputs | May the optimizer swap the fields? |
 | --- | --- |
-| Add the field labels, any inputs | [Yes, addition is symmetric](Sonatina/Checks/Hole.lean#L65) |
-| Return the first field, any inputs | [No, the two tags distinguish the orders](Sonatina/Checks/Hole.lean#L54) |
-| Any continuation, inputs known equal | [Yes, both orders give the same pair](Sonatina/Checks/Hole.lean#L77) |
+| Add the field labels, any inputs | [Yes, addition is symmetric](Sonatina/Checks/Hole.lean#L64) |
+| Return the first field, any inputs | [No, the two tags distinguish the orders](Sonatina/Checks/Hole.lean#L53) |
+| Any continuation, inputs known equal | [Yes, both orders give the same pair](Sonatina/Checks/Hole.lean#L76) |
 
 [Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. Given a verified command and a hole in it, the [refill rule](Sonatina/Sequent.lean#L204) transfers verification to a replacement if the two complete commands give the same answer in every admitted environment.
 
@@ -64,7 +64,7 @@ lake env lean --run scripts/branch.lean bytes 0 if word0 then return 42 else ret
 lake env lean --run scripts/branch.lean gas 0 if word0 then return 42 else return 7
 ```
 
-The number after `bytes` or `gas` supplies the first 256-bit calldata word. The [command](SonatinaExamples/Branch/Source.lean#L45) branches on a flag of type \(1 \oplus 1\) and returns a reference to one of two literals. Its [caller](SonatinaExamples/Branch/Source.lean#L35) looks up that reference. The [source contract](SonatinaExamples/Branch/Source.lean#L22) observes only the low byte. Since 263 and 7 have the same low byte, the [optimizer](SonatinaExamples/Branch/Source.lean#L77) can remove the test for every input.
+The number after `bytes` or `gas` supplies the first 256-bit calldata word. The [command](SonatinaExamples/Branch/Source.lean#L44) branches on a flag of type \(1 \oplus 1\) and returns a reference to one of two literals. Its [caller](SonatinaExamples/Branch/Source.lean#L34) looks up that reference. The [source contract](SonatinaExamples/Branch/Source.lean#L21) observes only the low byte. Since 263 and 7 have the same low byte, the [optimizer](SonatinaExamples/Branch/Source.lean#L76) can remove the test for every input.
 
 ```text
 Source     if word0 then return 263 else return 7
@@ -74,7 +74,7 @@ Optimized  return unit, with unit ↦ 7
 EVM        PUSH1 7  PUSH0  MSTORE  PUSH1 32  PUSH0  RETURN
 ```
 
-With 42 and 7, the test matters. Sharing the return instructions saves two bytes. Duplicating them lowers the worst-case gas bound in the [local model](SonatinaExamples/Checks/Branch.lean#L20).
+With 42 and 7, the test matters. Sharing the return instructions saves two bytes. Duplicating them lowers the worst-case gas bound in the [local model](SonatinaExamples/Checks/Branch.lean#L19).
 
 | Literals | Objective | Selected layout | Bytes | Worst-case gas bound |
 | --- | --- | --- | ---: | ---: |
@@ -82,7 +82,7 @@ With 42 and 7, the test matters. Sharing the return instructions saves two bytes
 | 42, 7 | `bytes` | Shared return | 20 | 46 |
 | 42, 7 | `gas` | One return per arm | 22 | 35 |
 
-All three runs return `7`. The [Lean theorem](SonatinaExamples/Branch.lean#L94) covers either objective and arbitrary calldata and storage. Starting at PC zero with empty stack and memory, the local opcode model returns the source result within 16 steps and preserves storage. Parsing and execution of the serialized bytes in EVMLean remain outside the proof.
+All three runs return `7`. The [Lean theorem](SonatinaExamples/Branch.lean#L95) covers either objective and arbitrary calldata and storage. Starting at PC zero with empty stack and memory, the local opcode model returns the source result within 16 steps and preserves storage. Parsing and execution of the serialized bytes in EVMLean remain outside the proof.
 
 ## Development and verification
 

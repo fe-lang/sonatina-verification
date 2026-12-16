@@ -14,7 +14,6 @@ set_option autoImplicit false
 namespace Sonatina.Examples.BranchCode
 
 open Prelude
-open scoped Prelude
 
 private def push1 := Opcode.push ⟨0, by decide⟩
 
@@ -54,50 +53,50 @@ private def fromArm (shared b : Bool) (onZero onNonzero : Nat) (cd : CallData)
   Machine.run cd (emit shared onZero onNonzero) 12 ⟨pc, [], [], 0, storage⟩
 
 private def arm (shared b : Bool) (onZero onNonzero : Nat) (cd : CallData)
-    (storage : Nat → Nat) :=
-  fromArm shared b onZero onNonzero cd storage ≡
+    (storage : Nat → Nat) : Prop :=
+  fromArm shared b onZero onNonzero cd storage =
     some (gas shared b - 18, some ([(if b then onNonzero else onZero) % 256], storage))
 
-private def dupZero (onZero onNonzero : Nat) (cd : CallData) (storage : Nat → Nat) :
+private theorem dupZero (onZero onNonzero : Nat) (cd : CallData) (storage : Nat → Nat) :
     arm false false onZero onNonzero cd storage := by
-  with_unfolding_all exact .refl
+  with_unfolding_all rfl
 
-private def dupNonzero (onZero onNonzero : Nat) (cd : CallData) (storage : Nat → Nat) :
+private theorem dupNonzero (onZero onNonzero : Nat) (cd : CallData) (storage : Nat → Nat) :
     arm false true onZero onNonzero cd storage := by
-  with_unfolding_all exact .refl
+  with_unfolding_all rfl
 
-private def sharedZero (onZero onNonzero : Nat) (cd : CallData) (storage : Nat → Nat) :
+private theorem sharedZero (onZero onNonzero : Nat) (cd : CallData) (storage : Nat → Nat) :
     arm true false onZero onNonzero cd storage := by
-  with_unfolding_all exact .refl
+  with_unfolding_all rfl
 
-private def sharedNonzero (onZero onNonzero : Nat) (cd : CallData) (storage : Nat → Nat) :
+private theorem sharedNonzero (onZero onNonzero : Nat) (cd : CallData) (storage : Nat → Nat) :
     arm true true onZero onNonzero cd storage := by
-  with_unfolding_all exact .refl
+  with_unfolding_all rfl
 
 private def headCost (out : Result) : Result :=
   charge 2 (charge 3 (charge 3 (charge 10 out)))
 
 /-- The loaded word selects the successor PC of JUMPI. -/
-private def dispatch (shared : Bool) (onZero onNonzero : Nat) (cd : CallData)
+private theorem dispatch (shared : Bool) (onZero onNonzero : Nat) (cd : CallData)
     (storage : Nat → Nat) (word : Nat) :
     charge 2 (charge 3 (Machine.run cd (emit shared onZero onNonzero)
-      14 ⟨2,[word],[],0,storage⟩)) ≡
+      14 ⟨2,[word],[],0,storage⟩)) =
     headCost (fromArm shared (word != 0) onZero onNonzero cd storage) := by
-  cases shared <;> cases word <;> with_unfolding_all exact .refl
+  cases shared <;> cases word <;> with_unfolding_all rfl
 
-private def bothArms (shared b : Bool) (onZero onNonzero : Nat) (cd : CallData)
+private theorem bothArms (shared b : Bool) (onZero onNonzero : Nat) (cd : CallData)
     (storage : Nat → Nat) :
-    headCost (fromArm shared b onZero onNonzero cd storage) ≡
+    headCost (fromArm shared b onZero onNonzero cd storage) =
     some (gas shared b, some ([(if b then onNonzero else onZero) % 256], storage)) := by
   cases shared <;> cases b
-  · exact Identity.cong headCost (dupZero onZero onNonzero cd storage)
-  · exact Identity.cong headCost (dupNonzero onZero onNonzero cd storage)
-  · exact Identity.cong headCost (sharedZero onZero onNonzero cd storage)
-  · exact Identity.cong headCost (sharedNonzero onZero onNonzero cd storage)
+  · exact congrArg headCost (dupZero onZero onNonzero cd storage)
+  · exact congrArg headCost (dupNonzero onZero onNonzero cd storage)
+  · exact congrArg headCost (sharedZero onZero onNonzero cd storage)
+  · exact congrArg headCost (sharedNonzero onZero onNonzero cd storage)
 
 /-- Both layouts terminate within sixteen steps and preserve all storage. -/
-def run (shared : Bool) (onZero onNonzero : Nat) (cd : CallData) (storage : Nat → Nat) :
-    Machine.run cd (emit shared onZero onNonzero) 16 ⟨0,[],[],0,storage⟩ ≡
+theorem run (shared : Bool) (onZero onNonzero : Nat) (cd : CallData) (storage : Nat → Nat) :
+    Machine.run cd (emit shared onZero onNonzero) 16 ⟨0,[],[],0,storage⟩ =
       some (gas shared (flag cd), some ([(if flag cd then onNonzero else onZero) % 256], storage)) := by
   cases shared
   · with_unfolding_all
@@ -110,9 +109,9 @@ def run (shared : Bool) (onZero onNonzero : Nat) (cd : CallData) (storage : Nat 
 /-- Return one literal without reading calldata. -/
 def plain (n : Nat) := push1 n :: suffix
 
-def plainRun (n : Nat) (cd : CallData) (storage : Nat → Nat) :
-    Machine.run cd (plain n) 16 ⟨0,[],[],0,storage⟩ ≡
+theorem plainRun (n : Nat) (cd : CallData) (storage : Nat → Nat) :
+    Machine.run cd (plain n) 16 ⟨0,[],[],0,storage⟩ =
       some (16, some ([n % 256], storage)) := by
-  with_unfolding_all exact .refl
+  with_unfolding_all rfl
 
 end Sonatina.Examples.BranchCode
