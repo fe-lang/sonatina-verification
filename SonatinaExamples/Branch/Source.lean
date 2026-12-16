@@ -1,4 +1,4 @@
-import Sonatina.Sequent
+import Sonatina.Analysis.Consumer
 import Sonatina.Core.Choice
 
 /-! # Returning one of two literals
@@ -37,10 +37,16 @@ def lookup (s : Source) : Val bit → Nat
   | Sum.inr _ => s.onNonzero
 
 /-- Each arm consumes the unit payload and returns its own reference. -/
-def branch (onZero onNonzero : Producer bit []) : Command bit [bit] :=
-  .cut .var (.left .nil) (.caseSum
+def arms (onZero onNonzero : Producer bit []) : Consumer bit bit [] :=
+  .caseSum
     (.dropUnit (.cut onZero .nil .covar))
-    (.dropUnit (.cut onNonzero .nil .covar)))
+    (.dropUnit (.cut onNonzero .nil .covar))
+
+def branch (lo hi : Producer bit []) : Command bit [bit] :=
+  .cut .var (.left .nil) (arms lo hi)
+
+def zeroRef : Producer bit [] := .inl .unit
+def nonzeroRef : Producer bit [] := .inr .unit
 
 def direct : Command .one [] := .cut .unit .nil .covar
 
@@ -53,7 +59,7 @@ structure Program (s : Source) where
   verified : (b : Bool) → s.eval b ≡ caller (term.run (bindInputs b usesFlag)) % 256
 
 def initial (s : Source) : Program s :=
-  ⟨true, bit, branch (.inl .unit) (.inr .unit), lookup s,
+  ⟨true, bit, branch zeroRef nonzeroRef, lookup s,
     fun b => by cases b <;> exact .refl⟩
 
 variable {s : Source}
@@ -80,10 +86,23 @@ def fold (p : Program s) (same : result p false ≡ result p true) : Candidate (
       fun b => (implements p b).trans (agree b)⟩
   ⟨d, fun b => agree b⟩
 
-def alternatives (p : Program s) : List (Candidate (tests s) p) :=
-  if h : result p false = result p true then [fold p (h ▸ .refl)] else []
+/-- Decide whether the zero arm can replace every arm under this observation. -/
+def decideFold (lo hi : Producer bit []) (obs : Val bit → Nat) :
+    Dec ((x : Val bit) → obs (lo.run ⟨⟩) ≡ obs ((branch lo hi).run ⟨x, ⟨⟩⟩)) :=
+  let k := arms lo hi
+  let baseline := obs (lo.run ⟨⟩)
+  let Q := fun (_ : Val bit) (r : Val bit) => baseline ≡ obs r
+  let check := k.decideFinite ⟨⟩ Q fun _ r =>
+    if h : baseline = obs r then .yes (show baseline ≡ obs r from h ▸ .refl)
+    else .no fun e => (h e.toEq).elim
+  check.map (k.atInput ⟨⟩ Q) (k.ofInputs ⟨⟩ Q)
+
+def alternatives (s : Source) : List (Candidate (tests s) (initial s)) :=
+  match decideFold zeroRef nonzeroRef (fun r => lookup s r % 256) with
+  | .yes agree => [fold (initial s) (agree (.inr ()))]
+  | .no _ => []
 
 def select (s : Source) (cost : Program s → Nat) :=
-  Candidate.choose cost (alternatives (initial s))
+  Candidate.choose cost (alternatives s)
 
 end Sonatina.Examples.Branch

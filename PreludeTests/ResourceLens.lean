@@ -231,9 +231,8 @@ def marked : one.Spec := fun _ =>
   { Pre := fun _ => Bool
     Post := fun _ h d => (if h then d.2.split.1 ≡ true else Unit) × Bool }
 
-def changed : change.Lift marked marked where
-  pre _ h := h
-  post _ _ _ v := (v.1, !v.2)
+def changed : change.Lift marked marked :=
+  fun _ _ h => ⟨h, fun _ v => (v.1, !v.2)⟩
 
 def roundTrip : Lift.Above twice (changed.trans changed) (.id marked) :=
   fun t s h => by
@@ -248,13 +247,11 @@ def roundTrip : Lift.Above twice (changed.trans changed) (.id marked) :=
 def lifted : rename.Verified marked marked :=
   ⟨changed, changed, roundTrip, roundTrip⟩
 
-def markStaged : staged.Lift marked marked where
-  pre _ h := h
-  post _ _ _ w := w
+def markStaged : staged.Lift marked marked :=
+  fun _ _ h => ⟨h, fun _ w => w⟩
 
-def markFused : fused.Lift marked marked where
-  pre _ h := h
-  post _ _ _ w := (w.1, !w.2)
+def markFused : fused.Lift marked marked :=
+  fun _ _ h => ⟨h, fun _ w => (w.1, !w.2)⟩
 
 def overComparison : Square.Verified comparison markStaged markFused (.id marked) changed :=
   fun t s h => by
@@ -291,9 +288,8 @@ def verifiedRun :
 
 /-- The same underlying lens admits another lift that omits the change of
 evidence. The commuting square of polynomial maps cannot rule this out. -/
-def unchanged : fused.Lift marked marked where
-  pre _ h := h
-  post _ _ _ w := w
+def unchanged : fused.Lift marked marked :=
+  fun _ _ h => ⟨h, fun _ w => w⟩
 
 def missingChange (k : Square.Verified comparison markStaged unchanged (.id marked) changed) :
     Empty :=

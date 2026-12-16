@@ -157,7 +157,7 @@ def tooWeak : Container.Evidence eitherOrder (sourcePair Tag).run ×
   ⟨fun _ _ => .inl .refl, fun accept =>
     let ρ : Env [Tag, Tag, Tag] := ⟨Sum.inl (), Sum.inr (), Sum.inl (), ⟨⟩⟩
     let e : (Sum.inl () : Val Tag) ≡ Sum.inr () :=
-      (accept ρ true).2 (Sum.inr (), Sum.inl ()) (.inr .refl)
+      (accept ρ true).decode (Sum.inr (), Sum.inl ()) (.inr .refl)
     nomatch e.toEq⟩
 
 def reduced (A : Ty) : Container.Evidence (fields A) (program A).reduce.run :=

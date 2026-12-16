@@ -1,3 +1,4 @@
+import Sonatina.Analysis.Consumer
 import Sonatina.Core.Choice
 import Sonatina.Checks.Sequent
 
@@ -32,14 +33,23 @@ def tests {Γ : Ctx} : Tests (Command (.tensor A A) Γ) O where
   Test := Env Γ
   observe ρ c := k (c.run ρ)
 
+/-- Compare a replacement body with the incoming pair under the caller's observer. -/
+private def preserves (xy out : Val A × Val A) := k xy ≡ k out
+
 def exchange (h : (x y : Val A) → k (x, y) ≡ k (y, x)) :
     Candidate (tests k) (program (first A) (first A)) :=
-  .refill (factor A) (send (second A)) (fun ρ => h ρ.1 ρ.2.1)
+  let c := Consumer.split (send (second A))
+  let proof : c.Obligation ⟨⟩ (preserves k) := h
+  Candidate.refill (factor A) (send (second A)) fun ρ =>
+    c.atInput ⟨⟩ (preserves k) proof (ρ.1, ρ.2.1)
 
 def necessary (h : Equivalent (tests k)
     (program (first A) (first A)) (plug (send (second A)))) (x y : Val A) :
     k (x, y) ≡ k (y, x) :=
-  (factor A).necessary (Δ := tests k) (x := send (second A)) h ⟨x, y, ⟨⟩⟩
+  let c := Consumer.split (send (second A))
+  let proof := c.ofInputs ⟨⟩ (preserves k) fun xy =>
+    (factor A).necessary (Δ := tests k) (x := send (second A)) h ⟨xy.1, xy.2, ⟨⟩⟩
+  proof x y
 
 def firstDistinguishes (h : Equivalent (tests (A := Tag) Prod.fst)
     (program (first Tag) (first Tag)) (plug (send (second Tag)))) : Empty :=
@@ -76,8 +86,11 @@ def equalInputs (S : Container.DepPoly.{_, _, a, b} (interaction (.tensor A A) [
 private def selectOrder (right : Order A) : Consumer Tag (.tensor A A) [A, A] :=
   .caseSum (.dropUnit (send (first A))) (.dropUnit (send right))
 
+private def flagSplit (A : Ty) : Binding.Split [Tag] [A, A] [Tag, A, A] :=
+  .left (.right (.right .nil))
+
 def branch (right : Order A) : Command (.tensor A A) [Tag, A, A] :=
-  .cut .var (.left (.right (.right .nil))) (selectOrder right)
+  .cut .var (flagSplit A) (selectOrder right)
 
 def bothArms (x y : Val A) :
     let c := branch (second A)
@@ -110,33 +123,51 @@ def requirement (ρ : Env [Tag, A, A]) :=
   (a : P.Pre u) × (P.Post u a (Sum.inr ()) → ρ.2.1 ≡ ρ.2.2.1)
 
 def sufficient (derive : (ρ : Env [Tag, A, A]) → admit ρ → requirement P ρ) :
-    (selectOrder (second A)).Accepts (.left (.right (.right .nil))) P (keepFirst A admit) :=
-  fun ρ h =>
-    let req := derive ρ h
-    ⟨req.1, fun
-      | .inl _, _ => .refl
-      | .inr (), e => (req.2 e).symm⟩
+    (selectOrder (second A)).Accepts (flagSplit A) P (keepFirst A admit) :=
+  (selectOrder (second A)).toAccepts (flagSplit A) P (keepFirst A admit)
+    fun ρ h =>
+      let req := derive ρ h
+      ⟨req.1, (fun _ => .refl), (fun e => (req.2 e).symm)⟩
 
 def required (accept :
-    (selectOrder (second A)).Accepts (.left (.right (.right .nil))) P (keepFirst A admit))
+    (selectOrder (second A)).Accepts (flagSplit A) P (keepFirst A admit))
     (ρ : Env [Tag, A, A]) (h : admit ρ) : requirement P ρ :=
-  let step := accept ρ h
-  ⟨step.1, fun e => (step.2 (Sum.inr ()) e).symm⟩
+  let arms := (selectOrder (second A)).ofAccepts (flagSplit A) P
+    (keepFirst A admit) accept ρ h
+  ⟨arms.1, fun e => (arms.2.2 e).symm⟩
 
 end
 
-/-- With the actual input tag, equal fields are required only on the right. -/
-private def inputTag : Container.DepPoly (interaction Tag [Tag]) where
-  Pre _ := Unit
-  Post ρ _ tag := ρ.1 ≡ tag
+private def flagLens (A : Ty) :=
+  (selectOrder (second A)).lens (flagSplit A)
+
+section
+variable (p : Producer Tag [Tag]) (admit : Env [Tag, A, A] → Type a)
+
+/-- The producer sees only the flag. Every admitted caller for which it
+returns the right tag must supply equal fields. -/
+def flagCondition :=
+  (ρ : Env [Tag, A, A]) → admit ρ → p.run ⟨ρ.1, ⟨⟩⟩ ≡ Sum.inr () → ρ.2.1 ≡ ρ.2.2.1
+
+def demandSufficient (right : flagCondition p admit) :
+    Container.Evidence ((flagLens A).demand (keepFirst A admit)) p.run :=
+  let provider : Container.Section (interaction Tag [Tag]) := p.run
+  let accept := sufficient provider.graph admit (fun ρ h => ⟨⟨⟩, right ρ h⟩)
+  Container.Evidence.map ((flagLens A).demandMap accept) provider.graphEvidence
+
+def demandNecessary (ok : Container.Evidence ((flagLens A).demand (keepFirst A admit)) p.run) :
+    flagCondition p admit :=
+  fun ρ h e =>
+    let result := (flagLens A).ofDemand ok ρ h
+    result.symm.trans (Identity.cong (fun t => ((selectOrder (second A)).run ρ.2 t).1) e)
+
+end
 
 def sameFirst (flag : Val Tag) (x y : Val A) (right : flag ≡ Sum.inr () → x ≡ y) :
     let ρ : Env [Tag, A, A] := ⟨flag, x, y, ⟨⟩⟩
     ((branch (second A)).run ρ).1 ≡ ((branch (first A)).run ρ).1 :=
   let admit := fun ρ : Env [Tag, A, A] => ρ.1 ≡ Sum.inr () → ρ.2.1 ≡ ρ.2.2.1
-  let ok := (Producer.var (A := Tag)).verifyCut (.left (.right (.right .nil))) (selectOrder (second A))
-    (P := inputTag) (S := keepFirst A admit) (fun _ _ => .refl)
-    (sufficient inputTag admit (fun _ h => ⟨(), h⟩))
+  let ok := (flagLens A).ofDemand (demandSufficient .var admit (fun _ h => h))
   let fixed : ((branch (first A)).run ⟨flag, x, y, ⟨⟩⟩).1 ≡ x := by cases flag <;> exact .refl
   (ok ⟨flag, x, y, ⟨⟩⟩ right).trans fixed.symm
 
@@ -144,5 +175,25 @@ def equalFields (flag : Val Tag) (x y : Val A) (e : x ≡ y) :
     let ρ : Env [Tag, A, A] := ⟨flag, x, y, ⟨⟩⟩
     ((branch (second A)).run ρ).1 ≡ ((branch (first A)).run ρ).1 :=
   sameFirst flag x y (fun _ => e)
+
+/-- A producer can meet the unrestricted demand while consuming its flag. -/
+def alwaysLeft : Producer Tag [Tag] :=
+  let left : Consumer .one Tag [] := .dropUnit (.cut (.inl .unit) .nil .covar)
+  .mu (.cut .var (.left .nil) (.caseSum left left))
+
+def alwaysLeftMeets (A : Ty) :
+    Container.Evidence ((flagLens A).demand (keepFirst A (fun _ => Unit))) alwaysLeft.run :=
+  demandSufficient alwaysLeft _ fun ⟨t, _⟩ _ e => by cases t <;> exact nomatch e.toEq
+
+/-- With unrestricted callers, the same flag can arrive alongside distinct
+fields. The producer cannot safely select the right arm on any input. -/
+def onlyLeft (p : Producer Tag [Tag])
+    (ok : Container.Evidence ((flagLens Tag).demand (keepFirst Tag (fun _ => Unit))) p.run)
+    (t : Val Tag) : p.run ⟨t, ⟨⟩⟩ ≡ Sum.inl () := by
+  cases e : p.run ⟨t, ⟨⟩⟩ with
+  | inl _ => exact .refl
+  | inr _ =>
+    nomatch (demandNecessary p (fun _ => Unit) ok
+      ⟨t, Sum.inl (), Sum.inr (), ⟨⟩⟩ () (e ▸ .refl)).toEq
 
 end Sonatina.Checks.Hole

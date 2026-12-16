@@ -1,4 +1,4 @@
-import Sonatina.Sequent
+import Sonatina.Analysis.Consumer
 import Sonatina.Core.Choice
 import Sonatina.Analysis.Sharing
 import Sonatina.Checks.Store
@@ -113,6 +113,36 @@ def cutPost {A R : Ty} {Γ Δ Θ : Ctx}
     (ρ : Env Θ) (h : S.Pre ρ) :
     S.Post ρ h ((Command.cut p witness k).run ρ) :=
   p.verifyCut witness k (P := P) (S := S) good accept ρ h
+
+/-- Sending a consumer proof through the structural obligations recovers
+the same dependent postcondition witness for the actual producer. -/
+def recoverPost {A R : Ty} {Γ Δ Θ : Ctx}
+    (p : Producer A Γ) (split : Binding.Split Γ Δ Θ) (k : Consumer A R Δ)
+    {P : Container.DepPoly.{_, _, u, w} (interaction A Γ)}
+    {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)}
+    (good : Container.Evidence P p.run) (accept : k.Accepts split P S)
+    (ρ : Env Θ) (h : S.Pre ρ) :
+    let recovered := k.toAccepts split P S (k.ofAccepts split P S accept)
+    cutPost p split k (P := P) (S := S) good recovered ρ h ≡
+      cutPost p split k (P := P) (S := S) good accept ρ h :=
+  let r := split.partition ρ
+  let step := accept ρ h
+  let Q := fun x y => P.Post r.1 step.admit x → S.Post ρ h y
+  Identity.cong (fun f => f (good r.1 step.admit))
+    (k.atInput_ofInputs r.2 Q step.decode (p.run r.1))
+
+/-- Linking a verified producer through a specification map or as a
+one-call implementation gives exactly the evidence of the separating rule. -/
+def cutEvidence {A R : Ty} {Γ Δ Θ : Ctx}
+    (p : Producer A Γ) (witness : Binding.Split Γ Δ Θ) (k : Consumer A R Δ)
+    {P : Container.DepPoly.{_, _, u, w} (interaction A Γ)}
+    {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)}
+    (good : Container.Evidence P p.run) (accept : k.Accepts witness P S) :
+    let l := k.lens witness
+    let proof := p.verifyCut witness k (P := P) (S := S) good accept
+    (l.ofDemand (Container.Evidence.map (l.demandMap accept) good) ≡ proof) ×
+    ((l.toImplDep accept).run good ≡ proof) :=
+  ⟨.refl, .refl⟩
 
 end
 

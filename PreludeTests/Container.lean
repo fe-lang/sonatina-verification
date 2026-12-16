@@ -319,6 +319,37 @@ def mapTransLift (f : P.Map Q) (g : Q.Map T) (a : C.Shape) (pre : P.Pre a)
 
 end SpecificationMaps
 
+section OneCall
+
+open Container
+universe a b c d i j k n
+variable {C : Container.{s,p}} {D : Container.{a,b}} {E : Container.{c,d}}
+  {A : DepPoly.{s,p,i,j} C} {B : DepPoly.{a,b,k,n} D} (l : Hom C D)
+
+/-- Both presentations retain the admission and the whole decoder. -/
+def recoverAction (act : l.Lift A B) :
+    (l.ofDemandMap (l.demandMap act) ≡ act) × ((l.toImplDep act).action ≡ act) :=
+  ⟨.refl, .refl⟩
+
+def recoverMap (m : (l.demand A).Map B) (t : D.Shape) (h : (l.demand A).Pre t) :
+    l.demandMap (l.ofDemandMap m) t h ≡ m t h := by
+  obtain ⟨_, _, e⟩ := h
+  cases e
+  exact .refl
+
+/-- Demanding through the composite or through its factors gives the
+same witness at the caller, in either direction of the comparison. -/
+def nestedDemand (m : Hom D E) {g : Section E}
+    (direct : Evidence ((l.trans m).demand A) g)
+    (staged : Evidence (m.demand (l.demand A)) g) :
+    ((l.trans m).ofDemand (Evidence.map (l.demandTrans m A) staged) ≡
+      l.ofDemand (m.ofDemand staged)) ×
+    (l.ofDemand (m.ofDemand (Evidence.map (l.demandTransInv m A) direct)) ≡
+      (l.trans m).ofDemand direct) :=
+  ⟨.refl, .refl⟩
+
+end OneCall
+
 /-- info: 'PreludeTests.Containers.mapRoundPost' does not depend on any axioms -/
 #guard_msgs in
 #print axioms mapRoundPost

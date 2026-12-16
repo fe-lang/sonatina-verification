@@ -1,3 +1,4 @@
+import Sonatina.Checks.Consumer
 import Sonatina.Checks.Contextual
 import Sonatina.Checks.Hole
 import Sonatina.Checks.Reassociation

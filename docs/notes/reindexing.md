@@ -14,7 +14,7 @@ $$
 
 The reversal of the negative components matters. The double category is thin and locally discrete. At fixed identity legs a cell forces equality of the loose maps.
 
-**The positive case.** At each initial resource \(r\), put the [ordinary signature](../../Prelude/Separation/Polynomial.lean#L50) \(P_r\) of issues and replies at \((0,P_r)\). A loose map \((0,P_r)\to(0,Q_r)\) then has underlying type \(0+P_r\rightharpoonup Q_r+0\). Use the total map [Lens.hom](../../Prelude/Separation/Lens.lean#L45), with the canonical unit identifications. A tight side has the identity on \(0\) and a total map on the positive component. The backward reply map belongs to the polynomial lens itself. It is distinct from a negative port of an Int object.
+**The positive case.** At each initial resource \(r\), put the [ordinary signature](../../Prelude/Separation/Polynomial.lean#L50) \(P_r\) of issues and replies at \((0,P_r)\). A loose map \((0,P_r)\to(0,Q_r)\) then has underlying type \(0+P_r\rightharpoonup Q_r+0\). Use the total map [Lens.hom](../../Prelude/Separation/Lens.lean#L46), with the canonical unit identifications. A tight side has the identity on \(0\) and a total map on the positive component. The backward reply map belongs to the polynomial lens itself. It is distinct from a negative port of an Int object.
 
 ```text
              F
@@ -49,15 +49,15 @@ The action on callers is covariant. Providers pull back. Comparing both programs
 
 ## What is a verification over this square?
 
-Use the dependent specifications of C. B. Aberlé, [*Compositional Program Verification with Polynomial Functors in Dependent Type Theory*](https://arxiv.org/pdf/2604.01303v1#page=8), arXiv:2604.01303v1, 2026, §5.1, Definition 5.1. Each corner carries a specification and each edge a [lift](../../Prelude/Separation/Lens.lean#L84). For a reversible change of presentation the verification must also [round-trip over the specified inverse laws](../../Prelude/Separation/Reindex.lean#L214).
+Use the dependent specifications of C. B. Aberlé, [*Compositional Program Verification with Polynomial Functors in Dependent Type Theory*](https://arxiv.org/pdf/2604.01303v1#page=8), arXiv:2604.01303v1, 2026, §5.1, Definition 5.1. Each corner carries a specification and each edge a [lift](../../Prelude/Separation/Lens.lean#L84). For a reversible change of presentation the verification must also [round-trip over the specified inverse laws](../../Prelude/Separation/Reindex.lean#L137).
 
-The proposed [displayed square](../../Prelude/Separation/Pasting.lean#L137) has type
+The proposed [displayed square](../../Prelude/Separation/Pasting.lean#L55) has type
 
 $$
 \mathrm{Above}\left(\omega,\ \widehat b\circ\widehat F,\ \widehat G\circ\widehat a\right).
 $$
 
-Fix \(x\) and admission \(h\) at the upper left. Let \(A\) and \(D\) denote the specifications at the upper left and lower right. For the two paths write \(h_L,h_M\) for the admissions at \(D\) and \(k_L,k_M\) for the functions mapping evidence about a provider reply back to the caller. Two equations are required.
+Fix an input index, issue \(x\) and admission \(h\) at the upper left. [Lift.Above](../../Prelude/Separation/Reindex.lean#L100) compares the [actions](../../Prelude/Container/Action.lean#L24) of the two composite lifts at this input. Let \(A\) and \(D\) denote the specifications at the upper left and lower right. For the two paths write \(h_L,h_M\) for the admissions at \(D\) and \(k_L,k_M\) for the functions mapping evidence about a provider reply back to the caller. Two equations are required.
 
 1. Transport \(h_L\) along the issue identity. Supply \(\eta:(e_x)_*h_L=h_M\).
 2. For every reply \(d\) and evidence \(v:D_1(L_0(x),h_L,d)\), require
@@ -68,24 +68,24 @@ $$
 k_M\big((e_x)_*d,\ (e_x,\eta)_*v\big).
 $$
 
-The transport on the left uses the family \(A_1(x,h,-)\). The one on the right moves the issue, the admission and the reply together. [Action.move](../../Prelude/Separation/Reindex.lean#L107) eliminates the issue identity and transports each decoded postcondition along the chosen reply identity. [Action.Same](../../Prelude/Separation/Reindex.lean#L115) then compares admissions and decoders at that common issue.
+The transport on the left uses the family \(A_1(x,h,-)\). The one on the right moves the issue, the admission and the reply together. [Action.move](../../Prelude/Container/Action.lean#L37) eliminates the issue identity and transports each decoded postcondition along the chosen reply identity. [Action.Same](../../Prelude/Container/Action.lean#L45) then compares admissions and decoders at that common issue.
 
 The base cell in the paper expresses a property. Lean retains comparison witnesses in `Type` because their paths determine the transports. No proof irrelevance or uniqueness of paths is assumed. The verification evidence is additional structure supplied by Sonatina.
 
 ## Construction and reuse
 
-- **Construct the reindexed lens and its lift.** Set \(G=b\circ F\circ a^{-1}\) and compose the corresponding three lifts. [Verified.square](../../Prelude/Separation/Pasting.lean#L178) supplies the displayed square using the very inverse law that gives the base square.
-- **Reuse a proof for an independently constructed \(G\).** The [conjugation comparison](../../Prelude/Separation/Reindex.lean#L78) relates the conjugate to \(G\). [Verified.reindex](../../Prelude/Separation/Reindex.lean#L236) transports the composite lift along this comparison. [Verified.above](../../Prelude/Separation/Reindex.lean#L240) checks agreement over that derived comparison. For an existing independent lift of \(G\), agreement over the original square is a separate input.
-- **Compose changes.** Transport respects [identity and successive comparisons](../../Prelude/Separation/Reindex.lean#L142) pointwise. [Horizontal and vertical pasting](../../Prelude/Separation/Pasting.lean#L146) combine verified squares over the corresponding pasted base comparisons. [Renamings compose](../../Prelude/Separation/Pasting.lean#L163) with both inverse laws. These results construct witnesses for the chosen paths. Full higher coherence between all possible pasting proofs remains open.
-- **Execute the comparison.** Given a verified caller and a total provider satisfying the final contract, [Above.run](../../Prelude/Separation/Reindex.lean#L195) gives identity in \(\sum_{u:R}\sum_{y:X(u)} H(u,y)\), simultaneously comparing the resumption index, result and proof of its required property. [verifyIso](../../Prelude/Separation/Polynomial.lean#L106) converts the caller’s dependent separating implication to the form used here.
+- **Construct the reindexed lens and its lift.** Set \(G=b\circ F\circ a^{-1}\) and compose the corresponding three lifts. [Verified.square](../../Prelude/Separation/Pasting.lean#L96) supplies the displayed square using the very inverse law that gives the base square.
+- **Reuse a proof for an independently constructed \(G\).** The [conjugation comparison](../../Prelude/Separation/Reindex.lean#L78) relates the conjugate to \(G\). [Verified.reindex](../../Prelude/Separation/Reindex.lean#L159) transports the composite lift along this comparison. [Verified.above](../../Prelude/Separation/Reindex.lean#L163) checks agreement over that derived comparison. For an existing independent lift of \(G\), agreement over the original square is a separate input.
+- **Compose changes.** Transport respects [identity](../../Prelude/Container/Action.lean#L72) and [successive comparisons](../../Prelude/Container/Action.lean#L74) pointwise. Verified squares compose [horizontally](../../Prelude/Separation/Pasting.lean#L64) and [vertically](../../Prelude/Separation/Pasting.lean#L70) over the corresponding pasted base comparisons. [Renamings compose](../../Prelude/Separation/Pasting.lean#L81) with both inverse laws. These results construct witnesses for the chosen paths. Full higher coherence between all possible pasting proofs remains open.
+- **Execute the comparison.** Given a verified caller and a total provider satisfying the final contract, [Above.run](../../Prelude/Separation/Reindex.lean#L118) gives identity in \(\sum_{u:R}\sum_{y:X(u)} H(u,y)\), simultaneously comparing the resumption index, result and proof of its required property. [verifyIso](../../Prelude/Separation/Polynomial.lean#L106) converts the caller’s dependent separating implication to the form used here.
 
 ## A square that discriminates between two lifts
 
 The [fusion counterexample](resource-lenses.md#why-fusion-needs-a-proof) uses a two-bit split witness. Reassociation toggles the second bit when the first bit is set. The staged and fused implementations act by two toggles and one toggle respectively. At the unchanged boundary their results disagree.
 
-Take \(a\) to be identity. Let \(b\) apply the same conditional toggle on issue and on response. [change and twice](../../PreludeTests/ResourceLens.lean#L193) check that it is invertible. [comparison](../../PreludeTests/ResourceLens.lean#L210) checks the square for all issues and replies, including cases where the outgoing split changes. [withChangedProvider](../../PreludeTests/ResourceLens.lean#L221) compares the two executions at corresponding providers.
+Take \(a\) to be identity. Let \(b\) apply the same conditional toggle on issue and on response. [change](../../PreludeTests/ResourceLens.lean#L193) and [twice](../../PreludeTests/ResourceLens.lean#L197) check that it is invertible. [comparison](../../PreludeTests/ResourceLens.lean#L210) checks the square for all issues and replies, including cases where the outgoing split changes. [withChangedProvider](../../PreludeTests/ResourceLens.lean#L221) compares the two executions at corresponding providers.
 
-The [marked specification](../../PreludeTests/ResourceLens.lean#L230) lets an admission require the first return bit to be set. Its postcondition includes a separate Boolean witness. The chosen evidence translation negates that witness on each change of presentation. This is an explicit choice additional to the map on splits. The [inverse laws](../../PreludeTests/ResourceLens.lean#L238) check both levels.
+The [marked specification](../../PreludeTests/ResourceLens.lean#L230) lets an admission require the first return bit to be set. Its postcondition includes a separate Boolean witness. The chosen evidence translation negates that witness on each change of presentation. This is an explicit choice additional to the map on splits. The [inverse laws](../../PreludeTests/ResourceLens.lean#L237) check both levels.
 
 | Execution in the test | Caller result | Returned evidence bit |
 | --- | --- | --- |
@@ -93,7 +93,7 @@ The [marked specification](../../PreludeTests/ResourceLens.lean#L230) lets an ad
 | Fused with the original provider and transported derivation | true | true |
 | Fused with a derivation that omits evidence translation | true | false |
 
-[verifiedRun](../../PreludeTests/ResourceLens.lean#L283) checks the complete dependent result. [missingChange](../../PreludeTests/ResourceLens.lean#L298) derives a contradiction from a displayed square with the third derivation. Its failure concerns proof reuse. A program observer that only reads the result cannot see this difference.
+[verifiedRun](../../PreludeTests/ResourceLens.lean#L280) checks the complete dependent result. [missingChange](../../PreludeTests/ResourceLens.lean#L294) derives a contradiction from a displayed square with the third derivation. Its failure concerns proof reuse. A program observer that only reads the result cannot see this difference.
 
 ## Scope and next test
 

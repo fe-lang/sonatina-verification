@@ -25,7 +25,7 @@ def different : Refute (result (initial ⟨7, 42⟩) false ≡ result (initial �
 
 /-- Reversing only the arms breaks the source contract at the zero input. -/
 def swapped : Refute ((b : Bool) → Source.eval ⟨0, 1⟩ b ≡
-    lookup ⟨0, 1⟩ ((branch (.inr .unit) (.inl .unit)).run (bindInputs b true)) % 256) :=
+    lookup ⟨0, 1⟩ ((branch nonzeroRef zeroRef).run (bindInputs b true)) % 256) :=
   fun h => Nat.noConfusion (h false).toEq
 
 /-- The selected arm supplies the reference before the caller looks it up. -/
@@ -33,5 +33,17 @@ def routing (lo hi : Producer bit []) :
     let c := branch lo hi
     (c.run (bindInputs false true), c.run (bindInputs true true)) ≡
       (lo.run ⟨⟩, hi.run ⟨⟩) := .refl
+
+/-- The byte observer admits the fold. Observing the whole literal rules it out. -/
+def observerMatters :
+    let s : Source := ⟨7, 263⟩
+    ((alternatives s).length, (decideFold zeroRef nonzeroRef (lookup s)).isYes) ≡
+      (1, false) := .refl
+
+def noFold : alternatives ⟨7, 42⟩ ≡ [] := .refl
+
+/-- Both arms name the same entry even though the two table entries differ. -/
+def sameReference :
+    (decideFold nonzeroRef nonzeroRef (lookup ⟨7, 42⟩)).isYes ≡ true := .refl
 
 end Sonatina.Examples.Checks.Source

@@ -13,7 +13,7 @@ See docs/notes/reindexing.md for the positive part of the Int interpretation.
 set_option autoImplicit false
 set_option genInjectivity false
 
-universe r a b c d e f g h i j k n p q v x
+universe r a b c d e f g h i j k n v x
 
 namespace Prelude.PRSA.Poly.Lens
 
@@ -88,95 +88,18 @@ def run {X : R → Type x} {t : R} (s : Square l m u v) (z : P.Step X t)
 
 end Square
 
-/-! A component of a lift at one admitted source issue. -/
-
-section Action
-variable {C : Container.{a,b}} {D : Container.{c,d}}
-  {A : DepPoly.{a,b,p,q} C} {B : DepPoly.{c,d,i,j} D}
-  {s : C.Shape} {w : A.Pre s} {y z : D.Ext (C.Pos s)}
-
-structure Action (A : DepPoly C) (B : DepPoly D) (s : C.Shape) (w : A.Pre s)
-    (y : D.Ext (C.Pos s)) where
-  admit : B.Pre y.1
-  decode : (d : D.Pos y.1) → B.Post y.1 admit d → A.Post s w (y.2 d)
-
-namespace Action
-
-/-- Eliminate the issue identity first. Each postcondition then travels
-along the very reply path supplied by the polynomial comparison. -/
-def move (e : Ext.Agreement D y z) : Action A B s w y → Action A B s w z :=
-  Ext.Agreement.ind (fun y z _ => Action A B s w y → Action A B s w z)
-    (fun _ _ _ paths action =>
-      ⟨action.admit, fun d post =>
-        Identity.transport (A.Post s w) (paths d) (action.decode d post)⟩) e
-
-/-- Compare independently supplied evidence on the same component.
-The postcondition of the provider depends on the chosen admission. -/
-structure Same (g h : Action A B s w y) where
-  pre : g.admit ≡ h.admit
-  post : (d : D.Pos y.1) → (v : B.Post y.1 g.admit d) →
-    g.decode d v ≡ h.decode d (Identity.transport (fun a => B.Post y.1 a d) pre v)
-
-def Same.refl (g : Action A B s w y) : Same g g := ⟨.refl, fun _ _ => .refl⟩
-
-def eval (g : Action A B s w y) {p : Section D} (ok : Evidence B p) :
-    A.Post s w (y.run p) :=
-  g.decode _ (ok _ g.admit)
-
-def Same.eval {g h : Action A B s w y} (k : Same g h) {p : Section D} (ok : Evidence B p) :
-    g.eval ok ≡ h.eval ok :=
-  (k.post _ (ok _ g.admit)).trans
-    (Identity.cong (h.decode _) (Identity.depCong (ok y.1) k.pre))
-
-def evalMove (e : Ext.Agreement D y z) (g : Action A B s w y)
-    {p : Section D} (ok : Evidence B p) :
-    Identity.transport (A.Post s w) (e.run (f := p) (g := p) (fun _ => .refl)) (g.eval ok) ≡
-      (move e g).eval ok :=
-  Ext.Agreement.ind
-    (fun y _ e => (act : Action A B s w y) →
-      Identity.transport (A.Post s w) (e.run (f := p) (g := p) (fun _ => .refl))
-        (act.eval ok) ≡ (move e act).eval ok)
-    (fun _ _ _ _ _ => .refl) e g
-
-/-- Identity and successive changes of presentation act pointwise on evidence. -/
-def moveRefl (g : Action A B s w y) : Same (move (.refl y) g) g := .refl _
-
-def moveTrans {o : D.Ext (C.Pos s)}
-    (e : Ext.Agreement D y z) (f : Ext.Agreement D z o) (g : Action A B s w y) :
-    Same (move (e.trans f) g) (move f (move e g)) :=
-  Ext.Agreement.ind
-    (fun y z e => (o : D.Ext (C.Pos s)) → (f : Ext.Agreement D z o) →
-      (g : Action A B s w y) → Same (move (e.trans f) g) (move f (move e g)))
-    (fun a u v paths o f g =>
-      let e' : Ext.Agreement D (α := C.Pos s) ⟨a, u⟩ ⟨a, v⟩ := ⟨.refl, paths⟩
-      Identity.ind (fun b p => (k : D.Pos b → C.Pos s) →
-        (t : (d : D.Pos a) → v d ≡ k (Identity.transport D.Pos p d)) →
-        let f' : Ext.Agreement D (α := C.Pos s) ⟨a, v⟩ ⟨b, k⟩ := ⟨p, t⟩
-        Same (move (e'.trans f') g) (move f' (move e' g)))
-        (fun _ t => ⟨.refl, fun d h =>
-          Identity.transportTrans (A.Post s w) (paths d) (t d) (g.decode d h)⟩)
-        f.shape o.2 f.values) e o f g
-
-end Action
-end Action
-
 namespace Lift
 
 variable {l m : Lens P Q} {A : P.Spec} {B : Q.Spec}
 
-def component (f : l.Lift A B) {t : R} (s : P.Issue t) (w : (A t).Pre s) :
-    Action (A t) (B t) s w ((l.hom t).component s) :=
-  ⟨f.pre s w, f.post s w⟩
-
 /-- Generate the second derivation from the first and a polynomial comparison. -/
-def move (e : l.Agrees m) (f : l.Lift A B) : m.Lift A B where
-  pre s w := (Action.move (e _ s) (f.component s w)).admit
-  post s w := (Action.move (e _ s) (f.component s w)).decode
+def move (e : l.Agrees m) (f : l.Lift A B) : m.Lift A B :=
+  fun t s w => Action.move (e t s) (f t s w)
 
 /-- Agreement of lifts over this particular base comparison. -/
 def Above (e : l.Agrees m) (f : l.Lift A B) (g : m.Lift A B) :=
   (t : R) → (s : P.Issue t) → (w : (A t).Pre s) →
-    Action.Same (Action.move (e t s) (f.component s w)) (g.component s w)
+    Action.Same (Action.move (e t s) (f t s w)) (g t s w)
 
 def aboveMove (e : l.Agrees m) (f : l.Lift A B) : Above e f (f.move e) :=
   fun _ _ _ => .refl _
@@ -188,7 +111,7 @@ def Above.answer {e : l.Agrees m} {f : l.Lift A B} {g : m.Lift A B}
     (⟨(l.hom t).run p s, f.provider ok s w⟩ : (d : (P.signature t).Pos s) × (A t).Post s w d)
       ≡ ⟨(m.hom t).run p s, g.provider ok s w⟩ :=
   Identity.sigma ((e t s).run (f := p) (g := p) (fun _ => .refl))
-    ((Action.evalMove (e t s) (f.component s w) ok).trans ((h t s w).eval ok))
+    ((Action.evalMove (e t s) (f t s w) ok).trans ((h t s w).eval ok))
 
 /-- Execute both derivations. The returned index, result and proof agree
 as a dependent triple, even when the result predicate inspects the index. -/

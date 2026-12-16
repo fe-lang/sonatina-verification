@@ -1,3 +1,4 @@
+import Prelude.Container.Action
 import Prelude.Separation.Polynomial
 
 /-!
@@ -78,33 +79,30 @@ def runAgreement {l m : Lens P Q} (a : P.Step X t)
 def natural (l : Lens P Q) (g : (u : R) → X u → Y u) (a : P.Step X t) :
     l.apply (P.mapStep g a) ≡ Q.mapStep g (l.apply a) := .refl
 
-/-- Dependent evidence over this particular lens. The target admission depends
-on the source admission. Its postcondition must imply the source obligation
-at the reply actually returned by the lens. -/
-structure Lift (l : Lens P Q) (A : P.Spec) (B : Q.Spec) where
-  pre : {t : R} → (s : P.Issue t) → (A t).Pre s → (B t).Pre (l.send s)
-  post : {t : R} → (s : P.Issue t) → (h : (A t).Pre s) →
-    (d : (Q.signature t).Pos (l.send s)) → (B t).Post (l.send s) (pre s h) d →
-      (A t).Post s h ((l.hom t).position s d)
+/-- A verified morphism at each input index. The underlying lens preserves
+the resumption index of each reply. -/
+def Lift (l : Lens P Q) (A : P.Spec) (B : Q.Spec) :=
+  (t : R) → (l.hom t).Lift (A t) (B t)
 
 namespace Lift
 
 variable {l : Lens P Q} {m : Lens Q T}
   {A : P.Spec} {B : Q.Spec} {C : T.Spec}
 
-def id (A : P.Spec) : (Lens.id P).Lift A A where
-  pre _ h := h
-  post _ _ _ u := u
+def id (A : P.Spec) : (Lens.id P).Lift A A :=
+  fun _ _ h => ⟨h, fun _ post => post⟩
 
-def trans (f : l.Lift A B) (g : m.Lift B C) : (l.trans m).Lift A C where
-  pre s h := g.pre (l.send s) (f.pre s h)
-  post s h d w := f.post s h _ (g.post (l.send s) (f.pre s h) d w)
+def trans (f : l.Lift A B) (g : m.Lift B C) : (l.trans m).Lift A C :=
+  fun t s h =>
+    let step := f t s h
+    step.seq (g t (l.send s) step.admit)
 
 /-- Translate the evidence for this caller with the same reply as the term. -/
 def check (f : l.Lift A B) {D : (u : R) → X u → Type v} {a : P.Step X t}
     (w : Check A D a) : Check B D (l.apply a) :=
   let s := ((P.expose X t).to a).1
-  ⟨f.pre s w.1, fun d post => w.2 _ (f.post s w.1 d post)⟩
+  let step := f t s w.1
+  ⟨step.admit, fun d post => w.2 _ (step.decode d post)⟩
 
 def checkTrans (f : l.Lift A B) (g : m.Lift B C)
     {D : (u : R) → X u → Type v} {a : P.Step X t} (w : Check A D a) :
@@ -115,7 +113,7 @@ all compatible replies alone cannot supply that split. -/
 def provider (f : l.Lift A B) {p : Container.Section (Q.signature t)}
     (ok : Container.Evidence (B t) p) :
     Container.Evidence (A t) ((l.hom t).run p) :=
-  fun s h => f.post s h _ (ok _ (f.pre s h))
+  fun s h => (f t s h).eval ok
 
 def runCheck (f : l.Lift A B) {D : (u : R) → X u → Type v} {a : P.Step X t}
     (w : Check A D a) {p : Container.Section (Q.signature t)} (ok : Container.Evidence (B t) p) :
@@ -172,12 +170,13 @@ variable {f : Local P Q} {g : Local Q T}
 
 /-- The outer caller gets its own resumption split. The local proof consumes
 only the inner one, exactly as the decoder does. -/
-def extend (ok : f.Verified A B) : f.extend.Lift A.framed B.framed where
-  pre s h := (ok.check s.cmd h).1
-  post s h d w :=
-    let held := (assoc (f.issue s.cmd).sep s.split).2.2
-    let inner := (assoc (comm held) d.2.split).2.2
-    (ok.check s.cmd h).2 ⟨_, inner, d.2.value⟩ w
+def extend (ok : f.Verified A B) : f.extend.Lift A.framed B.framed :=
+  fun _ s h =>
+    let localProof := ok.check s.cmd h
+    ⟨localProof.1, fun d w =>
+      let held := (assoc (f.issue s.cmd).sep s.split).2.2
+      let inner := (assoc (comm held) d.2.split).2.2
+      localProof.2 ⟨_, inner, d.2.value⟩ w⟩
 
 /-- A fused adapter satisfies the local contract. This alone does not give
 agreement on the witnesses a caller receives. -/

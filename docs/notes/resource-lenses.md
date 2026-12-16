@@ -17,7 +17,7 @@ $$
 
 The implementation offers \(P\) and needs \(Q\). This orientation follows C. B. Aberlé, [*Compositional Program Verification with Polynomial Functors in Dependent Type Theory*](https://arxiv.org/pdf/2604.01303v1#page=2), arXiv:2604.01303v1, 2026, §§2.1–2.2. Use the pointwise closure of Arjen Rouvoet, Robbert Krebbers and Eelco Visser, [*Intrinsically Typed Compilation with Nameless Labels*](https://ajrouvoet.github.io/files/popl-21-preprint.pdf#page=16), POPL 2021, §§4.1–4.2. Apply the command rule of A. J. Rouvoet, [*Correct by Construction Language Implementations*](https://doi.org/10.4233/uuid:f0312839-3444-41ee-9313-b07b21b59c11), TU Delft PhD dissertation, 2021, pp. 95–96, Figure 4.8, with the source response predicate as the result.
 
-This gives the proposed [Local](../../Prelude/Separation/Lens.lean#L141) type directly in the logic
+This gives the proposed [Local](../../Prelude/Separation/Lens.lean#L139) type directly in the logic
 
 $$
 \mathrm{Local}(P,Q) =
@@ -29,7 +29,7 @@ The input is the source command at \(a\). The result consists of a target comman
 
 ## Extend across the caller
 
-Write \(p\cdot q\sim r\) for a witness of \(\mathrm{Sep}(p,q,r)\). Here \(r\) is a supplied index. A pair \(p,q\) need not determine \(r\). [Local.extend](../../Prelude/Separation/Lens.lean#L148) uses two applications of the PRSA associativity operation.
+Write \(p\cdot q\sim r\) for a witness of \(\mathrm{Sep}(p,q,r)\). Here \(r\) is a supplied index. A pair \(p,q\) need not determine \(r\). [Local.extend](../../Prelude/Separation/Lens.lean#L146) uses two applications of the PRSA associativity operation.
 
 | Phase | Supplied witnesses | Constructed witnesses |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ Write \(p\cdot q\sim r\) for a witness of \(\mathrm{Sep}(p,q,r)\). Here \(r\) is
 
 The first row retains the adapter’s resources \(h\) together with the caller’s \(f\). Commute their split for the second row. Use the inner witness \(h\cdot v\sim w\) for \(k\) and give the outer witness \(f\cdot w\sim u\) to the caller along with the decoded reply. The caller resumes at exactly \(u\), which can differ from \(t\).
 
-These two rows implement the forward and backward parts of an [indexed lens](../../Prelude/Separation/Lens.lean#L25). With \(I_P(t)\) the issues and \(J_P(s,u)\) the replies at \(u\), the types are
+These two rows implement the forward and backward parts of an [indexed lens](../../Prelude/Separation/Lens.lean#L26). With \(I_P(t)\) the issues and \(J_P(s,u)\) the replies at \(u\), the types are
 
 $$
 \begin{aligned}
@@ -49,11 +49,11 @@ $$
 
 An arbitrary indexed lens sees the caller’s split. A local adapter gives a uniform way to construct one without inspecting the caller when choosing the target command. No converse representation theorem is assumed.
 
-[Identity and composition](../../Prelude/Separation/Lens.lean#L31) keep the indices fixed. For successive lenses \(l,m\), send through \(l\) then \(m\) and decode through \(m\) then \(l\). [applyTrans](../../Prelude/Separation/Lens.lean#L59) establishes equality of the resulting interactions including their witnesses. [natural](../../Prelude/Separation/Lens.lean#L78) allows any pointwise map on continuation results.
+[Identity](../../Prelude/Separation/Lens.lean#L32) and [composition](../../Prelude/Separation/Lens.lean#L36) keep the indices fixed. For successive lenses \(l,m\), send through \(l\) then \(m\) and decode through \(m\) then \(l\). [applyTrans](../../Prelude/Separation/Lens.lean#L60) establishes equality of the resulting interactions including their witnesses. [natural](../../Prelude/Separation/Lens.lean#L79) allows any pointwise map on continuation results.
 
 ## Verify locally
 
-[Contract](../../Prelude/Separation/Lens.lean#L129) describes a command and its returned resources independently of the caller. Following Aberlé §5.1, given a source admission \(p:S_0(c)\), the [local verification](../../Prelude/Separation/Lens.lean#L164) must supply
+[Contract](../../Prelude/Separation/Lens.lean#L127) describes a command and its returned resources independently of the caller. Following Aberlé §5.1, given a source admission \(p:S_0(c)\), the [local verification](../../Prelude/Separation/Lens.lean#L162) must supply
 
 $$
 \sum_{q:T_0(d)}
@@ -61,22 +61,24 @@ $$
 \big(T_1(d,q,v,y)\to S_1(c,p,w,k(i,y))\big).
 $$
 
-Here \(S\) and \(T\) denote the source and target contracts. The evidence must concern the actual decoder. [Verified.extend](../../Prelude/Separation/Lens.lean#L175) lifts this proof to every compatible caller by using the same inner split that the decoder receives. General [Lens.Lift](../../Prelude/Separation/Lens.lean#L84) also permits specifications that inspect the issue and resumption splits. [checkTrans](../../Prelude/Separation/Lens.lean#L109) proves that composing lifts gives the same verification evidence as applying each in turn.
+Here \(S\) and \(T\) denote the source and target contracts. The evidence must concern the actual decoder. [Verified.extend](../../Prelude/Separation/Lens.lean#L173) lifts this proof to every compatible caller by using the same inner split that the decoder receives.
+
+[Lens.Lift](../../Prelude/Separation/Lens.lean#L84) gives a [Hom.Lift](../../Prelude/Container/Action.lean#L30) at each input index. Its [action](../../Prelude/Container/Action.lean#L24) at an admitted issue chooses a target admission and decodes evidence for each reply. These specifications can inspect the issue and resumption splits. [Composition](../../Prelude/Separation/Lens.lean#L95) uses [Action.seq](../../Prelude/Container/Action.lean#L118) at each admitted issue. [checkTrans](../../Prelude/Separation/Lens.lean#L107) proves that composing lifts gives the same verification evidence as applying each in turn.
 
 ## Linking a returning provider
 
-A provider supplies a direction at each issue, including a split for the return. [runApply](../../Prelude/Separation/Lens.lean#L64) gives the caller the same result and resource index whether the compiler translates the call or wraps the provider. [runCheck](../../Prelude/Separation/Lens.lean#L120) proves the corresponding identity for evidence when the provider satisfies the target specification. The provider is total on issues even where its contract imposes no obligation. Its type rules out an incompatible return. Establishing that a machine supplies such a provider is a separate obligation.
+A provider supplies a direction at each issue, including a split for the return. [runApply](../../Prelude/Separation/Lens.lean#L65) gives the caller the same result and resource index whether the compiler translates the call or wraps the provider. [Lift.provider](../../Prelude/Separation/Lens.lean#L113) uses [Action.eval](../../Prelude/Container/Action.lean#L52) to verify the wrapped provider. [runCheck](../../Prelude/Separation/Lens.lean#L118) proves the corresponding identity for evidence when the provider satisfies the target specification. The provider is total on issues even where its contract imposes no obligation. Its type rules out an incompatible return. Establishing that a machine supplies such a provider is a separate obligation.
 
-In [Cells](../../PreludeTests/ResourceLens.lean#L35), the caller keeps \(z\). An outer adapter keeps \(a\) and an inner adapter keeps \(b\). The provider receives \(n\) and returns it unchanged. On return, the inner decoder adds \(b\), the outer decoder multiplies by \(a\) and the caller adds \(z\). [returns and verified](../../PreludeTests/ResourceLens.lean#L98) check the result \((n+b)a+z\), the restored index and the contract derivation. [noAlias](../../PreludeTests/ResourceLens.lean#L115) excludes a second owner of the caller’s cell. The Lean closures capture the data explicitly. Their use of values is unrestricted in the host language. The algebra tracks exclusive slots.
+In [Cells](../../PreludeTests/ResourceLens.lean#L35), the caller keeps \(z\). An outer adapter keeps \(a\) and an inner adapter keeps \(b\). The provider receives \(n\) and returns it unchanged. On return, the inner decoder adds \(b\), the outer decoder multiplies by \(a\) and the caller adds \(z\). [returns](../../PreludeTests/ResourceLens.lean#L98) and [verified](../../PreludeTests/ResourceLens.lean#L105) check the result \((n+b)a+z\), the restored index and the contract derivation. [noAlias](../../PreludeTests/ResourceLens.lean#L115) excludes a second owner of the caller’s cell. The Lean closures capture the data explicitly. Their use of values is unrestricted in the host language. The algebra tracks exclusive slots.
 
 ## Why fusion needs a proof
 
 Let \(l:P\to Q\) and \(m:Q\to T\) be local adapters. Compare two ways to compile a call.
 
 1. Extend both adapters across their callers, then compose their indexed lenses.
-2. [Fuse](../../Prelude/Separation/Lens.lean#L160) by translating the request made inside \(l\) through \(m\). Extend that one adapter across the caller.
+2. [Fuse](../../Prelude/Separation/Lens.lean#L158) by translating the request made inside \(l\) through \(m\). Extend that one adapter across the caller.
 
-[Verified.fuse](../../Prelude/Separation/Lens.lean#L184) proves the second construction satisfies the composite local contract. [Cells.fusedReturns](../../PreludeTests/ResourceLens.lean#L100) gives the same result as the first construction for all inputs of the three-cell client and its echo provider. The equation for arbitrary proof-relevant algebras fails.
+[Verified.fuse](../../Prelude/Separation/Lens.lean#L183) proves the second construction satisfies the composite local contract. [Cells.fusedReturns](../../PreludeTests/ResourceLens.lean#L100) gives the same result as the first construction for all inputs of the three-cell client and its echo provider. The equation for arbitrary proof-relevant algebras fails.
 
 **Counterexample.** In [Tagged](../../PreludeTests/ResourceLens.lean#L122) there is one resource index. Each composition witness carries two bits. Reassociation sends the inner and outer witnesses \((i,o)\) to the new outer and inner witnesses \((\mathrm{flip}(o),i)\). The function \(\mathrm{flip}\) toggles the second bit exactly when the first is set. Reverse rotation recovers both witnesses. These choices satisfy the operations required by the current PRSA interface.
 
@@ -87,9 +89,9 @@ All issue witnesses are \((0,0)\), so [the outgoing issues agree](../../PreludeT
 | Two extensions | \((1,0)\) after two flips | false |
 | Fused extension | \((1,1)\) after one flip | true |
 
-[Both lifts](../../PreludeTests/ResourceLens.lean#L170) verify a contract on the unit payload. [distinguishes and noAgreement](../../PreludeTests/ResourceLens.lean#L180) refute equality of the two results and agreement of the corresponding polynomial maps. This tests the strength of the abstract laws. It supplies no counterexample for Rouvoet’s concrete label algebra.
+The [staged](../../PreludeTests/ResourceLens.lean#L170) and [fused](../../PreludeTests/ResourceLens.lean#L171) lifts verify a contract on the unit payload. [distinguishes](../../PreludeTests/ResourceLens.lean#L180) and [noAgreement](../../PreludeTests/ResourceLens.lean#L185) refute equality of the two results and agreement of the corresponding polynomial maps. This tests the strength of the abstract laws. It supplies no counterexample for Rouvoet’s concrete label algebra.
 
-**Sufficient check at a call site.** [runAgreement](../../Prelude/Separation/Lens.lean#L69) asks for identity of the translated issue and pointwise identity of the backward direction maps after transporting along that identity. This suffices for equality of the complete result under every total returning provider. A compiler could also prove a weaker [contextual equivalence](../../ARCHITECTURE.md#contextual-equivalence) when an observation policy hides some witness differences.
+**Sufficient check at a call site.** [runAgreement](../../Prelude/Separation/Lens.lean#L70) asks for identity of the translated issue and pointwise identity of the backward direction maps after transporting along that identity. This suffices for equality of the complete result under every total returning provider. A compiler could also prove a weaker [contextual equivalence](../../ARCHITECTURE.md#contextual-equivalence) when an observation policy hides some witness differences.
 
 ## What would settle the compiler question?
 

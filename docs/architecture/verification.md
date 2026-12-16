@@ -4,41 +4,115 @@ A [well-typed term](sequents.md#judgments-and-rules) accounts for every free occ
 
 ## Verifying a pure cut
 
-Fix a producer \(p\), a consumer \(k\) and the split \(w\) in their cut. A [producer contract](../../Sonatina/Sequent.lean#L183) \(P\) describes the returned value on the producer's own inputs. The command contract \(S\) describes the final answer. For each joint environment \(\rho\) and admission \(h:S.\mathrm{Pre}(\rho)\), let \((\rho_p,\rho_k)=w.\mathrm{partition}(\rho)\). The [consumer obligation](../../Sonatina/Sequent.lean#L385) is
+At a cut, the split \(w\) partitions each joint environment \(\rho\) into the producer's inputs \(u\) and the inputs \(v\) retained by the consumer \(k\). Write \(I(A,\Gamma)\) for the [interface](sequents.md#execution-and-verification) with input \(\mathrm{Env}(\Gamma)\) and response \(\mathrm{Val}(A)\). The [consumer and split](../../Sonatina/Sequent.lean#L385) determine a [polynomial morphism](../../Prelude/Container/Core.lean#L99)
 
 $$
-\sum_{a:P.\mathrm{Pre}(\rho_p)}
+L:I(R,\Theta)\longrightarrow I(A,\Gamma),
+\qquad
+L.\mathrm{shape}(\rho)=u,\quad
+L.\mathrm{position}(\rho,x)=\mathrm{run}(k,v,x).
+$$
+
+The caller sends \(u\) to the producer. On the way back the consumer turns its answer \(x\) into the result of the command. [Running the morphism](../../Sonatina/Sequent.lean#L390) with the producer as provider gives the same function as interpreting the cut. The interpreter partitions the environment once.
+
+Suppose \(P\) specifies the producer and \(S\) specifies the command. The [consumer premise](../../Sonatina/Sequent.lean#L394) is [`L.Lift S P`](../../Prelude/Container/Action.lean#L30). For every input \(\rho\) and admission \(h:S.\mathrm{Pre}(\rho)\), it asks for an [action](../../Prelude/Container/Action.lean#L24) of type
+
+$$
+\sum_{a:P.\mathrm{Pre}(u)}
 \prod_{x:\mathrm{Val}(A)}
-\bigl(P.\mathrm{Post}(\rho_p,a,x)\to
-S.\mathrm{Post}(\rho,h,\mathrm{run}(k,\rho_k,x))\bigr).
+\bigl(P.\mathrm{Post}(u,a,x)\to
+S.\mathrm{Post}(\rho,h,\mathrm{run}(k,v,x))\bigr).
 $$
 
-The proof chooses an admission for the producer and must handle every value that its contract allows. The proof can inspect the joint environment. Execution of the consumer receives only its part and the value. [`Producer.verifyCut`](../../Sonatina/Sequent.lean#L395) is a [dependent separating implication](../../Prelude/Separation.lean#L243) at the producer. It quantifies over compatible consumers and splits. The interpreter passes the producer's result directly to the consumer. Applying the obligation to this result and its proof supplies exactly the postcondition of the cut.
+[`Producer.verifyCut`](../../Sonatina/Sequent.lean#L402) is a [dependent separating implication](../../Prelude/Separation.lean#L243). At each compatible consumer and split, [`Action.eval`](../../Prelude/Container/Action.lean#L52) applies the decoder to the actual response and its proof under the chosen admission. The split accounts for syntactic occurrences. Ownership of runtime memory needs a separate argument.
 
-This is Sonatina's rule for the pure interpreter. It combines Rouvoet's quantification over compatible extensions (dissertation §4.4, p. 79) with Aberlé's admission-dependent postconditions and continuation premise (§§5.1–5.2). See the [sources](sequents.md#sources). The split tracks syntactic occurrences. Ownership of runtime memory needs a separate argument.
+This rule combines [Rouvoet’s quantification over compatible extensions](sequents.md#sources) (§4.4, p. 79) with the one-call case of C. B. Aberlé, [*Compositional Program Verification with Polynomial Functors in Dependent Type Theory*](https://arxiv.org/pdf/2604.01303v1#page=8), arXiv:2604.01303v1 (2026), §§5.1–5.2, Definitions 5.1–5.2. A lift [verifies the one-call implementation](../../Prelude/Container/Verified.lean#L227) and its [action can be recovered](../../Prelude/Container/Verified.lean#L232). The interpreter needs no intermediate call tree.
 
-The [nested example](../../Sonatina/Checks/Sequent.lean#L121) sends \((x,y)\) to a consumer that retains \(z\) and returns \((y,z,x)\). For arbitrary inputs, [two admissions](../../Sonatina/Checks/Sequent.lean#L130) check the first and last fields [after reduction](../../Sonatina/Checks/Sequent.lean#L166). The [ordered contract](../../Sonatina/Checks/Sequent.lean#L136) suffices. The producer also satisfies a [weaker contract](../../Sonatina/Checks/Sequent.lean#L155) allowing either order. When x is a left tag and y is a right tag, that contract permits the consumer to return a left tag in the first field. The first admission requires a right tag. Inferring a sufficient contract from an arbitrary consumer remains open.
+The [nested example](../../Sonatina/Checks/Sequent.lean#L121) sends \((x,y)\) to a consumer that retains \(z\) and returns \((y,z,x)\). For arbitrary inputs, [two admissions](../../Sonatina/Checks/Sequent.lean#L130) check the first and last fields [after reduction](../../Sonatina/Checks/Sequent.lean#L166). The [ordered contract](../../Sonatina/Checks/Sequent.lean#L136) suffices. The producer also satisfies a [weaker contract](../../Sonatina/Checks/Sequent.lean#L155) allowing either order. When x is a left tag and y is a right tag, that contract permits the consumer to return a left tag in the first field. The first admission requires a right tag.
+
+### What must a replacement producer prove?
+
+Fix \(k,w,S\) and leave the producer open. [`Hom.demand`](../../Prelude/Container/Action.lean#L172) computes a contract \(D\) at the producer’s own interface. At input \(u\), its admissions record every admitted caller that sends \(u\).
+
+$$
+\begin{aligned}
+D.\mathrm{Pre}(u)
+  &= \sum_{\rho:\mathrm{Env}(\Theta)}
+     S.\mathrm{Pre}(\rho)\times(L.\mathrm{shape}(\rho)=u),\\
+D.\mathrm{Post}(u,(\rho,h,e),x)
+  &= S.\mathrm{Post}(\rho,h,L.\mathrm{position}(\rho,x)).
+\end{aligned}
+$$
+
+The producer still runs on \(u\) alone. Its proof must work for every such \((\rho,h,e)\), including callers retaining different values. For a general polynomial where the response type depends on the input, the definition transports \(x\) along \(e^{-1}\) before decoding it.
+
+| Question | Checked relationship |
+| --- | --- |
+| Does a particular producer \(p\) suffice? | [Extract](../../Prelude/Container/Action.lean#L177) evidence of \(p\models D\) from a verified cut or [verify the cut](../../Prelude/Container/Action.lean#L181) from that evidence. The round trips preserve the [caller proof](../../Prelude/Container/Action.lean#L184) and [each provider witness](../../Prelude/Container/Action.lean#L187). |
+| Can we use a supplied contract \(P\)? | A lift gives a [specification map](../../Prelude/Container/Action.lean#L195) from \(D\) to \(P\). [Conversely](../../Prelude/Container/Action.lean#L200), the map supplies the lift. [`Evidence.map`](../../Prelude/Container/Section.lean#L188) then takes evidence for \(P\) back to evidence for \(D\). |
+| What happens under two calls? | For composable morphisms, deriving demand directly or in stages gives [maps in both directions](../../Prelude/Container/Action.lean#L206) and the [same witness at the caller](../../PreludeTests/Container.lean#L342). |
+
+Lean checks that the specification map, the one-call implementation and the separating rule yield [the same cut evidence](../../Sonatina/Checks/Universes.lean#L136). Exactness here concerns satisfaction of \(S\). To justify a rewrite, \(S\) must require the observations that the replacement is obliged to preserve. A permissive specification can admit distinguishable results.
+
+### Deriving obligations from a consumer
+
+Fix the inputs \(v\) retained by a consumer \(k\). Let \(Q(x,r)\) describe what the caller requires of result \(r\) when the producer offers \(x\). For example, to eliminate a branch, require the observed result to agree with that of the proposed constant for every flag.
+
+[`Consumer.Obligation`](../../Sonatina/Analysis/Consumer.lean#L23) computes a type of evidence from \(k,v,Q\) by inspecting the consumer. Write \(d[v]\) for running a command in environment \(v\).
+
+| Consumer | Evidence required |
+| --- | --- |
+| `covar` | For each \(x\), prove \(Q(x,x)\). |
+| `muTilde d` | For each \(x\), prove \(Q(x,d[x::v])\). |
+| `dropUnit d` | Prove \(Q((),d[v])\) once. |
+| `caseSum l r` | Give both proofs at \(v\). Use \(Q(\mathrm{inl}(x),z)\) for the left payload \(x\) and \(Q(\mathrm{inr}(y),z)\) for the right payload \(y\), where \(z\) is the arm's result. |
+| `split d` | For each \(x,y\), prove \(Q((x,y),d[x::y::v])\). |
+
+[`atInput`](../../Sonatina/Analysis/Consumer.lean#L34) takes this evidence and an offered \(x\) to a proof of \(Q(x,\mathrm{run}(k,v,x))\). [`ofInputs`](../../Sonatina/Analysis/Consumer.lean#L47) takes a proof for every input back to the generated obligations. Starting from a pointwise proof and selecting an input after this translation [recovers the same witness](../../Sonatina/Analysis/Consumer.lean#L60) at that input. The relation can carry data.
+
+For a cut, [`Requirements`](../../Sonatina/Analysis/Consumer.lean#L78) partitions the environment with the term's split. For each \(\rho,h\) it asks for one producer admission \(a\) and generates the obligations at \(v\) with
+
+$$
+Q(x,r) = P.\mathrm{Post}(u,a,x) \to S.\mathrm{Post}(\rho,h,r).
+$$
+
+[`toAccepts`](../../Sonatina/Analysis/Consumer.lean#L83) turns this evidence into the semantic cut premise. [`ofAccepts`](../../Sonatina/Analysis/Consumer.lean#L89) goes back. Both preserve the choice of \(a\). Lean checks [recovery of the postcondition witness](../../Sonatina/Checks/Universes.lean#L119) at the actual producer result, with independent universes for the two contracts' admissions and postconditions.
+
+The scope of \(a\) matters. Suppose one admission guarantees a zero payload on the left and the other guarantees it on the right. Choosing [separately in each arm](../../Sonatina/Checks/Consumer.lean#L38) would appear to guarantee zero after discarding the tag. [Neither admission covers both arms](../../Sonatina/Checks/Consumer.lean#L44), even though a [specific producer](../../Sonatina/Checks/Consumer.lean#L33) always returns a left zero. Conversely, [different caller admissions can require different choices](../../Sonatina/Checks/Consumer.lean#L50). These obligations characterize the given cut premise. A particular execution can have stronger properties than the premises establish.
+
+For small offered types, [`decideFinite`](../../Sonatina/Analysis/Consumer.lean#L114) takes a decision procedure for each \(Q(x,r)\) and returns evidence or a refutation of the generated obligation. It holds \(v\) fixed and stops at the first failed arm. Enumerating all combinations of offered fields and retaining their witnesses can cost exponential time and space.
+
+In the checks, a [nested case](../../Sonatina/Checks/Consumer.lean#L68) swaps a pair on the last of three routes. The check [rejects first projection](../../Sonatina/Checks/Consumer.lean#L76) and [accepts testing field equality](../../Sonatina/Checks/Consumer.lean#L83). The symbolic rules require no enumeration. Both methods use the interpreter at command bodies. The exact demand can retain the whole consumer. Simplifying that contract, finding admissions automatically and deriving conditions inside command bodies remain open.
 
 ### What does a case require of both arms?
 
-The [conditional exchange](../../Sonatina/Checks/Hole.lean#L79) takes a flag and two fields. Its [two results](../../Sonatina/Checks/Hole.lean#L82) are \((x,y)\) on the left and \((y,x)\) on the right. Consider replacing the second arm so both return \((x,y)\). Both commands still consume the flag.
+The [conditional exchange](../../Sonatina/Checks/Hole.lean#L92) takes a flag and two fields. Its [two results](../../Sonatina/Checks/Hole.lean#L95) are \((x,y)\) on the left and \((y,x)\) on the right. Consider replacing the second arm so both return \((x,y)\). Both commands still consume the flag.
 
-A caller that [adds the field labels](../../Sonatina/Checks/Hole.lean#L87) accepts the replacement. [First projection](../../Sonatina/Checks/Hole.lean#L93) can distinguish it. For that observer the [desired postcondition](../../Sonatina/Checks/Hole.lean#L97) says that the first field equals x.
+A caller that [adds the field labels](../../Sonatina/Checks/Hole.lean#L100) accepts the replacement. [First projection](../../Sonatina/Checks/Hole.lean#L106) can distinguish it. For that observer the [desired postcondition](../../Sonatina/Checks/Hole.lean#L110) says that the first field equals \(x\).
 
-Let P be a contract on the flag producer, with input environment u. At each admitted joint input, the [exact requirement](../../Sonatina/Checks/Hole.lean#L108) for the consumer obligation is
+Let \(P\) be the contract on the flag producer, with input environment \(u\). Write \(L_a\) and \(R_a\) for its postconditions on the left and right tags under admission \(a\). At each admitted joint input, the [case and unit rules](#deriving-obligations-from-a-consumer) on [this consumer](../../Sonatina/Checks/Hole.lean#L86) give
+
+$$
+\sum_{a:P.\mathrm{Pre}(u)}
+  (L_a \to x = x) \times (R_a \to y = x).
+$$
+
+Reflexivity supplies the left proof. Symmetry puts the right equality in input order. This yields the [exact requirement](../../Sonatina/Checks/Hole.lean#L121)
 
 $$
 \sum_{a:P.\mathrm{Pre}(u)}
 \bigl(P.\mathrm{Post}(u,a,\mathrm{inr}(())) \to x = y\bigr).
 $$
 
-One admission a must cover both arms. This is [sufficient](../../Sonatina/Checks/Hole.lean#L112) because the left arm already returns x first. It is [necessary](../../Sonatina/Checks/Hole.lean#L120) because the handler must also accept the right tag whenever allowed by that same admission. Separately, the producer must meet P for the cut rule to apply.
+One admission \(a\) must cover both arms. This is [sufficient](../../Sonatina/Checks/Hole.lean#L125) because the left arm already returns \(x\) first. It is [necessary](../../Sonatina/Checks/Hole.lean#L132) because the handler must also accept the right tag whenever allowed by that same admission. Separately, the producer must meet \(P\) for the cut rule to apply.
 
-When [P identifies the actual input tag](../../Sonatina/Checks/Hole.lean#L129), the [verified cut](../../Sonatina/Checks/Hole.lean#L133) requires equal fields only for a right input. [Equal inputs](../../Sonatina/Checks/Hole.lean#L143) suffice for either tag. A contract admitting both tags unconditionally requires equality even for a left input. This derivation is specific to the given consumer and observation.
+For a particular flag producer \(p\), the [exact condition](../../Sonatina/Checks/Hole.lean#L149) simplifies further. At every admitted input, if \(p\) returns the right tag, the retained fields must agree. Lean checks [sufficiency](../../Sonatina/Checks/Hole.lean#L152) using the [graph of the producer](../../Prelude/Container/Section.lean#L130) and [necessity](../../Sonatina/Checks/Hole.lean#L158) by evaluating the demand. When the [producer forwards its input](../../Sonatina/Checks/Hole.lean#L166), only right inputs require equality.
+
+If the caller can retain any two tags, the same flag can arrive with unequal fields. Hence the producer [must always choose left](../../Sonatina/Checks/Hole.lean#L190). A [producer that consumes the flag and returns left](../../Sonatina/Checks/Hole.lean#L180) meets the unrestricted demand. This preserves first projection. Eliminating the flag input itself is a different transformation.
 
 ## Refilling a command
 
-Fix a command \(d:\mathrm{Command}\,R\,\Gamma\) and a [dependent specification](sequents.md#execution-and-verification) \(S\) on its environments and results. [`Command.refill`](../../Sonatina/Sequent.lean#L190) requires four pieces of data.
+Fix a command \(d:\mathrm{Command}\,R\,\Gamma\) and a [dependent specification](sequents.md#execution-and-verification) \(S\) on its environments and results. [`Command.refill`](../../Sonatina/Sequent.lean#L189) requires four pieces of data.
 
 1. A [factorization](../../Sonatina/Core/Hole.lean#L23) with a context \(K:X\to\mathrm{Command}\,R\,\Gamma\), an original filler \(x_0:X\) and evidence \(K(x_0)=d\).
 2. A proposed filler \(x:X\).
@@ -47,15 +121,16 @@ Fix a command \(d:\mathrm{Command}\,R\,\Gamma\) and a [dependent specification](
 
 The rule [pulls the tests back through the context](../../ARCHITECTURE.md#pulling-observations-back-through-a-context). It uses reconstruction and result equality to transport the original postcondition at the same \(\rho\) and \(h\). The result is evidence of \(K(x) \models S\).
 
-For example, [`equalInputs`](../../Sonatina/Checks/Hole.lean#L67) supplies a factorization at the body of a tensor elimination. It can exchange the two fields when the admission implies that their values coincide. This proof preserves the entire pair and hence works for every continuation. If a caller only observes the [sum of two labels](../../Sonatina/Checks/Hole.lean#L55), exchanging unequal fields also preserves that observation. Such an agreement licenses a [candidate for those tests](../../Sonatina/Checks/Hole.lean#L35). It cannot transport arbitrary postconditions on the entire pair. Discovering a suitable factorization and deriving the admission condition from a given term remain open.
+In the [tensor example](../../Sonatina/Checks/Hole.lean#L27) the pass supplies the hole at the body of `split`. For the replacement that exchanges the fields, take \(Q(p,r)\) to mean \(f(p)=f(r)\). The generated obligation reduces to \(f(x,y)=f(y,x)\) for all \(x,y\). This is [sufficient](../../Sonatina/Checks/Hole.lean#L39) and [necessary](../../Sonatina/Checks/Hole.lean#L46) for this factorization with all inputs admitted. A [sum of labels](../../Sonatina/Checks/Hole.lean#L65) passes even for unequal fields. That agreement licenses a candidate for this observer. Transporting arbitrary postconditions requires equality of the whole pair, as in [`equalInputs`](../../Sonatina/Checks/Hole.lean#L77).
 
 ## Conditional return example
 
-For `if word0 then return 263 else return 7`, the [source](../../SonatinaExamples/Branch/Source.lean#L22) observes the selected literal modulo 256. The [compiler client](../../SonatinaExamples/Branch/Source.lean#L48) holds the natural numbers outside the IR. Its command takes a flag of type \(1 \oplus 1\) and returns a reference of that type. The [tests](../../SonatinaExamples/Branch/Source.lean#L69) compare the low bytes of the resulting literals for both flag values.
+For `if word0 then return 263 else return 7`, the [source](../../SonatinaExamples/Branch/Source.lean#L22) observes the selected literal modulo 256. The [compiler client](../../SonatinaExamples/Branch/Source.lean#L54) holds the natural numbers outside the IR. Its command takes a flag of type \(1 \oplus 1\) and returns a reference of that type. The [tests](../../SonatinaExamples/Branch/Source.lean#L75) compare the low bytes of the resulting literals for both flag values.
 
-1. [`initial`](../../SonatinaExamples/Branch/Source.lean#L55) constructs a [case on the flag](../../SonatinaExamples/Branch/Source.lean#L40). The zero arm returns a left reference and the nonzero arm returns a right reference. The [caller](../../SonatinaExamples/Branch/Source.lean#L35) looks up the reference in the literal table. Lean checks [routing for arbitrary closed arms](../../SonatinaExamples/Checks/Source.lean#L32) and [full values before observation](../../SonatinaExamples/Checks/Source.lean#L17). With literals 0 and 1, [reversing the arms](../../SonatinaExamples/Checks/Source.lean#L27) breaks the source contract at zero input.
-2. [`alternatives`](../../SonatinaExamples/Branch/Source.lean#L83) compares the observed bytes. When they agree, [`fold`](../../SonatinaExamples/Branch/Source.lean#L73) uses the zero-input literal for both cases. The [closed command](../../SonatinaExamples/Branch/Source.lean#L45) returns unit and its caller supplies the constant. The selected number on the nonzero path changes from 263 to 7. The resulting [candidate](../../Sonatina/Core/Choice.lean#L22) proves agreement on the observable byte. For [42 and 7](../../SonatinaExamples/Checks/Source.lean#L23) the equality fails.
-3. [`select`](../../SonatinaExamples/Branch/Source.lean#L86) compares the initial program and any folded candidate under the [backend cost](../../SonatinaExamples/Branch.lean#L51). [`emit`](../../SonatinaExamples/Branch.lean#L44) uses [the absence of a dynamic input](../../SonatinaExamples/Branch.lean#L27) to establish input independence and emit a straight-line return. Otherwise it evaluates the term at both flags. The [backend](../../SonatinaExamples/Branch.lean#L38) chooses whether to share or duplicate the return instructions.
+1. [`initial`](../../SonatinaExamples/Branch/Source.lean#L61) constructs a [case on the flag](../../SonatinaExamples/Branch/Source.lean#L45). The zero arm returns a left reference and the nonzero arm returns a right reference. The [caller](../../SonatinaExamples/Branch/Source.lean#L35) looks up the reference in the literal table. Lean checks [routing for arbitrary closed arms](../../SonatinaExamples/Checks/Source.lean#L32) and [full values before observation](../../SonatinaExamples/Checks/Source.lean#L17). With literals 0 and 1, [reversing the arms](../../SonatinaExamples/Checks/Source.lean#L27) breaks the source contract at zero input.
+2. [`decideFold`](../../SonatinaExamples/Branch/Source.lean#L90) asks whether every route through the [consumer](../../SonatinaExamples/Branch/Source.lean#L40) agrees with the zero arm under a supplied observer. It uses [`decideFinite`](#deriving-obligations-from-a-consumer) on the flag. For 7 and 263, [the byte observer permits the fold and full lookup rejects it](../../SonatinaExamples/Checks/Source.lean#L38). For 7 and 42, [distinct references prevent folding](../../SonatinaExamples/Checks/Source.lean#L43) and [two references to the same entry permit it](../../SonatinaExamples/Checks/Source.lean#L46).
+3. [`alternatives`](../../SonatinaExamples/Branch/Source.lean#L100) uses this decision on the initial source program with the byte observer. On success, [`fold`](../../SonatinaExamples/Branch/Source.lean#L79) changes the input context from one flag to empty. The [closed command](../../SonatinaExamples/Branch/Source.lean#L51) returns unit and the caller supplies the zero-input literal. The [candidate](../../Sonatina/Core/Choice.lean#L22) carries proof of agreement on the observable byte.
+4. [`select`](../../SonatinaExamples/Branch/Source.lean#L105) compares the initial program and any folded candidate under the [backend cost](../../SonatinaExamples/Branch.lean#L51). [`emit`](../../SonatinaExamples/Branch.lean#L44) uses [the absence of a dynamic input](../../SonatinaExamples/Branch.lean#L27) to establish input independence and emit a straight-line return. Otherwise it evaluates the term at both flags. The [backend](../../SonatinaExamples/Branch.lean#L38) chooses whether to share or duplicate the return instructions.
 
 [`BranchCompiler.correct`](../../SonatinaExamples/Branch.lean#L85) covers both objectives, arbitrary calldata and storage, and an initially empty stack and memory at PC zero. With fuel 16, the local opcode machine returns one word, preserves storage and reports the stated path gas bound. [Byte checks](../../SonatinaExamples/Checks/Branch.lean#L39) cover all three layouts. The theorem starts with a parsed expression and ends at opcode execution. Parsing, arbitrary runtime operands and execution of encoded bytes by EVMLean remain outside its scope.
 

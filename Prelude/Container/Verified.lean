@@ -1,4 +1,5 @@
 import Prelude.Container.Free
+import Prelude.Container.Action
 
 /-!
 # Verified computations and implementations
@@ -216,18 +217,37 @@ def ImplDep {C : Container.{s, p}} {D : Container.{s', p'}} (r : DepPoly.{s, p, 
     (t : DepPoly.{s', p', w', z'} D) (f : Impl C D) : Type (max s p s' p' w z w' z') :=
   (a : C.Shape) → (pre : r.Pre a) → FreeDep t (r.Post a pre) (f a)
 
+section OneCall
+
+variable {C : Container.{s, p}} {D : Container.{s', p'}}
+  {A : DepPoly.{s, p, w, z} C} {B : DepPoly.{s', p', w', z'} D}
+
+/-- A verified one-call implementation issues the selected request and
+returns the decoded reply with its proof. -/
+def Hom.toImplDep (l : Hom C D) (act : l.Lift A B) : ImplDep A B l.toImpl :=
+  fun a h =>
+    let step := act a h
+    .request step.admit fun i post => .pure (step.decode i post)
+
+def ImplDep.action {l : Hom C D} (ok : ImplDep A B l.toImpl) : l.Lift A B :=
+  fun a h =>
+    let step := (ok a h).parts
+    ⟨step.1, fun i post => (step.2 i post).result⟩
+
+end OneCall
+
 /-- A specification map verifies the identity implementation, which makes one call. The call
 has the mapped witness, and the response has the evidence that the map takes back. -/
 def DepPoly.Map.toImplDep {C : Container.{s, p}} {P : DepPoly.{s, p, w, z} C}
     {Q : DepPoly.{s, p, w', z'} C} (f : P.Map Q) : ImplDep P Q (Impl.id C) :=
-  fun a pre => .request (f a pre).1 fun o post => .pure ((f a pre).2 o post)
+  (Hom.id C).toImplDep fun a pre => ⟨(f a pre).1, (f a pre).2⟩
 
 /-- The admission and response map of a verified identity implementation. -/
 def ImplDep.toMap {C : Container.{s, p}} {P : DepPoly.{s, p, w, z} C}
     {Q : DepPoly.{s, p, w', z'} C} (f : ImplDep P Q (Impl.id C)) : P.Map Q :=
   fun a pre =>
-    match (f a pre).parts with
-    | ⟨q, back⟩ => ⟨q, fun o post => (back o post).result⟩
+    let step := ImplDep.action (l := Hom.id C) f a pre
+    ⟨step.admit, step.decode⟩
 
 namespace FreeDep
 
@@ -372,13 +392,5 @@ def Impl.specMap {f : Impl C D} {t : DepPoly.{s', p', w', z'} D} {q : DepPoly.{s
   fun a pre => ⟨Impl.specPre ff a pre, Impl.specPost ff a pre⟩
 
 end Specification
-
-/-- Transport provider evidence backward across a specification map. -/
-def Evidence.map {C : Container.{s, p}} {r : DepPoly.{s, p, w, z} C}
-    {t : DepPoly.{s, p, w', z'} C} (m : r.Map t) {f : Section C} (e : Evidence t f) :
-    Evidence r f :=
-  fun a pre =>
-    match m a pre with
-    | ⟨pre', back⟩ => back (f a) (e a pre')
 
 end Prelude.Container

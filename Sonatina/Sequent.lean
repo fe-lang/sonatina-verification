@@ -1,5 +1,6 @@
 import Sonatina.Binding
 import Sonatina.Core.Hole
+import Sonatina.Resources.IteratedSeparation
 
 /-!
 # Linear sequents over a single context of free occurrences
@@ -63,35 +64,33 @@ def cut (s : (Producer A ∗ Consumer A R) Γ) : Command R Γ :=
   .cut s.px s.sep s.qx
 
 /-- One producer per free input, with disjoint supports. -/
-def Sub : Ctx → Pred Ctx
-  | [] => PRSA.Emp
-  | A :: Γ => Producer A ∗ Sub Γ
+abbrev Sub : Ctx → Pred Ctx := Stars Producer
 
 /-- Cross a value binder by routing the fresh occurrence to itself. -/
 def Sub.lift (A : Ty) (s : Sub Γ Δ) : Sub (A :: Γ) (A :: Δ) :=
   ⟨.var, Split.left (Split.allRight Δ), s⟩
 
 def Sub.identity : (Γ : Ctx) → Sub Γ Γ
-  | [] => .refl
+  | [] => ⟨.refl⟩
   | x :: Γ => lift x (identity Γ)
 
 /-- Distribute a simultaneous substitution using exactly the split at this node. -/
 def Sub.divide : {Γ Δ Θ : Ctx} → Split Γ Δ Θ →
     {Ω : Ctx} → Sub Θ Ω → (Sub Γ ∗ Sub Δ) Ω
-  | _, _, _, .nil, _, s => PRSA.Star.introEmpLeft s
+  | _, _, _, .nil, Ω, s => ⟨identity [], Split.allRight Ω, s⟩
   | _, _, _, .left w, _, s =>
     PRSA.Star.assocLeft (PRSA.Star.map (fun t => t) (fun r => divide w r) s)
   | _, _, _, .right w, _, s =>
     (PRSA.Star.assocLeft (PRSA.Star.map (fun t => t) (fun r => (divide w r).comm) s)).comm
 
 def Sub.single {x : Ty} (s : Sub [x] Γ) : Producer x Γ :=
-  PRSA.Star.elimEmpRight (fun h t => Identity.transport (Producer x) h t) s
+  PRSA.Star.elimEmpRight (fun h t => Identity.transport (Producer x) h t) ⟨s.px, s.sep, s.qx.down⟩
 
 mutual
   def Producer.subst : {A : Ty} → {Γ Δ : Ctx} → Producer A Γ → Sub Γ Δ → Producer A Δ
     | _, _, _, .var, s => s.single
     | _, _, _, .mu body, s => .mu (body.subst s)
-    | _, _, _, .unit, .refl => .unit
+    | _, _, _, .unit, ⟨.refl⟩ => .unit
     | _, _, _, .inl p, s => .inl (p.subst s)
     | _, _, _, .inr q, s => .inr (q.subst s)
     | _, _, _, .pair p w q, s =>
@@ -99,7 +98,7 @@ mutual
       pair ⟨p.subst r.px, r.sep, q.subst r.qx⟩
 
   def Consumer.subst : {A R : Ty} → {Γ Δ : Ctx} → Consumer A R Γ → Sub Γ Δ → Consumer A R Δ
-    | _, _, _, _, .covar, .refl => .covar
+    | _, _, _, _, .covar, ⟨.refl⟩ => .covar
     | _, _, _, _, .muTilde body, s => .muTilde (body.subst (s.lift _))
     | _, _, _, _, .dropUnit d, s => .dropUnit (d.subst s)
     | _, _, _, _, .caseSum l r, s => .caseSum (l.subst s) (r.subst s)
@@ -230,6 +229,7 @@ private def envSingle {x : Ty} (s : Sub [x] Γ) (ρ : Env Γ) :
     s.single.run ρ ≡ (env s ρ).1 := by
   cases s with
   | @mk a b t w e =>
+    obtain ⟨e⟩ := e
     change b ≡ [] at e
     cases e
     exact (Identity.cong (Producer.run (Identity.transport (Producer x)
@@ -294,7 +294,7 @@ mutual
       (s : Sub Γ Δ) → (ρ : Env Δ) → p.run (s.env ρ) ≡ (p.subst s).run ρ
     | _, _, _, .var, s, ρ => (Sub.envSingle s ρ).symm
     | _, _, _, .mu body, s, ρ => body.substSound s ρ
-    | _, _, _, .unit, .refl, _ => .refl
+    | _, _, _, .unit, ⟨.refl⟩, _ => .refl
     | _, _, _, .inl p, s, ρ => Identity.cong Sum.inl (p.substSound s ρ)
     | _, _, _, .inr q, s, ρ => Identity.cong Sum.inr (q.substSound s ρ)
     | _, _, _, .pair p w q, s, ρ =>
@@ -306,7 +306,7 @@ mutual
   def Consumer.substSound : {A R : Ty} → {Γ Δ : Ctx} → (c : Consumer A R Γ) →
       (s : Sub Γ Δ) → (ρ : Env Δ) → (x : Val A) →
       c.run (s.env ρ) x ≡ (c.subst s).run ρ x
-    | _, _, _, _, .covar, .refl, _, _ => .refl
+    | _, _, _, _, .covar, ⟨.refl⟩, _, _ => .refl
     | A, _, _, _, .muTilde body, s, ρ, x =>
       (Identity.cong body.run (Sub.envLift A s x ρ).symm).trans
         (body.substSound (s.lift A) ⟨x, ρ⟩)
@@ -380,14 +380,21 @@ def Command.reduceVerified (d : Command R Γ)
 
 /-! ## Verifying a pure cut -/
 
-/-- The caller chooses an admission for the producer, then handles any value
-satisfying that admission. The consumer runs on the retained environment. -/
-def Consumer.Accepts (c : Consumer A R Δ) (w : Split Γ Δ Θ)
+/-- The split sends the producer its inputs. The consumer decodes its answer
+with the retained inputs. The interpreter shares the partition across both. -/
+def Consumer.lens (c : Consumer A R Δ) (w : Split Γ Δ Θ) :
+    Container.Hom (interaction R Θ) (interaction A Γ) where
+  shape ρ := (w.partition ρ).1
+  position ρ := c.run (w.partition ρ).2
+
+def Consumer.runCut (c : Consumer A R Δ) (w : Split Γ Δ Θ) (p : Producer A Γ) :
+    (c.lens w).run p.run ≡ (Command.cut p w c).run := .refl
+
+/-- One action at each admitted input of the enclosing command. -/
+abbrev Consumer.Accepts (c : Consumer A R Δ) (w : Split Γ Δ Θ)
     (P : Container.DepPoly.{_, _, i, j} (interaction A Γ))
     (S : Container.DepPoly.{_, _, a, b} (interaction R Θ)) :=
-  (ρ : Env Θ) → (h : S.Pre ρ) →
-    let r := w.partition ρ
-    (a : P.Pre r.1) × ((x : Val A) → P.Post r.1 a x → S.Post ρ h (c.run r.2 x))
+  (c.lens w).Lift S P
 
 /-- At any compatible consumer extension, the premise and conclusion use the
 exact same split. The consumer's obligation mentions the producer's contract
@@ -400,8 +407,6 @@ def Producer.verifyCut (p : Producer A Γ) :
         Container.Evidence P s.px.run →
         s.qx.Accepts s.sep P S →
         Container.Evidence S (Command.cut s.px s.sep s.qx).run) p :=
-  fun {_ _} w _ {_ _} good accept ρ h =>
-    let step := accept ρ h
-    step.2 _ (good (Split.partition w ρ).1 step.1)
+  fun {_ _} _ _ {_ _} good accept ρ h => (accept ρ h).eval good
 
 end Sonatina.Sequent

@@ -183,4 +183,13 @@ def reindexCongr (same : Homotopy f g) {e e' : Evidence r f}
   Identity.cong (Identity.transport (r.Post a pre) (same a)) (k a pre)
 
 end Evidence
+
+/-- Transport provider evidence backward across a specification map. -/
+def Evidence.map {C : Container.{s, p}} {r : DepPoly.{s, p, w, z} C}
+    {t : DepPoly.{s, p, w', z'} C} (m : r.Map t) {f : Section C} (e : Evidence t f) :
+    Evidence r f :=
+  fun a pre =>
+    match m a pre with
+    | ⟨pre', back⟩ => back (f a) (e a pre')
+
 end Prelude.Container

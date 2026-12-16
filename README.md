@@ -20,13 +20,13 @@ The [selector](Sonatina/Core/Choice.lean#L60) proves that its choice minimizes c
 
 ## One language for constructing and changing programs
 
-Sonatina’s intermediate language is an **intrinsically typed sequent calculus expressed in dependent separation logic**. Its [formation rules](Sonatina/Sequent.lean#L37) follow a pattern inspired by [Schuster et al.](docs/architecture/sequents.md#sources). A producer offers a value. A consumer says what to do with it. A cut connects them to form a command.
+Sonatina’s intermediate language is an **intrinsically typed sequent calculus expressed in dependent separation logic**. Its [formation rules](Sonatina/Sequent.lean#L38) follow a pattern inspired by [Schuster et al.](docs/architecture/sequents.md#sources). A producer offers a value. A consumer says what to do with it. A cut connects them to form a command.
 
 ```text
 cut : (Producer A ∗ Consumer A R) Γ → Command R Γ
 ```
 
-Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over a context. **The context Γ lists the input types and R is the result type.** The [type grammar](Sonatina/Sequent.lean#L22) consists of unit, tensor and sum. In a pair or cut, the separating conjunction `∗` assigns each input to one side. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), both arms require the same inputs and only the selected arm runs. The [interpreter](Sonatina/Sequent.lean#L176) and [substitution algorithm](Sonatina/Sequent.lean#L108) use those same assignments.
+Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over a context. **The context Γ lists the input types and R is the result type.** The [type grammar](Sonatina/Sequent.lean#L23) consists of unit, tensor and sum. In a pair or cut, the separating conjunction `∗` assigns each input to one side. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), both arms require the same inputs and only the selected arm runs. The [interpreter](Sonatina/Sequent.lean#L175) and [substitution algorithm](Sonatina/Sequent.lean#L107) use those same assignments.
 
 For example, let x and y name two inputs of the same type. Changing only the [split at the pair](Sonatina/Checks/Sequent.lean#L28) changes the pair returned at κ.
 
@@ -38,13 +38,13 @@ Both commands are well typed. Whether the optimizer may exchange the fields depe
 
 | Continuation and admitted inputs | May the optimizer swap the fields? |
 | --- | --- |
-| Add the field labels, any inputs | [Yes, addition is symmetric](Sonatina/Checks/Hole.lean#L55) |
-| Return the first field, any inputs | [No, the two tags distinguish the orders](Sonatina/Checks/Hole.lean#L44) |
-| Any continuation, inputs known equal | [Yes, both orders give the same pair](Sonatina/Checks/Hole.lean#L67) |
+| Add the field labels, any inputs | [Yes, addition is symmetric](Sonatina/Checks/Hole.lean#L65) |
+| Return the first field, any inputs | [No, the two tags distinguish the orders](Sonatina/Checks/Hole.lean#L54) |
+| Any continuation, inputs known equal | [Yes, both orders give the same pair](Sonatina/Checks/Hole.lean#L77) |
 
-[Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. Given a verified command and a hole in it, the [refill rule](Sonatina/Sequent.lean#L190) transfers verification to a replacement if the two complete commands give the same answer in every admitted environment.
+[Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. Given a verified command and a hole in it, the [refill rule](Sonatina/Sequent.lean#L189) transfers verification to a replacement if the two complete commands give the same answer in every admitted environment.
 
-Two central questions remain open. Can we derive behavioral obligations from the rules that form terms? Can we interpret those terms as [wiring diagrams](ARCHITECTURE.md#open-diagrams-and-their-interpretation) in Kondyrev and Spivak’s \(\mathrm{Int}(\mathrm{Poly}_\star)\) and prove that diagram composition agrees with substitution and execution?
+The compiler [derives proof obligations from the consumer](docs/architecture/verification.md#deriving-obligations-from-a-consumer). A case requires a proof for each arm. A tensor elimination exposes the two fields, so the exchange above requires exactly the symmetry of the observer. Deriving obligations through nested command bodies remains open, as does interpreting the rules as [wiring diagrams](ARCHITECTURE.md#open-diagrams-and-their-interpretation) in Kondyrev and Spivak’s \(\mathrm{Int}(\mathrm{Poly}_\star)\).
 
 ## Run the proof of concept
 
@@ -57,7 +57,7 @@ lake env lean --run scripts/branch.lean bytes 0 if word0 then return 42 else ret
 lake env lean --run scripts/branch.lean gas 0 if word0 then return 42 else return 7
 ```
 
-The number after `bytes` or `gas` supplies the first 256-bit calldata word. The [command](SonatinaExamples/Branch/Source.lean#L40) branches on a flag of type \(1 \oplus 1\) and returns a reference to one of two literals. Its [caller](SonatinaExamples/Branch/Source.lean#L35) looks up that reference. The [source contract](SonatinaExamples/Branch/Source.lean#L22) observes only the low byte. Since 263 and 7 have the same low byte, the [optimizer](SonatinaExamples/Branch/Source.lean#L73) can remove the test for every input.
+The number after `bytes` or `gas` supplies the first 256-bit calldata word. The [command](SonatinaExamples/Branch/Source.lean#L45) branches on a flag of type \(1 \oplus 1\) and returns a reference to one of two literals. Its [caller](SonatinaExamples/Branch/Source.lean#L35) looks up that reference. The [source contract](SonatinaExamples/Branch/Source.lean#L22) observes only the low byte. Since 263 and 7 have the same low byte, the [optimizer](SonatinaExamples/Branch/Source.lean#L79) can remove the test for every input.
 
 ```text
 Source     if word0 then return 263 else return 7
@@ -79,7 +79,7 @@ All three runs return `7`. The [Lean theorem](SonatinaExamples/Branch.lean#L85) 
 
 ## Development and verification
 
-Lean checks [semantic substitution and principal cut reduction](docs/architecture/sequents.md#why-substitution-preserves-the-answer) for the pure language. The [cut rule](docs/architecture/verification.md#verifying-a-pure-cut) uses a supplied producer contract. For one conditional we know [exactly when first projection permits a rewrite](docs/architecture/verification.md#what-does-a-case-require-of-both-arms). The [next IR question](ROADMAP.md#1-compose-verified-ir-terms) is how to derive such conditions from syntax.
+Lean checks [semantic substitution and principal cut reduction](docs/architecture/sequents.md#why-substitution-preserves-the-answer) for the pure language. At a cut the compiler can [derive the exact producer contract](docs/architecture/verification.md#what-must-a-replacement-producer-prove) from the consumer, split and enclosing specification. It can also [use a supplied contract](docs/architecture/verification.md#verifying-a-pure-cut) when that contract suffices. For one conditional we know [exactly when first projection permits a rewrite](docs/architecture/verification.md#what-does-a-case-require-of-both-arms). The [next IR test](ROADMAP.md#1-compose-verified-ir-terms) asks the compiler to locate a subterm under a binder, derive its replacement condition and rebuild the verified command.
 
 The [0.1.0 goal](ROADMAP.md#planned-compiler-milestones) is a Stele frontend using EquiVM as a source oracle and an EVM backend checked against EVMLean. Fe is a planned production frontend.
 

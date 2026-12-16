@@ -2,6 +2,7 @@ import Prelude.Container.Core
 import Prelude.Container.Agreement
 import Prelude.Container.Comonoid
 import Prelude.Container.Section
+import Prelude.Container.Action
 import Prelude.Container.Free
 import Prelude.Container.Verified
 import Prelude.Container.Commute
