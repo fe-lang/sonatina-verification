@@ -1,156 +1,156 @@
-import Sonatina.Resources.HeapMachine
-import Sonatina.Checks.StateSeparation
+import Sonatina.Analysis.OwnedUpdate
 
-/-! Lower a single owned-cell update to ordinary heap operations. -/
+/-! Link permission, execution and dependent evidence for an owned tag. -/
 
 set_option autoImplicit false
 set_option genInjectivity false
 
 namespace Sonatina.Checks.HeapUpdate
 
-open Prelude PRSA PRSA.Poly StateSeparation.HiddenRead
-open Container.FixedProvider (actual withResult runWithResult)
+open Prelude PRSA PRSA.Poly
+open Container.FixedProvider (actual along)
 open PRSA.Poly.Retain (keeps)
-open Heap (outside protects avoids)
+open Sonatina.Sequent Sonatina.Sequent.OwnedUpdate
 
-universe k v w
-variable {K : Type k} {V : Type v}
+private abbrev bit := Ty.sum .one .one
+private def tag : Val bit → Bool
+  | .inl _ => false
+  | .inr _ => true
 
-private def writeBack (i : K) (y : V) : Container.Free (Heap.container K V) V :=
-  .request (.store i y) fun _ => .pure y
+private def negate : Producer bit [bit] :=
+  .mu (.cut .var (.left .nil) (.caseSum
+    (.drop (.cut (.inr .unit) .nil (.covar .here)))
+    (.drop (.cut (.inl .unit) .nil (.covar .here)))))
 
-/-- Only the key and the fixed update function are inputs to code generation. -/
-def body (f : V → V) (i : K) : Container.Free (Heap.container K V) V :=
-  .request (.load i) fun x => writeBack i (f x)
+private def flip : Val bit → Val bit
+  | .inl _ => .inr ()
+  | .inr _ => .inl ()
 
-variable [DecidableEq K]
+private theorem flipped (x : Val bit) : negate.run ⟨x, ⟨⟩⟩ = flip x := by
+  cases x <;> rfl
 
-/-- Send one cell and receive that key back with the returned value. -/
-abbrev update (K : Type k) (V : Type v) [DecidableEq K] : Poly (Heap K V) where
-  Pre p := (i : K) × (old : V) × Heap.PointsTo i old p
-  Post _ cmd p := (y : V) × Heap.PointsTo cmd.1 y p
+private def sent (x : Val bit) : Heap Nat Cell := PMap.single 0 ⟨bit, x⟩
+private def kept (b : Cell) : Heap Nat Cell := PMap.single 1 b
+private def whole (x : Val bit) (b : Cell) := (kept b).set 0 ⟨bit, x⟩
+private def split (x : Val bit) (b : Cell) : Sep (sent x) (kept b) (whole x b) :=
+  PMap.singleSep (A := fun _ : Nat => Cell) 0 ⟨bit, x⟩ (kept b) rfl
 
-def contract (K : Type k) [DecidableEq K] (f : V → V) : (update K V).Contract :=
-  fun _ => { Pre := fun _ => Unit, Post := fun cmd _ d => PLift (d.2.1 = f cmd.2.1) }
+private def issue (x : Val bit) (b : Cell) : (update bit).Issue (whole x b) :=
+  { cmd := ⟨0, x, Heap.PointsTo.single 0 (⟨bit, x⟩ : Cell)⟩, split := split x b }
 
-variable {t t' F : Heap K V} {i : K} {old : V}
+private abbrev Grant (_ : Nat) := Bool
+private def fixed (i : Nat) : Dec (Grant i) := .yes false
 
-def emit (f : V → V) (s : (update K V).Issue t) := body f s.cmd.1
+/-- The sent value is hidden when choosing the executable grant. -/
+theorem noVisiblePolicy (d : (i : Nat) → Dec (Grant i)) (b : Cell)
+    (ok : ∀ x, compile d negate (issue x b).cmd.1 = some (tag x, body negate 0)) : False :=
+  let same := Option.some.inj ((ok (.inl ())).symm.trans (ok (.inr ())))
+  nomatch congrArg Prod.fst same
 
-theorem sameCode (f : V → V) (s : (update K V).Issue t) (s' : (update K V).Issue t')
-    (key : s.cmd.1 = s'.cmd.1) : emit f s = emit f s' :=
-  congrArg (body f) key
+theorem denied : compile (Grant := fun _ => Empty) (fun _ => .no id) negate 0 = none := rfl
 
-omit [DecidableEq K] in
-private theorem free {p r : Heap K V} (σ : Sep p r t) (h : p i = some old) : r i = none :=
-  PMap.frameFree (σ i) fun e => nomatch e.symm.trans h
+/-- The proof uses the provider's answer as its admission. -/
+private def anticipates (p : Container.Section (Container.sigma (update bit).signature))
+    (x : Val bit) (b : Cell) :
+    Container.FreeDep (along (spec Grant negate (kept b)) p) (fun _ => Unit)
+      (Free.call (issue x b)).toFree :=
+  .request ⟨tag (p ⟨_, issue x b⟩).2.value.1, _, idLeft _⟩ fun _ _ => .pure ()
 
-/-- The abstract operation updates the sent piece and reassembles it with the same frame. -/
-def provider (f : V → V) : Container.Section (Container.sigma (update K V).signature) :=
-  fun ⟨t, s⟩ =>
-    let i := s.cmd.1
-    let y := f s.cmd.2.1
-    let own := s.cmd.2.2
-    ⟨t.set i y, { received := s.sent.set i y
-                  split := comm (PMap.setSep s.split i y (free s.split own.cell))
-                  value := ⟨y, own.set y⟩ }⟩
+private theorem beforeLink (p : Container.Section (Container.sigma (update bit).signature))
+    (x : Val bit) (b : Cell) :
+    (Container.FreeDep.mapSpec (useDecision fixed negate (kept b) p)
+      _ (anticipates p x b)).parts.1.1 = false :=
+  let yes := atRequest (Grant := Grant) (D := fun _ _ => Unit) fixed negate (anticipates p x b)
+  (congrArg Prod.fst (Option.some.inj yes)).symm
 
-def conforms (f : V → V) (F : Heap K V) :
-    Container.Evidence (Container.DepPoly.sigma (keeps F (contract K f).framed)) (provider f) :=
-  fun _ _ => ⟨rfl⟩
+/-- Distinct providers, sent values and frames still give the same visible grant. -/
+theorem ignoreTag (p q : Container.Section (Container.sigma (update bit).signature))
+    (x y : Val bit) (b c : Cell) :
+    (Container.FreeDep.mapSpec (useDecision fixed negate (kept b) p)
+      _ (anticipates p x b)).parts.1.1 =
+    (Container.FreeDep.mapSpec (useDecision fixed negate (kept c) q)
+      _ (anticipates q y c)).parts.1.1 :=
+  (beforeLink p x b).trans (beforeLink q y c).symm
 
-private theorem runAt (f : V → V) (h : t i = some old) :
-    Heap.machine.run (body f i) t = .inr (f old, t.set i (f old)) :=
-  (congrArg (fun c => Heap.afterLoad (fun x => writeBack i (f x)) c t) h).trans
-    (congrArg (fun c => Heap.afterStore (fun _ => .pure (f old)) c (t.set i (f old))) h)
+theorem vary (x y : Val bit) (b c : Cell) :
+    (compile fixed negate (issue x b).cmd.1 =
+      compile fixed negate (issue y c).cmd.1) ∧
+    (Heap.machine.run (emit negate (issue x b).cmd.1) (whole y c) =
+      .inr (returned (flip y), (whole y c).set 0 ⟨bit, flip y⟩)) := by
+  refine ⟨?_, ?_⟩
+  · exact sameCode fixed (fun _ g => g) negate (issue x b) (issue y c) rfl
+  · rw [← flipped]
+    exact execution negate (issue y c)
 
-theorem missing (f : V → V) (h : t i = none) : Heap.machine.run (body f i) t = .inl () :=
-  congrArg (fun c => Heap.afterLoad (fun x => writeBack i (f x)) c t) h
+/-- A present cell of another type returns a mismatch without a write. -/
+theorem mismatch (b : Cell) :
+    let t := (kept b).set 0 ⟨.one, ()⟩
+    Heap.machine.run (emit negate 0) t =
+      .inr ((⟨.here, Sum.inr ()⟩, []), t) := rfl
 
-theorem execution (f : V → V) (s : (update K V).Issue t) :
-    let d := (Free.call s).run (provider f)
-    Heap.machine.run (emit f s) t = .inr (d.2.value.1, d.1) :=
-  let own := s.cmd.2.2.cell
-  runAt f ((Heap.frameCell (comm s.split) (free s.split own)).trans own)
+theorem missingKey (b : Cell) : Heap.machine.run (emit negate 0) (kept b) = .inl () :=
+  missing negate rfl
 
-variable {s : (update K V).Issue t}
-  {D : (u : Heap K V) → (update K V).Reply s u → Type w}
+structure Receipt (x : Val bit) (b : Cell) (u : Heap Nat Cell) (d : (update bit).Reply (issue x b) u) where
+  valEq : d.value.1 = flip x
+  frameEq : u 1 = some b
+  ticket : Nat
 
-/-- The proof names the source reply, including its split. The machine returns just data. -/
-structure Result (f : V → V) (s : (update K V).Issue t)
-    (D : (u : Heap K V) → (update K V).Reply s u → Type w) (out : Unit ⊕ (V × Heap K V)) where
-  outEq : let d := (Free.call s).run (provider f); out = .inr (d.2.value.1, d.1)
-  evidence : let d := (Free.call s).run (provider f); D d.1 d.2
+private def caller (x : Val bit) (b : Cell) (old : Bool) (record : Bool → Val bit → Nat) :
+    Free.Verified (keeps (kept b) (contract Grant negate).framed)
+      (Receipt x b) (Free.call (issue x b)) :=
+  .request ⟨old, _, idLeft _⟩ fun d post =>
+    let vacant : d.2.received 1 = none := d.2.value.2.free (fun h => nomatch h)
+    .pure ⟨post.down.trans (flipped x), Heap.frameCell (comm d.2.split) vacant,
+      record old d.2.value.1⟩
 
-/-- One proof for the actual machine path, its exact result and the caller's evidence. -/
-def lower (f : V → V) (h : Free.Verified (keeps F (contract K f).framed) D (Free.call s)) :
-    Container.FreeDep (outside F) (Result f s D) ((emit f s).thread t) :=
-  let access := protects s h.parts.1.2 (emit f s) (runAt f s.cmd.2.2.cell)
-  withResult (S := outside F) Heap.machine _ access ⟨execution f s, h.run (conforms f F)⟩
+/-- The emitted grant is always false. The caller's receipt may still
+depend on the original admission as well as the returned tag. -/
+theorem recorded (x : Val bit) (b : Cell) (old : Bool) (record : Bool → Val bit → Nat) :
+    compile fixed negate (issue x b).cmd.1 = some (false, body negate 0) ∧
+    ((lower fixed negate (caller x b old record)).run
+        (actual (Heap.outside (kept b)) Heap.machine)).evidence.ticket =
+      record old (flip x) :=
+  ⟨(runLower fixed negate (caller x b old record)).1,
+    (congrArg (fun z => z.evidence.ticket) (runLower fixed negate (caller x b old record)).2).trans
+      (congrArg (record old) (flipped x))⟩
 
-theorem runLower (f : V → V) (h : Free.Verified (keeps F (contract K f).framed) D (Free.call s)) :
-    (lower f h).run (actual (outside F) Heap.machine) =
-      ⟨execution f s, h.run (conforms f F)⟩ :=
-  runWithResult (S := outside F) Heap.machine _
-    (protects s h.parts.1.2 (emit f s) (runAt f s.cmd.2.2.cell)) _
+private def peek : Command .eff [.sum bit .one] [] :=
+  .perform (.load .one 1) .unit .nil (.drop (body negate 0))
 
-/-! Change the retained cell and the runtime load independently. -/
-
-def issue (n b : Nat) : (update Bool Nat).Issue (whole n b) :=
-  { cmd := ⟨false, n, Heap.PointsTo.single false n⟩, split := split n b }
-
-theorem vary (n b m c : Nat) :
-    (emit Nat.succ (issue n b) = emit Nat.succ (issue m c)) ∧
-    (Heap.machine.run (emit Nat.succ (issue n b)) (whole m c) =
-      .inr (m + 1, (whole m c).set false (m + 1))) :=
-  let same := sameCode Nat.succ (issue n b) (issue m c) rfl
-  ⟨same, (congrArg (fun code => Heap.machine.run code (whole m c)) same).trans
-    (execution _ (issue m c))⟩
-
-structure Receipt (n b : Nat) (u : Heap Bool Nat) (d : (update Bool Nat).Reply (issue n b) u) where
-  valEq : d.value.1 = n + 1
-  frameEq : u true = some b
-  tag : Nat
-
-private def caller (n b : Nat) (record : Nat → Nat) :
-    Free.Verified (keeps (kept b) (contract Bool Nat.succ).framed)
-      (Receipt n b) (Free.call (issue n b)) :=
-  .request ⟨(), _, idLeft _⟩ fun d post =>
-    let vacant : d.2.received true = none := d.2.value.2.free (fun h => nomatch h)
-    .pure ⟨post.down, Heap.frameCell (comm d.2.split) vacant, record d.2.value.1⟩
-
-theorem recorded (n b : Nat) (record : Nat → Nat) :
-    ((lower Nat.succ (caller n b record)).run (actual (outside (kept b)) Heap.machine)).evidence.tag =
-      record (n + 1) :=
-  congrArg (fun z => z.evidence.tag) (runLower Nat.succ (caller n b record))
-
-/-! Either half of the lowering check can fail independently. -/
-
-def peek (n b : Nat) : Container.Free (Heap.container Bool Nat) Nat :=
-  .request (.load true) fun _ => emit Nat.succ (issue n b)
-
-/-- Even agreement on the entire final heap cannot excuse reading the retained cell. -/
-theorem hiddenRead (n b : Nat) :
-    (Heap.machine.run (peek n b) (whole n b) =
-      Heap.machine.run (emit Nat.succ (issue n b)) (whole n b)) ∧
-    (Heap.machine.run (peek n b) (sent n) = .inl ()) ∧
-    (Container.FreeDep (outside (kept b)) (Result Nat.succ (issue n b) (Receipt n b))
-      ((peek n b).thread (whole n b)) → False) :=
+/-- Reading and discarding the protected cell gives the right final result
+on the whole heap but fails on the sent fragment. -/
+theorem hiddenRead (x : Val bit) (b : Cell) :
+    (Heap.machine.run (peek.lower ⟨⟩) (whole x b) =
+      Heap.machine.run (emit negate 0) (whole x b)) ∧
+    (Heap.machine.run (peek.lower ⟨⟩) (sent x) = .inl ()) ∧
+    (Container.FreeDep (Heap.outside (kept b)) (Result negate (issue x b) (Receipt x b))
+      ((peek.lower ⟨⟩).thread (whole x b)) → False) :=
   ⟨rfl, rfl, fun bad => nomatch bad.parts.1.down⟩
 
-def skipStore : Container.Free (Heap.container Bool Nat) Nat :=
-  .request (.load false) fun x => .pure (x + 1)
+private def skipStore : Command .eff [.sum bit .one] [] :=
+  .perform (.load bit 0) .unit .nil
+    (.caseSum
+      (.muTilde (.cut (.inl negate) (.left .nil) (.covar .here)))
+      (.muTilde (.cut (.inr .var) (.left .nil) (.covar .here))))
 
-/-- All accesses are allowed and the value is right, but the owned cell is stale. -/
-def droppedStore (n b : Nat) :
-    PLift (Heap.machine.run skipStore (whole n b) = .inr (n + 1, whole n b)) ×
-    Container.FreeDep (outside (kept b)) (fun _ => Unit) (skipStore.thread (whole n b)) ×
-    PLift (Container.FreeDep (outside (kept b)) (Result Nat.succ (issue n b) (Receipt n b))
-      (skipStore.thread (whole n b)) → False) :=
-  ⟨⟨rfl⟩, avoids skipStore (split n b) (out := (n + 1, sent n)) rfl, ⟨fun bad => by
-    have final := (bad.run (actual (outside (kept b)) Heap.machine)).outEq
-    have hpair : (n + 1, whole n b) = (n + 1, (whole n b).set false (n + 1)) := Sum.inr.inj final
-    have cells : some n = some (n + 1) := congrArg (fun p => p.2 false) hpair
-    exact Nat.ne_of_lt (Nat.lt_succ_self n) (Option.some.inj cells)⟩⟩
+/-- A permitted load gives the expected return. Omitting the store
+leaves a stale heap, refuting the output equation. -/
+theorem droppedStore (x : Val bit) (b : Cell) :
+    let code := skipStore.lower ⟨⟩
+    Heap.machine.run code (whole x b) = .inr (returned (flip x), whole x b) ∧
+    Nonempty (Container.FreeDep (Heap.outside (kept b)) (fun _ => Unit) (code.thread (whole x b))) ∧
+    (Container.FreeDep (Heap.outside (kept b)) (Result negate (issue x b) (Receipt x b))
+      (code.thread (whole x b)) → False) := by
+  intro code
+  have correct : Heap.machine.run code (whole x b) = .inr (returned (flip x), whole x b) := by
+    cases x <;> rfl
+  have sentOK : Heap.machine.run code (sent x) = .inr (returned (flip x), sent x) := by
+    cases x <;> rfl
+  refine ⟨correct, ⟨Heap.avoids code (split x b) sentOK⟩, fun bad => ?_⟩
+  have final := (bad.run (actual (Heap.outside (kept b)) Heap.machine)).outEq
+  have pair := Sum.inr.inj (correct.symm.trans final)
+  have cells := congrArg (fun y => y.2 0) pair
+  cases x <;> exact nomatch cells
 
 end Sonatina.Checks.HeapUpdate

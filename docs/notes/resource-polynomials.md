@@ -2,7 +2,7 @@
 
 **Returning calls.** Sonatina uses the same dependent polynomial action twice. Applied to the expanded resource interface, it gives the type of a command paired with a continuation. Applied to a specification of that interface, it gives the type of evidence for that particular continuation. Both applications retain the splits used to issue the command and resume the caller.
 
-[Sequencing](#sequencing-returning-calls) repeats this rule at the resource index supplied by each reply. Sonatina’s [sequent language](../architecture/sequents.md#judgments-and-rules) uses a cut as its command. A [pure cut](../architecture/verification.md#verifying-a-pure-cut) splits syntactic occurrences. How to express a transfer of runtime resources at such a cut remains open.
+[Sequencing](#sequencing-returning-calls) repeats this rule at the resource index supplied by each reply. In the [sequent language](../architecture/sequents.md#judgments-and-rules), a split divides syntactic inputs. The [owned-cell lowering](../architecture/verification.md#lowering-an-owned-update) relates a call carrying a resource split to a sequent that performs heap requests. The split belongs to the call’s verification evidence.
 
 ## Start with the predicates
 

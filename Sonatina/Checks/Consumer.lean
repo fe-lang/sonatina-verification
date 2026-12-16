@@ -25,7 +25,7 @@ private def zero : Container.DepPoly (interaction Tag []) where
   Pre _ := Unit
   Post _ _ x := PLift (x = Sum.inl ())
 
-private def forget : Consumer (.sum Tag Tag) [Tag] := .caseSum .covar .covar
+private def forget : Consumer .pure (.sum Tag Tag) [Tag] [] := .caseSum (.covar .here) (.covar .here)
 private def leftZero : Producer (.sum Tag Tag) [] := .inl (.inl .unit)
 
 /-- The actual producer meets both admissions and the cut returns zero. -/
@@ -46,7 +46,7 @@ theorem noShared (req : forget.Requirements .nil offered zero) : False :=
   | ⟨true, left, _⟩ => nomatch (left (Sum.inr ()) ()).down
 
 /-- Keeping the tag lets each caller admission select its matching witness. -/
-def perAdmission : Consumer.covar.Requirements .nil offered offered :=
+def perAdmission : (Consumer.covar .here).Requirements .nil offered offered :=
   fun _ h => ⟨h, fun _ e => e⟩
 
 theorem noFixed (a : Bool) (handle : (h : Bool) → (t : Val (.sum Tag Tag)) →
@@ -63,14 +63,20 @@ open Prelude Sonatina.Sequent Exchange
 -- route splits the payload and exchanges the fields.
 private abbrev PairTy := Ty.tensor Tag Tag
 private abbrev Input := Ty.sum PairTy (.sum PairTy PairTy)
-private def choose : Consumer Input [PairTy] :=
-  .caseSum .covar (.caseSum (.muTilde (.cut .var (.left .nil) .covar))
+private def choose : Consumer .pure Input [PairTy] [] :=
+  .caseSum (.covar .here) (.caseSum (.muTilde (.cut .var (.left .nil) (.covar .here)))
     (.split (send (second Tag))))
 
 private def payload : Val Input → Val PairTy
   | .inl xy | .inr (.inl xy) | .inr (.inr xy) => xy
 
 private instance : DecidableEq (Val Tag) := inferInstanceAs (DecidableEq (Sum Unit Unit))
+
+/-- The body ignores the tag but the relation requires the left tag. -/
+theorem dropRequiresAll {R : Ty} {Γ : Ctx} (d : Command .pure [R] Γ) (ρ : Env Γ) :
+    ((Sequent.Consumer.drop (A := Tag) d).decideFinite ρ
+      (fun t _ => PLift (t = Sum.inl ()))
+      (fun t _ => Dec.ofDecidable (t = Sum.inl ()))).isYes = false := rfl
 
 /-- A projection fails only on the last route with unequal fields. -/
 theorem projectionRejected :
@@ -106,7 +112,7 @@ def regroup {C : Container.{s,p}} (P : Container.DepPoly.{s,p,i,j} C) (f : Conta
 
 /-- The existing cut consumes the regrouped proof at the term's original split. -/
 def verifyTogether {A R : Ty} {Γ Δ Θ : Ctx} (p : Producer A Γ)
-    (w : Binding.Split Γ Δ Θ) (k : Consumer A (R :: Δ))
+    (w : Binding.Split Γ Δ Θ) (k : Consumer .pure A [R] Δ)
     {P : Container.DepPoly.{_,_,i,j} (interaction A Γ)}
     {S : Container.DepPoly.{_,_,a,b} (interaction R Θ)}
     (good : Container.Evidence P p.run) (req : k.Requirements w (together P) S) :

@@ -18,14 +18,14 @@ open Sonatina.Sequent Sonatina.Binding
 variable {A : Ty}
 
 abbrev Order (A : Ty) := Split [A] [A] [A, A]
-abbrev Arm (A : Ty) := Command [.tensor A A, A, A]
-abbrev Term (A : Ty) := Command [.tensor A A, A, Branch.bit, A]
+abbrev Arm (A : Ty) := Command .pure [.tensor A A] [A, A]
+abbrev Term (A : Ty) := Command .pure [.tensor A A] [A, Branch.bit, A]
 
 @[match_pattern] def pairWith (w : Order A) (k : Exchange.Handler A) : Arm A :=
   .cut (.pair .var w .var) (.left (.left .nil)) k
 
 @[match_pattern] def branchOn (l r : Arm A) : Term A :=
-  .cut .var (.right (.left (.right .nil))) (.caseSum (.dropUnit l) (.dropUnit r))
+  .cut .var (.right (.left (.right .nil))) (.caseSum (.drop l) (.drop r))
 
 def xSlot : Fin 256 := ⟨32, by decide⟩
 def ySlot : Fin 256 := ⟨64, by decide⟩
@@ -39,7 +39,7 @@ private def tracks (d : Arm A) (x y a : Fin 256) : Prop :=
   ∀ read : Fin 256 → Val A, (d.run ⟨read x, read y, ⟨⟩⟩).1 = read a
 
 private theorem direct (x y : Fin 256) : (w : Order A) →
-    tracks (pairWith w .covar) x y (slots w x y).1
+    tracks (pairWith w (.covar .here)) x y (slots w x y).1
   | .left (.right .nil) | .right (.left .nil) => fun _ => rfl
 
 private theorem reversed (x y : Fin 256) : (w : Order A) →
@@ -48,7 +48,7 @@ private theorem reversed (x y : Fin 256) : (w : Order A) →
 
 set_option backward.match.sparseCases false in
 private def routeArm (x y : Fin 256) : (d : Arm A) → Option { a // tracks d x y a }
-  | pairWith w .covar =>
+  | pairWith w (.covar .here) =>
     some ⟨_, direct x y w⟩
   | pairWith w (Exchange.swap _) =>
     some ⟨_, reversed x y w⟩
@@ -116,7 +116,7 @@ def order : Input → Order A
   | .y => .right (.left .nil)
 
 private def leftArm (s : Source) : Arm word :=
-  pairWith (order s.onZero) .covar
+  pairWith (order s.onZero) (.covar .here)
 
 /-- The pair supplier and the order of its locally bound fields are
 independent choices. This decomposition presents a tensor redex. -/
@@ -135,12 +135,12 @@ theorem initialCorrect (s : Source) (cd : CallData) :
 /-- Move a field exchange into the pair's input split. This is valid even
 on unequal operands because the supplier changes with the consumer. -/
 theorem fuse (w : Order A) (ρ : Env [A, A]) :
-    (pairWith w (Exchange.swap A)).run ρ = (pairWith w.flip .covar).run ρ :=
+    (pairWith w (Exchange.swap A)).run ρ = (pairWith w.flip (.covar .here)).run ρ :=
   (congrArg (fun r : Env [A] × Env [A] => (r.1.1, r.2.1)) (w.partitionFlip ρ)).symm
 
 def reduced (s : Source) : Candidate tests (initial s) :=
   let w := (order (A := word) s.onNonzero).flip
-  let term : Program := ⟨branchOn (leftArm s) (pairWith w.flip .covar), rfl⟩
+  let term : Program := ⟨branchOn (leftArm s) (pairWith w.flip (.covar .here)), rfl⟩
   ⟨term, by
     intro cd
     change result (initial s) cd = result term cd

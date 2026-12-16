@@ -148,6 +148,6 @@ theorem intoImmediate :
 
 theorem unsupported :
     route (A := word) (.cut (.mu (initial normal).val)
-      (.left (.left (.left .nil))) .covar) = none := rfl
+      (.left (.left (.left .nil))) (.covar .here)) = none := rfl
 
 end Sonatina.Examples.Checks.RuntimeBranch

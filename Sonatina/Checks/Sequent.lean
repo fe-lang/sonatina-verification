@@ -1,4 +1,4 @@
-import Sonatina.Sequent
+import Sonatina.Sequent.Heap
 
 /-!
 # Principal cuts and routing with repeated types
@@ -24,11 +24,11 @@ def second (A : Ty) : Order A := .right (.left .nil)
 
 def connect (A : Ty) : Split [A, A] [] [A, A] := .left (.left .nil)
 
-def send (s : Order A) : Command [.tensor A A, A, A] :=
-  .cut (.pair .var s .var) (connect A) .covar
+def send (s : Order A) : Command .pure [.tensor A A] [A, A] :=
+  .cut (.pair .var s .var) (connect A) (.covar .here)
 
 /-- The first split orders the inputs, the second orders the bound fields. -/
-def program (w s : Order A) : Command [.tensor A A, A, A] :=
+def program (w s : Order A) : Command .pure [.tensor A A] [A, A] :=
   .cut (.pair .var w .var) (connect A) (.split (send s))
 
 local infixr:65 " ∗ " => PRSA.Star
@@ -62,11 +62,11 @@ private theorem composed (s r : Order A) (e : env s = two s)
   let fields := (congrArg (inner s) (one A)).trans pairStep
   let inside := fun d : (Sub [A] ∗ Sub [A]) [A, A] =>
     pair (A := A) (B := A) ⟨Producer.var.subst d.px, d.sep, Producer.var.subst d.qx⟩
+  let k : Consumer .pure (.tensor A A) [.tensor A A] [] := .covar .here
   let applyCut := fun d : (Sub [A, A] ∗ Sub []) [A, A] =>
-    Command.cut ((Producer.pair .var (second A) .var).subst d.px) d.sep (Consumer.covar.subst d.qx)
+    Command.cut ((Producer.pair .var (second A) .var).subst d.px) d.sep (k.subst d.qx)
   (congrArg applyCut whole).trans
-    (congrArg (fun p => Command.cut p (connect A) (.covar (A := .tensor A A)))
-      (congrArg inside fields))
+    (congrArg (fun p => Command.cut p (connect A) k) (congrArg inside fields))
 
 theorem once : (program (first A) (second A)).reduce = send (second A) :=
   composed (first A) (second A) rfl rfl rfl
@@ -87,10 +87,10 @@ theorem wrongOrder (h : (program (first Tag) (second Tag)).reduce.run sample =
 
 end Exchange
 
-private def forward (A : Ty) : Command [A, A] := .cut .var (.left .nil) .covar
+private def forward (A : Ty) : Command .pure [A] [A] := .cut .var (.left .nil) (.covar .here)
 
 /-- Activate both sides of a cut, passing the input through μ and μ̃. -/
-def activated (A : Ty) : Command [A, A] :=
+def activated (A : Ty) : Command .pure [A] [A] :=
   .cut (.mu (forward A)) (.left .nil) (.muTilde (forward A))
 
 theorem activatedRun (x : Val A) : (activated A).run ⟨x, ⟨⟩⟩ = x := rfl
@@ -106,18 +106,18 @@ private def route (A : Ty) : Split [A, A] [A] [A, A, A] := .left (.left (.right 
 
 /-- Split the outer pair into u and v, retaining z. Substitution passes
 v under μ and u under μ̃ and a second split. -/
-private def receive (A : Ty) : Consumer (.tensor A A) [Triple A, A] :=
+private def receive (A : Ty) : Consumer .pure (.tensor A A) [Triple A] [A] :=
   let pairOfVars : Producer (.tensor A A) [A, A] := .pair .var (Exchange.first A) .var
   -- Return (a,(b,u)) in the context a,b,u.
-  let finish : Command [Triple A, A, A, A] :=
+  let finish : Command .pure [Triple A] [A, A, A] :=
     .cut (.pair .var (.left (.right (.right .nil))) pairOfVars)
-      (.left (.left (.left .nil))) .covar
+      (.left (.left (.left .nil))) (.covar .here)
   -- ⟨(t,z) | split (a,b). finish⟩ in the context t,u,z.
-  let body : Command [Triple A, A, A, A] :=
+  let body : Command .pure [Triple A] [A, A, A] :=
     .cut pairOfVars (.left (.right (.left .nil))) (.split finish)
   .split (.cut (.mu (forward A)) (.right (.left (.right .nil))) (.muTilde body))
 
-def program (A : Ty) : Command [Triple A, A, A, A] :=
+def program (A : Ty) : Command .pure [Triple A] [A, A, A] :=
   .cut (sourcePair A) (route A) (receive A)
 
 theorem run (x y z : Val A) : (program A).run ⟨x, y, z, ⟨⟩⟩ = (y, z, x) := rfl
@@ -171,27 +171,55 @@ end Nested
 
 /-- The chosen consumer receives the entire payload under the original split. -/
 theorem selectArms {B R : Ty} {Γ Δ Θ : Ctx} (p : Producer A Γ) (q : Producer B Γ)
-    (w : Split Γ Δ Θ) (l : Consumer A (R :: Δ)) (r : Consumer B (R :: Δ)) :
+    (w : Split Γ Δ Θ) (l : Consumer .pure A [R] Δ) (r : Consumer .pure B [R] Δ) :
     ((Command.cut (.inl p) w (.caseSum l r)).reduce = .cut p w l) ∧
     ((Command.cut (.inr q) w (.caseSum l r)).reduce = .cut q w r) :=
   ⟨rfl, rfl⟩
 
 /-- Discharging unit leaves both inputs of the surviving command in place. -/
-theorem dropUnit {B R : Ty} (d : Command [R, A, B]) :
-    (Command.cut .unit (.right (.right .nil)) (.dropUnit d)).reduce = d :=
+theorem dropUnit {B R : Ty} (d : Command .pure [R] [A, B]) :
+    (Command.cut .unit (.right (.right .nil)) (.drop d)).reduce = d :=
   rfl
 
-/-- An unrestricted split of [A, A] can assign the result to the variable.
-No cut can induce that routing. Its split acts on the inputs alone. -/
-private def misplaced (A : Ty) : PRSA.Star (Producer A) (Consumer A) [A, A] :=
-  ⟨.var, .left (.right .nil), .covar⟩
+/-- Even when the payload type occurs several times, the cut delivers
+to the exact occurrence selected by the covariable. -/
+theorem cutRetainsExit {D : Ctx} (i : Elem A D) (x : Val A) :
+    (Command.cut .var (.left .nil) (.covar i) : Command .pure D [A]).eval ⟨x, ⟨⟩⟩ =
+      (⟨i, x⟩ : ExitVal D) := rfl
 
-theorem misplacedCannotBeCut (A : Ty) (w : Split [A] [] [A])
-    (h : (misplaced A).sep = Split.right (x := A) w) : False :=
-  nomatch h
+namespace Join
 
-theorem retainedHead {Γ Δ Θ : Ctx} (R : Ty) (w : Split Γ Δ Θ) :
-    (Split.right (x := R) w).fromRight .here = .here :=
+open Exchange (Tag)
+
+/-- Both arms forward the same payload. The right arm targets the second
+outer exit, skipping the local handler and the first outer exit. -/
+private def body : Command .eff [Tag, Tag, Tag] [Tag, Tag] :=
+  .perform (.store 0) .unit (.right (.right .nil)) (.drop
+    (.perform .publish .unit (.right (.right .nil)) (.drop
+      (.cut .var (.left (.right .nil)) (.caseSum
+        (.drop (.cut .var (.left .nil) (.covar .here)))
+        (.drop (.cut .var (.left .nil) (.covar (.there (.there .here))))))))))
+
+/-- Store the received payload and publish the input retained by the join. -/
+private def handler : Command .eff [Tag, Tag] [Tag, Tag] :=
+  .perform (.store 0) .var (.left (.right .nil)) (.drop
+    (.perform .publish .var (.left .nil) (.drop (.cut (.inl .unit) .nil (.covar .here)))))
+
+def program : Command .eff [Tag, Tag] [Tag, Tag, Tag] :=
+  .join body (.left (.left (.right .nil))) (.muTilde handler)
+
+theorem handles (c : Cell) (x y : Val Tag) :
+    let h : Heap Nat Cell := PMap.single 0 c
+    Heap.machine.run (program.lower ⟨Sum.inl (), x, y, ⟨⟩⟩) h =
+      .inr ((⟨.here, Sum.inl ()⟩, [⟨.one, ()⟩, ⟨Tag, y⟩]), (h.set 0 ⟨.one, ()⟩).set 0 ⟨Tag, x⟩) :=
   rfl
+
+theorem bypasses (c : Cell) (x y : Val Tag) :
+    let h : Heap Nat Cell := PMap.single 0 c
+    Heap.machine.run (program.lower ⟨Sum.inr (), x, y, ⟨⟩⟩) h =
+      .inr ((⟨.there .here, x⟩, [⟨.one, ()⟩]), h.set 0 ⟨.one, ()⟩) :=
+  rfl
+
+end Join
 
 end Sonatina.Checks

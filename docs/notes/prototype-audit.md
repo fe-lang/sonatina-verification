@@ -128,19 +128,15 @@ Two reads that discard their answers agree on the whole heap ([`HiddenRead.indis
 
 ### Can a verified call lower to heap operations?
 
-Consider one update ([`HeapUpdate.update`](../../Sonatina/Checks/HeapUpdate.lean)) of an owned cell \(i \mapsto x\). The caller retains a frame \(F\). For a fixed pure function \(f\), the contract ([`HeapUpdate.contract`](../../Sonatina/Checks/HeapUpdate.lean)) requires the reply \(y = f(x)\). The reply carries \(i \mapsto y\) and a split joining that cell with the same \(F\). The source provider ([`HeapUpdate.provider`](../../Sonatina/Checks/HeapUpdate.lean)) constructs this split from the issue split.
-
-The emitted body ([`HeapUpdate.body`](../../Sonatina/Checks/HeapUpdate.lean)) loads \(i\), applies \(f\) to the reply, stores the result at \(i\) and returns it. Equal keys give identical code ([`HeapUpdate.sameCode`](../../Sonatina/Checks/HeapUpdate.lean)) for fixed \(f\). The increment check ([`HeapUpdate.vary`](../../Sonatina/Checks/HeapUpdate.lean)) emits code for cells \((n,b)\) and runs it on \((m,c)\). It returns \(m+1\) and leaves \(c\) alone. The first load determines what gets stored. If the key is absent, the load traps ([`HeapUpdate.missing`](../../Sonatina/Checks/HeapUpdate.lean)) before the store.
-
-Lowering ([`HeapUpdate.lower`](../../Sonatina/Checks/HeapUpdate.lean)) uses the verified call's admission to identify the protected part of \(F\). Success on the sent cell supplies the access proof. Execution on the whole heap ([`HeapUpdate.execution`](../../Sonatina/Checks/HeapUpdate.lean)) returns the value and final heap specified by the source reply. The proof retains the split and recovers exactly the source witness ([`HeapUpdate.runLower`](../../Sonatina/Checks/HeapUpdate.lean)), including a caller-supplied record of the answer ([`HeapUpdate.recorded`](../../Sonatina/Checks/HeapUpdate.lean)).
+The [owned-cell lowering](../architecture/verification.md#lowering-an-owned-update) connects a verified call to a sequent and its execution on the heap machine. For a fixed producer and policy, the executable choice depends on the visible key. The test producer flips the tag read at runtime. Two different inputs and two retained cells give the same code ([`HeapUpdate.vary`](../../Sonatina/Checks/HeapUpdate.lean)). The original admission may differ from the emitted grant and still affect the ticket ([`HeapUpdate.recorded`](../../Sonatina/Checks/HeapUpdate.lean)).
 
 | Body | Access to protected keys | Returned value and final heap |
 | --- | --- | --- |
-| Update ([`HeapUpdate.lower`](../../Sonatina/Checks/HeapUpdate.lean)) | None | Both agree |
+| Update ([`OwnedUpdate.lower`](../../Sonatina/Analysis/OwnedUpdate.lean)) | None | Both agree |
 | Read and discard the retained cell first ([`HeapUpdate.hiddenRead`](../../Sonatina/Checks/HeapUpdate.lean)) | Forbidden read, traps on the sent fragment | Both agree on the whole heap |
 | Skip the store ([`HeapUpdate.droppedStore`](../../Sonatina/Checks/HeapUpdate.lean)) | None | Correct value, stale cell |
 
-This check covers one call on the heap machine. It assumes \(f\) is fixed before the issue. It leaves open how to lower a continuation that uses the reply to choose another operation, how to account for failure after a write and how to connect the result to the sequent language and target instructions.
+The [private-write test](../architecture/verification.md#private-writes) checks access through a sequence, including a temporary mutation followed by restoration. General lowering of a caller that chooses another update from the first reply remains open.
 
 ## What does the branch compiler test?
 
@@ -148,7 +144,7 @@ The typed program ([`Program`](../../SonatinaExamples/Branch/Source.lean)) carri
 
 The closed program returning 7 ([`returnLiteral`](../../SonatinaExamples/Branch/Source.lean)) is well typed for both comparisons. Under the low-byte observer it agrees with the branch on 7 and 263 ([`Source.acceptsSeven`](../../SonatinaExamples/Checks/Source.lean)). For 7 and 42, the nonzero input refutes agreement ([`Source.rejectsSeven`](../../SonatinaExamples/Checks/Source.lean)). The machine correctly executes the constant ([`CompiledBranch.wrongOnNonzero`](../../SonatinaExamples/Checks/Branch.lean)) and returns 7 where the source requires 42. The optimizer must exclude that replacement.
 
-Changing only the rewrite witness ([`CompiledBranch.certificateIndependent`](../../SonatinaExamples/Checks/Branch.lean)) preserves the price and emitted bytes. The candidate generator ([`alternatives`](../../SonatinaExamples/Branch/Source.lean)) offers at most one fold. Emission ([`BranchCompiler.emit`](../../SonatinaExamples/Branch.lean)) evaluates both flag cases for an unfolded branch. Arbitrary runtime operands, effectful substitution and the [benefit of retaining source structure](../../ROADMAP.md#3-test-the-sequentialization-hypothesis) remain open.
+Changing only the rewrite witness ([`CompiledBranch.certificateIndependent`](../../SonatinaExamples/Checks/Branch.lean)) preserves the price and emitted bytes. The candidate generator ([`alternatives`](../../SonatinaExamples/Branch/Source.lean)) offers at most one fold. Emission ([`BranchCompiler.emit`](../../SonatinaExamples/Branch.lean)) evaluates both flag cases for an unfolded branch. The [runtime operand path](../architecture/verification.md#conditional-returns-from-runtime-operands) handles two open words separately. The [benefit of retaining source structure](../../ROADMAP.md#3-test-the-sequentialization-hypothesis) remains open.
 
 ## Where does the resource structure matter?
 

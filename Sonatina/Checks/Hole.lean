@@ -20,7 +20,7 @@ open Prelude Sonatina.Contextual Sonatina.Hole Sonatina.Sequent Exchange
 variable {A : Ty} {O : Type o}
 
 /-- Fill the body of a tensor elimination at the existing cut. -/
-def plug (body : Command [.tensor A A, A, A]) : Command [.tensor A A, A, A] :=
+def plug (body : Command .pure [.tensor A A] [A, A]) : Command .pure [.tensor A A] [A, A] :=
   .cut (.pair .var (first A) .var) (connect A) (.split body)
 
 def factor (A : Ty) : Factor plug (program (first A) (first A)) :=
@@ -28,7 +28,7 @@ def factor (A : Ty) : Factor plug (program (first A) (first A)) :=
 
 variable (k : Val A × Val A → O)
 
-def tests {Γ : Ctx} : Tests (Command (.tensor A A :: Γ)) O where
+def tests {Γ : Ctx} : Tests (Command .pure [.tensor A A] Γ) O where
   Test := Env Γ
   observe ρ c := k (c.run ρ)
 
@@ -82,13 +82,13 @@ def equalInputs (S : Container.DepPoly.{_, _, a, b} (interaction (.tensor A A) [
 
 /-- Both arms receive the same two inputs. Filling the right arm with
 `first A` makes the arms identical while still consuming the tag. -/
-private def selectOrder (right : Order A) : Consumer Tag [.tensor A A, A, A] :=
-  .caseSum (.dropUnit (send (first A))) (.dropUnit (send right))
+private def selectOrder (right : Order A) : Consumer .pure Tag [.tensor A A] [A, A] :=
+  .caseSum (.drop (send (first A))) (.drop (send right))
 
 private def flagSplit (A : Ty) : Binding.Split [Tag] [A, A] [Tag, A, A] :=
   .left (.right (.right .nil))
 
-def branch (right : Order A) : Command [.tensor A A, Tag, A, A] :=
+def branch (right : Order A) : Command .pure [.tensor A A] [Tag, A, A] :=
   .cut .var (flagSplit A) (selectOrder right)
 
 theorem bothArms (x y : Val A) :
@@ -177,7 +177,7 @@ theorem equalFields (flag : Val Tag) (x y : Val A) (e : x = y) :
 
 /-- A producer can meet the unrestricted demand while consuming its flag. -/
 def alwaysLeft : Producer Tag [Tag] :=
-  let left : Consumer .one [Tag] := .dropUnit (.cut (.inl .unit) .nil .covar)
+  let left : Consumer .pure .one [Tag] [] := .drop (.cut (.inl .unit) .nil (.covar .here))
   .mu (.cut .var (.left .nil) (.caseSum left left))
 
 def alwaysLeftMeets (A : Ty) :
@@ -203,12 +203,13 @@ private def straight : Candidate (tests (A := Tag) sum) (program (first Tag) (fi
 private def reversed : Candidate (tests (A := Tag) sum) (program (first Tag) (first Tag)) :=
   ⟨send (second Tag), swapped.correct⟩
 
-private def consumerCost {T : Ty} {Γ : Ctx} : Consumer T Γ → Nat
-  | .covar => 0
-  | .muTilde _ | .dropUnit _ | .caseSum _ _ | .split _ => 1
+private def consumerCost {T : Ty} {Δ Γ : Ctx} : Consumer .pure T Δ Γ → Nat
+  | .covar _ => 0
+  | .muTilde _ | .drop _ | .caseSum _ _ | .split _ => 1
 
-private def cost {Γ : Ctx} : Command Γ → Nat
+private def cost {Δ Γ : Ctx} : Command .pure Δ Γ → Nat
   | .cut _ _ c => consumerCost c
+  | .join _ _ _ => 1
 
 theorem cheaperTie :
     let m := Candidate.choose cost [reversed, straight]

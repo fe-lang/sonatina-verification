@@ -7,17 +7,17 @@ set_option autoImplicit false
 open Sonatina.Sequent Sonatina.Sequent.Exchange
 
 private abbrev Tag := Ty.sum .one .one
-private abbrev Term := Command [Pair Tag, Tag, Tag]
-private abbrev Sibling := Consumer .one [Pair Tag, Tag, Tag]
+private abbrev Term := Command .pure [Pair Tag] [Tag, Tag]
+private abbrev Sibling := Consumer .pure .one [Pair Tag] [Tag, Tag]
 private abbrev Hit := (d : Term) × Site d
 
 private def terminal : Term :=
   .cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) (swap Tag)
 
 private def branch (left : Sibling) (right : Term) : Term :=
-  .cut (.inr .unit) (.right (.right .nil)) (.caseSum left (.dropUnit right))
+  .cut (.inr .unit) (.right (.right .nil)) (.caseSum left (.drop right))
 
-private def wrap (x : Term) : Term := .cut (.mu x) (.left (.left .nil)) .covar
+private def wrap (x : Term) : Term := .cut (.mu x) (.left (.left .nil)) (.covar .here)
 
 private def bit : Val Tag → Nat
   | .inl _ => 0
@@ -35,7 +35,7 @@ private def certified (x : Hit) : Term :=
 
 private def checkArms (left : Sibling) : Nat → Term → Bool
   | 0, _ => true
-  | n + 1, .cut (@Producer.inr .one .one [] .unit) (.right (.right .nil)) (.caseSum l (.dropUnit r)) =>
+  | n + 1, .cut (@Producer.inr .one .one [] .unit) (.right (.right .nil)) (.caseSum l (.drop r)) =>
     track "copied left arm" left l && checkArms left n r
   | _, _ => false
 
@@ -54,7 +54,7 @@ private def checkArms (left : Sibling) : Nat → Term → Bool
   target.get
 
 private def trial (depth size : Nat) : IO Unit := do
-  let left := Consumer.dropUnit (size.repeat wrap terminal)
+  let left : Sibling := .drop (size.repeat wrap terminal)
   let d := depth.repeat (branch left) terminal
   let label := s!"{depth} {size}"
   let batch := Array.replicate (8192 / depth) d
@@ -62,7 +62,7 @@ private def trial (depth size : Nat) : IO Unit := do
   let sites ← hits.mapM fun
     | some s => pure s
     | none => throw (IO.userError "missing exchange")
-  let rebuilt ← stage s!"{label} plug" (fun x => x.2.plug .covar) sites
+  let rebuilt ← stage s!"{label} plug" (fun x => x.2.plug (.covar .here)) sites
   let terms ← stage s!"{label} certify" certified sites
   let answer := fun x : Term =>
     let xy := x.run ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩
@@ -77,7 +77,7 @@ private def trial (depth size : Nat) : IO Unit := do
     unless answer t == (0, 1) && checkArms left depth t do
       throw (IO.userError "incorrect replacement")
   -- Same shape as the retained sibling, freshly constructed outside the timed phases.
-  unless track "fresh left arm" left (.dropUnit (wrap ((size - 1).repeat wrap terminal))) do
+  unless track "fresh left arm" left (.drop (wrap ((size - 1).repeat wrap terminal))) do
     throw (IO.userError "missing control")
 
 def main : IO Unit := do

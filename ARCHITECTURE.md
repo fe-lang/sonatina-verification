@@ -4,13 +4,13 @@ The [core design brief](CHARTER.md#core-design-brief) sets the direction. **Sona
 
 ## From an IR term to a verified implementation
 
-An IR program is a [`Command`](Sonatina/Sequent.lean) indexed by one list of types. The head gives the result type and the tail lists the free inputs. Consider two commands that return a pair, with κ marking the output.
+An IR program is a [`Command`](Sonatina/Sequent.lean) indexed by a mode, a list of alternative exits and a list of free inputs. Consider two commands that return a pair, with κ marking the output.
 
 ```text
 ⟨(x,y) | κ⟩             ⟨(y,x) | κ⟩
 ```
 
-In both cases the context ([`Ctx`](Sonatina/Sequent.lean)) is `[A ⊗ A, A, A]`. The environment supplies the two inputs of type A. The [split at the pair](docs/architecture/sequents.md#how-a-split-routes-occurrences) determines which occurrence supplies each field. The interpreter follows the split to distribute the environment. Substitution follows it to distribute replacements. These decisions are available to an optimizer directly from the syntax.
+Both have judgment `Command .pure [A ⊗ A] [A, A]`. The environment supplies the two inputs of type A. The [split at the pair](docs/architecture/sequents.md#how-a-split-routes-occurrences) determines which occurrence supplies each field. The interpreter follows the split to distribute the environment. Substitution follows it to distribute replacements. These decisions are available to an optimizer directly from the syntax.
 
 Formation checks types, binding and linear use. A proof of [satisfaction](docs/architecture/sequents.md#execution-and-verification) \(c \models S\) establishes that the command meets the specification in every admitted environment. The [pure cut rule](docs/architecture/verification.md#verifying-a-pure-cut) composes a producer proof with a consumer obligation at the same split as the term. Deriving such evidence for all formation rules remains open.
 
@@ -39,7 +39,7 @@ An optimizer [`Candidate`](Sonatina/Core/Choice.lean) pairs a proposed replaceme
 
 With every input pair admitted, the two commands agree ([`exchange`](Sonatina/Checks/Hole.lean)) for a fixed observer \(f\) exactly when \(f(x,y)=f(y,x)\) for all \(x,y\). Addition permits the swap ([`swapped`](Sonatina/Checks/Hole.lean)). First projection distinguishes it ([`firstDistinguishes`](Sonatina/Checks/Hole.lean)) on the two distinct tags of `1 ⊕ 1`. If admission requires equal fields ([`equalInputs`](Sonatina/Checks/Hole.lean)), even that projection permits it. The test family must come from the program's contract, independently of which transformation the compiler wants to apply.
 
-For effectful languages the observation policy must account for visible state, public interactions, failure and divergence. An operation may have a required order relative to another without having a fixed instruction position. The two-exit model ([`haltDistinguishes`](Sonatina/Checks/Contextual.lean)) shows how an early halt can expose a write that a later operation would otherwise erase. These effects still need a sequent interpretation.
+For effectful languages the observation policy must account for visible state, public interactions, failure and divergence. An operation may have a required order relative to another without having a fixed instruction position. The two-exit model ([`haltDistinguishes`](Sonatina/Checks/Contextual.lean)) shows how an early halt can expose a write that a later operation would otherwise erase. The [private-write pass](docs/architecture/verification.md#private-writes) checks this distinction in effectful sequents. A halt returns through a second exit with the current heap. Unowned access traps without returning a heap.
 
 ## Factoring an IR term
 

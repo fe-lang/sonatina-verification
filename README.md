@@ -25,15 +25,17 @@ Sonatina’s intermediate language is an **intrinsically typed sequent calculus 
 ```text
 Ctx      = List Ty
 Producer : Ty → Pred Ctx
-Consumer : Ty → Pred Ctx
-Command  : Pred Ctx
+Consumer : Mode → Ty → Ctx → Pred Ctx
+Command  : Mode → Ctx → Pred Ctx
 
-cut : (Producer A ∗ (fun Δ => Consumer A (R :: Δ))) Γ → Command (R :: Γ)
+cut : (Producer A ∗ Consumer m A Δ) Γ → Command m Δ Γ
 ```
 
-Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over one list of types ([`Ty`](Sonatina/Sequent.lean)). A producer uses its list for inputs. A consumer or command has the result type at the head and the inputs in the tail. For example, `var : Producer A [A]` reads one input, while `covar : Consumer A [A]` forwards its argument to the result.
+Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over a list Γ of input types. A producer is pure. A consumer or command can also name alternative exits Δ. For example, `var : Producer A [A]` reads one input and `covar i : Consumer m A Δ []` forwards its argument to exit `i`.
 
-At a cut, the separating conjunction `∗` divides the inputs between the two sides. The result stays with the consumer. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), both arms require the same inputs and only the selected arm runs. The interpreter ([`Command.run`](Sonatina/Sequent.lean)) and substitution algorithm ([`Command.subst`](Sonatina/Sequent.lean)) use those same assignments.
+At a cut, the separating conjunction `∗` divides the inputs between the two sides. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), both arms require the same inputs and only the selected arm runs. The interpreter ([`Command.eval`](Sonatina/Sequent.lean)) and substitution algorithm ([`Command.subst`](Sonatina/Sequent.lean)) use those same assignments. A `join` binds a local exit to a handler. The other exits bypass it.
+
+Effectful commands can load, store and publish values. The [private-write pass](docs/architecture/verification.md#private-writes) removes an overwritten store and preserves the caller’s frame at every access. This path runs on a heap model. The EVM example below uses the pure fragment.
 
 For example, let x and y name two inputs of the same type. Changing only the split at the pair ([`Exchange.send`](Sonatina/Checks/Sequent.lean)) changes the pair returned at κ.
 

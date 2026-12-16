@@ -15,10 +15,10 @@ variable {A : Ty}
 
 /-- Place the tag between the two fields. The result can have the same
 type in all three positions, so only the cut witness identifies the tag. -/
-private def branch (p : Producer Tag [Tag]) (right : Command [Pair A, A, A]) :
-    Command [Pair A, A, Tag, A] :=
+private def branch (p : Producer Tag [Tag]) (right : Command .pure [Pair A] [A, A]) :
+    Command .pure [Pair A] [A, Tag, A] :=
   .cut p (.right (.left (.right .nil)))
-    (.caseSum (.dropUnit (send (first A))) (.dropUnit right))
+    (.caseSum (.drop (send (first A))) (.drop right))
 
 def source (A : Ty) (p : Producer Tag [Tag]) :=
   branch p (program (first A) (second A))
@@ -30,8 +30,8 @@ private def allInputs (_ : Env [A, Tag, A]) := True
 
 -- Price the remaining tensor elimination in the right arm.
 set_option backward.match.sparseCases false in
-private def cost : Command [Pair A, A, Tag, A] → Nat
-  | .cut _ _ (.caseSum _ (.dropUnit (.cut _ _ (.split _)))) => 1
+private def cost : Command .pure [Pair A] [A, Tag, A] → Nat
+  | .cut _ _ (.caseSum _ (.drop (.cut _ _ (.split _)))) => 1
   | _ => 0
 
 theorem found (p : Producer Tag [Tag]) : (find (source A p)).isSome = true := rfl
@@ -160,9 +160,9 @@ theorem receipt (ρ : Env [A, Tag, A]) (h : onRight ρ) (n : Nat) :
   (selectedEvidence A ρ ⟨n, ⟨h⟩⟩).2.down.1
 
 /-- Exchange in the inner right arm is reached only on two delivered right tags. -/
-private def nested (A : Ty) : Command [Pair A, Tag, A, Tag, A] :=
+private def nested (A : Ty) : Command .pure [Pair A] [Tag, A, Tag, A] :=
   .cut .var (.left (.right (.right (.right .nil))))
-    (.caseSum (.dropUnit (direct A .var)) (.dropUnit (source A .var)))
+    (.caseSum (.drop (direct A .var)) (.drop (source A .var)))
 
 theorem nestedCondition (admit : Env [Tag, A, Tag, A] → Prop) :
     obligation admit Prod.fst (find (nested A)) ↔

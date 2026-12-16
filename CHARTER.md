@@ -4,7 +4,7 @@ Sonatina is a general-purpose, verified optimizing compiler under development in
 
 ## Core design brief
 
-**Develop an intrinsically typed sequent calculus for Sonatina, expressed directly in dependent separation logic.** The context itself accounts for the open ports of a computation. A producer uses the list for inputs. A consumer or command places its result at the head and its inputs in the tail. The witnesses used to compose terms record which occurrences are connected. An interpreter, optimizer or graphical analysis must be able to recover those decisions from the term.
+**Develop an intrinsically typed sequent calculus for Sonatina, expressed directly in dependent separation logic.** Contexts account for the open ports of a computation. Pure producers use a linear input context. Consumers and commands also have an additive context of alternative exits. The witnesses used to compose terms record which occurrences are connected. An interpreter, optimizer or graphical analysis must be able to recover those decisions from the term.
 
 Five sources guide different parts of this work. The [source guide](CITATIONS.md#sources-for-the-proposal) identifies the editions and passages.
 

@@ -1,0 +1,47 @@
+import Sonatina.Sequent
+import Sonatina.Resources.HeapMachine
+
+/-!
+# Lowering sequent requests to the owned heap
+
+A cell carries the type of its stored value. A successful return includes
+the observable publications in order. An absent key is the machine's unit
+trap, which exposes neither the heap nor a preceding publication prefix.
+-/
+
+set_option autoImplicit false
+set_option genInjectivity false
+
+namespace Sonatina.Sequent
+open Prelude Prelude.Container
+
+deriving instance DecidableEq for Ty
+
+/-- The right tag reports an owned cell with the wrong payload type. -/
+def Cell.read (A : Ty) (x : Cell) : Val (.sum A .one) :=
+  if e : x.1 = A then Sum.inl (Eq.rec (motive := fun B _ => Val B) x.2 e)
+  else Sum.inr ()
+
+theorem Cell.read_same {A : Ty} (x : Val A) : Cell.read A ⟨A, x⟩ = Sum.inl x := by
+  unfold Cell.read
+  rw [dif_pos (Eq.refl A)]
+
+universe u
+
+set_option backward.match.sparseCases false in
+/-- Accumulate publications in reverse, without issuing heap operations. -/
+def lowerRequests {X : Type u} :
+    Free Eff X → List Cell → Free (Heap.container Nat Cell) (X × List Cell)
+  | .pure x, log => .pure (x, log.reverse)
+  | .request ⟨.load A i, _⟩ k, log =>
+    .request (.load i) fun c => lowerRequests (k (Cell.read A c)) log
+  | .request ⟨.store (A := A) i, v⟩ k, log =>
+    .request (.store i ⟨A, v⟩) fun _ => lowerRequests (k ()) log
+  | .request ⟨.publish (A := A), v⟩ k, log =>
+    lowerRequests (k ()) (⟨A, v⟩ :: log)
+
+def Command.lower {D Γ : Ctx} (d : Command .eff D Γ) (ρ : Env Γ) :
+    Free (Heap.container Nat Cell) (ExitVal D × List Cell) :=
+  lowerRequests (d.eval ρ) []
+
+end Sonatina.Sequent
