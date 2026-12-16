@@ -88,7 +88,7 @@ Rouvoet distinguishes pointwise bind from internal bind for indexed state in §4
 
 **Pointwise bind.** Given \(m:\mathrm{Free}_P(X)(t)\), the [continuation](../../Prelude/Separation/Free.lean#L78) starts at the returned index \(u\) with \(x:X(u)\). Its [verification](../../Prelude/Separation/Free.lean#L93) also receives \(D(u,x)\). This works for any specification \(S\) on the expanded interface. Lean checks [agreement with ordinary bind](../../Prelude/Separation/Free.lean#L84) and the [unit and associativity laws](../../Prelude/Separation/Free.lean#L103) across all replies. [`Verified.runBind`](../../Prelude/Separation/Free.lean#L130) identifies the exact witness computed by the continuation, transported along the [equality of final indices and values](../../Prelude/Separation/Free.lean#L120).
 
-**Internal bind.** The continuation owns a separate resource \(f\) while \(m\) runs. Given \(\sigma:\mathrm{Sep}(f,a,t)\), the [operation](../../Prelude/Separation/Free.lean#L144) and [proof](../../Prelude/Separation/Free.lean#L153) have the following types. Here \(S\) is a [local contract extended to every frame](../../Prelude/Separation/Polynomial.lean#L94).
+**Internal bind.** The continuation owns a separate resource \(f\) while \(m\) runs. Given \(\sigma:\mathrm{Sep}(f,a,t)\), the [operation](../../Prelude/Separation/Free.lean#L173) and [proof](../../Prelude/Separation/Free.lean#L176) have the following types. Here \(S\) is a [local contract extended to every frame](../../Prelude/Separation/Polynomial.lean#L94).
 
 ```text
 m  : P.Free X a
@@ -102,7 +102,7 @@ Verified.under h σ ok : Verified S E (under m σ k)
 
 At a leaf, the wand receives the incoming split unchanged. At a call, [`Step.under`](../../Prelude/Separation/Polynomial.lean#L133) joins the caller’s resource to the retained part of the issue. On return, [reassociation](resource-lenses.md#extend-across-the-caller) turns the reply’s split and the retained split into two witnesses. One resumes the subtree and the other keeps the caller’s resource alongside it. [`underOne`](../../Sonatina/Checks/Universes.lean#L180) checks that both the term and its evidence reduce to the one-step operations for a single interaction.
 
-**Why locality matters.** In the [tagged algebra](resource-lenses.md#why-fusion-needs-a-proof), a [contract](../../PreludeTests/ResourceLens.lean#L429) admits an issue only when its split’s second bit is false. Adding a frame changes the issue witness from \((0,0)\) to \((1,1)\). [`blocked`](../../PreludeTests/ResourceLens.lean#L441) verifies both premises separately and refutes verification of the composite. A more general rule needs evidence that admissions and postconditions survive the change of split.
+**Why locality matters.** In the [tagged algebra](resource-lenses.md#why-fusion-needs-a-proof), a [contract](../../PreludeTests/ResourceLens.lean#L473) admits an issue only when its split’s second bit is false. Adding a frame changes the issue witness from \((0,0)\) to \((1,1)\). [`blocked`](../../PreludeTests/ResourceLens.lean#L485) verifies both premises separately and refutes verification of the composite. A more general rule needs evidence that admissions and postconditions survive the change of split.
 
 ### What the two increments establish
 
@@ -110,7 +110,7 @@ At a leaf, the wand receives the incoming split unchanged. At a call, [`Step.und
 
 The proof carries an extra natural number, initially zero. The [provider’s proof](../../PreludeTests/ResourceLens.lean#L382) updates it using an arbitrary function `record`. The [final witness](../../PreludeTests/ResourceLens.lean#L392) contains exactly `record (record 0 n) (n + 1)`. Recomputing the right value while discarding the first witness would fail this test.
 
-These are well-founded trees. Each execution with a total provider follows a finite path, potentially of input-dependent length. The interpreter follows the selected branch and carries the splits as data. Sequencing preserves verification for the given order. Exchanging calls, fusing frames, handling a nonreturning exit and proving correctness of a loop each require further laws.
+These are well-founded trees. Each execution with a total provider follows a finite path, potentially of input-dependent length. The interpreter follows the selected branch and carries the splits as data. Sequencing preserves verification for the given order. [Verified implementation substitution](resource-lenses.md#substituting-a-verified-implementation) uses this rule to implement an abstract operation by the two increments. Exchanging calls, fusing frames, handling a nonreturning exit and proving correctness of a loop each require further laws.
 
 ## What would be needed at a sequent cut?
 

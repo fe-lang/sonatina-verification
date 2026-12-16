@@ -1,6 +1,6 @@
 # How does a polynomial lens retain resources across a call?
 
-**One returning call.** A local adapter sees the command it implements. An indexed lens can also inspect the caller’s split. The difference is in the source of a single dependent polynomial map.
+A local adapter sees the command it implements. An indexed lens can also inspect the caller’s split. The difference is in the source of a single dependent polynomial map. [Verified implementation substitution](#substituting-a-verified-implementation) lets either one issue a sequence of requests.
 
 An adapter implements one request to \(P\) by issuing one request to \(Q\), decoding the reply and resuming the original caller. Both interfaces use the same proof-relevant separation algebra \(R\). The [one-step polynomial](resource-polynomials.md) describes calls that can change the total resource index. The construction below also accounts for an adapter’s private resources during the call.
 
@@ -47,7 +47,7 @@ $$
 \mathrm{Step}_Q(Y)(t).
 $$
 
-For a value \(z:F(f)\), the continuation \((j,x)\mapsto\langle z,j,x\rangle\) gives strength with \(Y=F\ast X\). [retain](../../PreludeTests/ResourceLens.lean#L414) carries both \(z\) and its evidence through the call. [Local.extend](../../Prelude/Separation/Lens.lean#L129) uses \((j,x)\mapsto\langle j,x\rangle\) to make a reply to the original issue. This packages the decoded response with the split that lets the caller resume.
+For a value \(z:F(f)\), the continuation \((j,x)\mapsto\langle z,j,x\rangle\) gives strength with \(Y=F\ast X\). [retain](../../PreludeTests/ResourceLens.lean#L458) carries both \(z\) and its evidence through the call. [Local.extend](../../Prelude/Separation/Lens.lean#L129) uses \((j,x)\mapsto\langle j,x\rangle\) to make a reply to the original issue. This packages the decoded response with the split that lets the caller resume.
 
 Write \(p\cdot q\sim r\) for a witness of \(\mathrm{Sep}(p,q,r)\). The algebra need not determine \(r\) from \(p,q\). Two applications of associativity construct the necessary splits.
 
@@ -124,10 +124,55 @@ The [staged](../../PreludeTests/ResourceLens.lean#L187) and [fused](../../Prelud
 
 **Sufficient check at a call site.** [runAgreement](../../Prelude/Separation/Lens.lean#L63) asks for identity of the translated issue and pointwise identity of the backward direction maps after transporting along that identity. This suffices for equality of the complete result under every total returning provider. A compiler could also prove a weaker [contextual equivalence](../../ARCHITECTURE.md#contextual-equivalence) when an observation policy hides some witness differences.
 
+## Substituting a verified implementation
+
+The caller keeps the first cell and asks an operation to advance the second cell by two. It then adds the first cell’s value to the reply. Both implementations below give the caller the same sum.
+
+| Starting cells | Implementation | Caller’s sum | Final cells | Contract |
+| --- | --- | --- | --- | --- |
+| \((7,4)\) | [Increment twice](../../PreludeTests/ResourceLens.lean#L416) | 13 | \((7,6)\) | Satisfied |
+| \((7,4)\) | [Compute the reply without writing](../../PreludeTests/ResourceLens.lean#L441) | 13 | \((7,4)\) | Violated |
+
+The [abstract interface](../../PreludeTests/ResourceLens.lean#L408) allows a numeric reply at any returned index. Its [contract](../../PreludeTests/ResourceLens.lean#L412) requires the updated cell as well as that number. Both implementations are well typed. For the second, [`skipObserved`](../../PreludeTests/ResourceLens.lean#L443) proves that the sum is correct for all inputs and [`skipRejected`](../../PreludeTests/ResourceLens.lean#L446) proves that the operation cannot meet the contract.
+
+### Derive the implementation type
+
+C. B. Aberlé, [*Compositional Program Verification with Polynomial Functors in Dependent Type Theory*](https://arxiv.org/pdf/2604.01303v1#page=8), arXiv:2604.01303v1, 2026, §5.2, Definition 5.2 and Theorem 5.3, implements a source request by a free computation over the target interface. Sonatina uses the [resource-indexed computation](resource-polynomials.md#sequencing-returning-calls) in that position. For source \(P\) and target \(Q\) over one separation algebra, [`Impl`](../../Prelude/Separation/Free.lean#L199) has type
+
+$$
+\mathrm{Impl}(P,Q)=
+\prod_{a:R}\prod_{c:P.\mathrm{Cmd}(a)}
+\mathrm{Free}_Q(P.\mathrm{Resp}(c))(a).
+$$
+
+Start at the resource sent with \(c\). If the computation finishes at \(b\), it owes a source response of type \(P.\mathrm{Resp}(c)(b)\). [`Impl.Verified`](../../Prelude/Separation/Free.lean#L209) uses the existing [`Container.ImplDep`](../../Prelude/Container/Verified.lean#L216). Each source admission fixes the required source postcondition on that response. The implementation must establish it assuming the contracts of its target calls.
+
+At a call site the source is \(\widehat P\), the [expanded interface](resource-polynomials.md#expand-the-two-connectives). The implementation sees the whole issue and must return a reply containing a split that recombines the response with the caller’s frame. [`Impl.extend`](../../Prelude/Separation/Free.lean#L214) builds this implementation from a local one by carrying the caller’s frame through the target calls. [The proof](../../Prelude/Separation/Free.lean#L217) uses local contracts on both sides. The [frame rule](../../Prelude/Separation/Free.lean#L145) receives the sent resource first at issue and the frame first at resumption. It exchanges the sides only when needed. The algebra need not recover a witness after two exchanges.
+
+A [one-call map](../../Prelude/Separation/Free.lean#L307) gives the special case of a computation issuing one request and decoding its reply. [Extending one adapter](../../Sonatina/Checks/Universes.lean#L201) and [composing two lenses](../../Sonatina/Checks/Universes.lean#L228) give definitionally equal terms and verification evidence whether the embedding happens before or after the operation.
+
+### What happens to the caller’s proof?
+
+Fix `f : Impl P.expanded Q`. Let \(S,T\) specify the two expanded interfaces. The result predicate \(D\) can depend on both the final resource index and the returned value.
+
+```text
+m : P.Free X t
+f.Verified S T → Free.Verified S D m → Free.Verified T D (m.subst f)
+```
+
+[Substitution](../../Prelude/Separation/Free.lean#L234) runs the implementation at each issue, then resumes the original continuation with the returned split and value. [Verified substitution](../../Prelude/Separation/Free.lean#L241) uses the caller’s admission to select the implementation proof. The implementation establishes the postcondition that the continuation expects for that exact reply. This is the indexed form of [`FreeDep⇒` and `◦Dep`](https://arxiv.org/pdf/2604.01303v1#page=27) in Aberlé’s Appendix D. It uses pointwise bind because the implementation already accounts for the caller’s frame.
+
+- [`toFreeSubst`](../../Prelude/Separation/Free.lean#L253) establishes structural agreement with ordinary substitution on all branches. [Two successive passes](../../Prelude/Separation/Free.lean#L335) agree with substituting the [composite](../../Prelude/Separation/Free.lean#L317).
+- [`runSubst`](../../Prelude/Separation/Free.lean#L265) compares the lowered computation running against a total target provider with the original running against the source provider induced by that implementation. They return the same index and value. When the target provider satisfies \(T\), [`Verified.runSubst`](../../Prelude/Separation/Free.lean#L276) identifies the computed witnesses after transport along that equality. [`runComposite`](../../Sonatina/Checks/Universes.lean#L211) applies this law to two verified implementations.
+
+In the example the [caller proof](../../PreludeTests/ResourceLens.lean#L425) mentions only the abstract contract. [The lowered proof](../../PreludeTests/ResourceLens.lean#L433) uses it unchanged. The [receipt](../../PreludeTests/ResourceLens.lean#L437) records both increments for any supplied evidence update function.
+
+**Scope.** The proof covers one source interface and one target interface over the same resource algebra, with well-founded returning computations. Aberlé’s `compDep` also treats families of independently implemented interfaces. The resource-indexed version of that result remains open. Whether two different providers are interchangeable depends on the observations constrained by the contract. For example, exposing the intermediate increment would require specifying that publication.
+
 ## What would settle the compiler question?
 
 For a chain of \(n\) staged translations, issuing and then decoding a single call requires one forward and one backward action per layer. Each local extension uses PRSA reassociation on issue and return, with possible recomputation of the retained split. Its cost depends on the algebra. The Lean representation uses functions, so fusion alone promises no speedup. A compiler needs a finite representation of captured data and a cost comparison before selecting the fused adapter.
 
 For [occurrence splits](../../Sonatina/Binding.lean#L131), reassociation preserves each injection. Does that suffice to show that a continuation observes the same reply after fusion? The counterexample above shows why an answer must identify what the continuation can inspect.
 
-The [reindexing study](reindexing.md) compares these same stages under an invertible change of presentation and tests two lifts of the comparison. The present results concern one call, a fixed resource carrier and strict equality of the resumption index across translation. [Sequencing returning calls](resource-polynomials.md#sequencing-returning-calls) preserves verification at successive indices. Substitution of an entire verified computation for a single call, calls that never return, translations between resource carriers and agreement with nested \(\mathrm{Int}(\mathrm{Poly}_\star)\) wiring need additional semantics.
+The [reindexing study](reindexing.md) compares single calls under an invertible change of presentation and tests two lifts of the comparison. The results here use a fixed resource carrier. Calls that never return, translations between resource carriers and agreement with nested \(\mathrm{Int}(\mathrm{Poly}_\star)\) wiring require further work.

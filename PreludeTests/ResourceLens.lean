@@ -403,6 +403,50 @@ def noJump (m : request.Free (fun _ => Nat) (second 0))
   | pure _ => nomatch h.toEq
   | impure _ _ _ => nomatch h.toEq
 
+/-- The abstract operation consumes the second cell and replies with a number.
+Its contract requires both the updated cell and the corresponding number. -/
+abbrev advance : Poly Store where
+  Pre := slot
+  Post _ _ _ := Nat
+
+def plusTwo : Contract advance := fun _ =>
+  { Pre := fun _ => Unit
+    Post := fun c _ d => updated c.1 d.1 d.2 }
+
+def lower : Impl advance request
+  | _, ⟨n, .refl⟩ => twice n
+
+def lowerOk : lower.Verified plusTwo increment.framed
+  | ⟨_, n, .refl⟩, _ => valid n
+
+def enclosing (z n : Nat) : advance.Free (fun _ => Nat) (both z n) :=
+  .impure ⟨n, .refl⟩ (outer z n) fun _ x => .pure (x + z)
+
+def enclosingOk (z n : Nat) :
+    Free.Verified plusTwo.framed (result z n) (enclosing z n) :=
+  .request () fun d post =>
+    .pure ⟨unique (Identity.transport (fun r => Sep (some z, none, none) r _) post.1 d.2.split)
+      (comm (outer z _)), Identity.cong (fun x => x + z) post.2.1, post.2.2⟩
+
+def lowered (z n : Nat) := (enclosing z n).subst lower.extend
+
+def loweredResult (z n : Nat) (record : Nat → Nat → Nat) :
+    result z n ((lowered z n).run provider).1 ((lowered z n).run provider).2 :=
+  (Free.Verified.subst lowerOk.extend (enclosingOk z n)).run (providerOk record)
+
+def loweredReceipts (z n : Nat) (record : Nat → Nat → Nat) :
+    (loweredResult z n record).2.2 ≡ record (record 0 n) (n + 1) := .refl
+
+/-- Computing the right reply while omitting the writes gives the wrong cell. -/
+def skip : Impl advance request := fun _ c => .pure (c.1 + 2)
+
+def skipObserved (z n : Nat) :
+    ((enclosing z n).subst skip.extend).run provider ≡ ⟨both z n, n + 2 + z⟩ := .refl
+
+def skipRejected (ok : skip.Verified plusTwo increment.framed) : Empty :=
+  let e : second 0 ≡ second 2 := (ok ⟨second 0, 0, .refl⟩ ()).result.1
+  nomatch e.toEq
+
 end Reuse
 
 section Strength

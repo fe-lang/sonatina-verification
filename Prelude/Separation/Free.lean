@@ -139,33 +139,204 @@ def Verified.runBind {p : Container.Section (Container.sigma P.signature)}
     let d := p ⟨t, cmd, σ⟩
     Verified.runBind e ok (m := next d.2.split d.2.value) (h.parts.2 d (e _ h.parts.1))
 
-/-- The continuation owns f throughout. The split is frame first, just as
-in the wand. Only an outgoing issue needs the opposite orientation. -/
-def under : {a : R} → P.Free X a → {f t : R} → Sep f a t → Wand X (P.Free Y) f → P.Free Y t
-  | _, .pure x, _, _, σ, k => k σ x
+-- A new issue supplies the sent resource first. A resumption supplies
+-- the frame first. Use the given witness whenever its orientation fits,
+-- since PRSA does not require comm (comm σ) to recover σ.
+private def withFrame : {a : R} → P.Free X a → {f t : R} →
+    Sep a f t ⊕ Sep f a t → Wand X (P.Free Y) f → P.Free Y t
+  | _, .pure x, _, _, σ, k => k (Sum.elim comm id σ) x
   | a, .impure cmd e next, f, _, σ, k =>
     let s : P.Step (fun b => {u : R} → Sep f b u → P.Free Y u) a :=
-      ⟨cmd, e, fun j y => fun {_} i => (next j y).under i k⟩
-    step (s.under (comm σ) (fun j resume => resume j))
+      ⟨cmd, e, fun j y => fun {_} i => Free.withFrame (next j y) (.inr i) k⟩
+    step (s.under (Sum.elim id comm σ) (fun j resume => resume j))
 
 /-- A local contract is insensitive to the extra frame. At each reply
 the induction hypothesis receives the very split used for resumption. -/
-def Verified.under {A : Contract.{r,c,b,p,q} P} :
+private def Verified.withFrame {A : Contract.{r,c,b,p,q} P} :
     {a : R} → {m : P.Free X a} → Verified A.framed D m →
-    {f t : R} → (σ : Sep f a t) → {k : Wand X (P.Free Y) f} →
+    {f t : R} → (σ : Sep a f t ⊕ Sep f a t) → {k : Wand X (P.Free Y) f} →
     DWand.At f X (fun j x => D _ x → Verified A.framed E (k j x)) →
-    Verified A.framed E (m.under σ k)
-  | _, .pure x, h, _, _, σ, _, ok => ok σ x h.result
+    Verified A.framed E (Free.withFrame m σ k)
+  | _, .pure x, h, _, _, σ, _, ok => ok (Sum.elim comm id σ) x h.result
   | a, .impure cmd e next, h, f, _, σ, k, ok =>
     let s : P.Step (fun b => {u : R} → Sep f b u → P.Free Y u) a :=
-      ⟨cmd, e, fun j y => fun {_} i => (next j y).under i k⟩
+      ⟨cmd, e, fun j y => fun {_} i => Free.withFrame (next j y) (.inr i) k⟩
     let w : Verify A.framed
         (fun b resume => {u : R} → (i : Sep f b u) → Verified A.framed E (resume i)) s :=
       ⟨h.parts.1, fun j y post => fun {_} i =>
-        Verified.under (A := A) (m := next j y)
-          (h.parts.2 ⟨_, j, y⟩ post) i (k := k) ok⟩
+        Verified.withFrame (A := A) (m := next j y)
+          (h.parts.2 ⟨_, j, y⟩ post) (.inr i) (k := k) ok⟩
     Verified.step (Verify.under (A := A) (k := fun j resume => resume j)
-      w (comm σ) (fun j _ proof => proof j))
+      w (Sum.elim id comm σ) (fun j _ proof => proof j))
+
+/-- Internal bind with the frame in the orientation expected by the wand. -/
+def under (m : P.Free X a) (σ : Sep f a t) (k : Wand X (P.Free Y) f) : P.Free Y t :=
+  withFrame m (.inr σ) k
+
+def Verified.under {A : Contract.{r,c,b,p,q} P} {m : P.Free X a}
+    (h : Verified A.framed D m) (σ : Sep f a t) {k : Wand X (P.Free Y) f}
+    (ok : DWand.At f X (fun j x => D _ x → Verified A.framed E (k j x))) :
+    Verified A.framed E (m.under σ k) :=
+  Verified.withFrame (A := A) (m := m) (k := k) h (.inr σ) ok
 
 end Free
+
+/-! ## Verified implementation substitution
+
+At a local boundary P describes commands. At a caller boundary use
+P.expanded, so that each implementation must return the source reply
+and its split at the resource index reached by the target computation.
+See C. B. Aberlé, Compositional Program Verification with Polynomial
+Functors in Dependent Type Theory, arXiv:2604.01303v1 (2026), §5.2,
+Definition 5.2 and Appendix D, pp. 26–27. -/
+
+universe c' b' c'' b'' p' q' p'' q''
+
+variable {P : Poly.{r,c,b} R} {Q : Poly.{r,c',b'} R} {U : Poly.{r,c'',b''} R}
+  {X : R → Type x} {D : (u : R) → X u → Type v} {t : R}
+
+/-- Implement each command by a target computation starting with its resources. -/
+abbrev Impl (P : Poly.{r,c,b} R) (Q : Poly.{r,c',b'} R) :=
+  (a : R) → (c : P.Cmd a) → Q.Free (P.Resp c) a
+
+namespace Impl
+
+def toImpl (f : Impl P Q) :
+    Container.Impl (Container.sigma P.atIndex) (Container.sigma Q.signature) :=
+  fun s => (f s.1 s.2).toFree
+
+/-- The ordinary specification at each issued command and chosen admission. -/
+abbrev Verified (f : Impl P Q) (A : P.Contract) (T : Q.Spec) :=
+  Container.ImplDep (Container.DepPoly.sigma A) (Container.DepPoly.sigma T) f.toImpl
+
+/-- The caller keeps its frame through the implementation. The final split
+and local result jointly constitute the reply to the original issue. -/
+def extend (f : Impl P Q) : Impl P.expanded Q :=
+  fun _ s => Free.withFrame (f s.sent s.cmd) (.inl s.split) (fun j y => .pure ⟨j, y⟩)
+
+def Verified.extend {f : Impl P Q} {A : P.Contract} {B : Q.Contract}
+    (ok : f.Verified A B.framed) : f.extend.Verified A.framed B.framed :=
+  fun ⟨t, s⟩ h =>
+    let D := fun u y => (A s.sent).Post s.cmd h ⟨u, y⟩
+    let E := fun u d => (A.framed t).Post s h ⟨u, d⟩
+    let k : Wand (P.Resp s.cmd) (Q.Free (P.Reply s)) s.frame := fun j y => .pure ⟨j, y⟩
+    Free.Verified.withFrame (A := B) (D := D) (E := E) (k := k)
+      (m := f s.sent s.cmd) (ok ⟨s.sent, s.cmd⟩ h) (.inl s.split) (fun _ _ post => .pure post)
+
+end Impl
+
+namespace Free
+
+variable {f : Impl P.expanded Q} {S : Spec.{r,c,b,p,q} P} {T : Spec.{r,c',b',p',q'} Q}
+
+/-- The implementation returns a source reply at the precise index
+where the translated continuation starts. -/
+def subst (f : Impl P.expanded Q) : {t : R} → P.Free X t → Q.Free X t
+  | _, .pure x => .pure x
+  | t, .impure cmd e next =>
+    (f t ⟨cmd, e⟩).bind fun _ d => subst f (next d.split d.value)
+
+/-- Feed the implementation's postcondition to the original continuation
+at the same reply and the same admission. -/
+def Verified.subst (ok : f.Verified S T) : {t : R} → {m : P.Free X t} →
+    Verified S D m → Verified T D (m.subst f)
+  | _, .pure _, h => .pure h.result
+  | t, .impure cmd e next, h =>
+    let s : P.Issue t := ⟨cmd, e⟩
+    Verified.bind (m := f t s) (k := fun _ d => Free.subst f (next d.split d.value))
+      (D := fun u d => (S t).Post s h.parts.1 ⟨u, d⟩) (E := D)
+      (ok ⟨t, s⟩ h.parts.1) fun u d post =>
+        Verified.subst ok (m := next d.split d.value) (h.parts.2 ⟨u, d⟩ post)
+
+/-- The ordinary implementation performs the same calls and routes every
+reply identically, even along paths a particular provider never takes. -/
+def toFreeSubst (f : Impl P.expanded Q) : {t : R} → (m : P.Free X t) →
+    Container.Free.Agreement (m.toFree.subst f.toImpl) (m.subst f).toFree
+  | _, .pure _ => .pure .refl
+  | t, .impure cmd e next =>
+    let a := f t ⟨cmd, e⟩
+    let k := fun u (d : P.Reply ⟨cmd, e⟩ u) => subst f (next d.split d.value)
+    ((Container.Free.Agreement.refl a.toFree).bind
+      (fun d => toFreeSubst f (next d.2.split d.2.value))).trans
+        (toFreeBind k a)
+
+/-- Run the lowered program or supply the abstract program with the
+provider implemented by f. Both runs return the same index and value. -/
+def runSubst (f : Impl P.expanded Q) (p : Container.Section (Container.sigma Q.signature)) :
+    {t : R} → (m : P.Free X t) → (m.subst f).run p ≡ m.run (f.toImpl.run p)
+  | _, .pure _ => .refl
+  | t, .impure cmd e next =>
+    let a := f t ⟨cmd, e⟩
+    let d := (a.run p).2
+    (runBind p (fun u (d : P.Reply ⟨cmd, e⟩ u) => subst f (next d.split d.value)) a).trans
+      (runSubst f p (next d.split d.value))
+
+/-- The two executions compute the same witness after transport along
+runSubst. The provider proof can carry data. -/
+def Verified.runSubst (ok : f.Verified S T)
+    {p : Container.Section (Container.sigma Q.signature)}
+    (good : Container.Evidence (Container.DepPoly.sigma T) p) :
+    {t : R} → {m : P.Free X t} → (h : Verified S D m) →
+    Identity.transport (fun z : Sigma X => D z.1 z.2) (Free.runSubst f p m)
+      ((Verified.subst ok h).run good) ≡
+      Verified.run h (Container.ImplDep.run ok good)
+  | _, .pure _, _ => .refl
+  | t, .impure cmd e next, h =>
+    let s : P.Issue t := ⟨cmd, e⟩
+    let a := f t s
+    let F := fun u (d : P.Reply s u) => (S t).Post s h.parts.1 ⟨u, d⟩
+    let k := fun u (d : P.Reply s u) => Free.subst f (next d.split d.value)
+    let d := a.run p
+    let first := Free.runBind p k a
+    let second := Free.runSubst f p (next d.2.split d.2.value)
+    let part := Verified.runBind (m := a) (D := F) (E := D) (k := k) good
+      (fun u r post => Verified.subst ok (m := next r.split r.value) (h.parts.2 ⟨u, r⟩ post))
+      (ok ⟨t, s⟩ h.parts.1)
+    let last := Verified.runSubst ok good (m := next d.2.split d.2.value)
+      (h.parts.2 d ((ok ⟨t, s⟩ h.parts.1).run good))
+    let G := fun z : Sigma X => D z.1 z.2
+    (Identity.transportTrans G first second _).trans
+      ((Identity.cong (Identity.transport G second) part).trans last)
+
+end Free
+
+namespace Impl
+
+/-- A local adapter or indexed lens is an implementation with one call.
+The backward component computes the reply at the target's return index. -/
+def ofMap (l : P.Map Q.expanded) : Impl P Q :=
+  fun a c => (Free.call (l a c).1).bind fun u d => .pure ((l a c).2 u d)
+
+def Verified.ofLift {l : P.Map Q.expanded} {A : P.Contract} {T : Q.Spec}
+    (ok : l.Lift A T) : (ofMap l).Verified A T :=
+  fun ⟨a, c⟩ h =>
+    let w := ok a c h
+    .request w.1 fun d post => .pure (w.2 d post)
+
+/-- Replace the calls of f by g, preserving the original return predicate. -/
+def trans (f : Impl P Q) (g : Impl Q.expanded U) : Impl P U :=
+  fun a c => (f a c).subst g
+
+def Verified.trans {f : Impl P Q} {g : Impl Q.expanded U}
+    {A : Contract.{r,c,b,p,q} P} {T : Spec.{r,c',b',p',q'} Q}
+    {V : Spec.{r,c'',b'',p'',q''} U}
+    (ff : f.Verified A T) (gg : g.Verified T V) : (f.trans g).Verified A V :=
+  fun ⟨a, c⟩ h => Free.Verified.subst gg (m := f a c)
+    (D := fun u y => (A a).Post c h ⟨u, y⟩) (ff ⟨a, c⟩ h)
+
+def toImplTrans (f : Impl P Q) (g : Impl Q.expanded U) :
+    Container.Impl.Agreement (f.toImpl.trans g.toImpl) (f.trans g).toImpl :=
+  fun ⟨a, c⟩ => Free.toFreeSubst g (f a c)
+
+end Impl
+
+/-- Performing two passes or substituting their composite agrees on every
+branch, by the substitution law of the ordinary free monad. -/
+def Free.substTrans (f : Impl P.expanded Q) (g : Impl Q.expanded U) (m : P.Free X t) :
+    Container.Free.Agreement ((m.subst f).subst g).toFree (m.subst (f.trans g)).toFree :=
+  let stage := (Free.toFreeSubst f m).symm.subst (Container.Impl.Agreement.refl g.toImpl)
+  let compose := Container.Free.substTrans f.toImpl g.toImpl m.toFree
+  let lower := (Container.Free.Agreement.refl m.toFree).subst (Impl.toImplTrans f g)
+  (Free.toFreeSubst g (m.subst f)).symm.trans
+    (stage.trans (compose.trans (lower.trans (Free.toFreeSubst (f.trans g) m))))
 end Prelude.PRSA.Poly

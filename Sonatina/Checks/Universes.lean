@@ -194,6 +194,47 @@ def underOne {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R}
         Free.Verified.step (S := A.framed) (D := E) direct) :=
   ⟨.refl, .refl⟩
 
+universe cmd' resp' pre' post' cmd'' resp'' pre'' post''
+
+/-- Embedding a one-call adapter before or after extending to a caller
+computes the same implementation and verification for every split. -/
+def extendOne {R : Type r} [PRSA R]
+    {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cmd',resp'} R}
+    {A : Contract.{r,cmd,resp,pre,post} P} {B : Contract.{r,cmd',resp',pre',post'} Q}
+    {f : Local P Q} (ok : f.Verified A B) :
+    ((Impl.ofMap f).extend ≡ Impl.ofMap f.extend) ×
+      ((Impl.Verified.ofLift ok).extend ≡ Impl.Verified.ofLift ok.extend) :=
+  ⟨.refl, .refl⟩
+
+/-- Two successive lowerings give the same provider evidence as running
+the first implementation against the provider supplied by the second. -/
+def runComposite {R : Type r} [PRSA R]
+    {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cmd',resp'} R} {U : Poly.{r,cmd'',resp''} R}
+    {A : Contract.{r,cmd,resp,pre,post} P} {B : Spec.{r,cmd',resp',pre',post'} Q}
+    {C : Spec.{r,cmd'',resp'',pre'',post''} U}
+    {f : Impl P Q} {g : Impl Q.expanded U}
+    (ff : f.Verified A B) (gg : g.Verified B C)
+    {p : Container.Section (Container.sigma U.signature)}
+    (e : Container.Evidence (Container.DepPoly.sigma C) p)
+    (a : R) (c : P.Cmd a) (h : (A a).Pre c) :
+    Identity.transport ((A a).Post c h) (Free.runSubst g p (f a c))
+      (Container.ImplDep.run (Impl.Verified.trans ff gg) e ⟨a, c⟩ h) ≡
+      Container.ImplDep.run ff (Container.ImplDep.run gg e) ⟨a, c⟩ h :=
+  Free.Verified.runSubst gg e (m := f a c)
+    (D := fun u y => (A a).Post c h ⟨u, y⟩) (ff ⟨a, c⟩ h)
+
+/-- Two indexed lenses embedded as single requests compose exactly
+as their dependent polynomial maps, including the decoded evidence. -/
+def composeOne {R : Type r} [PRSA R]
+    {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cmd',resp'} R} {U : Poly.{r,cmd'',resp''} R}
+    {A : Spec.{r,cmd,resp,pre,post} P} {B : Spec.{r,cmd',resp',pre',post'} Q}
+    {C : Spec.{r,cmd'',resp'',pre'',post''} U}
+    {f : Lens P Q} {g : Lens Q U} (ff : f.Lift A B) (gg : g.Lift B C) :
+    ((Impl.ofMap f).trans (Impl.ofMap g) ≡ Impl.ofMap (f.trans g)) ×
+      (Impl.Verified.trans (Impl.Verified.ofLift ff) (Impl.Verified.ofLift gg) ≡
+        Impl.Verified.ofLift (ff.trans gg)) :=
+  ⟨.refl, .refl⟩
+
 end Iteration
 
 end Sonatina.Checks.Universes
