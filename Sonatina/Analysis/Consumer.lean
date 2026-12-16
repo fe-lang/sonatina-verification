@@ -23,7 +23,8 @@ variable {L : Sig.{s,p,o}}
 Each arm receives its projected environment. A discarded value can still affect Q. -/
 def Obligation (V : L.Base → Type v) (ops : PureOp L V) :
     {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) →
-    k.isPure → Env V Γ → (Val V A → ExitVal V D → Type u) → Type (max v u)
+    k.isStraight → Env V Γ → (Val V A → ExitVal V D → Type u) → Type (max v u)
+  | _, _, _, .absurd => fun _ _ _ => PUnit
   | A, _, _, .covar i => fun _ _ Q => (x : Val V A) → Q x (ExitVal.inject i x)
   | A, _, _, .muTilde d => fun hk ρ Q => (x : Val V A) → Q x (d.runPure V ops hk ⟨x, ρ⟩)
   | A, _, _, .drop d => fun hk ρ Q => (x : Val V A) → Q x (d.runPure V ops hk ρ)
@@ -36,9 +37,10 @@ def Obligation (V : L.Base → Type v) (ops : PureOp L V) :
 
 /-- Use the generated evidence on the execution selected by the input. -/
 def atInput (V : L.Base → Type v) (ops : PureOp L V) :
-    {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) → (hk : k.isPure) →
+    {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) → (hk : k.isStraight) →
     (ρ : Env V Γ) → (Q : Val V A → ExitVal V D → Type u) → k.Obligation V ops hk ρ Q →
     (x : Val V A) → Q x (k.runPure V ops hk ρ x)
+  | _, _, _, .absurd => fun _ _ _ _ x => nomatch x
   | _, _, _, .covar _ | _, _, _, .muTilde _ | _, _, _, .drop _ =>
     fun _ _ _ h => h
   | _, _, _, .caseSum l w r => fun hk ρ Q h x =>
@@ -49,9 +51,10 @@ def atInput (V : L.Base → Type v) (ops : PureOp L V) :
 
 /-- Any proof for all executions supplies every generated obligation. -/
 def ofInputs (V : L.Base → Type v) (ops : PureOp L V) :
-    {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) → (hk : k.isPure) →
+    {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) → (hk : k.isStraight) →
     (ρ : Env V Γ) → (Q : Val V A → ExitVal V D → Type u) →
     ((x : Val V A) → Q x (k.runPure V ops hk ρ x)) → k.Obligation V ops hk ρ Q
+  | _, _, _, .absurd => fun _ _ _ _ => ⟨⟩
   | _, _, _, .covar _ | _, _, _, .muTilde _ | _, _, _, .drop _ =>
     fun _ _ _ h => h
   | _, _, _, .caseSum l w r => fun hk ρ Q h =>
@@ -63,10 +66,11 @@ def ofInputs (V : L.Base → Type v) (ops : PureOp L V) :
 /-- Compiling a pointwise proof into obligations and selecting an input
 recovers the original evidence at that input. -/
 theorem atInput_ofInputs (V : L.Base → Type v) (ops : PureOp L V) :
-    {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) → (hk : k.isPure) →
+    {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) → (hk : k.isStraight) →
     (ρ : Env V Γ) → (Q : Val V A → ExitVal V D → Type u) →
     (h : (x : Val V A) → Q x (k.runPure V ops hk ρ x)) →
     (x : Val V A) → k.atInput V ops hk ρ Q (k.ofInputs V ops hk ρ Q h) x = h x
+  | _, _, _, .absurd => fun _ _ _ _ x => nomatch x
   | _, _, _, .covar _ | _, _, _, .muTilde _ | _, _, _, .drop _ =>
     fun _ _ _ _ _ => rfl
   | _, _, _, .caseSum l w r => fun hk ρ Q h x =>
@@ -77,7 +81,7 @@ theorem atInput_ofInputs (V : L.Base → Type v) (ops : PureOp L V) :
 
 variable (V : L.Base → Type v) (ops : PureOp L V)
     {A : Ty L.Base} {Γ Δ Θ D : Ctx L.Base} (k : Consumer L A D Δ)
-    (hk : k.isPure) (w : Cover Γ Δ Θ)
+    (hk : k.isStraight) (w : Cover Γ Δ Θ)
     (P : Container.DepPoly.{_, _, i, j} (valueInteraction V A Γ))
     (S : Container.DepPoly.{_, _, a, b} (interaction V D Θ))
 
@@ -108,6 +112,7 @@ open Structural
 private def allValues : (A : Ty Structural.Base) → (P : Val valBase A → Type u) →
     ((x : Val valBase A) → Dec (P x)) → Dec ((x : Val valBase A) → P x)
   | .base a, _, _ => nomatch a
+  | .zero, _, _ => .yes fun x => nomatch x
   | .one, _, d => (d ()).map (fun h () => h) (fun h => h ())
   | .sum A B, P, d =>
     let l := allValues A (fun x => P (.inl x)) (fun x => d (.inl x))
@@ -123,11 +128,10 @@ private def allValues : (A : Ty Structural.Base) → (P : Val valBase A → Type
 Only use this for small structural types. Unresolved field quantifiers
 can require testing every combination of their values. -/
 def decideFinite {A : Ty Structural.Base} {D Γ : Ctx Structural.Base}
-    (k : Consumer Structural A D Γ) (ρ : Env valBase Γ)
+    (k : Consumer Structural A D Γ) (hk : k.isStraight) (ρ : Env valBase Γ)
     (Q : Val valBase A → ExitVal valBase D → Type u)
     (test : (x : Val valBase A) → (y : ExitVal valBase D) → Dec (Q x y)) :
-    Dec (k.Obligation valBase pureOp (k.pureOf noEff) ρ Q) :=
-  let hk := k.pureOf noEff
+    Dec (k.Obligation valBase pureOp hk ρ Q) :=
   let run := k.runPure valBase pureOp hk ρ
   (allValues A (fun x => Q x (run x)) (fun x => test x (run x))).map
     (k.ofInputs valBase pureOp hk ρ Q) (k.atInput valBase pureOp hk ρ Q)

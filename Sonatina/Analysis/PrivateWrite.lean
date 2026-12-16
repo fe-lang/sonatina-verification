@@ -31,7 +31,7 @@ structure Input (Γ : Ctx Unit) where
   whole : Mem
   split : PRSA.Sep sent frame whole
 
-abbrev Code (D : Ctx Unit) := Thinned (Command HeapSig D)
+abbrev Code (D : Ctx Unit) := Thinned (Acyclic HeapSig D)
 
 def Safe (input : I → Input Γ) (d : Code D Γ) : Prop :=
   ∀ i, Heap.machine.run (d.lower (input i).env) (input i).sent ≠ .inl ()
@@ -176,21 +176,26 @@ private def unitCut : Consumer L .one D' Φ → Command L D' Φ
   | .drop d => d
   | k => .cut .unit (Cover.allRight Φ) k
 
+private theorem unitCutAcyclic (k : Consumer L .one D' Φ) (ha : k.isAcyclic) :
+    (unitCut k).isAcyclic := by
+  cases k <;> exact ha
+
 /-- Retain exactly the uses of the continuation, including those shared
 with the operands of the eliminated operation. -/
-def residual (w : Cover Δ Φ Ω) (k : Consumer L .one D' Φ) :
-    Thinned (Command L D') Ω :=
-  ⟨_, w.thinRight, unitCut k⟩
+def residual (w : Cover Δ Φ Ω) (k : Consumer L .one D' Φ)
+    (ha : k.isAcyclic) : Thinned (Acyclic L D') Ω :=
+  ⟨_, w.thinRight, unitCut k, unitCutAcyclic k ha⟩
 
 private theorem evalResidual (M : Model L) (w : Cover Δ Φ Ω) (k : Consumer L .one D' Φ)
-    (ρ : Env M.ValBase Ω) :
-    (residual w k).term.eval M ((residual w k).thin.select ρ) = k.eval M (w.split ρ).2 ⟨⟩ := by
+    (ha : k.isAcyclic) (ρ : Env M.ValBase Ω) :
+    (residual w k ha).term.val.evalAcyclic M (residual w k ha).term.property
+      ((residual w k ha).thin.select ρ) = k.evalAcyclic M ha (w.split ρ).2 ⟨⟩ := by
   dsimp only [residual]
   rw [w.selectRight]
   cases k with
   | drop => rfl
   | covar | muTilde =>
-    dsimp only [unitCut, Command.eval]
+    dsimp only [unitCut, Command.evalAcyclic]
     rw [Cover.splitAllRight]
     rfl
 
@@ -199,14 +204,14 @@ Both the observed request and the candidate continuation use the original
 cover. Whether the operation may be removed still depends on the observer. -/
 theorem peel {B : Ty L.Base} (V : L.Base → Type v) (ops : PureOp L V)
     (op : L.Eff B .one) (p : Producer L B Δ) (w : Cover Δ Φ Ω)
-    (k : Consumer L .one D' Φ) (ρ : Env V Ω) :
-    let rest := residual w k
-    (Command.perform op p w k).eval (Model.free L V ops) ρ =
+    (k : Consumer L .one D' Φ) (ha : k.isAcyclic) (ρ : Env V Ω) :
+    let rest := residual w k ha
+    (Command.perform op p w k).evalFree V ops ha ρ =
       Free.request (C := Eff L V) ⟨op, p.evalVal V ops (w.split ρ).1⟩
-        (fun _ => rest.term.eval (Model.free L V ops) (rest.thin.select ρ)) :=
+        (fun _ => rest.term.val.evalFree V ops rest.term.property (rest.thin.select ρ)) :=
   congrArg (fun t => Free.request (C := Eff L V)
     ⟨op, p.evalVal V ops (w.split ρ).1⟩ (fun _ => t))
-    (evalResidual (Model.free L V ops) w k ρ).symm
+    (evalResidual (Model.free L V ops) w k ha ρ).symm
 
 end Residual
 
@@ -214,12 +219,12 @@ end Residual
 continuation. Its result can use a smaller support than the source. -/
 abbrev StoreRule :=
   {A : Ty Unit} → {Γ Ξ Θ D : Ctx Unit} → Producer HeapSig (.tensor Key A) Γ →
-    Cover Γ Ξ Θ → Consumer HeapSig .one D Ξ → Code D Θ
+    Cover Γ Ξ Θ → (k : Consumer HeapSig .one D Ξ) → k.isAcyclic → Code D Θ
 
-def write : StoreRule := fun p w k => .full (.perform HeapEff.store p w k)
+def write : StoreRule := fun p w k ha => .full ⟨.perform HeapEff.store p w k, ha⟩
 
 /-- Select just the continuation's inputs, including each shared occurrence. -/
-def skip : StoreRule := fun _ w k => residual w k
+def skip : StoreRule := fun _ w k ha => residual w k ha
 
 /-- The first store has a runtime payload. Deleting it leaves the exact
 residual request tree, including all enclosing handlers. -/
@@ -228,9 +233,10 @@ structure Site (d : Code D Γ) where
   rebuild : plug write = d
   operands : Env HeapVal Γ → Nat × Cell
   starts : ∀ ρ, let x := operands ρ
-    d.term.eval HeapModel.toModel (d.thin.select ρ) = Free.request (C := Eff HeapSig HeapVal)
-      ⟨HeapEff.store (A := x.2.1), (x.1, x.2.2)⟩
-      (fun _ => (plug skip).term.eval HeapModel.toModel ((plug skip).thin.select ρ))
+    d.term.val.evalFree HeapVal HeapPure.eval d.term.property (d.thin.select ρ) =
+      Free.request (C := Eff HeapSig HeapVal) ⟨HeapEff.store (A := x.2.1), (x.1, x.2.2)⟩
+        (fun _ => (plug skip).term.val.evalFree HeapVal HeapPure.eval (plug skip).term.property
+          ((plug skip).thin.select ρ))
 
 variable {d : Code D Γ}
 
@@ -239,27 +245,28 @@ def Site.replacement (s : Site d) := s.plug skip
 def Site.factor (s : Site d) : Hole.Factor s.plug d := ⟨write, s.rebuild⟩
 
 private def root (p : Producer HeapSig (.tensor Key A) Γ) (w : Cover Γ Ξ Θ)
-    (k : Consumer HeapSig .one D Ξ) :
-    Site (.full (.perform HeapEff.store p w k)) where
-  plug := fun rule => rule p w k
+    (k : Consumer HeapSig .one D Ξ) (ha : k.isAcyclic) :
+    Site (.full ⟨.perform HeapEff.store p w k, ha⟩) where
+  plug := fun rule => rule p w k ha
   rebuild := rfl
   operands ρ := let v := p.eval HeapModel.toModel (w.split ρ).1; (v.1, ⟨A, v.2⟩)
   starts ρ := by
     dsimp only [Thinned.full]
     rw [Thin.selectId]
-    exact peel HeapVal HeapPure.eval HeapEff.store p w k ρ
+    exact peel HeapVal HeapPure.eval HeapEff.store p w k ha ρ
 
 /-- Propagate support loss only along the path to the focused store. An
 input still used by the enclosing handler remains live. -/
-private def rejoinCode (w : Cover Γ Ξ Θ) (k : Consumer HeapSig A D Ξ)
+private def rejoinCode (w : Cover Γ Ξ Θ) (k : Consumer HeapSig A D Ξ) (hk : k.isAcyclic)
     (x : Code (A :: D) Γ) : Code D Θ :=
   let u := w.thinL x.thin
-  ⟨u.1, u.2.1, .join x.term u.2.2 k⟩
+  ⟨u.1, u.2.1, .join x.term.val u.2.2 k, x.term.property, hk⟩
 
 private def underJoin {body : Command HeapSig (A :: D) Γ}
-    (w : Cover Γ Ξ Θ) (k : Consumer HeapSig A D Ξ) (s : Site (.full body)) :
-    Site (.full (.join body w k)) where
-  plug := fun rule => rejoinCode w k (s.plug rule)
+    (w : Cover Γ Ξ Θ) (k : Consumer HeapSig A D Ξ) (hk : k.isAcyclic)
+    {ha : body.isAcyclic} (s : Site (.full ⟨body, ha⟩)) :
+    Site (.full ⟨.join body w k, ha, hk⟩) where
+  plug := fun rule => rejoinCode w k hk (s.plug rule)
   rebuild := by
     rw [s.rebuild]
     dsimp only [Thinned.full, rejoinCode]
@@ -269,20 +276,21 @@ private def underJoin {body : Command HeapSig (A :: D) Γ}
     have h := s.starts (w.split ρ).1
     dsimp only [Thinned.full] at h
     rw [Thin.selectId] at h
-    dsimp only [Thinned.full, rejoinCode, Command.eval]
+    dsimp only [Thinned.full, rejoinCode, Command.evalFree, Command.evalAcyclic]
     rw [Thin.selectId, w.selectThinL]
-    exact congrArg (fun x => resume HeapModel.toModel x (k.eval HeapModel.toModel (w.split ρ).2)) h
+    exact congrArg (fun x => resume HeapModel.toModel x (k.evalAcyclic HeapModel.toModel hk (w.split ρ).2)) h
 
 set_option backward.match.sparseCases false in
-private def leading : {D Γ : Ctx Unit} → (d : Command HeapSig D Γ) → Option (Site (.full d))
-  | _, _, .perform HeapEff.store p w k => some (root p w k)
-  | _, _, .join body w k => (leading body).map (underJoin w k)
-  | _, _, _ => none
+private def leading : {D Γ : Ctx Unit} → (d : Command HeapSig D Γ) →
+    (ha : d.isAcyclic) → Option (Site (.full ⟨d, ha⟩))
+  | _, _, .perform HeapEff.store p w k, ha => some (root p w k ha)
+  | _, _, .join body w k, ha => (leading body ha.1).map (underJoin w k ha.2)
+  | _, _, _, _ => none
 
 private def embed (t : Thin Γ Θ) (x : Code D Γ) : Code D Θ :=
   ⟨_, x.thin.comp t, x.term⟩
 
-private def Site.weaken {body : Command HeapSig D Γ} (s : Site (.full body)) (t : Thin Γ Θ) :
+private def Site.weaken {body : Acyclic HeapSig D Γ} (s : Site (.full body)) (t : Thin Γ Θ) :
     Site (D := D) ⟨Γ, t, body⟩ where
   plug := fun rule => embed t (s.plug rule)
   rebuild := by
@@ -301,7 +309,7 @@ private def Site.weaken {body : Command HeapSig D Γ} (s : Site (.full body)) (t
 /-- Follow enclosing joins to a leading store. The search can resume
 after a previous rewrite has already removed inputs. -/
 def find (d : Code D Γ) : Option (Site d) :=
-  (leading d.term).map (fun s => s.weaken d.thin)
+  (leading d.term.val d.term.property).map (fun s => s.weaken d.thin)
 
 theorem Site.lower (s : Site d) (ρ : Env HeapVal Γ) :
     let x := s.operands ρ

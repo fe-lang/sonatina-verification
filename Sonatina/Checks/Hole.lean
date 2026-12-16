@@ -21,39 +21,41 @@ open Structural
 variable {A : Ty Structural.Base} {O : Type o}
 
 /-- Fill the body of a tensor elimination at the existing cut. -/
-def plug (body : Command Structural [.tensor A A] [A, A]) : Command Structural [.tensor A A] [A, A] :=
-  .cut (.pair .var (first A) .var) (connect A) (.split body)
+def plug (body : Acyclic Structural [.tensor A A] [A, A]) :
+    Acyclic Structural [.tensor A A] [A, A] :=
+  ⟨.cut (.pair .var (first A) .var) (connect A) (.split body.val), body.property⟩
 
-def factor (A : Ty Structural.Base) : Factor plug (program (first A) (first A)) :=
-  ⟨send (first A), rfl⟩
+def factor (A : Ty Structural.Base) :
+    Factor plug ⟨program (first A) (first A), trivial⟩ :=
+  ⟨⟨send (first A), trivial⟩, rfl⟩
 
 variable (k : Val valBase A × Val valBase A → O)
 
-def tests {Γ : Ctx Structural.Base} : Tests (Command Structural [.tensor A A] Γ) O where
+def tests {Γ : Ctx Structural.Base} : Tests (Acyclic Structural [.tensor A A] Γ) O where
   Test := Env valBase Γ
-  observe ρ c := k (Structural.run c ρ)
+  observe ρ c := k (Structural.run c.val c.property ρ)
 
 /-- Compare a replacement body with the incoming pair under the caller's observer. -/
 private def preserves (xy : Val valBase (.tensor A A))
     (out : ExitVal valBase [.tensor A A]) : Type := PLift (k xy = k (ExitVal.get out))
 
 def exchange (h : ∀ x y : Val valBase A, k (x, y) = k (y, x)) :
-    Candidate (tests k) (program (first A) (first A)) :=
+    Candidate (tests k) ⟨program (first A) (first A), trivial⟩ :=
   let c := Consumer.split (send (second A))
-  let proof : c.Obligation (L := Structural) valBase pureOp (c.pureOf noEff) ⟨⟩ (preserves k) := fun x y => ⟨h x y⟩
-  Candidate.refill (factor A) (send (second A)) fun ρ =>
-    (c.atInput (L := Structural) valBase pureOp (c.pureOf noEff) ⟨⟩ (preserves k) proof (ρ.1, ρ.2.1)).down
+  let proof : c.Obligation (L := Structural) valBase pureOp trivial ⟨⟩ (preserves k) := fun x y => ⟨h x y⟩
+  Candidate.refill (factor A) ⟨send (second A), trivial⟩ fun ρ =>
+    (c.atInput (L := Structural) valBase pureOp trivial ⟨⟩ (preserves k) proof (ρ.1, ρ.2.1)).down
 
 theorem necessary (h : Equivalent (tests k)
-    (program (first A) (first A)) (plug (send (second A)))) (x y : Val valBase A) :
+    ⟨program (first A) (first A), trivial⟩ (plug ⟨send (second A), trivial⟩)) (x y : Val valBase A) :
     k (x, y) = k (y, x) :=
   let c := Consumer.split (send (second A))
-  let proof := c.ofInputs (L := Structural) valBase pureOp (c.pureOf noEff) ⟨⟩ (preserves k) fun xy =>
-    ⟨(factor A).necessary (Δ := tests k) (x := send (second A)) h ⟨xy.1, xy.2, ⟨⟩⟩⟩
+  let proof := c.ofInputs (L := Structural) valBase pureOp trivial ⟨⟩ (preserves k) fun xy =>
+    ⟨(factor A).necessary (Δ := tests k) (x := ⟨send (second A), trivial⟩) h ⟨xy.1, xy.2, ⟨⟩⟩⟩
   (proof x y).down
 
 theorem firstDistinguishes (h : Equivalent (tests (A := Tag) Prod.fst)
-    (program (first Tag) (first Tag)) (plug (send (second Tag)))) : False :=
+    ⟨program (first Tag) (first Tag), trivial⟩ (plug ⟨send (second Tag), trivial⟩)) : False :=
   nomatch necessary (A := Tag) Prod.fst h (Sum.inl ()) (Sum.inr ())
 
 -- The observer assigns a number to each tag before adding.
@@ -67,22 +69,23 @@ def swapped := exchange (A := Tag) sum fun x y =>
   Nat.add_comm (label x) (label y)
 
 theorem tie : (Candidate.choose (fun _ => 0) [swapped]).winner.term =
-    program (first Tag) (first Tag) := rfl
+    ⟨program (first Tag) (first Tag), trivial⟩ := rfl
 
 theorem empty : (Candidate.choose (Δ := tests (A := Tag) sum)
-    (source := program (first Tag) (first Tag)) (fun _ => 0) []).winner.term =
-    program (first Tag) (first Tag) := rfl
+    (source := ⟨program (first Tag) (first Tag), trivial⟩) (fun _ => 0) []).winner.term =
+    ⟨program (first Tag) (first Tag), trivial⟩ := rfl
 
 /-- If the admission guarantees that the two fields agree, the entire
 result pair is preserved, so every observer accepts the exchange. -/
 def equalInputs (S : Container.DepPoly.{_, _, a, b} (interaction valBase [.tensor A A] [A, A]))
     (equal : ∀ ρ : Env valBase [A, A], S.Pre ρ → ρ.1 = ρ.2.1)
     (good : Container.Evidence S ((program (first A) (first A)).runPure (L := Structural) valBase pureOp
-      ((program (first A) (first A)).pureOf noEff))) :
-    Container.Evidence S ((plug (send (second A))).runPure (L := Structural) valBase pureOp
-      ((plug (send (second A))).pureOf noEff)) :=
-  Command.refill (L := Structural) valBase pureOp ((program (first A) (first A)).pureOf noEff)
-    S (factor A) (send (second A)) ((plug _).pureOf noEff)
+      trivial)) :
+    Container.Evidence S ((plug ⟨send (second A), trivial⟩).val.runPure (L := Structural) valBase pureOp
+      trivial) :=
+  Command.refill (L := Structural) (d := program (first A) (first A)) valBase pureOp trivial
+    S (K := fun x => (plug (A := A) x).val)
+    ⟨(factor A).original, congrArg Subtype.val (factor A).rebuild⟩ ⟨send (second A), trivial⟩ trivial
     (fun ρ h => let e := equal ρ h; congrArg Sum.inl (Prod.ext e e.symm)) good
 
 /-- Both arms receive the same two inputs. Filling the right arm with
@@ -93,12 +96,15 @@ private def selectOrder (right : Order A) : Consumer Structural Tag [.tensor A A
 private def flagCover (A : Ty Structural.Base) : Binding.Cover [Tag] [A, A] [Tag, A, A] :=
   .left (.right (.right .nil))
 
-def branch (right : Order A) : Command Structural [.tensor A A] [Tag, A, A] :=
-  .cut .var (flagCover A) (selectOrder right)
+def branch (right : Order A) : Acyclic Structural [.tensor A A] [Tag, A, A] :=
+  ⟨.cut .var (flagCover A) (selectOrder right), trivial, trivial⟩
+
+private def run (d : Acyclic Structural [.tensor A A] [Tag, A, A]) :=
+  Structural.run d.val d.property
 
 theorem bothArms (x y : Val valBase A) :
     let c := branch (second A)
-    (Structural.run c ⟨Sum.inl (), x, y, ⟨⟩⟩ = (x, y)) ∧ (Structural.run c ⟨Sum.inr (), x, y, ⟨⟩⟩ = (y, x)) :=
+    (run c ⟨Sum.inl (), x, y, ⟨⟩⟩ = (x, y)) ∧ (run c ⟨Sum.inr (), x, y, ⟨⟩⟩ = (y, x)) :=
   ⟨rfl, rfl⟩
 
 def sameSum : Candidate (tests (A := Tag) sum) (branch (second Tag)) :=
@@ -128,19 +134,19 @@ structure requirement (ρ : Env valBase [Tag, A, A]) where
 
 def sufficient (derive : (ρ : Env valBase [Tag, A, A]) → admit ρ → requirement P ρ) :
     (selectOrder (second A)).Accepts (L := Structural) valBase pureOp
-      ((selectOrder (second A)).pureOf noEff) (flagCover A) P (keepFirst A admit) :=
+      ⟨trivial, trivial⟩ (flagCover A) P (keepFirst A admit) :=
   (selectOrder (second A)).toAccepts (L := Structural) valBase pureOp
-      ((selectOrder (second A)).pureOf noEff) (flagCover A) P (keepFirst A admit)
+      ⟨trivial, trivial⟩ (flagCover A) P (keepFirst A admit)
     fun ρ h =>
       let req := derive ρ h
       ⟨req.admit, (fun _ _ => ⟨rfl⟩), (fun _ e => ⟨(req.onRight e).symm⟩)⟩
 
 def required (accept :
     (selectOrder (second A)).Accepts (L := Structural) valBase pureOp
-      ((selectOrder (second A)).pureOf noEff) (flagCover A) P (keepFirst A admit))
+      ⟨trivial, trivial⟩ (flagCover A) P (keepFirst A admit))
     (ρ : Env valBase [Tag, A, A]) (h : admit ρ) : requirement P ρ :=
   let arms := (selectOrder (second A)).ofAccepts (L := Structural) valBase pureOp
-      ((selectOrder (second A)).pureOf noEff) (flagCover A) P
+      ⟨trivial, trivial⟩ (flagCover A) P
     (keepFirst A admit) accept ρ h
   ⟨arms.1, fun e => (arms.2.2 () e).down.symm⟩
 
@@ -148,7 +154,7 @@ end
 
 private def flagLens (A : Ty Structural.Base) :=
   (selectOrder (second A)).lens (L := Structural) valBase pureOp
-      ((selectOrder (second A)).pureOf noEff) (flagCover A)
+      ⟨trivial, trivial⟩ (flagCover A)
 
 section
 variable (p : Container.Section (valueInteraction valBase Tag [Tag])) (admit : Env valBase [Tag, A, A] → Type a)
@@ -168,21 +174,21 @@ theorem demandNecessary (ok : Container.Evidence ((flagLens A).demand (keepFirst
   fun ρ h e =>
     let result := ((flagLens A).ofDemand ok ρ h).down
     result.symm.trans (congrArg (fun t => (ExitVal.get ((selectOrder (second A)).runPure (L := Structural) valBase pureOp
-      ((selectOrder (second A)).pureOf noEff) ρ.2 t)).1) e)
+      ⟨trivial, trivial⟩ ρ.2 t)).1) e)
 
 end
 
 theorem sameFirst (flag : Val valBase Tag) (x y : Val valBase A) (right : flag = Sum.inr () → x = y) :
     let ρ : Env valBase [Tag, A, A] := ⟨flag, x, y, ⟨⟩⟩
-    (Structural.run (branch (second A)) ρ).1 = (Structural.run (branch (first A)) ρ).1 :=
+    (run (branch (second A)) ρ).1 = (run (branch (first A)) ρ).1 :=
   let admit := fun ρ : Env valBase [Tag, A, A] => PLift (ρ.1 = Sum.inr () → ρ.2.1 = ρ.2.2.1)
   let ok := (flagLens A).ofDemand (demandSufficient (fun ρ => ρ.1) admit (fun _ h => h.down))
-  let fixed : (Structural.run (branch (first A)) ⟨flag, x, y, ⟨⟩⟩).1 = x := by cases flag <;> rfl
+  let fixed : (run (branch (first A)) ⟨flag, x, y, ⟨⟩⟩).1 = x := by cases flag <;> rfl
   (ok ⟨flag, x, y, ⟨⟩⟩ ⟨right⟩).down.trans fixed.symm
 
 theorem equalFields (flag : Val valBase Tag) (x y : Val valBase A) (e : x = y) :
     let ρ : Env valBase [Tag, A, A] := ⟨flag, x, y, ⟨⟩⟩
-    (Structural.run (branch (second A)) ρ).1 = (Structural.run (branch (first A)) ρ).1 :=
+    (run (branch (second A)) ρ).1 = (run (branch (first A)) ρ).1 :=
   sameFirst flag x y (fun _ => e)
 
 /-- The tag command can run under any additional return interface. -/
@@ -191,8 +197,8 @@ def alwaysLeft {D : Ctx Structural.Base} : Command Structural (Tag :: D) [Tag] :
   .cut .var (.left .nil) (.caseSum left .nil left)
 
 def alwaysLeftMeets (A : Ty Structural.Base) :
-    Container.Evidence ((flagLens A).demand (keepFirst A (fun _ => Unit))) (Structural.run alwaysLeft) :=
-  demandSufficient (Structural.run alwaysLeft) _ fun ⟨t, _⟩ _ e => by cases t <;> exact nomatch e
+    Container.Evidence ((flagLens A).demand (keepFirst A (fun _ => Unit))) (Structural.run alwaysLeft ⟨trivial, trivial⟩) :=
+  demandSufficient (Structural.run alwaysLeft ⟨trivial, trivial⟩) _ fun ⟨t, _⟩ _ e => by cases t <;> exact nomatch e
 
 /-- With unrestricted callers, the same flag can arrive alongside distinct
 fields. The producer cannot safely select the right arm on any input. -/
@@ -207,29 +213,30 @@ theorem onlyLeft (p : Container.Section (valueInteraction valBase Tag [Tag]))
 
 /-! Both direct sends remove the tensor elimination and preserve the sum. -/
 
-private def straight : Candidate (tests (A := Tag) sum) (program (first Tag) (first Tag)) :=
-  ⟨send (first Tag), fun _ => rfl⟩
+private def straight : Candidate (tests (A := Tag) sum) ⟨program (first Tag) (first Tag), trivial⟩ :=
+  ⟨⟨send (first Tag), trivial⟩, fun _ => rfl⟩
 
-private def reversed : Candidate (tests (A := Tag) sum) (program (first Tag) (first Tag)) :=
-  ⟨send (second Tag), swapped.correct⟩
+private def reversed : Candidate (tests (A := Tag) sum) ⟨program (first Tag) (first Tag), trivial⟩ :=
+  ⟨⟨send (second Tag), trivial⟩, swapped.correct⟩
 
 private def consumerCost {T : Ty Structural.Base} {Δ Γ : Ctx Structural.Base} : Consumer Structural T Δ Γ → Nat
-  | .covar _ => 0
+  | .absurd | .covar _ => 0
   | .muTilde _ | .drop _ | .caseSum _ _ _ | .split _ => 1
 
-private def cost {Δ Γ : Ctx Structural.Base} : Command Structural Δ Γ → Nat
+private def cost {Δ Γ : Ctx Structural.Base} (d : Acyclic Structural Δ Γ) : Nat :=
+  match d.val with
   | .cut _ _ c => consumerCost c
-  | .join _ _ _ => 1
+  | .join _ _ _ | .loop _ _ => 1
   | .perform op _ _ _ => nomatch op
 
 theorem cheaperTie :
     let m := Candidate.choose cost [reversed, straight]
-    (m.winner.term = send (second Tag)) ∧ (m.position = .there .here) :=
+    (m.winner.term.val = send (second Tag)) ∧ (m.position = .there .here) :=
   ⟨rfl, rfl⟩
 
 theorem uniqueLast :
     let m := Candidate.choose cost [swapped, straight]
-    (m.winner.term = send (first Tag)) ∧ (m.position = .there (.there .here)) ∧
+    (m.winner.term.val = send (first Tag)) ∧ (m.position = .there (.there .here)) ∧
       (cost m.winner.term ≤ cost swapped.term) :=
   ⟨rfl, rfl, (Candidate.choose cost [swapped, straight]).least swapped (.there .here)⟩
 

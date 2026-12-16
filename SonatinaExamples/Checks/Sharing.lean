@@ -46,7 +46,7 @@ theorem sizeStackChoice :
 def wrongArm : Term :=
   let p : Sequent.Producer L T [T] := .prim .f (.prim .g (.prim .h .var))
   let arm : Sequent.Consumer L .one [T] [T] := .drop (.cut p (.left .nil) (.covar .here))
-  .cut .var (.right (.left .nil)) (.caseSum arm (.diag _) arm)
+  ⟨.cut .var (.right (.left .nil)) (.caseSum arm (.diag _) arm), trivial, trivial⟩
 
 /-- The bad term passes the independent stack and address checks. -/
 theorem wrongArmAssembles : (emit wrongArm).isSome = true := rfl
@@ -65,7 +65,8 @@ theorem wrongArmUnselectable (cost : Artifact → Nat) : (select cost).winner.te
 /-- The command jumps past the new handler on both arms. Its return
 value is unchanged, but this backend requires a live bound exit. -/
 def unusedJoin : Term :=
-  .join (unshared.route (fun A i => ⟨A, .var, .there i⟩)) (.left (.left .nil)) (.covar .here)
+  ⟨.join (unshared.val.route (fun A i => ⟨A, .var, .there i⟩)) (.left (.left .nil)) (.covar .here),
+    ⟨trivial, trivial⟩, trivial⟩
 
 def unused : Candidate tests unshared :=
   ⟨unusedJoin, by rintro ⟨x, (_ | _), _⟩ <;> rfl⟩

@@ -41,8 +41,8 @@ open Sonatina.Examples.Sharing Sonatina.Sequent
 /-- Exercise both binder depth and expression depth on the default interpreter
 stack. A two-byte label leaves room for a body beyond the deployment limit. -/
 private def check (kind : String) (count : Nat) (d : Term) : IO Unit := do
-  let some p := Typed.Lower.compile (L := L) (ops := ops) compilePure ⟨1, by decide⟩ d
-      (d.pureOf noEff) | throw (IO.userError "Lowering failed")
+  let some p := Typed.Lower.compile (L := L) (ops := ops) compilePure ⟨1, by decide⟩ d.val
+      (d.val.straightOf noEff d.property) | throw (IO.userError "Lowering failed")
   let some code := Typed.assemble p.fragment | throw (IO.userError "Assembly failed")
   let size := (encode code).length
   let last := code.length - 1
@@ -54,10 +54,10 @@ private def check (kind : String) (count : Nat) (d : Term) : IO Unit := do
 
 def lower (n : Nat) : IO Unit := do
   let d : Term := Nat.repeat (fun k =>
-    .cut (.prim .g .var) (.left (.right .nil)) (.muTilde k)) n unshared
+    ⟨.cut (.prim .g .var) (.left (.right .nil)) (.muTilde k.val), k.property⟩) n unshared
   check "ANF" n d
   let p : Producer L T [T] := Nat.repeat (fun x => .prim .g x) n .var
-  check "producer" n (.cut p (.left (.right .nil)) (.muTilde unshared))
+  check "producer" n ⟨.cut p (.left (.right .nil)) (.muTilde unshared.val), unshared.property⟩
 
 end Stress
 

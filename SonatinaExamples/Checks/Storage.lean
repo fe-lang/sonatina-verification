@@ -14,6 +14,13 @@ namespace Sonatina.Examples.Checks.Storage
 
 open Prelude Sonatina.Sequent Sonatina.Examples.Storage Sonatina.Binding
 
+/-- Both storage candidates require interaction, and both have a finite request tree. -/
+theorem storageAcyclic :
+    let check := fun d : Term =>
+      (@decide _ d.term.val.decidePure, @decide _ d.term.val.decideAcyclic)
+    check original = (false, true) ∧ check eliminated = (false, true) :=
+  ⟨rfl, rfl⟩
+
 private def calldata (a b c : Nat) : CallData :=
   ⟨0, 96, fun q => if q = 0 then a else if q = 32 then b else c⟩
 
@@ -109,12 +116,12 @@ private def writeSelf {D : Ctx Unit} : Command L (T :: D) [T] :=
   .perform Req.store (.pair .var (.both .nil) .var) (.both .nil)
     (.drop (.cut .var (.left .nil) (.covar .here)))
 
-private def shared : Term := ⟨[T], .keep (.skip (.skip .nil)), writeSelf⟩
+private def shared : Term := ⟨[T], .keep (.skip (.skip .nil)), writeSelf, trivial⟩
 
 /-- The join handler must see the write performed by the body. -/
 private def resumed : Term :=
   ⟨[T], .keep (.skip (.skip .nil)), .join writeSelf (.left .nil)
-    (.muTilde (.perform Req.load .var (.left .nil) (.covar .here)))⟩
+    (.muTilde (.perform Req.load .var (.left .nil) (.covar .here))), trivial, trivial⟩
 
 theorem sharedKeyValue :
     emit shared = some [.push0, .calldataload, .dup ⟨0, by decide⟩, .dup ⟨1, by decide⟩, .sstore,
@@ -126,9 +133,9 @@ theorem writeThenRead :
 /-- Both arms return through a local handler. The right arm jumps over
 the first copy of the storage computation. -/
 private def branched : Term :=
-  .full (.join (.cut (.inr .unit) (.allRight _)
+  .full ⟨.join (.cut (.inr .unit) (.allRight _)
     (.caseSum (A := .one) (.drop (body .here)) (.diag _) (.drop (body .here))))
-    (.left (.left (.left .nil))) (.covar .here))
+    (.left (.left (.left .nil))) (.covar .here), ⟨⟨trivial, trivial⟩, trivial⟩⟩
 
 private def third : Candidate tests baseline :=
   ⟨⟨branched, fun x a => baseline.property x a⟩, fun _ => rfl⟩
@@ -149,15 +156,15 @@ theorem branchAccess (x : Input) (a : Admission x) (st : Nat → Nat) (ref : Ref
   selectedAccess expanded favorBranch x a st ref path access
 
 private def readFrame : Term :=
-  .full (.perform Req.load (.const (Sym.constant 2)) (Cover.allRight _)
-    (.drop (body .here)))
+  .full ⟨.perform Req.load (.const (Sym.constant 2)) (Cover.allRight _)
+    (.drop (body .here)), trivial⟩
 
 private def flipRestore : Term :=
-  .full (.perform Req.store
+  .full ⟨.perform Req.store
     (.pair (.const (Sym.constant 2)) .nil (.const (Sym.constant 0))) (Cover.allRight _)
     (.drop (.perform Req.store
       (.pair (.const (Sym.constant 2)) .nil (.const (Sym.constant 19))) (Cover.allRight _)
-      (.drop (body .here)))))
+      (.drop (body .here)))), trivial⟩
 
 private def Forbidden (d : Term) : Prop :=
   ¬ Safe d ∧
@@ -200,7 +207,7 @@ theorem forbiddenAtMachine :
   ⟨(fun safe => nomatch safe.1.2), (fun safe => nomatch safe.1.2)⟩
 
 private def unusedJoin : Term :=
-  .full (.join (body (.there .here)) (.left (.left (.left .nil))) (.covar .here))
+  .full ⟨.join (body (.there .here)) (.left (.left (.left .nil))) (.covar .here), ⟨trivial, trivial⟩⟩
 
 private def unused : Candidate tests baseline :=
   ⟨⟨unusedJoin, fun x a => baseline.property x a⟩, fun _ => rfl⟩
@@ -223,8 +230,8 @@ private def padded : Nat → Command L [T] [T,T,T]
 /-- Eight PUSH32/POP pairs in the first arm put the second arm beyond
 PUSH1 range. The selected second arm still denotes the original program. -/
 private def far : Term :=
-  .full (.cut (.inr .unit) (.allRight _)
-    (.caseSum (A := .one) (.drop (padded 8)) (.diag _) (.drop (body .here))))
+  .full ⟨.cut (.inr .unit) (.allRight _)
+    (.caseSum (A := .one) (.drop (padded 8)) (.diag _) (.drop (body .here))), ⟨trivial, trivial⟩⟩
 
 private def overflow : Candidate tests baseline :=
   ⟨⟨far, fun x a => baseline.property x a⟩, fun _ => rfl⟩

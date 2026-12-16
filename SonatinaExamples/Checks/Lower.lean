@@ -26,7 +26,8 @@ outer multiplication. Both handlers have an entry height of one. -/
 def nested : Term :=
   let body : Command L [T, T, T] [T, Flag] :=
     .cut .var (.right (.left .nil)) (.caseSum (jumpTo .here) (.both .nil) (jumpTo (.there .here)))
-  .join (.join body (.left (.left .nil)) (applyAt .g)) (.left (.left .nil)) (applyAt .g')
+  ⟨.join (.join body (.left (.left .nil)) (applyAt .g)) (.left (.left .nil)) (applyAt .g'),
+    ⟨⟨trivial, trivial⟩, trivial⟩, trivial⟩
 
 private def result (d : Term) (flag : Nat) : Option (List Nat) := do
   let code ← emit d
@@ -41,8 +42,8 @@ so the case cover shares the slot without any stack duplication. -/
 def inject (tag : Producer L Flag []) : Term :=
   let arm (op : Ops T T) : Consumer L .one [T] [T] :=
     .drop (.cut (.prim op .var) (.left .nil) (.covar .here))
-  .cut .var (.right (.left .nil)) (.drop
-    (.cut tag (.right .nil) (.caseSum (arm .g) (.both .nil) (arm .g'))))
+  ⟨.cut .var (.right (.left .nil)) (.drop
+    (.cut tag (.right .nil) (.caseSum (arm .g) (.both .nil) (arm .g')))), trivial, trivial⟩
 
 theorem injected :
     result (inject (.inl .unit)) 1 = some [11] ∧
@@ -56,10 +57,12 @@ private def chain : Nat → Producer L T [T]
 def far : Term :=
   let first : Consumer L .one [T] [T] :=
     .drop (.cut (chain 20) (.left .nil) (.covar .here))
-  .cut .var (.right (.left .nil)) (.caseSum first (.both .nil) (.drop (.cut .var (.left .nil) (.covar .here))))
+  ⟨.cut .var (.right (.left .nil)) (.caseSum first (.both .nil) (.drop (.cut .var (.left .nil) (.covar .here)))),
+    trivial, trivial⟩
 
 private def wider (d : Term) := do
-  let p ← Typed.Lower.compile (L := L) (ops := ops) compilePure ⟨1, by decide⟩ d (d.pureOf noEff)
+  let p ← Typed.Lower.compile (L := L) (ops := ops) compilePure ⟨1, by decide⟩ d.val
+    (d.val.straightOf noEff d.property)
   assemble p.fragment
 
 theorem fitsStack : (lower far).map (fun p => p.fragment.maxStack) = some 3 := by decide +kernel

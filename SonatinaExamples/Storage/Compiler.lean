@@ -184,7 +184,7 @@ def lowerWith (width : Fin 32) (d : Term) : Option (Lower.StateProgram runtime (
     code := (loader d).code
     gas := (loader d).gas
     sound := fun cd => by rw [← loader_read]; exact (loader d).sound cd }
-  Lower.compileState compilePure compileEffect width input d.term
+  Lower.compileState compilePure compileEffect width input d.term.val d.term.property
 
 def lower (d : Term) := lowerWith ⟨0, by decide⟩ d
 

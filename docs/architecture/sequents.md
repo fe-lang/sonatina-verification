@@ -20,10 +20,10 @@ Base       names of base types
 Pure A B   a pure operation from A to B
 Eff  A B   a request taking an A with a continuation for replies of type B
 
-Ty Base    ::= base a | 1 | A ⊗ B | A ⊕ B
+Ty Base    ::= base a | 0 | 1 | A ⊗ B | A ⊕ B
 ```
 
-The signature leaves the choice of values to the interpreter. A [model](#execution-and-verification) interprets a base name a by a type \(V(a)\), unit by a singleton, a tensor by a pair and a sum by a tagged alternative. The signature [`Structural`](../../Sonatina/Sequent.lean) has no base names or operation symbols. Its sums and tensors suffice for the [conditional exchange](verification.md#what-does-a-case-require-of-both-arms). The [EVM sharing example](../../SonatinaExamples/Sharing.lean) uses a base type for words and \(1 \oplus 1\) for a flag.
+The signature leaves the choice of values to the interpreter. A [model](#execution-and-verification) interprets a base name a by a type \(V(a)\), zero by the empty type, unit by a singleton, a tensor by a pair and a sum by a tagged alternative. The signature [`Structural`](../../Sonatina/Sequent.lean) has no base names or operation symbols. Its sums and tensors suffice for the [conditional exchange](verification.md#what-does-a-case-require-of-both-arms). The [EVM sharing example](../../SonatinaExamples/Sharing.lean) uses a base type for words and \(1 \oplus 1\) for a flag.
 
 For a fixed signature L each judgment is a predicate ([`Pred`](../../Sonatina/Sequent.lean)) on an input context Γ. Its inhabitants are terms. Both Γ and the exit interface Δ have type [`Ctx`](../../Sonatina/Sequent.lean) `L.Base`, a list of types.
 
@@ -47,6 +47,7 @@ inr      : Producer B Γ → Producer (A ⊕ B) Γ
 pair     : (Producer A ∗ Producer B) Γ → Producer (A ⊗ B) Γ
 prim     : L.Pure A B → Producer A Γ → Producer B Γ
 
+absurd   : Consumer 0 Δ []
 covar    : Elem A Δ → Consumer A Δ []
 muTilde  : Command Δ (A :: Γ) → Consumer A Δ Γ
 drop     : Command Δ Γ → Consumer A Δ Γ
@@ -55,8 +56,11 @@ split    : Command Δ (A :: B :: Γ) → Consumer (A ⊗ B) Δ Γ
 
 cut      : (Producer A ∗ Consumer A Δ) Γ → Command Δ Γ
 join     : (Command (A :: Δ) ∗ Consumer A Δ) Γ → Command Δ Γ
+loop     : Producer A Γ → Consumer A (A :: Δ) [] → Command Δ Γ
 perform  : L.Eff A B → (Producer A ∗ Consumer B Δ) Γ → Command Δ Γ
 ```
+
+The empty consumer [`Consumer.absurd`](../../Sonatina/Sequent.lean) accepts an impossible reply. It retains no inputs.
 
 A constant [`Producer.const`](../../Sonatina/Sequent.lean) is `prim c unit` for a symbol `c : L.Pure 1 A`. A producer has no command subterms. For base names in `Type s` and pure operations in `Type p`, it lives in `Type (max s p)`, independently of the levels of effects and semantic values. Only consumers and commands are mutually recursive.
 
@@ -107,7 +111,7 @@ A [`Thin`](../../Sonatina/Binding.lean) selects an ordered subsequence by keepin
 
 ## Execution and verification
 
-A [`Model`](../../Sonatina/Sequent.lean) M supplies a base interpretation `V = M.ValBase`, pure functions `M.pureOp`, a computation type `M.Comp` with `ret` and `bind`, and an implementation `M.effOp` for each request. [`Val`](../../Sonatina/Sequent.lean) interprets types and [`Env`](../../Sonatina/Sequent.lean) supplies one value per input in order. [`ExitVal`](../../Sonatina/Sequent.lean) is a right-nested sum in the value universe.
+A [`Model`](../../Sonatina/Sequent.lean) M interprets acyclic syntax. It supplies a base interpretation `V = M.ValBase`, pure functions `M.pureOp`, a computation type `M.Comp` with `ret` and `bind`, and an implementation `M.effOp` for each request. [`Val`](../../Sonatina/Sequent.lean) interprets types and [`Env`](../../Sonatina/Sequent.lean) supplies one value per input in order. [`ExitVal`](../../Sonatina/Sequent.lean) is a right-nested sum in the value universe. The full evaluator additionally takes [`ElgotModel.iter`](../../Sonatina/Sequent.lean) for feedback. In every lawful Elgot model, [`Command.evalOfAcyclic`](../../Sonatina/Sequent.lean) relates the two evaluators on all acyclic commands, including effectful ones.
 
 ```text
 ExitVal V []       = PEmpty
@@ -122,6 +126,36 @@ Command L Δ Γ      → Env V Γ → M.Comp (ExitVal V Δ)
 
 [`Producer.evalVal`](../../Sonatina/Sequent.lean) uses only V and the pure functions. Two models sharing these interpret producers identically by construction. [`LargeSharing.interpret`](../../Sonatina/Checks/Universes.lean) runs one term with two interpretations, one on natural numbers and one on a larger singleton type. At a cut, [`Command.eval`](../../Sonatina/Sequent.lean) uses [`Cover.split`](../../Sonatina/Binding.lean) to obtain \((\rho_p,\rho_k)\) and calls [`Consumer.eval`](../../Sonatina/Sequent.lean) on \(\rho_k\) and the producer’s value. At a join, [`resume`](../../Sonatina/Sequent.lean) binds the computation to a case on the sum. The left injection runs the handler and the right returns the remaining sum.
 
+### How does a loop bind its back edge?
+
+In [`Command.loop`](../../Sonatina/Sequent.lean) the initializer runs once. The body accepts one value of type A and has **empty free support**. Its head exit supplies the next A. All other exits leave the loop. A value used by several rounds must travel in A. A value needed only afterwards can bypass the body through the cover of an enclosing join.
+
+This boundary matters when moving work. [`Command.subst`](../../Sonatina/Sequent.lean) substitutes into the initializer alone. Substituting a decrement at the input of a triangular sum changes 5 to 4 once and gives 10 ([`initializedOnce`](../../Sonatina/Checks/Iteration.lean)). Routing adapts each break but leaves the back edge in place. In [`routed`](../../Sonatina/Checks/Iteration.lean) the sum 15 becomes 14 at the second of two word exits.
+
+[`ElgotModel`](../../Sonatina/Sequent.lean) extends a model with iteration. Its step has type `A → Comp (A ⊕ B)`. This matches the head of the exit sum definitionally. [Ghalayini and Krishnaswami](#sources) put the recursive alternative on the right. Sonatina puts it on the left. [`LawfulElgotModel`](../../Sonatina/Sequent.lean) requires congruence, a fixpoint equation, naturality, codiagonal and uniformity under pure state maps. Proposition 5.7 motivates this choice of equations. The Lean proofs use these fields directly and make no claim of a full categorical completeness result.
+
+| Rewrite | What the proof needs |
+| --- | --- |
+| [`Command.loopUnfold`](../../Sonatina/Sequent.lean) | Expose one cut. Only the back edge enters the residual loop through a join. |
+| [`Command.loopUnroll2`](../../Sonatina/Sequent.lean) | [`Consumer.twice`](../../Sonatina/Sequent.lean) resumes the second copy only on continuation. A phase bit distinguishes the copies in the proof. Uniformity erases it and codiagonal flattens the two levels of iteration. |
+| [`Command.loopJoin`](../../Sonatina/Sequent.lean) | A closed handler can move inside the body on one break exit. Two equal-typed exits give 14 when handled ([`handled`](../../Sonatina/Checks/Iteration.lean)) and 15 on bypass ([`bypassed`](../../Sonatina/Checks/Iteration.lean)). |
+| [`Command.loopUniform`](../../Sonatina/Sequent.lean) | Initial states must agree under a pure map. Each step must commute with the map on continuations and preserve break results. [`removeScratch`](../../Sonatina/Checks/Iteration.lean) projects away a redundant third word. |
+| [`Command.performAbortJoin`](../../Sonatina/Sequent.lean) | An operation returning 0 has no possible reply. Algebraicity moves the handler under the operation, where congruence has no reply cases to check. The operation still runs. The surviving support comes from the left projection of the join cover. |
+
+### Which loop outcomes count?
+
+For a machine with state R and stops E, a finite outcome is either a stop or a result paired with the new state. An empty reply type says the handler cannot resume. The machine determines whether an operation stops with a fault or a clean revert.
+
+- [`ElgotModel.rel`](../../Sonatina/Sequent/Rel.lean) assigns each initial state and outcome a type of finite runs. [`Relational.iter`](../../Sonatina/Sequent/Rel.lean) uses [`Loop`](../../Prelude/Relation.lean) on the pair of loop data and machine state. [`LawfulElgotModel.rel`](../../Sonatina/Sequent/Rel.lean) compares inhabitance for every state and outcome.
+- [`ElgotModel.fuel`](../../Sonatina/Sequent/Fuel.lean) computes one path. Each loop round uses one level of depth. Sequential computations may reuse the same budget. [`Fuel.Run`](../../Sonatina/Sequent/Fuel.lean) carries an erased proof that a larger budget preserves every completed outcome. This allows two successful computations to share the larger of their budgets in a bind. Without stability, one could finish only on even budgets and the other only on odd budgets.
+- [`Command.relIffFuel`](../../Sonatina/Sequent/Fuel.lean) proves that a finite run exists exactly when some budget returns its outcome. [`LawfulElgotModel.fuel`](../../Sonatina/Sequent/Fuel.lean) uses that existential observation. For an acyclic command [`Command.evalFree_rel`](../../Sonatina/Sequent/Fuel.lean) identifies the outcome with running its free request tree.
+
+The guarded sum [`guarded`](../../Sonatina/Checks/Iteration.lean) checks each addition before continuing. At input 5 the unrolled program returns 15 at depth 3 while the original needs more depth ([`fewerSteps`](../../Sonatina/Checks/Iteration.lean)). A single timeout therefore says little about termination. [`diverges`](../../Sonatina/Checks/Iteration.lean) proves failure at **every** budget for an unconditional back edge. [`noOutcome`](../../Sonatina/Checks/Iteration.lean) rules out every finite outcome. The models cannot distinguish divergent executions by their intermediate traces.
+
+[`Command.localEval`](../../Sonatina/Sequent/Rel.lean) lifts finite runs under [`Machine.Local`](../../Prelude/Container/Frame.lean). [`Loop.frame`](../../Prelude/Container/Frame.lean) threads the same caller frame through the rounds. A return supplies a new whole state, its split and a run delivering the same payload and exit. A stop classified as clean must recur on the whole state, with no state in the stop outcome. A fault on the smaller heap imposes no such obligation. [`rollbackOwned`](../../Sonatina/Checks/LoopFrame.lean) can hide an owned write before revert under this observer. [`faultDiffers`](../../Sonatina/Checks/LoopFrame.lean) refutes the same equation for a write to the caller's slot. This finite-run theorem alone cannot certify the trace of accesses, public events or EVM rollback.
+
+The same run can carry a dependent receipt. Given a proof of [`Command.Verify`](../../Sonatina/Sequent/Verify.lean) and evidence for its machine, [`Command.Verify.run`](../../Sonatina/Sequent/Verify.lean) follows the run to recover the witness for its outcome. The [verification rules](verification.md#verifying-loops-and-aborts) explain what each back edge must prove and how a caller retains a frame.
+
 ### What does a request guarantee?
 
 [`Command.perform`](../../Sonatina/Sequent.lean) supplies the operation, its evaluated argument and a continuation for replies. In a [`LawfulModel`](../../Sonatina/Sequent.lean) the chosen equivalence `M.Rel` respects binding and pointwise agreement of continuations. The monad laws hold up to this equivalence. The algebraicity law [`LawfulModel.effOpBind`](../../Sonatina/Sequent.lean) lets the evaluator move a following bind into every reply continuation.
@@ -131,10 +165,10 @@ Command L Δ Γ      → Env V Γ → M.Comp (ExitVal V Δ)
 | [`LawfulModel.pure`](../../Sonatina/Sequent.lean) | A result, given proof that the signature has no effect symbols | Equality |
 | [`LawfulModel.free`](../../Sonatina/Sequent.lean) | A tree with a [`Request`](../../Sonatina/Sequent.lean) at each internal node | [`Free.Agreement`](../../Prelude/Container/Free.lean) matches requests in order, recurses at every possible reply and compares leaves by equality. |
 
-**The free interpretation determines execution.** [`Model.fold`](../../Sonatina/Sequent.lean) interprets returns with `ret` and requests with `effOp`. With `F = Model.free L M.ValBase M.pureOp`, the fold equation for commands ([`Command.evalFold`](../../Sonatina/Sequent.lean)) gives
+**Acyclic execution factors through the free tree.** [`Model.fold`](../../Sonatina/Sequent.lean) interprets returns with `ret` and requests with `effOp`. Given `ha : d.isAcyclic`, [`Command.evalFree`](../../Sonatina/Sequent.lean) specializes [`Command.evalAcyclic`](../../Sonatina/Sequent.lean) to the free model. With `F = Model.free L M.ValBase M.pureOp`, the fold equation for commands ([`Command.evalFold`](../../Sonatina/Sequent.lean)) gives
 
 ```text
-M.Rel (M.fold (d.eval F ρ)) (d.eval M.toModel ρ)
+M.Rel (M.fold (d.evalAcyclic F ha ρ)) (d.evalAcyclic M.toModel ha ρ)
 ```
 
 This holds for any lawful M and environment ρ. [`Consumer.evalFold`](../../Sonatina/Sequent.lean) also quantifies over the value offered to the consumer. The free tree retains even the requests whose replies the receiver discards.
@@ -160,7 +194,9 @@ example (A : Ty HeapSig.Base) : Command HeapSig [.sum A .one] [Key] :=
 
 Purity is a property of a term. [`Consumer.isPure`](../../Sonatina/Sequent.lean) and [`Command.isPure`](../../Sonatina/Sequent.lean) require every subtree to be free of `perform`, including both arms of a case. A command can satisfy this criterion in a signature containing effects. [`Command.decidePure`](../../Sonatina/Sequent.lean) checks the syntax without interpreting any symbol. [`Regions.pressure`](../../Sonatina/Checks/Sequent.lean) distinguishes purity from being a structural value. For a signature without effect symbols, [`Command.pureOf`](../../Sonatina/Sequent.lean) provides the proof for every command.
 
-Given `h : d.isPure`, [`Command.runPure`](../../Sonatina/Sequent.lean) computes the full exit sum from V and the pure functions. [`Command.evalRunPure`](../../Sonatina/Sequent.lean) relates evaluation in M to returning this sum with `M.ret`. [`ExitVal.get`](../../Sonatina/Sequent.lean) extracts the payload for a single exit.
+[`Command.isAcyclic`](../../Sonatina/Sequent.lean) excludes loops independently of requests. [`Command.decideAcyclic`](../../Sonatina/Sequent.lean) and the purity test distinguish a [pure loop](../../Sonatina/Checks/Iteration.lean) from an [acyclic storage command](../../SonatinaExamples/Checks/Storage.lean). [`Command.straight`](../../Sonatina/Sequent.lean) combines the proofs into [`Command.isStraight`](../../Sonatina/Sequent.lean), whose evidence follows the branches and joins of the command. Both restrictions erase at runtime.
+
+Given `h : d.isStraight`, [`Command.runPure`](../../Sonatina/Sequent.lean) computes the full exit sum from V and the pure functions. [`Command.evalRunPure`](../../Sonatina/Sequent.lean) relates evaluation in M to returning this sum with `M.ret`. [`ExitVal.get`](../../Sonatina/Sequent.lean) extracts the payload for a single exit.
 
 The command interface [`interaction`](../../Sonatina/Sequent.lean) has environments as shapes and exit sums as responses. Following [Aberlé](#sources), a dependent specification ([`DepPoly`](../../Prelude/Container/Section.lean)) S supplies admissions and postconditions. Write \(d \models S\) for [`Evidence`](../../Prelude/Container/Section.lean) of satisfaction.
 
@@ -206,7 +242,7 @@ Reduction returns a thinned command. A discard keeps only the consumer body. In 
 
 ### Why substitution preserves the answer
 
-Write \(x \simeq_M y\) for `M.Rel x y` in a lawful model M. For \(s:\mathrm{Sub}(L,\Gamma,\Theta)\), [`Sub.env`](../../Sonatina/Sequent.lean) interprets replacements in an environment for Θ to obtain one for Γ. Dividing the substitution and interpreting each part gives the same two environments as interpreting first and projecting along the original cover.
+Write \(x \simeq_M y\) for `M.Rel x y` in a lawful Elgot model M. For \(s:\mathrm{Sub}(L,\Gamma,\Theta)\), [`Sub.env`](../../Sonatina/Sequent.lean) interprets replacements in an environment for Θ to obtain one for Γ. Dividing the substitution and interpreting each part gives the same two environments as interpreting first and projecting along the original cover.
 
 [`Producer.substSound`](../../Sonatina/Sequent.lean) gives equality of values. [`Consumer.evalSubst`](../../Sonatina/Sequent.lean) and [`Command.evalSubst`](../../Sonatina/Sequent.lean) give agreement of computations. For every command d and environment ρ,
 
@@ -215,11 +251,11 @@ $$
 \mathrm{eval}_M(d[s],\rho).
 $$
 
-[`Command.reduceSound`](../../Sonatina/Sequent.lean) compares the original behavior with evaluation on `d.reduce.thin.select ρ` for every exit interface, including an effectful command returning through its second exit ([`Regions.reduceEffect`](../../Sonatina/Checks/Sequent.lean)). For the opening example Lean checks both input orders ([`Exchange.once`](../../Sonatina/Checks/Sequent.lean), [`Exchange.twice`](../../Sonatina/Checks/Sequent.lean)) and refutes a wrong one ([`Exchange.wrongOrder`](../../Sonatina/Checks/Sequent.lean)). Given purity proofs for both endpoints, [`Command.reduceVerified`](../../Sonatina/Sequent.lean) uses free agreement to transport the dependent postcondition at each admission.
+[`Command.reduceSound`](../../Sonatina/Sequent.lean) compares the original behavior with evaluation on `d.reduce.thin.select ρ` for every exit interface, including an effectful command returning through its second exit ([`Regions.reduceEffect`](../../Sonatina/Checks/Sequent.lean)). For the opening example Lean checks both input orders ([`Exchange.once`](../../Sonatina/Checks/Sequent.lean), [`Exchange.twice`](../../Sonatina/Checks/Sequent.lean)) and refutes a wrong one ([`Exchange.wrongOrder`](../../Sonatina/Checks/Sequent.lean)). Given pure, acyclic endpoints, [`Command.reduceVerified`](../../Sonatina/Sequent/Rel.lean) uses equality of the exact returned exit and payload to transport the dependent postcondition at each admission.
 
 ## Rewriting joins
 
-These laws hold in every lawful model at every environment. The equations suppress the input covers and projections.
+These laws hold in every lawful Elgot model at every environment. The equations suppress the input covers and projections.
 
 ```text
 join ⟨p | here⟩ k         ≈ ⟨p | k⟩
@@ -282,12 +318,13 @@ Each pair, cut, join, case and request stores one routing choice per free input.
 
 The following constraints guide future extensions.
 
-- **Loops.** Keep the body closed over its declared iteration inputs. Evaluate invariant producers outside and route retained values explicitly around the body. Otherwise substituting into the body could turn one computation into work on every iteration. [Kondyrev and Spivak’s bypass construction](#sources) motivates this interface. A loop rule, its substitution law and a graphical interpretation in \(\mathrm{Int}(\mathrm{Poly}_\star)\) remain open.
+- **Loops.** [Kondyrev and Spivak’s bypass construction](#sources) motivates carrying invariants outside the closed body. A graphical interpretation of the back edge and its bypasses in \(\mathrm{Int}(\mathrm{Poly}_\star)\) remains open. The EVM backend accepts acyclic inputs and has no loop or abort lowering.
 - **Independence.** A separate algebra of effect grades could summarize regions and access modes. Its independence judgments must imply `Commutes` for the admitted operands and model. [Lawrence, Appendix B.6](#sources) warns that even distinct addresses can give different results when protection faults are observable.
-- **Checked arithmetic.** A proposed `add_overflow : U256 ⊗ U256 → U256 ⊕ 1` would return a sum from a total pure operation. An explicit `caseSum` would direct the failure path. This follows [Lawrence’s treatment of exception tests in Appendix B.7](#sources). Any trapping implementation must justify when speculation is safe.
+- **Checked arithmetic.** The [guarded sum](../../Sonatina/Checks/Iteration.lean) uses a total pure addition with a sum result and an explicit failure branch, following [Lawrence, Appendix B.7](#sources). A trapping implementation must justify when speculation is safe.
 
 ## Sources
 
+- Jad Ghalayini and Neel Krishnaswami, [*The Denotational Semantics of SSA*](https://arxiv.org/pdf/2411.09347v2#page=35), arXiv:2411.09347v2 (2024), §5.1 Definitions 5.5–5.6 and Proposition 5.7, §6.1 on state and §6.2 on traces.
 - Conor McBride, [*Everybody’s Got To Be Somewhere*](https://arxiv.org/pdf/1807.04085#page=8), MSFP 2018, §§5–6, pp. 60–61 on covers, coproducts of thinnings and relevant pairing.
 - A. J. Rouvoet, [*Correct by Construction Language Implementations*](https://doi.org/10.4233/uuid:f0312839-3444-41ee-9313-b07b21b59c11), TU Delft dissertation (2021), §4.2 pp. 72–74, §4.4 pp. 79–80 and §4.5 pp. 82–86 on co-de Bruijn syntax, predicates and environment splitting.
 - Schuster, Müller, Ostermann and Brachthäuser, [*Compiling Classical Sequent Calculus to Stock Hardware: The Duality of Compilation*](https://pl.cs.uni-tuebingen.de/publications/schuster25compiling.pdf#page=6), OOPSLA 2025, extended report §2.1 Figs. 1–2 and §§2.2.1–2.2.2 on judgments, case contexts and principal cuts.

@@ -8,18 +8,18 @@ open Sonatina.Sequent Sonatina.Sequent.Exchange
 open Structural
 
 private abbrev Tag : Ty Structural.Base := .sum .one .one
-private abbrev Term := Command Structural [Pair Tag] [Tag, Tag]
+private abbrev Term := Acyclic Structural [Pair Tag] [Tag, Tag]
 private abbrev Sibling := Consumer Structural .one [Pair Tag] [Tag, Tag]
 private abbrev Hit := (d : Term) × Site valBase d
 
 private def terminal : Term :=
-  .cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) (swap Tag)
+  ⟨.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) (swap Tag), trivial⟩
 
-private def branch (left : Sibling) (right : Term) : Term :=
-  .cut (.inr .unit) (.right (.right .nil)) (.caseSum left (.diag _) (.drop right))
+private def branch (left : Sibling) (hl : left.isAcyclic) (right : Term) : Term :=
+  ⟨.cut (.inr .unit) (.right (.right .nil)) (.caseSum left (.diag _) (.drop right.val)), hl, right.property⟩
 
 private def wrap (x : Term) : Term :=
-  .join (.cut .unit .nil (.covar .here)) (.right (.right .nil)) (.drop x)
+  ⟨.join (.cut .unit .nil (.covar .here)) (.right (.right .nil)) (.drop x.val), trivial, x.property⟩
 
 private def bit : Val valBase Tag → Nat
   | .inl _ => 0
@@ -36,7 +36,7 @@ private def certified (x : Hit) : Term :=
 @[noinline] private def track (label : String) (x y : Sibling) : Bool :=
   withPtrEq x y (fun _ => dbgTrace label (fun _ => true)) (fun _ => rfl)
 
-private def checkArms (left : Sibling) : Nat → Term → Bool
+private def checkArms (left : Sibling) : Nat → Command Structural [Pair Tag] [Tag, Tag] → Bool
   | 0, _ => true
   | n + 1, .cut (@Producer.inr _ .one .one [] .unit) (.right (.right .nil)) (.caseSum l (.both (.both .nil)) (.drop r)) =>
     track "copied left arm" left l && checkArms left n r
@@ -57,18 +57,19 @@ private def checkArms (left : Sibling) : Nat → Term → Bool
   target.get
 
 private def trial (depth size : Nat) : IO Unit := do
-  let left : Sibling := .drop (size.repeat wrap terminal)
-  let d := depth.repeat (branch left) terminal
+  let skipped := size.repeat wrap terminal
+  let left : Sibling := .drop skipped.val
+  let d := depth.repeat (branch left skipped.property) terminal
   let label := s!"{depth} {size}"
   let batch := Array.replicate (8192 / depth) d
   let hits ← stage s!"{label} find" (fun x => (find x).map fun s => (⟨x, s⟩ : Hit)) batch
   let sites ← hits.mapM fun
     | some s => pure s
     | none => throw (IO.userError "missing exchange")
-  let rebuilt ← stage s!"{label} plug" (fun x => x.2.plug (.covar .here)) sites
+  let rebuilt ← stage s!"{label} plug" (fun x => x.2.plug ⟨.covar .here, trivial⟩) sites
   let terms ← stage s!"{label} certify" certified sites
   let answer := fun x : Term =>
-    let xy := Structural.run x ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩
+    let xy := Structural.run x.val x.property ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩
     (bit xy.1, bit xy.2)
   unless answer d == (1, 0) do throw (IO.userError "expected exchange")
   -- Exercise selection outside the timed phases, charging for a remaining exchange.
@@ -77,10 +78,10 @@ private def trial (depth size : Nat) : IO Unit := do
   let chosen := select valBase pureOp noEff admit observe found (some (.isTrue proof))
     (fun t => if (find (V := valBase) t).isSome then 1 else 0)
   for t in (rebuilt ++ terms).push chosen.winner.term do
-    unless answer t == (0, 1) && checkArms left depth t do
+    unless answer t == (0, 1) && checkArms left depth t.val do
       throw (IO.userError "incorrect replacement")
   -- Same shape as the retained sibling, freshly constructed outside the timed phases.
-  unless track "fresh left arm" left (.drop (wrap ((size - 1).repeat wrap terminal))) do
+  unless track "fresh left arm" left (.drop (wrap ((size - 1).repeat wrap terminal)).val) do
     throw (IO.userError "missing control")
 
 def main : IO Unit := do

@@ -1,3 +1,4 @@
+import Sonatina.Sequent.Rel
 import Sonatina.Core.Choice
 import Backend.Evm.Lower
 
@@ -27,7 +28,7 @@ inductive Ops : Ty Unit → Ty Unit → Type where
   | f : Ops T T
 
 abbrev L : Sig := ⟨Unit, Ops, fun _ _ => Empty⟩
-abbrev Term := Command L [T] [T, Flag]
+abbrev Term := Acyclic L [T] [T, Flag]
 abbrev V (_ : L.Base) := Nat
 
 def noEff : NoEff L := fun o => nomatch o
@@ -42,7 +43,7 @@ def ops : PureOp L V
   | _, _, .f, x => wrap256 (6 + wrap256 (Nat.mul scale x))
 
 def run (d : Term) (ρ : Env V [T, Flag]) : Nat :=
-  ExitVal.get (d.runPure V ops (d.pureOf noEff) ρ)
+  ExitVal.get (d.val.runPure V ops (d.val.straightOf noEff d.property) ρ)
 
 def tests : Contextual.Tests Term Nat := ⟨Env V [T, Flag], fun ρ d => run d ρ⟩
 
@@ -60,27 +61,27 @@ private def reuse {D : Ctx Unit} (p q : WordExpr) : Command L (T :: D) [T, Flag]
 private def finish : Consumer L T [T] [] :=
   .muTilde (.cut (.prim .f .var) (.left .nil) (.covar .here))
 
-private def tail (d : Command L [T, T] [T, Flag]) : Term :=
-  .join d (.left (.left .nil)) finish
+private def tail (d : Command L [T, T] [T, Flag]) (hd : d.isAcyclic) : Term :=
+  ⟨.join d (.left (.left .nil)) finish, hd, trivial⟩
 
 def unshared : Term :=
-  fork (.prim .f (.prim .g (.prim .h .var))) (.prim .f (.prim .g' (.prim .h .var)))
+  ⟨fork (.prim .f (.prim .g (.prim .h .var))) (.prim .f (.prim .g' (.prim .h .var))), trivial, trivial⟩
 
 def reuseOnly : Term :=
-  reuse (.prim .f (.prim .g .var)) (.prim .f (.prim .g' .var))
+  ⟨reuse (.prim .f (.prim .g .var)) (.prim .f (.prim .g' .var)), trivial, trivial⟩
 
 def tailOnly : Term :=
-  tail (fork (.prim .g (.prim .h .var)) (.prim .g' (.prim .h .var)))
+  tail (fork (.prim .g (.prim .h .var)) (.prim .g' (.prim .h .var))) ⟨trivial, trivial⟩
 
-def shared : Term := tail (reuse (.prim .g .var) (.prim .g' .var))
+def shared : Term := tail (reuse (.prim .g .var) (.prim .g' .var)) ⟨trivial, trivial⟩
 
 section Transformations
 
-variable (M : LawfulModel L) (ρ : Env M.ValBase [T, Flag])
+variable (M : LawfulElgotModel L) (ρ : Env M.ValBase [T, Flag])
 
 /-- Move the common input computation across the case, with both suffixes in place. -/
 theorem reuseCorrect :
-    M.Rel (unshared.eval M.toModel ρ) (reuseOnly.eval M.toModel ρ) := by
+    M.Rel (unshared.val.eval M.toElgotModel ρ) (reuseOnly.val.eval M.toElgotModel ρ) := by
   have move := Command.cutCase M (.prim .h .var) (.left (.right .nil))
     (.var (L := L) (A := Flag)) (.left .nil) (arm (D := []) (.prim .f (.prim .g .var)))
     (arm (.prim .f (.prim .g' .var))) ρ
@@ -88,7 +89,7 @@ theorem reuseCorrect :
 
 /-- Peel the final operation in each arm and factor the common handler. -/
 theorem tailCorrect :
-    M.Rel (unshared.eval M.toModel ρ) (tailOnly.eval M.toModel ρ) := by
+    M.Rel (unshared.val.eval M.toElgotModel ρ) (tailOnly.val.eval M.toElgotModel ρ) := by
   have factor := Command.factorJoin M (.var (L := L) (A := Flag)) (.right (.left .nil))
     (arm (.prim .g (.prim .h .var))) (arm (.prim .g' (.prim .h .var)))
     (.left .nil) finish ρ
@@ -101,7 +102,7 @@ theorem tailCorrect :
 
 /-- Reuse the input computation under the handler already factored out. -/
 theorem sharedCorrect :
-    M.Rel (unshared.eval M.toModel ρ) (shared.eval M.toModel ρ) := by
+    M.Rel (unshared.val.eval M.toElgotModel ρ) (shared.val.eval M.toElgotModel ρ) := by
   refine M.trans (tailCorrect M ρ) ?_
   have move := Command.cutCase M (.prim .h .var) (.left (.right .nil))
     (.var (L := L) (A := Flag)) (.left .nil) (arm (D := [T]) (.prim .g .var)) (arm (.prim .g' .var)) ρ
@@ -110,15 +111,13 @@ theorem sharedCorrect :
 
 end Transformations
 
-private def model : LawfulModel L := LawfulModel.pure L V ops noEff
+private abbrev model := LawfulElgotModel.observe L V ops
 
 private theorem agrees {d e : Term}
-    (eq : ∀ ρ, model.Rel (d.eval model.toModel ρ) (e.eval model.toModel ρ)) :
-    Contextual.Equivalent tests d e := by
-  intro ρ
-  apply congrArg (ExitVal.get (A := T) (V := V))
-  exact model.trans (model.symm (d.evalRunPure model (d.pureOf noEff) ρ))
-    (model.trans (eq ρ) (e.evalRunPure model (e.pureOf noEff) ρ))
+    (eq : ∀ ρ, model.Rel (d.val.eval model.toElgotModel ρ) (e.val.eval model.toElgotModel ρ)) :
+    Contextual.Equivalent tests d e :=
+  fun ρ => congrArg (ExitVal.get (A := T) (V := V)) (Command.runPureEq V ops
+    (d.val.straightOf noEff d.property) (e.val.straightOf noEff e.property) ρ (eq ρ))
 
 def alternatives : List (Candidate tests unshared) :=
   [⟨reuseOnly, agrees (reuseCorrect model)⟩, ⟨tailOnly, agrees (tailCorrect model)⟩,
@@ -159,7 +158,7 @@ def compilePure : Lower.Compiler (L := L) ops
 
 /-- A one-byte immediate suffices for this candidate pool. -/
 def lower (d : Term) :=
-  Lower.compile (L := L) (ops := ops) compilePure byte d (d.pureOf noEff)
+  Lower.compile (L := L) (ops := ops) compilePure byte d.val (d.val.straightOf noEff d.property)
 
 def emit (d : Term) : Option (List Opcode) :=
   (lower d).bind fun p => assemble p.fragment

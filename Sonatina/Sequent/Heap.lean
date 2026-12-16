@@ -40,8 +40,6 @@ abbrev HeapModel := LawfulModel.free HeapSig HeapVal HeapPure.eval
 
 abbrev Cell := Sigma (Val HeapVal)
 
-deriving instance DecidableEq for Ty
-
 /-- The right tag reports an owned cell with the wrong payload type. -/
 def Cell.read (A : Ty Unit) (x : Cell) : Val HeapVal (.sum A .one) :=
   if e : x.1 = A then Sum.inl (Eq.rec (motive := fun B _ => Val HeapVal B) x.2 e)
@@ -65,9 +63,9 @@ def lowerRequests {X : Type u} :
   | .request ⟨HeapEff.publish (A := A), v⟩ k, log =>
     lowerRequests (k ()) (⟨A, v⟩ :: log)
 
-def Command.lower {D Γ : Ctx Unit} (d : Command HeapSig D Γ) (ρ : Env HeapVal Γ) :
+def Command.lower {D Γ : Ctx Unit} (d : Command HeapSig D Γ) (ha : d.isAcyclic) (ρ : Env HeapVal Γ) :
     Free (Heap.container Nat Cell) (ExitVal HeapVal D × List Cell) :=
-  lowerRequests (d.eval HeapModel.toModel ρ) []
+  lowerRequests (d.evalFree HeapVal HeapPure.eval ha ρ) []
 
 private theorem lowerCongr {X : Type u} {x y : Free (Eff HeapSig HeapVal) X}
     (h : Free.Agreement x y) (log : List Cell) :
@@ -87,8 +85,9 @@ private theorem lowerCongr {X : Type u} {x y : Free (Eff HeapSig HeapVal) X}
 /-- Agreement in the free model survives lowering, including the order
 of publications on each successful exit. -/
 theorem Command.lowerAgreement {D Γ : Ctx Unit} {d e : Command HeapSig D Γ} {ρ : Env HeapVal Γ}
-    (h : HeapModel.Rel (d.eval HeapModel.toModel ρ) (e.eval HeapModel.toModel ρ)) :
-    Free.Agreement (d.lower ρ) (e.lower ρ) :=
+    {ha : d.isAcyclic} {hb : e.isAcyclic}
+    (h : HeapModel.Rel (d.evalFree HeapVal HeapPure.eval ha ρ) (e.evalFree HeapVal HeapPure.eval hb ρ)) :
+    Free.Agreement (d.lower ha ρ) (e.lower hb ρ) :=
   lowerCongr h []
 
 end Sonatina.Sequent
@@ -97,7 +96,7 @@ namespace Sonatina.Binding.Thinned
 open Sonatina.Sequent
 
 /-- A pass may shrink the input support while preserving the caller's interface. -/
-def lower {D Γ : Ctx Unit} (d : Thinned (Command HeapSig D) Γ) (ρ : Env HeapVal Γ) :=
-  d.term.lower (d.thin.select ρ)
+def lower {D Γ : Ctx Unit} (d : Thinned (Acyclic HeapSig D) Γ) (ρ : Env HeapVal Γ) :=
+  d.term.val.lower d.term.property (d.thin.select ρ)
 
 end Sonatina.Binding.Thinned

@@ -34,6 +34,7 @@ syntax. The ABI, primitive results and individual pair components must
 fit one slot. A pair operand uses two slots at the primitive boundary. -/
 def pack {B : Type u} (A : Ty B) : Val V A → Nat :=
   match A with
+  | .zero => PEmpty.elim
   | .base _ => id
   | .one => fun _ => 0
   | .sum _ _ => Sum.elim (fun _ => 0) (fun _ => 1)
@@ -915,37 +916,38 @@ mutual
   private def consumer {α : Type} (compiler : PureCompiler (L := L) ops)
       (effects : EffectCompiler rt) (width : Fin 32) :
       {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) →
-      Bool → (Demand rt A Γ D (fun ρ => k.eval (Model.free L V ops) ρ.2 ρ.1) → Search α) → Search α
-    | _, _, _, .covar i, adj, done =>
+      (ha : k.isAcyclic) → Bool → (Demand rt A Γ D (fun ρ => k.evalFree V ops ha ρ.2 ρ.1) → Search α) → Search α
+    | _, _, _, .covar i, _, adj, done =>
       .more fun _ => done (.use (transfer rt width i adj))
-    | _, _, _, .muTilde d, adj, done => .more fun _ =>
-      command compiler effects width d adj fun x => .more fun _ => done (.use x)
-    | _, _, _, .drop d, adj, done => .more fun _ =>
-      command compiler effects width d adj fun x => .more fun _ =>
+    | _, _, _, .muTilde d, ha, adj, done => .more fun _ =>
+      command compiler effects width d ha adj fun x => .more fun _ => done (.use x)
+    | _, _, _, .drop d, ha, adj, done => .more fun _ =>
+      command compiler effects width d ha adj fun x => .more fun _ =>
         done (.discard x.block (fun _ ρ => x.sound ρ))
-    | _, _, _, .caseSum l c r, adj, done => .more fun _ =>
-      consumer compiler effects width l false fun a => .more fun _ =>
-        consumer compiler effects width r adj fun b => resume done (choice width a c b)
-    | _, _, _, .split _, _, _ => .done none
+    | _, _, _, .caseSum l c r, ha, adj, done => .more fun _ =>
+      consumer compiler effects width l ha.1 false fun a => .more fun _ =>
+        consumer compiler effects width r ha.2 adj fun b => resume done (choice width a c b)
+    | _, _, _, .absurd, _, _, _ | _, _, _, .split _, _, _, _ => .done none
 
   private def command {α : Type} (compiler : PureCompiler (L := L) ops)
       (effects : EffectCompiler rt) (width : Fin 32) :
       {D Γ : Ctx L.Base} → (d : Command L D Γ) →
-      Bool → (Lowered rt Γ D (d.eval (Model.free L V ops)) → Search α) → Search α
-    | _, _, .cut p w k, adj, done => .more fun _ =>
-      consumer compiler effects width k adj fun target =>
+      (ha : d.isAcyclic) → Bool → (Lowered rt Γ D (d.evalFree V ops ha) → Search α) → Search α
+    | _, _, .cut p w k, ha, adj, done => .more fun _ =>
+      consumer compiler effects width k ha adj fun target =>
         let c := target.receive
         .more fun _ => producer compiler p w .word c.block fun x => .more fun _ =>
           done (feed x _ (fun ρ => c.sound (p.evalVal V ops (w.split ρ).1, (w.split ρ).2)))
-    | _, _, .join d w k, adj, done => .more fun _ =>
-      command compiler effects width d true fun x => .more fun _ =>
-        consumer compiler effects width k adj fun y => resume done (joinCut w x y.receive)
-    | _, _, .perform (B := B) op p w k, adj, done =>
+    | _, _, .join d w k, ha, adj, done => .more fun _ =>
+      command compiler effects width d ha.1 true fun x => .more fun _ =>
+        consumer compiler effects width k ha.2 adj fun y => resume done (joinCut w x y.receive)
+    | _, _, .loop _ _, _, _, _ => .done none
+    | _, _, .perform (B := B) op p w k, ha, adj, done =>
       if singleSlot B then
         match effects op _ with
         | none => .done none
         | some u => .more fun _ =>
-          consumer compiler effects width k adj fun target =>
+          consumer compiler effects width k ha adj fun target =>
             let c := target.after u.reply
             .more fun _ => producer compiler p w u.args (c.val.before u.code u.gas) fun x =>
               .more fun _ => done (feed x _ fun ρ =>
@@ -1027,13 +1029,14 @@ private def close (b : Block 0) (f : CallData → Container.Free (Eff L V) (Nat 
       obtain ⟨dst, ref', ch, g, le, path⟩ := sound (assemble_placed asm) True.intro rfl cd run ref
       exact ⟨g, dst, le, path, ref', ch⟩
 
-/-- Lower a single-word-returning command against the supplied primitive
-contracts. Unsupported syntax, live exits and fall-through fail closed. -/
+/-- Lower an acyclic single-word-returning command against the supplied
+primitive contracts. Acyclicity is erased. Unsupported syntax, live exits
+and fall-through fail closed. -/
 def compileState (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler rt)
-    (width : Fin 32) (input : Input Γ) {a : L.Base} (d : Command L [.base a] Γ) :
-    Option (StateProgram rt (fun cd => d.eval (Model.free L V ops) (input.read cd))) := do
+    (width : Fin 32) (input : Input Γ) {a : L.Base} (d : Command L [.base a] Γ) (ha : d.isAcyclic) :
+    Option (StateProgram rt (fun cd => d.evalFree V ops ha (input.read cd))) := do
   guard (Γ.all singleSlot)
-  let x ← (command compiler effects width d false (fun x => .done (some x))).run
+  let x ← (command compiler effects width d ha false (fun x => .done (some x))).run
   let b := x.block.before input.code input.gas
   close b _ (by
     intro code p hits adj cd sent z sent' st run ref
@@ -1055,12 +1058,12 @@ private def silent (L : Sig) : Runtime L Unit Unit where
 private def unaryOnly (compiler : Compiler (L := L) ops) : PureCompiler (L := L) ops :=
   fun op h => (compiler op h).map fun u => ⟨.word, u.code, u.gas, u.sound⟩
 
-/-- Lower a pure, single-word-returning command for a supplied input ABI.
+/-- Lower a pure acyclic command returning one word for the supplied ABI.
 Unsupported terms and unresolved exits have no compiled program. -/
 def compilePureWith (compiler : PureCompiler (L := L) ops) (width : Fin 32) (input : Input Γ)
-    {a : L.Base} (d : Command L [.base a] Γ) (hd : d.isPure) :
+    {a : L.Base} (d : Command L [.base a] Γ) (hd : d.isStraight) :
     Option (Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd)))) := do
-  let p ← compileState (rt := silent L) compiler (fun _ _ => none) width input d
+  let p ← compileState (rt := silent L) compiler (fun _ _ => none) width input d (d.acyclicOfStraight hd)
   return ⟨p.fragment, p.gas, by
     intro code asm cd st
     have run := Container.Machine.runCongr (d.evalRunPure (LawfulModel.free L V ops) hd (input.read cd))
@@ -1072,14 +1075,14 @@ def compilePureWith (compiler : PureCompiler (L := L) ops) (width : Fin 32) (inp
 
 /-- Specialize pure lowering to one-word primitive operands. -/
 def compileWith (compiler : Compiler (L := L) ops) (width : Fin 32) (input : Input Γ)
-    {a : L.Base} (d : Command L [.base a] Γ) (hd : d.isPure) :
+    {a : L.Base} (d : Command L [.base a] Γ) (hd : d.isStraight) :
     Option (Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd)))) :=
   compilePureWith (unaryOnly compiler) width input d hd
 
 /-- End-to-end elimination rule for partial lowering and assembly. The
 bound comes from the very program whose emission succeeded. -/
 theorem compileWith_sound (compiler : Compiler (L := L) ops) (width : Fin 32) (input : Input Γ)
-    {a : L.Base} (d : Command L [.base a] Γ) (hd : d.isPure)
+    {a : L.Base} (d : Command L [.base a] Γ) (hd : d.isStraight)
     (ok : (compileWith compiler width input d hd).bind (fun p => assemble p.fragment) = some code)
     (cd : CallData) (st : Nat → Nat) :
     ∃ g, g ≤ ((compileWith compiler width input d hd).map Program.gas).getD 0 ∧
@@ -1119,7 +1122,7 @@ def wordFlag {S : Type u} {a : S} : Input [.base a, .sum .one .one] where
 
 /-- Compile using the two-argument calldata convention. -/
 def compile (compiler : Compiler (L := L) ops) (width : Fin 32) {a b : L.Base}
-    (d : Command L [.base b] [.base a, .sum .one .one]) (hd : d.isPure) :=
+    (d : Command L [.base b] [.base a, .sum .one .one]) (hd : d.isStraight) :=
   compileWith compiler width wordFlag d hd
 
 end Sonatina.Typed.Lower

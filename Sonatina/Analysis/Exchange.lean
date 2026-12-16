@@ -21,29 +21,33 @@ open Prelude Sonatina.Binding Sonatina.Contextual
 variable {L : Sig} {A B : Ty L.Base} {Γ Δ Θ : Ctx L.Base}
 
 abbrev Pair {Base : Type s} (A : Ty Base) := Ty.tensor A A
-abbrev Handler (L : Sig) (A : Ty L.Base) := Consumer L (Pair A) [Pair A] []
+abbrev Handler (L : Sig) (A : Ty L.Base) := {k : Consumer L (Pair A) [Pair A] [] // k.isAcyclic}
 
 /-- The right occurrence supplies the first output field. -/
-@[match_pattern] def swap (A : Ty L.Base) : Handler L A :=
+@[match_pattern] def swap (A : Ty L.Base) : Consumer L (Pair A) [Pair A] [] :=
   .split (.cut (.pair .var (.right (.left .nil)) .var) (.left (.left .nil)) (.covar .here))
+
+private abbrev answer (V : L.Base → Type v) (f : PureOp L V) (h : NoEff L)
+    (d : Acyclic L [Pair A] Γ) :=
+  d.val.runPure V f (d.val.straightOf h d.property)
 
 /-- The carrier V indexes the proof. At every interpretation of the pure
 operations in a signature without effects, the run visits the hole with a
 particular pair or bypasses it for every filler. Only the plug function is live. -/
-structure Site (V : L.Base → Type v) (d : Command L [Pair A] Γ) where
-  plug : Handler L A → Command L [Pair A] Γ
-  rebuild : plug (swap A) = d
+structure Site (V : L.Base → Type v) (d : Acyclic L [Pair A] Γ) where
+  plug : Handler L A → Acyclic L [Pair A] Γ
+  rebuild : plug ⟨swap A, trivial⟩ = d
   reaches : PureOp L V → NoEff L → Env V Γ → Val V (Pair A) → Prop
   visit : ∀ f h ρ xy, reaches f h ρ xy → ∀ k,
-    (plug k).runPure V f ((plug k).pureOf h) ρ = k.runPure V f (k.pureOf h) All.nil xy
+    answer V f h (plug k) ρ = k.val.runPure V f (k.val.straightOf h k.property) All.nil xy
   cover : ∀ f h ρ, (∃ xy, reaches f h ρ xy) ∨ ∀ k,
-    (plug k).runPure V f ((plug k).pureOf h) ρ = d.runPure V f (d.pureOf h) ρ
+    answer V f h (plug k) ρ = answer V f h d ρ
 
 variable {V : L.Base → Type v}
 
 private def here (p : Producer L (Pair A) Γ) (w : Cover Γ [] Θ) :
-    Site V (.cut p w (swap A)) where
-  plug := fun k => .cut p w k
+    Site V ⟨.cut p w (swap A), trivial⟩ where
+  plug := fun k => ⟨.cut p w k.val, k.property⟩
   rebuild := rfl
   reaches := fun f _ ρ xy => p.evalVal V f (w.split ρ).1 = xy
   visit := fun _ _ _ _ e _ => e ▸ rfl
@@ -53,20 +57,23 @@ private def here (p : Producer L (Pair A) Γ) (w : Cover Γ [] Θ) :
 -- the same exit context. Specialize to the singleton only in the proofs.
 private def right {D : Ctx L.Base} (e : D = [Pair A]) (p : Producer L (.sum B .one) Γ)
     {U W : Ctx L.Base} (w : Cover Γ Δ Θ) (l : Consumer L B D U)
-    (c : Cover U W Δ) {d : Command L D W}
+    (hl : l.isAcyclic) (c : Cover U W Δ) {d : Acyclic L D W}
     (s : Site V (A := A) (Γ := W) (e ▸ d)) :
-    Site V (A := A) (Γ := Θ) (e ▸ Command.cut p w (.caseSum l c (.drop d))) where
-  plug := fun k => e ▸ Command.cut p w (.caseSum l c (.drop (e.symm ▸ s.plug k)))
+    Site V (A := A) (Γ := Θ) (e ▸ (⟨.cut p w (.caseSum l c (.drop d.val)), hl, d.property⟩ : Acyclic L D Θ)) where
+  plug := fun k =>
+    let inner : Acyclic L D W := e.symm ▸ s.plug k
+    e ▸ (⟨.cut p w (.caseSum l c (.drop inner.val)), hl, inner.property⟩ : Acyclic L D Θ)
   rebuild := by
     cases e
-    exact congrArg (fun x => Command.cut p w (.caseSum l c (.drop x))) s.rebuild
+    exact congrArg (fun x : Acyclic L [Pair A] W =>
+      (⟨.cut p w (.caseSum l c (.drop x.val)), hl, x.property⟩ : Acyclic L [Pair A] Θ)) s.rebuild
   reaches := fun f h ρ xy =>
     let r := w.split ρ
     p.evalVal V f r.1 = Sum.inr ⟨⟩ ∧ s.reaches f h (c.split r.2).2 xy
   visit := by
     cases e
     intro f h ρ xy hit k
-    dsimp only [Command.runPure]
+    dsimp only [answer, Command.runPure]
     rw [hit.1]
     exact s.visit f h _ _ hit.2 k
   cover := by
@@ -76,7 +83,7 @@ private def right {D : Ctx L.Base} (e : D = [Pair A]) (p : Producer L (.sum B .o
     | inl x =>
       right
       intro k
-      dsimp only [Command.runPure]
+      dsimp only [answer, Command.runPure]
       rw [tag]
       rfl
     | inr x =>
@@ -87,37 +94,40 @@ private def right {D : Ctx L.Base} (e : D = [Pair A]) (p : Producer L (.sum B .o
       | inr same =>
         right
         intro k
-        dsimp only [Command.runPure]
+        dsimp only [answer, Command.runPure]
         rw [tag]
         exact same k
 
 -- A tag command can take a different exit and bypass the entire case.
-private def joined {D : Ctx L.Base} (e : D = [Pair A]) (p : Command L (.sum B .one :: D) Γ)
+private def joined {D : Ctx L.Base} (e : D = [Pair A]) (p : Command L (.sum B .one :: D) Γ) (hp : p.isAcyclic)
     {U W : Ctx L.Base} (w : Cover Γ Δ Θ) (l : Consumer L B D U)
-    (c : Cover U W Δ) {d : Command L D W}
+    (hl : l.isAcyclic) (c : Cover U W Δ) {d : Acyclic L D W}
     (s : Site V (A := A) (Γ := W) (e ▸ d)) :
-    Site V (A := A) (Γ := Θ) (e ▸ Command.join p w (.caseSum l c (.drop d))) where
-  plug := fun k => e ▸ Command.join p w (.caseSum l c (.drop (e.symm ▸ s.plug k)))
+    Site V (A := A) (Γ := Θ) (e ▸ (⟨.join p w (.caseSum l c (.drop d.val)), hp, hl, d.property⟩ : Acyclic L D Θ)) where
+  plug := fun k =>
+    let inner : Acyclic L D W := e.symm ▸ s.plug k
+    e ▸ (⟨.join p w (.caseSum l c (.drop inner.val)), hp, hl, inner.property⟩ : Acyclic L D Θ)
   rebuild := by
     cases e
-    exact congrArg (fun x => Command.join p w (.caseSum l c (.drop x))) s.rebuild
+    exact congrArg (fun x : Acyclic L [Pair A] W =>
+      (⟨.join p w (.caseSum l c (.drop x.val)), hp, hl, x.property⟩ : Acyclic L [Pair A] Θ)) s.rebuild
   reaches := fun f h ρ xy =>
     let r := w.split ρ
-    p.runPure V f (p.pureOf h) r.1 = Sum.inl (.inr ⟨⟩) ∧ s.reaches f h (c.split r.2).2 xy
+    p.runPure V f (p.straightOf h hp) r.1 = Sum.inl (.inr ⟨⟩) ∧ s.reaches f h (c.split r.2).2 xy
   visit := by
     cases e
     intro f h ρ xy hit k
-    dsimp only [Command.runPure]
+    dsimp only [answer, Command.runPure]
     rw [hit.1]
     exact s.visit f h _ _ hit.2 k
   cover := by
     cases e
     intro f h ρ
-    cases tag : p.runPure V f (p.pureOf h) (w.split ρ).1 with
+    cases tag : p.runPure V f (p.straightOf h hp) (w.split ρ).1 with
     | inr z =>
       right
       intro k
-      dsimp only [Command.runPure]
+      dsimp only [answer, Command.runPure]
       rw [tag]
       rfl
     | inl x =>
@@ -125,7 +135,7 @@ private def joined {D : Ctx L.Base} (e : D = [Pair A]) (p : Command L (.sum B .o
       | inl _ =>
         right
         intro k
-        dsimp only [Command.runPure]
+        dsimp only [answer, Command.runPure]
         rw [tag]
         rfl
       | inr _ =>
@@ -136,39 +146,40 @@ private def joined {D : Ctx L.Base} (e : D = [Pair A]) (p : Command L (.sum B .o
         | inr same =>
           right
           intro k
-          dsimp only [Command.runPure]
+          dsimp only [answer, Command.runPure]
           rw [tag]
           exact same k
 
 -- Structural recursion needs a variable exit index. Its equality erases.
 set_option backward.match.sparseCases false in
 private def scan {A : Ty L.Base} : {D Γ : Ctx L.Base} → (d : Command L D Γ) →
-    (e : D = [Pair A]) → Option (Site V (A := A) (Γ := Γ) (e ▸ d))
-  | _, _, .cut p w (.caseSum l c (.drop (A := .one) body)), e =>
-    (scan (A := A) body e).map (right e p w l c)
-  | _, _, .join p w (.caseSum l c (.drop (A := .one) body)), e =>
-    (scan (A := A) body e).map (joined e p w l c)
-  | _, _, .cut p w (swap _), rfl => some (here p w)
-  | _, _, _, _ => none
+    (ha : d.isAcyclic) → (e : D = [Pair A]) →
+      Option (Site V (A := A) (Γ := Γ) (e ▸ (⟨d, ha⟩ : Acyclic L D Γ)))
+  | _, _, .cut p w (.caseSum l c (.drop (A := .one) body)), ha, e =>
+    (scan (A := A) body ha.2 e).map (right e p w l ha.1 c)
+  | _, _, .join p w (.caseSum l c (.drop (A := .one) body)), ha, e =>
+    (scan (A := A) body ha.2.2 e).map (joined e p ha.1 w l ha.2.1 c)
+  | _, _, .cut p w (swap _), _, rfl => some (here p w)
+  | _, _, _, _, _ => none
 
 /-- Search cuts and joins with right unit arms, including a possible root
 exchange. Skip tag computations, the pair supplier and left arms. -/
-def find (d : Command L [Pair A] Γ) : Option (Site V d) :=
-  scan (A := A) d rfl
+def find (d : Acyclic L [Pair A] Γ) : Option (Site V d) :=
+  scan (A := A) d.val d.property rfl
 
-variable {O : Type o} {d : Command L [Pair A] Γ}
+variable {O : Type o} {d : Acyclic L [Pair A] Γ}
 variable (V) (f : PureOp L V) (h : NoEff L)
 
 def tests (admit : Env V Γ → Prop) (observe : Val V (Pair A) → O) :
-    Tests (Command L [Pair A] Γ) O where
+    Tests (Acyclic L [Pair A] Γ) O where
   Test := {ρ // admit ρ}
-  observe t c := observe (ExitVal.get (c.runPure V f (c.pureOf h) t.val))
+  observe t c := observe (ExitVal.get (answer V f h c t.val))
 
 namespace Site
 
 variable (s : Site V d) (admit : Env V Γ → Prop) (observe : Val V (Pair A) → O)
 
-def factor {V : L.Base → Type v} (s : Site V d) : Hole.Factor s.plug d := ⟨swap A, s.rebuild⟩
+def factor {V : L.Base → Type v} (s : Site V d) : Hole.Factor s.plug d := ⟨⟨swap A, trivial⟩, s.rebuild⟩
 
 /-- Only pairs actually delivered at admitted inputs constrain the observer. -/
 def Need : Prop :=
@@ -179,11 +190,11 @@ theorem symmetric (symm : ∀ xy : Val V (Pair A), observe xy.swap = observe xy)
   fun _ _ xy _ => symm xy
 
 theorem sufficient (ok : s.Need V f h admit observe) :
-    Equivalent ((tests V f h admit observe).pull s.plug) (swap A) (.covar .here) := by
+    Equivalent ((tests V f h admit observe).pull s.plug) ⟨swap A, trivial⟩ ⟨.covar .here, trivial⟩ := by
   intro t
   obtain ⟨ρ, pre⟩ := t
-  change observe (ExitVal.get ((s.plug (swap A)).runPure V f _ ρ)) =
-    observe (ExitVal.get ((s.plug (.covar .here)).runPure V f _ ρ))
+  change observe (ExitVal.get (answer V f h (s.plug ⟨swap A, trivial⟩) ρ)) =
+    observe (ExitVal.get (answer V f h (s.plug ⟨.covar .here, trivial⟩) ρ))
   cases s.cover f h ρ with
   | inl hit =>
     obtain ⟨xy, e⟩ := hit
@@ -191,17 +202,17 @@ theorem sufficient (ok : s.Need V f h admit observe) :
     exact ok ρ pre xy e
   | inr same => rw [same, same]
 
-theorem necessary (eq : Equivalent (tests V f h admit observe) d (s.plug (.covar .here))) :
+theorem necessary (eq : Equivalent (tests V f h admit observe) d (s.plug ⟨.covar .here, trivial⟩)) :
     s.Need V f h admit observe := by
   intro ρ pre xy e
-  have agree := s.factor.necessary (Δ := tests V f h admit observe) (x := .covar .here) eq ⟨ρ, pre⟩
-  change observe (ExitVal.get ((s.plug (swap A)).runPure V f _ ρ)) =
-    observe (ExitVal.get ((s.plug (.covar .here)).runPure V f _ ρ)) at agree
+  have agree := s.factor.necessary (Δ := tests V f h admit observe) (x := ⟨.covar .here, trivial⟩) eq ⟨ρ, pre⟩
+  change observe (ExitVal.get (answer V f h (s.plug ⟨swap A, trivial⟩) ρ)) =
+    observe (ExitVal.get (answer V f h (s.plug ⟨.covar .here, trivial⟩) ρ)) at agree
   rw [s.visit f h ρ xy e, s.visit f h ρ xy e] at agree
   exact agree
 
 def certify (ok : s.Need V f h admit observe) : Candidate (tests V f h admit observe) d :=
-  .refill s.factor (.covar .here) (s.sufficient V f h admit observe ok)
+  .refill s.factor ⟨.covar .here, trivial⟩ (s.sufficient V f h admit observe ok)
 
 /-- For this exchange, agreement on the first field forces both fields
 of every reached pair to be equal. -/
@@ -223,9 +234,11 @@ private theorem sameExit {x y : ExitVal V [Pair A]} (same : ExitVal.get x = Exit
 A weaker observation can still justify a candidate via `certify`. -/
 def refill (S : Container.DepPoly.{_, _, a, b} (interaction V [Pair A] Γ))
     (ok : s.Need V f h (fun ρ => Nonempty (S.Pre ρ)) id)
-    (good : Container.Evidence S (d.runPure V f (d.pureOf h))) :
-    Container.Evidence S ((s.plug (.covar .here)).runPure V f ((s.plug _).pureOf h)) :=
-  Command.refill V f (d.pureOf h) S s.factor (.covar .here) ((s.plug _).pureOf h)
+    (good : Container.Evidence S (answer V f h d)) :
+    Container.Evidence S (answer V f h (s.plug ⟨.covar .here, trivial⟩)) :=
+  Command.refill V f (d.val.straightOf h d.property) S
+    (K := fun k => (s.plug k).val) ⟨⟨swap A, trivial⟩, congrArg Subtype.val s.rebuild⟩
+    ⟨.covar .here, trivial⟩ ((s.plug _).val.straightOf h (s.plug _).property)
     (fun ρ pre => sameExit V (s.sufficient V f h _ id ok ⟨ρ, ⟨pre⟩⟩)) good
 
 end Site
@@ -256,7 +269,7 @@ The original heads the pool, including on a miss or a refutation. Ties
 retain the original. -/
 def select (found : Option (Site V d))
     (check : Option (Decidable (obligation V f h admit observe found)))
-    (cost : Command L [Pair A] Γ → Nat) :=
+    (cost : Acyclic L [Pair A] Γ → Nat) :=
   Candidate.choose cost (alternatives V f h admit observe found check)
 
 end Sonatina.Sequent.Exchange

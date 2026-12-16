@@ -32,7 +32,7 @@ private def leftZero : Producer Structural (.sum Tag Tag) [] := .inl (.inl .unit
 /-- The actual producer meets both admissions and the cut returns zero. -/
 def inhabited : Container.Evidence offered (leftZero.evalVal valBase pureOp) ×
     Container.Evidence zero
-      ((Command.cut leftZero .nil forget).runPure valBase pureOp (forget.pureOf noEff)) :=
+      ((Command.cut leftZero .nil forget).runPure valBase pureOp ⟨trivial, trivial⟩) :=
   ⟨fun _ a => by cases a; exact ⟨rfl⟩; exact (), fun _ _ => ⟨rfl⟩⟩
 
 /-- Choosing independently lets the left arm pick false and the right pick true. -/
@@ -43,7 +43,7 @@ def independent :
 
 /-- Under either shared admission the unconstrained arm may return one. -/
 theorem noShared
-    (req : forget.Requirements valBase pureOp (forget.pureOf noEff) .nil offered zero) : False :=
+    (req : forget.Requirements valBase pureOp ⟨trivial, trivial⟩ .nil offered zero) : False :=
   match req ⟨⟩ () with
   | ⟨false, _, right⟩ => nomatch (right (Sum.inr ()) ()).down
   | ⟨true, left, _⟩ => nomatch (left (Sum.inr ()) ()).down
@@ -82,18 +82,23 @@ private def payload : Val valBase Input → Val valBase PairTy
 
 private instance : DecidableEq (Val valBase Tag) := inferInstanceAs (DecidableEq (Sum Unit Unit))
 
+/-- No input can invoke an impossible continuation, even under an empty postcondition. -/
+theorem absurdVacuous :
+    let k : Consumer Structural .zero [Tag] [] := .absurd
+    (k.decideFinite trivial ⟨⟩ (fun _ _ => Empty) (fun x => nomatch x)).isYes = true := rfl
+
 /-- Both exits carry unit. Only the exit occurrence distinguishes the two
 arms, so a caller requiring the first exit must reject the second. -/
 theorem secondExitRejected :
     let k : Consumer Structural Tag [.one, .one] [] :=
       .caseSum (.covar .here) .nil (.covar (.there .here))
-    (k.decideFinite ⟨⟩ (fun _ z => PLift (Sum.isLeft z = true))
+    (k.decideFinite ⟨trivial, trivial⟩ ⟨⟩ (fun _ z => PLift (Sum.isLeft z = true))
       (fun _ z => Dec.ofDecidable (Sum.isLeft z = true))).isYes = false := rfl
 
 /-- The body ignores the tag but the relation requires the left tag. -/
 theorem dropRequiresAll {R : Ty Structural.Base} {Γ : Ctx Structural.Base}
-    (d : Command Structural [R] Γ) (ρ : Env valBase Γ) :
-    ((Sequent.Consumer.drop (A := Tag) d).decideFinite ρ
+    (d : Command Structural [R] Γ) (hd : d.isStraight) (ρ : Env valBase Γ) :
+    ((Sequent.Consumer.drop (A := Tag) d).decideFinite hd ρ
       (fun t _ => PLift (t = Sum.inl ()))
       (fun t _ => Dec.ofDecidable (t = Sum.inl ()))).isYes = false := rfl
 
@@ -101,7 +106,7 @@ theorem dropRequiresAll {R : Ty Structural.Base} {Γ : Ctx Structural.Base}
 theorem sharedAgrees :
     let k : Consumer Structural Tag [PairTy] [] :=
       .muTilde (.cut (.pair .var (.both .nil) .var) (.left .nil) (.covar .here))
-    (k.decideFinite ⟨⟩
+    (k.decideFinite trivial ⟨⟩
       (fun _ out => PLift ((ExitVal.get out).1 = (ExitVal.get out).2))
       (fun _ out => Dec.ofDecidable ((ExitVal.get out).1 = (ExitVal.get out).2))).isYes = true := rfl
 
@@ -111,21 +116,21 @@ theorem armSupports :
       .drop (.cut .var (.left .nil) (.covar .here))
     let k : Consumer Structural Tag [Tag] [Tag, Tag] :=
       .caseSum arm (.left (.right .nil)) arm
-    let test := fun ρ => (k.decideFinite ρ (fun t out => PLift (ExitVal.get out = t))
+    let test := fun ρ => (k.decideFinite ⟨trivial, trivial⟩ ρ (fun t out => PLift (ExitVal.get out = t))
       (fun t out => Dec.ofDecidable (ExitVal.get out = t))).isYes
     test ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩ = true ∧
     test ⟨Sum.inr (), Sum.inl (), ⟨⟩⟩ = false := ⟨rfl, rfl⟩
 
 /-- A projection fails only on the last route with unequal fields. -/
 theorem projectionRejected :
-    (choose.decideFinite ⟨⟩ (fun t out => PLift ((payload t).1 = (ExitVal.get out).1))
+    (choose.decideFinite ⟨trivial, trivial, trivial⟩ ⟨⟩ (fun t out => PLift ((payload t).1 = (ExitVal.get out).1))
       (fun t out => Dec.ofDecidable ((payload t).1 = (ExitVal.get out).1))).isYes = false := rfl
 
 private def same (xy : Val valBase PairTy) : Bool := decide (xy.1 = xy.2)
 
 /-- The same case preserves whether the two fields agree. -/
 theorem symmetryAccepted :
-    (choose.decideFinite ⟨⟩ (fun t out => PLift (same (payload t) = same (ExitVal.get out)))
+    (choose.decideFinite ⟨trivial, trivial, trivial⟩ ⟨⟩ (fun t out => PLift (same (payload t) = same (ExitVal.get out)))
       (fun t out => Dec.ofDecidable (same (payload t) = same (ExitVal.get out)))).isYes = true := rfl
 
 end Sonatina.Checks.Consumer
@@ -151,31 +156,31 @@ def regroup {C : Container.{s,p}} (P : Container.DepPoly.{s,p,i,j} C) (f : Conta
 
 /-- The existing cut consumes the regrouped proof at the term's original cover. -/
 def verifyTogether {A R : Ty Structural.Base} {Γ Δ Θ : Ctx Structural.Base} (p : Producer Structural A Γ)
-    (w : Binding.Cover Γ Δ Θ) (k : Consumer Structural A [R] Δ)
+    (w : Binding.Cover Γ Δ Θ) (k : Consumer Structural A [R] Δ) (hk : k.isStraight)
     {P : Container.DepPoly.{_,_,i,j} (valueInteraction valBase A Γ)}
     {S : Container.DepPoly.{_,_,a,b} (interaction valBase [R] Θ)}
     (good : Container.Evidence P (fun ρ => p.evalVal valBase pureOp ρ))
-    (req : k.Requirements valBase pureOp (k.pureOf noEff) w (together P) S) :
-    Container.Evidence S (fun ρ => (Command.cut p w k).runPure valBase pureOp (k.pureOf noEff) ρ) :=
-  p.verifyCut valBase pureOp w k (k.pureOf noEff) (P := together P) (S := S)
+    (req : k.Requirements valBase pureOp hk w (together P) S) :
+    Container.Evidence S (fun ρ => (Command.cut p w k).runPure valBase pureOp hk ρ) :=
+  p.verifyCut valBase pureOp w k hk (P := together P) (S := S)
     ((regroup P (fun ρ => p.evalVal valBase pureOp ρ)).to good)
-    (k.toAccepts valBase pureOp (k.pureOf noEff) w (together P) S req)
+    (k.toAccepts valBase pureOp hk w (together P) S req)
 
-def sharedBoth : forget.Requirements valBase pureOp (forget.pureOf noEff) .nil (together offered) zero :=
+def sharedBoth : forget.Requirements valBase pureOp ⟨trivial, trivial⟩ .nil (together offered) zero :=
   fun _ _ => ⟨(), fun _ h => h false, fun _ h => h true⟩
 
 /-- Despite noShared, every pure supplier satisfying offered yields zero. -/
 def forEverySection (p : Container.Section (valueInteraction valBase (.sum Tag Tag) []))
     (h : Container.Evidence offered p) :
-    Container.Evidence zero ((forget.lens valBase pureOp (forget.pureOf noEff) .nil).run p) :=
-  let accepts := forget.toAccepts valBase pureOp (forget.pureOf noEff) .nil (together offered)
+    Container.Evidence zero ((forget.lens valBase pureOp ⟨trivial, trivial⟩ .nil).run p) :=
+  let accepts := forget.toAccepts valBase pureOp ⟨trivial, trivial⟩ .nil (together offered)
     zero sharedBoth
   fun u a => (accepts u a).eval ((regroup offered p).to h)
 
 def forEveryProducer (p : Producer Structural (.sum Tag Tag) [])
     (h : Container.Evidence offered (p.evalVal valBase pureOp)) :
-    Container.Evidence zero ((Command.cut p .nil forget).runPure valBase pureOp (forget.pureOf noEff)) :=
-  verifyTogether p .nil forget (P := offered) (S := zero) h sharedBoth
+    Container.Evidence zero ((Command.cut p .nil forget).runPure valBase pureOp ⟨trivial, trivial⟩) :=
+  verifyTogether p .nil forget ⟨trivial, trivial⟩ (P := offered) (S := zero) h sharedBoth
 
 private def leftOnly : Container.DepPoly (valueInteraction valBase (.sum Tag Tag) []) where
   Pre _ := Unit
@@ -185,10 +190,10 @@ private def rightOne : Producer Structural (.sum Tag Tag) [] := .inr (.inr .unit
 
 /-- Without the right guarantee, a conforming producer returns one. -/
 def missingRight : Container.Evidence leftOnly (rightOne.evalVal valBase pureOp) ×
-    PLift (forget.Requirements valBase pureOp (forget.pureOf noEff) .nil (together leftOnly) zero →
+    PLift (forget.Requirements valBase pureOp ⟨trivial, trivial⟩ .nil (together leftOnly) zero →
       False) :=
   ⟨fun _ _ => (), ⟨fun req =>
-    let bad := verifyTogether rightOne .nil forget (P := leftOnly) (S := zero)
+    let bad := verifyTogether rightOne .nil forget ⟨trivial, trivial⟩ (P := leftOnly) (S := zero)
       (fun _ _ => ()) req
     nomatch (bad ⟨⟩ ()).down⟩⟩
 

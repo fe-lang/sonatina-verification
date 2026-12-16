@@ -14,24 +14,28 @@ open Structural
 
 variable {A : Ty Structural.Base}
 
+private def answer (d : Acyclic Structural [Pair A] [A, Tag, A]) :=
+  Structural.run d.val d.property
+
 /-- Place the tag between the two fields. The result can have the same
 type in all three positions, so only the cut witness identifies the tag. -/
-private def branch (p : Producer Structural Tag [Tag]) (right : Command Structural [Pair A] [A, A]) :
-    Command Structural [Pair A] [A, Tag, A] :=
-  .cut p (.right (.left (.right .nil)))
-    (.caseSum (.drop (send (first A))) (.diag _) (.drop right))
+private def branch (p : Producer Structural Tag [Tag]) (right : Command Structural [Pair A] [A, A])
+    (ha : right.isAcyclic) : Acyclic Structural [Pair A] [A, Tag, A] :=
+  ⟨.cut p (.right (.left (.right .nil)))
+    (.caseSum (.drop (send (first A))) (.diag _) (.drop right)), trivial, ha⟩
 
 def source (A : Ty Structural.Base) (p : Producer Structural Tag [Tag]) :=
-  branch p (program (first A) (second A))
+  branch p (program (first A) (second A)) trivial
 
 private def direct (A : Ty Structural.Base) (p : Producer Structural Tag [Tag]) :=
-  branch p (send (first A))
+  branch p (send (first A)) trivial
 
 private def allInputs (_ : Env valBase [A, Tag, A]) := True
 
 -- Price the remaining tensor elimination in the right arm.
 set_option backward.match.sparseCases false in
-private def cost : Command Structural [Pair A] [A, Tag, A] → Nat
+private def cost (d : Acyclic Structural [Pair A] [A, Tag, A]) : Nat :=
+  match d.val with
   | .cut _ _ (.caseSum _ _ (.drop (.cut _ _ (.split _))))
   | .join _ _ (.caseSum _ _ (.drop (.cut _ _ (.split _)))) => 1
   | _ => 0
@@ -62,13 +66,13 @@ theorem sumWins :
 
 /-- The selected term preserves the sum even where the full answers differ. -/
 theorem sumResult (ρ : Env valBase [Tag, Tag, Tag]) :
-    Hole.sum (Structural.run (source Tag .var) ρ) = Hole.sum (Structural.run sumChoice.winner.term ρ) :=
+    Hole.sum (answer (source Tag .var) ρ) = Hole.sum (answer sumChoice.winner.term ρ) :=
   sumChoice.winner.correct ⟨ρ, True.intro⟩
 
 private def distinct : Env valBase [Tag, Tag, Tag] := ⟨Sum.inl (), Sum.inr (), Sum.inr (), ⟨⟩⟩
 
 theorem differentAnswers :
-    Structural.run (source Tag .var) distinct ≠ Structural.run sumChoice.winner.term distinct :=
+    answer (source Tag .var) distinct ≠ answer sumChoice.winner.term distinct :=
   fun h => nomatch congrArg Prod.fst h
 
 private theorem forbidden : ¬ obligation valBase pureOp noEff allInputs Prod.fst (find (source Tag .var)) :=
@@ -89,25 +93,27 @@ private def guarded (A : Ty Structural.Base) :=
 theorem guardedWins : (guarded A).winner.term = direct A .var := rfl
 
 theorem leftUnrestricted (x y : Val valBase A) :
-    Structural.run (guarded A).winner.term ⟨x, Sum.inl (), y, ⟨⟩⟩ = (x, y) := rfl
+    answer (guarded A).winner.term ⟨x, Sum.inl (), y, ⟨⟩⟩ = (x, y) := rfl
 
 theorem guardedResult (ρ : Env valBase [A, Tag, A]) (h : onRight ρ) :
-    (Structural.run (source A .var) ρ).1 = (Structural.run (guarded A).winner.term ρ).1 :=
+    (answer (source A .var) ρ).1 = (answer (guarded A).winner.term ρ).1 :=
   (guarded A).winner.correct ⟨ρ, h⟩
 
 /-- The tag command can jump to the case or bypass the case entirely.
 Only a jump to the handler carrying a right tag reaches the exchange. -/
-private def joined (p : Command Structural [Tag, Pair A] [Tag]) (right : Command Structural [Pair A] [A, A]) :
-    Command Structural [Pair A] [A, Tag, A] :=
-  .join p (.right (.left (.right .nil)))
-    (.caseSum (.drop (send (first A))) (.diag _) (.drop right))
+private def joined (p : Command Structural [Tag, Pair A] [Tag]) (hp : p.isAcyclic)
+    (right : Command Structural [Pair A] [A, A]) (hr : right.isAcyclic) :
+    Acyclic Structural [Pair A] [A, Tag, A] :=
+  ⟨.join p (.right (.left (.right .nil)))
+    (.caseSum (.drop (send (first A))) (.diag _) (.drop right)), hp, trivial, hr⟩
 
-theorem joinedCondition (p : Command Structural [Tag, Pair A] [Tag]) (admit : Env valBase [A, Tag, A] → Prop) :
-    obligation valBase pureOp noEff admit Prod.fst (find (joined p (program (first A) (second A)))) ↔
-      ∀ ρ, admit ρ → p.runPure valBase pureOp (p.pureOf noEff) ⟨ρ.2.1, ⟨⟩⟩ = Sum.inl (.inr ()) →
+theorem joinedCondition (p : Command Structural [Tag, Pair A] [Tag]) (hp : p.isAcyclic)
+    (admit : Env valBase [A, Tag, A] → Prop) :
+    obligation valBase pureOp noEff admit Prod.fst (find (joined p hp (program (first A) (second A)) trivial)) ↔
+      ∀ ρ, admit ρ → p.runPure valBase pureOp (p.straightOf noEff hp) ⟨ρ.2.1, ⟨⟩⟩ = Sum.inl (.inr ()) →
         ρ.1 = ρ.2.2.1 := by
   change (∀ ρ, admit ρ → ∀ xy : Val valBase (Pair A),
-    p.runPure valBase pureOp (p.pureOf noEff) ⟨ρ.2.1, ⟨⟩⟩ = Sum.inl (.inr ()) ∧
+    p.runPure valBase pureOp (p.straightOf noEff hp) ⟨ρ.2.1, ⟨⟩⟩ = Sum.inl (.inr ()) ∧
       (ρ.1, ρ.2.2.1) = xy → xy.2 = xy.1) ↔ _
   constructor
   · exact fun h ρ a tag => (h ρ a _ ⟨tag, rfl⟩).symm
@@ -115,18 +121,18 @@ theorem joinedCondition (p : Command Structural [Tag, Pair A] [Tag]) (admit : En
     exact (h ρ a tag).symm
 
 private def unreachableSource (A : Ty Structural.Base) :=
-  joined Hole.alwaysLeft (program (first A) (second A))
+  joined (Hole.alwaysLeft (D := [Pair A])) ⟨trivial, trivial⟩ (program (first A) (second A)) trivial
 
 private theorem unreachable :
     obligation valBase pureOp noEff allInputs Prod.fst (find (unreachableSource A)) := by
-  apply (joinedCondition Hole.alwaysLeft allInputs).mpr
+  apply (joinedCondition (Hole.alwaysLeft (D := [Pair A])) ⟨trivial, trivial⟩ allInputs).mpr
   intro ρ _ h
   cases tag : ρ.2.1 <;> rw [tag] at h <;> exact nomatch h
 
 theorem unreachableWins :
     let choice := select valBase pureOp noEff allInputs Prod.fst (find (unreachableSource A))
       (some (.isTrue unreachable)) cost
-    choice.winner.term = joined Hole.alwaysLeft (send (first A)) := rfl
+    choice.winner.term = joined (Hole.alwaysLeft (D := [Pair A])) ⟨trivial, trivial⟩ (send (first A)) trivial := rfl
 
 theorem tieKeepsSource :
     (select valBase pureOp noEff allInputs Hole.sum (find (source Tag .var))
@@ -138,14 +144,14 @@ theorem unknownKeepsSource :
 /-- The terminal consumer exchanges its bound fields. The producer already
 exchanges the two free inputs, and that independent choice must survive. -/
 theorem keepProducerOrder :
-    let d := branch .var (program (second Tag) (second Tag))
+    let d := branch .var (program (second Tag) (second Tag)) trivial
     let s := find d
     let ok := bySymmetry valBase pureOp noEff allInputs Hole.sum (fun _ => Nat.add_comm _ _) s
     (select valBase pureOp noEff allInputs Hole.sum s (some (.isTrue ok)) cost).winner.term =
-      branch .var (send (second Tag)) := rfl
+      branch .var (send (second Tag)) trivial := rfl
 
 theorem straightMiss :
-    find (V := valBase) (branch .var (program (first A) (first A))) = none := rfl
+    find (V := valBase) (branch .var (program (first A) (first A)) trivial) = none := rfl
 
 /-- A right input with unequal fields distinguishes the unguarded replacement. -/
 theorem firstDifferent :
@@ -162,7 +168,7 @@ private def contract (A : Ty Structural.Base) : Container.DepPoly (interaction v
   Post ρ h out := (n : Nat) × PLift (n = h.1 ∧ out = Sum.inl (ρ.1, ρ.2.2.1))
 
 private def initial (A : Ty Structural.Base) : Container.Evidence (contract A)
-    ((source A .var).runPure (L := Structural) valBase pureOp ((source A .var).pureOf noEff)) := by
+    ((source A .var).val.runPure (L := Structural) valBase pureOp ⟨trivial, trivial⟩) := by
   intro ρ h
   refine ⟨h.1, ⟨rfl, ?_⟩⟩
   obtain ⟨x, tag, y, _⟩ := ρ
@@ -175,8 +181,8 @@ private def initial (A : Ty Structural.Base) : Container.Evidence (contract A)
 /-- The computed winner has the refilled proof. The sum certificate
 alone cannot support this transfer. -/
 def selectedEvidence (A : Ty Structural.Base) :
-    Container.Evidence (contract A) ((guarded A).winner.term.runPure (L := Structural) valBase pureOp
-      ((guarded A).winner.term.pureOf noEff)) :=
+    Container.Evidence (contract A) ((guarded A).winner.term.val.runPure (L := Structural) valBase pureOp
+      ⟨trivial, trivial⟩) :=
   let s := (find (source A .var)).get (found .var)
   let firstOK := s.necessary valBase pureOp noEff onRight Prod.fst (guarded A).winner.correct
   s.refill (L := Structural) valBase pureOp noEff (contract A)
@@ -187,9 +193,10 @@ theorem receipt (ρ : Env valBase [A, Tag, A]) (h : onRight ρ) (n : Nat) :
   (selectedEvidence A ρ ⟨n, ⟨h⟩⟩).2.down.1
 
 /-- Exchange in the inner right arm is reached only on two delivered right tags. -/
-private def nested (A : Ty Structural.Base) : Command Structural [Pair A] [Tag, A, Tag, A] :=
-  .cut .var (.left (.right (.right (.right .nil))))
-    (.caseSum (.drop (direct A .var)) (.diag _) (.drop (source A .var)))
+private def nested (A : Ty Structural.Base) : Acyclic Structural [Pair A] [Tag, A, Tag, A] :=
+  ⟨.cut .var (.left (.right (.right (.right .nil))))
+    (.caseSum (.drop (direct A .var).val) (.diag _) (.drop (source A .var).val)),
+    (direct A .var).property, (source A .var).property⟩
 
 theorem nestedCondition (admit : Env valBase [Tag, A, Tag, A] → Prop) :
     obligation valBase pureOp noEff admit Prod.fst (find (nested A)) ↔

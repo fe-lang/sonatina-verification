@@ -4,7 +4,7 @@ A [well-typed term](sequents.md#judgments-and-rules) accounts for every free occ
 
 ## Verifying a pure cut
 
-A cut connects `Producer L A Γ` and `Consumer L A D Δ` to form `Command L D Θ`. Fix an interpretation of the base types and pure symbols. A [purity proof](sequents.md#execution-and-verification) for the consumer gives a result in the right-nested sum \(\mathrm{ExitVal}(D)\). The producer returns a value of type A. Write \(J(D,\Theta)\) for the command interface [`interaction`](../../Sonatina/Sequent.lean) and \(I(A,\Gamma)\) for the producer interface [`valueInteraction`](../../Sonatina/Sequent.lean). Both take environments as inputs.
+A cut connects `Producer L A Γ` and `Consumer L A D Δ` to form `Command L D Θ`. Fix an interpretation of the base types and pure symbols. A [proof of purity and acyclicity](sequents.md#execution-and-verification) for the consumer gives a result in the right-nested sum \(\mathrm{ExitVal}(D)\). The producer returns a value of type A. Write \(J(D,\Theta)\) for the command interface [`interaction`](../../Sonatina/Sequent.lean) and \(I(A,\Gamma)\) for the producer interface [`valueInteraction`](../../Sonatina/Sequent.lean). Both take environments as inputs.
 
 The witness `w : Cover Γ Δ Θ` projects each environment \(\rho\) into the producer's inputs \(u\) and the inputs \(v\) retained by the consumer \(k\). The consumer and cover ([`Consumer.lens`](../../Sonatina/Sequent.lean)) determine a polynomial morphism ([`Container.Hom`](../../Prelude/Container/Core.lean))
 
@@ -116,10 +116,10 @@ If the caller can retain any two tags, the same flag can arrive with unequal fie
 
 ## Refilling a command
 
-Fix a pure command \(d:\mathrm{Command}\,L\,D\,\Gamma\) and a [dependent specification](sequents.md#execution-and-verification) \(S\) on its environments and results. [`Command.refill`](../../Sonatina/Sequent.lean) requires four pieces of data.
+Fix a pure, acyclic command \(d:\mathrm{Command}\,L\,D\,\Gamma\) and a [dependent specification](sequents.md#execution-and-verification) \(S\) on its environments and results. [`Command.refill`](../../Sonatina/Sequent.lean) requires four pieces of data.
 
-1. A factorization ([`Hole.Factor`](../../Sonatina/Core/Hole.lean)) with a context \(K:X\to\mathrm{Command}\,L\,D\,\Gamma\), an original filler \(x_0:X\) and evidence \(K(x_0)=d\). Reconstruction gives purity of the original filling from purity of the command.
-2. A proposed filler \(x:X\) and evidence that \(K(x)\) is pure. Other possible fillings may have effects.
+1. A factorization ([`Hole.Factor`](../../Sonatina/Core/Hole.lean)) with a context \(K:X\to\mathrm{Command}\,L\,D\,\Gamma\), an original filler \(x_0:X\) and evidence \(K(x_0)=d\). Reconstruction transfers both restrictions to the original filling.
+2. A proposed filler \(x:X\) and evidence that \(K(x)\) is pure and acyclic. Other possible fillings may have effects or loops.
 3. For every environment \(\rho\) and admission \(h:S.\mathrm{Pre}(\rho)\), evidence that running \(K(x_0)\) and \(K(x)\) in \(\rho\) selects the same exit with the same payload.
 4. Evidence of \(d \models S\).
 
@@ -190,7 +190,7 @@ The interpreter runs lowering, layout and emission through a tail loop ([`Bounce
 
 ### What reaches the selected program?
 
-For [`Lower.compileWith`](../../Backend/Evm/Lower.lean), assume a pure command returning one base word, a verified loader and verified primitive implementations. If lowering and assembly succeed, [`Lower.compileWith_sound`](../../Backend/Evm/Lower.lean) proves for every calldata and initial storage that the emitted opcodes start at instruction zero with an empty stack and memory and zero active words, terminate within the computed gas bound, return the result of [`Command.runPure`](../../Sonatina/Sequent.lean), and leave storage unchanged. This theorem concerns [`Machine.Ends`](../../Backend/Evm/EvmMachine.lean) in the local opcode model. The stronger [`Program.confined`](../../Backend/Evm/Lower.lean) gives the same execution with an empty set of permitted storage addresses. [`Modular.asymmetricNoStorage`](../../Backend/Evm/Checks/Typed.lean) rules out a storage access after any prefix of the compiled conditional.
+For [`Lower.compileWith`](../../Backend/Evm/Lower.lean), assume a pure, acyclic command returning one base word, a verified loader and verified primitive implementations. If lowering and assembly succeed, [`Lower.compileWith_sound`](../../Backend/Evm/Lower.lean) proves for every calldata and initial storage that the emitted opcodes start at instruction zero with an empty stack and memory and zero active words, terminate within the computed gas bound, return the result of [`Command.runPure`](../../Sonatina/Sequent.lean), and leave storage unchanged. This theorem concerns [`Machine.Ends`](../../Backend/Evm/EvmMachine.lean) in the local opcode model. The stronger [`Program.confined`](../../Backend/Evm/Lower.lean) gives the same execution with an empty set of permitted storage addresses. [`Modular.asymmetricNoStorage`](../../Backend/Evm/Checks/Typed.lean) rules out a storage access after any prefix of the compiled conditional.
 
 The [four sharing candidates](../../ROADMAP.md#4-lower-control-transfers-to-typed-bytecode) use [`Sharing.reuseCorrect`](../../SonatinaExamples/Sharing.lean), [`Sharing.tailCorrect`](../../SonatinaExamples/Sharing.lean) and [`Sharing.sharedCorrect`](../../SonatinaExamples/Sharing.lean).
 
@@ -200,8 +200,9 @@ The supported ABI uses [`singleSlot`](../../Backend/Evm/Lower.lean) values, one 
 
 ## Which model justifies a rewrite?
 
-A model-independent equation holds under [`LawfulModel`](../../Sonatina/Sequent.lean) at its specified relation. To turn that equation into a compiler certificate, the chosen relation must preserve the caller’s observations. [`Command.evalFold`](../../Sonatina/Sequent.lean) proves that direct evaluation agrees with folding the free request tree for the same interpretation of data. It compares results in the target relation. It does not equip an arbitrary observer with an invariance proof.
+The general sequent rewrite laws hold under [`LawfulElgotModel`](../../Sonatina/Sequent.lean) at its specified relation. To turn that equation into a compiler certificate, the chosen relation must preserve the caller’s observations. For an acyclic command [`Command.evalFold`](../../Sonatina/Sequent.lean) proves that direct evaluation agrees with folding the free request tree for the same interpretation of data. It compares results in the target relation. It does not equip an arbitrary observer with an invariance proof.
 
+- **Finite outcomes.** [Loop execution](sequents.md#which-loop-outcomes-count) compares returns and stops. For pure acyclic terms [`Command.runPureEq`](../../Sonatina/Sequent/Rel.lean) recovers equality of results. Agreement on final outcomes alone cannot transfer a trace-dependent receipt.
 - **Exact requests.** [`LawfulModel.free`](../../Sonatina/Sequent.lean) compares every request and reply by [`Free.Agreement`](../../Prelude/Container/Free.lean). The heap lowering preserves this agreement ([`Command.lowerAgreement`](../../Sonatina/Sequent/Heap.lean)). Access evidence still refers to the whole sequence.
 - **Effect order.** [`LawfulModel.Commutes`](../../Sonatina/Sequent.lean) quantifies over all result types and continuations at the given operands. In the two-region check ([`Regions.schedule`](../../Sonatina/Checks/Sequent.lean)), pointwise equality of the returned values and final state permits exchanging distinct cells. [`Regions.alias`](../../Sonatina/Checks/Sequent.lean) refutes the premise for conflicting writes. Even distinct cells give different request orders ([`Regions.traceOrder`](../../Sonatina/Checks/Sequent.lean)). State equality alone cannot transport a receipt for every intermediate access.
 - **Private writes.** Removing a store changes the request tree. [`Storage.tests`](../../SonatinaExamples/Storage/Source.lean) compares the return and each final slot on admitted inputs. Each candidate must also run successfully on the sent heap alone ([`Storage.Safe`](../../SonatinaExamples/Storage/Source.lean)). These obligations allow different numbers of requests.
@@ -220,6 +221,67 @@ $$
 The next admission can depend on the reply and its evidence. At a leaf returning \(z\), the verifier supplies \(Q(z)\). [`FreeDep.run`](../../Prelude/Container/Verified.lean) uses the provider’s proof to recover that witness at the actual result.
 
 For storage, [`Free.thread`](../../Prelude/Container/Runtime.lean) pairs each request with the current heap. [`FixedProvider.along`](../../Prelude/Container/Verified.lean) keeps the admission from [`Heap.outside`](../../Sonatina/Resources/HeapMachine.lean), which requires the key to be absent from the retained frame, and restricts replies to those of the heap machine. [`Storage.access`](../../SonatinaExamples/Storage/Source.lean) establishes those admissions on the whole heap from the caller’s split and success on the sent part. [`Storage.verifySelected`](../../SonatinaExamples/Storage/Source.lean) uses [`FixedProvider.withResult`](../../Prelude/Container/Verified.lean) to combine them with the source receipt transported to the candidate’s result. The [target proof](#how-do-access-permissions-compose) separately checks each storage instruction in the selected assembly.
+
+## Verifying loops and aborts
+
+A loop can make an unbounded number of requests. Its proof supplies an invariant for **one round**. Each back edge must re-establish that invariant for the next value and machine state. Each break must establish the caller’s postcondition.
+
+The judgments [`Command.Verify`](../../Sonatina/Sequent/Verify.lean) and [`Consumer.Verify`](../../Sonatina/Sequent/Verify.lean) take the same [`DepPoly`](../../Prelude/Container/Section.lean) specification \(r\) as [`FreeDep`](../../Prelude/Container/Verified.lean) over the [runtime interface](../../Prelude/Container/Runtime.lean). The caller chooses a family \(Q\) of receipts indexed by the final outcome.
+
+```text
+Command.Verify  ops r Q d ρ   s
+Consumer.Verify ops r Q k ρ x s
+```
+
+Each judgment fixes the pure operations, environment \(\rho\) and initial state \(s\). A consumer also receives a value \(x\). A cut projects the producer and consumer inputs through its cover and verifies the consumer at the computed value. A case projects the inputs of the selected arm. A jump supplies the receipt for that exact exit and payload.
+
+| Rule | Required evidence |
+| --- | --- |
+| `perform` | Choose an admission for the operation, argument and current state. For each permitted stop, use its postcondition to supply the stop receipt. For each permitted reply and next state, use their postcondition to verify the consumer. |
+| `join` | Choose a contract `Mid a t` for the bound exit. Verify the body against `StepPost Mid Q`, then verify the handler for every value \(a\), state \(t\) and witness of the contract. |
+| `loop` | Choose `Inv a t` and establish it at the initializer and \(s\). Given any witness at loop entry, verify the closed body against `StepPost Inv Q`. |
+
+The same exit rule serves both binders. [`StepPost`](../../Sonatina/Sequent/Verify.lean) demands the local contract at the head exit, passes the remaining exits to \(Q\) with their payload and state, and passes a stop directly to \(Q\) without a state. An operation with an empty reply type still needs an admission and a proof for its permitted stops. [`Consumer.Verify.absurd`](../../Sonatina/Sequent/Verify.lean) discharges the vacuous reply premise.
+
+Two operations adapt an existing proof. [`Command.Verify.mapQ`](../../Sonatina/Sequent/Verify.lean) converts each final receipt from \(Q(o)\) to \(Q'(o)\). [`Command.Verify.mapSpec`](../../Sonatina/Sequent/Verify.lean) takes a [`DepPoly.Map`](../../Prelude/Container/Section.lean) from \(r\) to \(r'\). It translates admissions forward and reply evidence backward, so a machine implementing \(r'\) can discharge the original obligations. Both operations retain the join contracts and loop invariants.
+
+### What does a finite run recover?
+
+Given [`Evidence`](../../Prelude/Container/Section.lean) that a machine \(m\) implements \(r\), [`Command.Verify.run`](../../Sonatina/Sequent/Verify.lean) consumes a [finite relational run](sequents.md#which-loop-outcomes-count) and produces a witness of \(Q\) at its **actual** outcome.
+
+```text
+h             : Command.Verify ops r Q d ρ s
+ev            : Evidence r m
+path          : d.eval (ElgotModel.rel m ops) ρ s out
+h.run ev path : Q out
+```
+
+At each request `ev` supplies the proof for the chosen admission and the machine’s reply. At each back edge [`Loop.elim`](../../Prelude/Relation.lean) passes the renewed invariant to the rest of the run. This is partial correctness. A proof of the invariant alone gives no termination bound.
+
+For an acyclic command, [`Command.Verify.ofFreeDep`](../../Sonatina/Sequent/Verify.lean) embeds a proof for the threaded free computation. At a join, [`FreeDep.toDemand`](../../Prelude/Container/Verified.lean) splits the proof at each return of the prefix. A return to the handler carries the proof of that handler at the returned value and state. This gives the join contract.
+
+Take any relational run ending at the free interpreter’s result. [`Command.Verify.run_ofFreeDep`](../../Sonatina/Sequent/Verify.lean) identifies the recovered receipt with the one computed by [`FreeDep.run`](../../Prelude/Container/Verified.lean) under the same provider evidence. For example, [`LoopFrame.freeTwice`](../../Sonatina/Checks/LoopFrame.lean) can attach an arbitrary ticket to the proof of two writes connected by a join. [`LoopFrame.exactTag`](../../Sonatina/Checks/LoopFrame.lean) recovers the chosen ticket. Reading the final cell alone would leave that choice unknown.
+
+`Mid`, `Inv` and \(Q\) share one universe level \(q\) across nested joins and loops. The direct embedding needs room at this level for the handler’s `FreeDep` proof. The bound depends on the request and reply types, runtime, stop, admission and postcondition levels. It is independent of the number of binders.
+
+For a smaller \(Q\), [`Command.Verify.ofFreeDepLift`](../../Sonatina/Sequent/Verify.lean) applies `ULift` to the receipt type once at the embedding boundary. [`Command.Verify.run_ofFreeDepLift`](../../Sonatina/Sequent/Verify.lean) proves that projecting the recovered witness with `.down` gives exactly the original receipt. [`Universes.embedReceipt`](../../Sonatina/Checks/Universes.lean) exercises this case.
+
+### How does the frame survive a back edge?
+
+Given `σ : PRSA.Sep sent frame whole` and `f : F frame`, [`Command.Verify.frame`](../../Sonatina/Sequent/Verify.lean) verifies the same command on the whole state under [`DepPoly.frame`](../../Prelude/Container/Frame.lean).
+
+```text
+h           : Command.Verify ops r Q d ρ sent
+h.frame σ f : Command.Verify ops (r.frame F) (Framed Q frame) d ρ whole
+```
+
+At a join or back edge the lifted contract carries the new owned state, its split from the **same frame**, and the original contract on the owned part. If states live in `Type u`, this puts the lifted contract in `Type (max u q)` ([`Universes.verifyFramed`](../../Sonatina/Checks/Universes.lean)). [`Framed`](../../Prelude/Container/Frame.lean) gives the corresponding split on return. A stop carries only the stop receipt.
+
+The provider has a separate obligation. [`Evidence.frame`](../../Prelude/Container/Frame.lean) requires machine locality and proof that each admitted request’s postcondition excludes every stop classified as bad. [`LoopFrame.framedEvidence`](../../Sonatina/Checks/LoopFrame.lean) discharges both premises. An unowned write can fault on a small heap and succeed on the whole heap. Treating that fault as a clean revert would invalidate the lift.
+
+Consider a countdown from three with one owned cell `false ↦ 9` and a caller cell `true ↦ 77`. While the counter is positive, each round writes its predecessor to the owned cell. The [`LoopFrame.Progress`](../../Sonatina/Checks/LoopFrame.lean) invariant tracks the cell and maintains `remaining + writes = 3`. [`LoopFrame.threeCounts`](../../Sonatina/Checks/LoopFrame.lean) recovers `false ↦ 0` and `true ↦ 77` on normal return, and a count of three writes on both normal return and clean revert. A write to the caller cell before reverting fails at the admission step ([`LoopFrame.noFrameWrite`](../../Sonatina/Checks/LoopFrame.lean)) even though the final heap would be hidden.
+
+The request and invariant rules draw on C. B. Aberlé, [*Compositional Program Verification with Polynomial Functors in Dependent Type Theory*](https://arxiv.org/pdf/2604.01303v1#page=8), arXiv:2604.01303v1 (2026), §5.2 on dependent free computations and [§§6.1–6.2](https://arxiv.org/pdf/2604.01303v1#page=10) on machine evidence and state invariants. Sonatina applies these ideas to closed sequent loops with multiple exits, explicit stops and a retained frame.
 
 ## Private writes
 
@@ -272,7 +334,7 @@ Discovery currently stops at other prefixes, including a preceding load or publi
 
 ## From storage requests to EVM execution
 
-[`Lower.compileState`](../../Backend/Evm/Lower.lean) takes a pure compiler, an effect compiler, a jump width, an input loader and a command returning one word. The same traversal handles cuts, cases, joins and requests. Its [`StateProgram`](../../Backend/Evm/Lower.lean) contains a closed fragment and a gas bound. Its erased proof refers to the command evaluated in the free model at the loader's actual input.
+[`Lower.compileState`](../../Backend/Evm/Lower.lean) takes a pure compiler, an effect compiler, a jump width, an input loader and an acyclic command returning one word. The same traversal handles cuts, cases, joins and requests. Its [`StateProgram`](../../Backend/Evm/Lower.lean) contains a closed fragment and a gas bound. Its erased proof refers to the command evaluated in the free model at the loader's actual input.
 
 ### What must an instruction implement?
 

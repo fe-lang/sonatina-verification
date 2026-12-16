@@ -38,14 +38,14 @@ private def result (v : Val HeapVal bit) : Snapshot exits :=
 set_option backward.match.sparseCases false in
 /-- Count up to two leading stores. -/
 private def price {D Γ : Ctx Unit} (d : Code D Γ) : Nat :=
-  match d.term with
+  match d.term.val with
   | .perform HeapEff.store _ _ (.drop (.perform HeapEff.store _ _ _)) => 2
   | .perform HeapEff.store _ _ _ => 1
   | _ => 0
 
 private def closed : Program exits (entry (Γ := [])) :=
-  ⟨.full (.perform HeapEff.store (.pair (.key 0) .nil high) .nil
-    (.drop (.perform HeapEff.store (.pair (.key 0) .nil low) .nil (.covar .here)))),
+  ⟨.full ⟨.perform HeapEff.store (.pair (.key 0) .nil high) .nil
+    (.drop (.perform HeapEff.store (.pair (.key 0) .nil low) .nil (.covar .here))), trivial⟩,
     by intro ρ h; cases h⟩
 
 private def closedSite := (find closed.val).get (by rfl)
@@ -72,11 +72,11 @@ private def lastStore : Command HeapSig exits [Key, bit] :=
     (.left (.left .nil)) (.covar .here)
 
 private def runtime : Code exits args :=
-  .full (.perform HeapEff.store (.pair .var (.left (.right .nil)) .var)
-    (.both (.left (.right .nil))) (.drop lastStore))
+  .full ⟨.perform HeapEff.store (.pair .var (.left (.right .nil)) .var)
+    (.both (.left (.right .nil))) (.drop lastStore), trivial⟩
 
 private def surviving : Code exits args :=
-  ⟨[Key, bit], .keep (.skip (.keep .nil)), lastStore⟩
+  ⟨[Key, bit], .keep (.skip (.keep .nil)), lastStore, trivial⟩
 
 /-- The caller skips one ambient input. The first store alone uses the first
 payload. Its key stays live because the handler needs it for the final store. -/
@@ -85,10 +85,10 @@ theorem keptByHandler :
       ⟨args, .skip (.keep (.keep (.keep .nil))),
         .join (.perform HeapEff.store (.pair .var (.left (.right .nil)) .var)
           (.left (.left .nil)) (.covar .here))
-          (.both (.left (.right .nil))) (.drop lastStore)⟩
+          (.both (.left (.right .nil))) (.drop lastStore), trivial, trivial⟩
     ((find d).get (by rfl)).replacement =
       ⟨[Key, bit], .skip (.keep (.skip (.keep .nil))),
-        .join (.cut .unit .nil (.covar .here)) (.right (.right .nil)) (.drop lastStore)⟩ := rfl
+        .join (.cut .unit .nil (.covar .here)) (.right (.right .nil)) (.drop lastStore), trivial, trivial⟩ := rfl
 
 private def observe (i : Nat) : Out exits → Snapshot exits
   | .inl _ => .inl ()
@@ -194,7 +194,7 @@ private def after : Command HeapSig finish [Key, Key] :=
       (.drop (.cut .var (.left .nil) (.covar .here)))))
 
 private def code : Code finish keys :=
-  .full (.perform HeapEff.store (.pair .var (.left .nil) high) (.left (.right (.right .nil))) (.drop after))
+  .full ⟨.perform HeapEff.store (.pair .var (.left .nil) high) (.left (.right (.right .nil))) (.drop after), trivial⟩
 
 private def site := (find code).get (by rfl)
 
@@ -323,8 +323,8 @@ private def handler : Consumer HeapSig .one exits [bit] :=
   .drop (.cut .var (.left .nil) (.caseSum (arm low) .nil (arm high)))
 
 private def program (halt : Bool) : Program exits (entry (Γ := [bit])) :=
-  ⟨.full (.join (.perform HeapEff.store (.pair (.key 0) .nil high) .nil
-      (.covar (if halt then .there (.there .here) else .here))) (.right .nil) handler), by
+  ⟨.full ⟨.join (.perform HeapEff.store (.pair (.key 0) .nil high) .nil
+      (.covar (if halt then .there (.there .here) else .here))) (.right .nil) handler, ⟨trivial, trivial, trivial⟩⟩, by
     rintro ⟨x, _⟩ bad
     cases halt <;> cases x <;> cases bad⟩
 
@@ -340,7 +340,7 @@ theorem overwrite :
     let ok := (site false).byOverwrite (p := p) ext both
     (select entry view p (find p.val) (some (.isTrue ok))
       (fun d => (find d).isSome.toNat)).winner.term.val =
-        .full (.join (.cut .unit .nil (.covar .here)) (.right .nil) handler) := rfl
+        .full ⟨.join (.cut .unit .nil (.covar .here)) (.right .nil) handler, ⟨trivial, trivial, trivial⟩⟩ := rfl
 
 /-- The replacement still uses the flag to choose the final tag. -/
 theorem routes (x : Val HeapVal bit) :
@@ -359,8 +359,8 @@ theorem earlyExit (cost : Code exits [bit] → Nat) :
 
 end Branch
 
-private def writeThen {D : Ctx Unit} (k : Command HeapSig D []) : Code D [] :=
-  .full (.perform HeapEff.store (.pair (.key 0) .nil high) .nil (.drop k))
+private def writeThen {D : Ctx Unit} (k : Command HeapSig D []) (hk : k.isAcyclic) : Code D [] :=
+  .full ⟨.perform HeapEff.store (.pair (.key 0) .nil high) .nil (.drop k), hk⟩
 
 private def overwriteLow : Command HeapSig exits [] :=
   .perform HeapEff.store (.pair (.key 0) .nil low) .nil (.covar .here)
@@ -368,11 +368,11 @@ private def overwriteLow : Command HeapSig exits [] :=
 private def readBack : Program [.sum bit .one] (entry (Γ := [])) :=
   ⟨writeThen (.perform (HeapEff.load bit) (.key 0) .nil (.muTilde
     (.perform HeapEff.store (.pair (.key 0) .nil low) (.right .nil)
-      (.drop (.cut .var (.left .nil) (.covar .here)))))), by intro ρ h; cases h⟩
+      (.drop (.cut .var (.left .nil) (.covar .here)))))) trivial, by intro ρ h; cases h⟩
 
 private def publish : Program exits (entry (Γ := [])) :=
   ⟨writeThen (.perform (HeapEff.load bit) (.key 0) .nil (.muTilde
-    (.perform HeapEff.publish .var (.left .nil) (.drop overwriteLow)))), by intro ρ h; cases h⟩
+    (.perform HeapEff.publish .var (.left .nil) (.drop overwriteLow)))) trivial, by intro ρ h; cases h⟩
 
 private def Refused {D : Ctx Unit} (p : Program D (entry (Γ := []))) : Prop :=
   let found := find p.val
@@ -394,13 +394,13 @@ private def restore : Command HeapSig exits [] :=
 
 /-- The first write guards the protected operation. Removing it makes the
 low arm reachable, yet the observation on the whole heap stays unchanged. -/
-private def guarded (bad : Command HeapSig exits []) : Program exits (entry (Γ := [])) :=
+private def guarded (bad : Command HeapSig exits []) (hb : bad.isAcyclic) : Program exits (entry (Γ := [])) :=
   ⟨writeThen (.perform (HeapEff.load bit) (.key 0) .nil
-    (.caseSum (.caseSum (.drop bad) .nil (.drop overwriteLow)) .nil (.drop overwriteLow))),
+    (.caseSum (.caseSum (.drop bad) .nil (.drop overwriteLow)) .nil (.drop overwriteLow))) ⟨⟨hb, trivial⟩, trivial⟩,
     by intro ρ h; cases h⟩
 
-private def blocked (bad : Command HeapSig exits []) : Prop :=
-  let p := guarded bad
+private def blocked (bad : Command HeapSig exits []) (hb : bad.isAcyclic) : Prop :=
+  let p := guarded bad hb
   let s := (find p.val).get (by rfl)
   let t := (entry (Γ := []) ⟨⟩).whole
   let run := s.replacement.lower ⟨⟩
@@ -409,7 +409,7 @@ private def blocked (bad : Command HeapSig exits []) : Prop :=
   (FreeDep (Heap.outside (entry (Γ := []) ⟨⟩).frame) (fun _ => Unit)
     (run.thread t) → False) ∧ Refused p
 
-theorem retained : blocked snoop ∧ blocked restore := by
+theorem retained : blocked snoop trivial ∧ blocked restore trivial := by
   constructor
   · refine ⟨fun _ => rfl, fun proof => ?_, ⟨fun h => h.1 ⟨⟩ rfl, fun _ => rfl⟩⟩
     exact nomatch (proof.parts.2 _ ⟨rfl⟩).parts.1.down

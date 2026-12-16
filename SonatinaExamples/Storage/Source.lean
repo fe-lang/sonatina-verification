@@ -61,12 +61,12 @@ def i (cd : CallData) := wrap256 (cd.word 0)
 def j (cd : CallData) := wrap256 (cd.word 32)
 def k (cd : CallData) := wrap256 (cd.word 64)
 
-abbrev Term := Thinned (Command L [T]) [T,T,T]
+abbrev Term := Thinned (Acyclic L [T]) [T,T,T]
 
 def inputs (cd : CallData) : Env V [T,T,T] := ⟨i cd, j cd, k cd, ⟨⟩⟩
 
 def eval (d : Term) (cd : CallData) : Free (Eff L V) (ExitVal V [T]) :=
-  d.term.eval (Model.free L V ops) (d.thin.select (inputs cd))
+  d.term.val.evalFree V ops d.term.property (d.thin.select (inputs cd))
 
 structure Input where
   cd : CallData
@@ -119,9 +119,9 @@ private def splitStore : Cover [T] [T,T] [T,T,T] := .left (.right (.right .nil))
 def body {D : Ctx Unit} (exit : Elem T D) : Command L D [T,T,T] :=
   .perform Req.store (pairArg 1) splitStore (tail exit)
 
-def original : Term := .full (body .here)
+def original : Term := .full ⟨body .here, trivial⟩
 
-def eliminated : Term := PrivateWrite.residual splitStore (tail .here)
+def eliminated : Term := PrivateWrite.residual splitStore (tail .here) trivial
 
 private def suffix (a b : Nat) : Free (Heap.container Nat Nat) (ExitVal V [T]) :=
   .request (.load a) fun r => .request (.store b 0) fun _ => .pure (.inl (wrap256 r))
@@ -137,7 +137,7 @@ theorem sourceTree (cd : CallData) :
       .request (.store (i cd) 1) (fun _ => translated (eval eliminated cd)) := by
   have first : eval original cd = Free.request (C := Eff L V)
       ⟨Req.store, (i cd, (1 : Nat))⟩ (fun _ => eval eliminated cd) :=
-    PrivateWrite.peel (L := L) (D' := [T]) V ops Req.store (pairArg 1) splitStore (tail .here) (inputs cd)
+    PrivateWrite.peel (L := L) (D' := [T]) V ops Req.store (pairArg 1) splitStore (tail .here) trivial (inputs cd)
   rw [first]
   change Free.request (C := Heap.container Nat Nat) (.store (wrap256 (wrap256 (cd.word 0))) 1)
     (fun _ => translated (eval eliminated cd)) = _

@@ -332,10 +332,8 @@ private def adjacent : Command L [T] [T, .sum .one .one] :=
       (.drop (.cut .var (.left .nil) (.covar .here))))
     (.left (.left .nil)) (.muTilde (.cut (.prim .isz .var) (.left .nil) (.covar .here)))
 
-private def noEffects : NoEff L := fun o => nomatch o
-
 theorem straightLine :
-    (Lower.compile (L := L) (ops := semantics) compiler w adjacent (adjacent.pureOf noEffects)).bind
+    (Lower.compile (L := L) (ops := semantics) compiler w adjacent ⟨trivial, trivial⟩).bind
       (fun p => assemble p.fragment) =
     some [.push w 32, .calldataload, .iszero, .iszero, .push0, .calldataload,
       .swap ⟨0, by decide⟩, .pop, .iszero, .push0, .mstore, .push w 32, .push0, .ret] := rfl
@@ -360,7 +358,7 @@ private def select : Command L [T] [T, .sum .one .one] :=
       (.drop (.cut (.prim .flagZero .var) (.left .nil) (.covar .here))))
 
 private def generated :=
-  Lower.compile (L := L) (ops := semantics) compiler w select (select.pureOf noEffects)
+  Lower.compile (L := L) (ops := semantics) compiler w select ⟨trivial, trivial⟩
 
 private def emitted : List Opcode :=
   [.push w 32, .calldataload, .iszero, .iszero, .push0, .calldataload,
@@ -391,7 +389,7 @@ theorem asymmetricResult (cd : CallData) (st : Nat → Nat) :
     ∃ g, g ≤ 52 ∧ Machine.Ends cd emitted ⟨0, [], [], 0, st⟩ g
       (some ([if wrap256 (cd.word 32) = 0 then wrap256 (cd.word 0) else 0], st)) := by
   have run := Lower.compileWith_sound (L := L) (ops := semantics) compiler w Lower.wordFlag
-    select (select.pureOf noEffects) asymmetric cd st
+    select ⟨trivial, trivial⟩ asymmetric cd st
   change ∃ g, g ≤ 52 ∧ Machine.Ends cd emitted _ g
     (some ([ExitVal.get (select.runPure Lower.V semantics _ (Lower.inputs cd))], st)) at run
   unfold Lower.inputs at run
@@ -439,10 +437,8 @@ private def triple : Command L [T] [T] :=
     (.muTilde (.cut (.prim .add (.pair .var (.right (.left .nil)) .var))
       (.left (.left .nil)) (.covar .here)))
 
-private def noEffects : NoEff L := fun o => nomatch o
-
 private def program :=
-  Lower.compilePureWith (L := L) (ops := ops) compiler w input triple (triple.pureOf noEffects)
+  Lower.compilePureWith (L := L) (ops := ops) compiler w input triple trivial
 
 private def code : List Opcode :=
   [.push0, .calldataload, .dup ⟨0, by decide⟩, .dup ⟨1, by decide⟩, .add,
