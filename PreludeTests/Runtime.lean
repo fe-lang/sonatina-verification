@@ -9,6 +9,21 @@ open Prelude Container
 
 namespace PreludeTests.Runtime
 
+/-- Test fixture: a single mutable cell container and its machine. -/
+inductive CellOp (A : Type) : Type where
+  | get
+  | put (a : A)
+
+def cell (A : Type) : Container.{0, 0} where
+  Shape := CellOp A
+  Pos
+    | .get => A
+    | .put _ => PUnit
+
+def cellMachine (A : Type) (E : Type) : Machine (cell A) A E
+  | (.get, a) => .inr (a, a)
+  | (.put b, _) => .inr (⟨⟩, b)
+
 /-- The interface of the program: one call that returns a number. -/
 abbrev Tick : Container.{0, 0} := ⟨Unit, fun _ => Nat⟩
 
@@ -18,7 +33,7 @@ def tick : Impl Tick (cell Nat) := fun _ =>
 
 /-- The machine of the program has the value of the read, and the successor as its next
 runtime. -/
-theorem tickRun (s : Nat) : Machine.impl tick (Machine.cell Nat Empty) ((), s) = .inr (s, s + 1) :=
+theorem tickRun (s : Nat) : Machine.impl tick (cellMachine Nat Empty) ((), s) = .inr (s, s + 1) :=
   rfl
 
 /-! The state invariant. -/
@@ -34,7 +49,7 @@ def Invariant (S : Type) (T : S → Type) : DepPoly.{0, 0, 0, 0} (cell S) where
 
 /-- The machine has evidence of the specification with the invariant of the runtime. -/
 def invariant (S : Type) (T : S → Type) :
-    Evidence ((Invariant S T).invariant T (fun _ : Empty => Empty)) (Machine.cell S Empty)
+    Evidence ((Invariant S T).invariant T (fun _ : Empty => Empty)) (cellMachine S Empty)
   | (.get, _), (t, _) => ⟨(t, t)⟩
   | (.put _, _), (_, t') => ⟨((), t')⟩
 
@@ -69,7 +84,7 @@ def tickSpec : DepPoly.{0, 0, 0, 0} (Tick.runtime Nat Empty) where
 
 /-- The program is a verified implementation of the specification, with the graph of the
 machine as the assumption on each call. -/
-def tickDep : ImplDep tickSpec (Machine.cell Nat Empty).graph (Impl.thread tick) := fun _ _ =>
+def tickDep : ImplDep tickSpec (cellMachine Nat Empty).graph (Impl.thread tick) := fun _ _ =>
   .request ⟨⟩ fun b post =>
     match b, post with
     | _, ⟨rfl⟩ =>
@@ -79,8 +94,8 @@ def tickDep : ImplDep tickSpec (Machine.cell Nat Empty).graph (Impl.thread tick)
 
 /-- The machine of the program has evidence of the specification: the run of the verified
 implementation with the machine, which has evidence of its graph. -/
-def tickEvidence : Evidence tickSpec (Machine.impl tick (Machine.cell Nat Empty)) :=
-  tickDep.run (Machine.cell Nat Empty).graphEvidence
+def tickEvidence : Evidence tickSpec (Machine.impl tick (cellMachine Nat Empty)) :=
+  tickDep.run (cellMachine Nat Empty).graphEvidence
 
 /-- The evidence computes: it is the reflexivity at each runtime. -/
 theorem tickEvidenceRefl (s : Nat) : tickEvidence ((), s) () = ⟨rfl⟩ := rfl
@@ -94,7 +109,7 @@ def second (a : Nat) : Free Tick Nat := (Free.call ()).bind fun b => .pure (a + 
 def twice : Free Tick Nat := (Free.call ()).bind second
 
 /-- The machine of the program. -/
-abbrev tickMachine : Machine Tick Nat Empty := Machine.impl tick (Machine.cell Nat Empty)
+abbrev tickMachine : Machine Tick Nat Empty := Machine.impl tick (cellMachine Nat Empty)
 
 /-- The last runtime of a result. -/
 def last : Empty ⊕ (Nat × Nat) → Nat
@@ -113,7 +128,7 @@ theorem twiceRunBind (s : Nat) :
 machine of the state effect, and the run of the computation on the machine of the program. -/
 theorem twiceRunSubst (s : Nat) :
     (Eq.rec (motive := fun out _ => Fin (last out + 1)) ⟨s + 2, Nat.lt_succ_self _⟩
-      (Machine.runSubst tick (Machine.cell Nat Empty) twice s)).val = s + 2 := rfl
+      (Machine.runSubst tick (cellMachine Nat Empty) twice s)).val = s + 2 := rfl
 
 /-- The interface of the computation: one call that returns a number. -/
 abbrev Pair : Container.{0, 0} := ⟨Unit, fun _ => Nat⟩
@@ -125,7 +140,7 @@ def pair : Impl Pair Tick := fun _ => twice
 the program. -/
 theorem pairTrans (s : Nat) :
     (Eq.rec (motive := fun out _ => Fin (last out + 1)) ⟨s + 2, Nat.lt_succ_self _⟩
-      (Machine.implTrans pair tick (Machine.cell Nat Empty) ((), s))).val = s + 2 := rfl
+      (Machine.implTrans pair tick (cellMachine Nat Empty) ((), s))).val = s + 2 := rfl
 
 /-- The machine of the implementation with one call is the machine. -/
 theorem tickId (s : Nat) :
@@ -153,8 +168,8 @@ def twiceDep (s : Nat) :
 /-- The evidence moves along the law of a substitution, to the calls of the state effect. The
 run on the machine of the state effect gives the result of the two calls. -/
 def twiceEvidence (s : Nat) :
-    PLift ((Machine.cell Nat Empty).run (twice.subst tick) s = .inr (s + (s + 1), s + 2)) :=
-  FreeDep.run (Machine.cell Nat Empty).graphEvidence ((twiceDep s).threadSubst tickDep)
+    PLift ((cellMachine Nat Empty).run (twice.subst tick) s = .inr (s + (s + 1), s + 2)) :=
+  FreeDep.run (cellMachine Nat Empty).graphEvidence ((twiceDep s).threadSubst tickDep)
 
 /-- The evidence computes: it is the reflexivity at each runtime. -/
 theorem twiceEvidenceRefl (s : Nat) : twiceEvidence s = ⟨rfl⟩ := rfl
@@ -162,13 +177,13 @@ theorem twiceEvidenceRefl (s : Nat) : twiceEvidence s = ⟨rfl⟩ := rfl
 /-! The sources of a verified implementation with a runtime. -/
 
 /-- The program is a verified implementation between the graphs of the two machines. -/
-def tickGraph : ImplDep tickMachine.graph (Machine.cell Nat Empty).graph (Impl.thread tick) :=
-  ImplDep.graph (Impl.thread tick) (Machine.cell Nat Empty)
+def tickGraph : ImplDep tickMachine.graph (cellMachine Nat Empty).graph (Impl.thread tick) :=
+  ImplDep.graph (Impl.thread tick) (cellMachine Nat Empty)
 
 /-- Its run with the machine of the state effect is the evidence of the graph of the machine
 of the program. -/
 theorem tickGraphRefl (s : Nat) :
-    tickGraph.run (Machine.cell Nat Empty).graphEvidence ((), s) ⟨⟩ = ⟨rfl⟩ := rfl
+    tickGraph.run (cellMachine Nat Empty).graphEvidence ((), s) ⟨⟩ = ⟨rfl⟩ := rfl
 
 /-- The specification of the program for the state invariant: the response has the
 invariant. -/
@@ -228,13 +243,13 @@ def writeOnce (b : Nat) : Free (cell Nat) Nat := .request (.put b) fun _ => .pur
 
 /-- The two computations have different calls, and one run from each runtime. -/
 theorem written (a b : Nat) :
-    (Machine.cell Nat Empty).congruence.Rel (writeTwice a b) (writeOnce b) := fun _ => rfl
+    (cellMachine Nat Empty).congruence.Rel (writeTwice a b) (writeOnce b) := fun _ => rfl
 
 /-- A call keeps the congruence: a read, and then each of the two computations. -/
 theorem readFirst (b : Nat) :
-    (Machine.cell Nat Empty).congruence.Rel (.request .get fun s => writeTwice s b)
+    (cellMachine Nat Empty).congruence.Rel (.request .get fun s => writeTwice s b)
       (.request .get fun _ => writeOnce b) :=
-  (Machine.cell Nat Empty).congruence.request .get fun s => written s b
+  (cellMachine Nat Empty).congruence.request .get fun s => written s b
 
 /-- The equality of the two runs is consumed through a dependent payload, for an arbitrary
 value and an arbitrary runtime. -/
@@ -246,115 +261,8 @@ theorem readFirstLast (b s : Nat) :
 program. -/
 theorem twiceOfSubst (s : Nat) :
     (Eq.rec (motive := fun out _ => Fin (last out + 1)) ⟨s + 2, Nat.lt_succ_self _⟩
-      (Machine.runOfSubst tick (Machine.cell Nat Empty) ((Free.Congruence.subst tick).refl twice) s)).val =
+      (Machine.runOfSubst tick (cellMachine Nat Empty) ((Free.Congruence.subst tick).refl twice) s)).val =
       s + 2 := rfl
-
-/-! A lens of runtimes. -/
-
-/-- The lens to the first part of a pair: the view is the first part, and the update replaces
-it. -/
-def first (A Q : Type) : Hom (state (A × Q)) (state A) where
-  shape s := s.1
-  position s a := (a, s.2)
-
-/-- The lens is lawful: the counit square and the comultiplication square hold by
-computation. -/
-theorem firstLawful (A Q : Type) : (first A Q).Lawful where
-  counit _ := rfl
-  comult _ := ⟨rfl, fun _ => rfl, fun _ _ => rfl⟩
-
-/-- Each of the three laws of the lens holds definitionally, at arbitrary values. -/
-theorem firstViewUpdate (A Q : Type) (s : A × Q) (a : A) :
-    (first A Q).shape ((first A Q).position s a) = a :=
-  (firstLawful A Q).viewUpdate s a
-
-theorem firstUpdateView (A Q : Type) (s : A × Q) :
-    (first A Q).position s ((first A Q).shape s) = s :=
-  (firstLawful A Q).updateView s
-
-theorem firstUpdateUpdate (A Q : Type) (s : A × Q) (a b : A) :
-    (first A Q).position ((first A Q).position s a) b = (first A Q).position s b :=
-  (firstLawful A Q).updateUpdate s a b
-
-/-- The lens from its three laws is lawful. -/
-theorem firstOfLaws (A Q : Type) : (first A Q).Lawful :=
-  Hom.Lawful.ofLaws (ℓ := first A Q) (fun _ _ => rfl) (fun _ => rfl) (fun _ _ _ => rfl)
-
-/-- The first part of the first part: the composite of two lenses, which is lawful by the
-composition of homomorphisms. -/
-theorem firstTwo (A Q Q' : Type) : ((first (A × Q) Q').trans (first A Q)).Lawful :=
-  (firstLawful (A × Q) Q').trans (firstLawful A Q)
-
-/-- Each of the three laws of the composite holds at arbitrary values. -/
-theorem firstTwoViewUpdate (A Q Q' : Type) (s : (A × Q) × Q') (a : A) :
-    ((first (A × Q) Q').trans (first A Q)).shape
-      (((first (A × Q) Q').trans (first A Q)).position s a) = a :=
-  (firstTwo A Q Q').viewUpdate s a
-
-theorem firstTwoUpdateView (A Q Q' : Type) (s : (A × Q) × Q') :
-    ((first (A × Q) Q').trans (first A Q)).position s
-      (((first (A × Q) Q').trans (first A Q)).shape s) = s :=
-  (firstTwo A Q Q').updateView s
-
-theorem firstTwoUpdateUpdate (A Q Q' : Type) (s : (A × Q) × Q') (a b : A) :
-    ((first (A × Q) Q').trans (first A Q)).position
-      (((first (A × Q) Q').trans (first A Q)).position s a) b =
-      ((first (A × Q) Q').trans (first A Q)).position s b :=
-  (firstTwo A Q Q').updateUpdate s a b
-
-/-- The machine of the cell on the first part of a runtime with a second part. -/
-abbrev wide : Machine (cell Nat) (Nat × Nat) Empty :=
-  (Machine.cell Nat Empty).along (first Nat Nat)
-
-/-- The last value of the cell in a result on the runtime with a second part. -/
-def lastWide : Empty ⊕ (Nat × (Nat × Nat)) → Nat
-  | .inr b => b.2.1
-
-/-- The run of the two calls of the program on the whole runtime. The second part stays. -/
-theorem twiceWide (s q : Nat) :
-    wide.run (twice.subst tick) (s, q) = .inr (s + (s + 1), (s + 2, q)) := rfl
-
-/-- The law of the run along the lens is consumed through a dependent payload, for an
-arbitrary runtime. -/
-theorem twiceAlong (s q : Nat) :
-    (Eq.rec (motive := fun out _ => Fin (lastWide out + 1)) ⟨s + 2, Nat.lt_succ_self _⟩
-      (Machine.runAlong (firstLawful Nat Nat) (Machine.cell Nat Empty) (twice.subst tick) (s, q))).val =
-      s + 2 := rfl
-
-/-- The cell of the first part, by the calls of a cell of pairs. A read is one call, and a
-write is a read and a write of the pair with the new first part. -/
-def part : Impl (cell Nat) (cell (Nat × Nat))
-  | .get => .request .get fun (s : Nat × Nat) => .pure s.1
-  | .put a => .request .get fun (s : Nat × Nat) => .request (.put (a, s.2)) fun _ => .pure ⟨⟩
-
-/-- The machine of the implementation is the machine of the cell along the lens. -/
-theorem partAlong :
-    Homotopy ((Machine.cell (Nat × Nat) Empty).impl part)
-      ((Machine.cell Nat Empty).along (first Nat Nat))
-  | (.get, _) => rfl
-  | (.put _, _) => rfl
-
-/-- The continuation that reads the cell of pairs again. -/
-def again (v : Nat) : Free (cell (Nat × Nat)) Nat :=
-  .request .get fun (s : Nat × Nat) => .pure (v + s.1 + s.2)
-
-/-- The two computations of the cell have one run on the machine of the cell of pairs, after
-the implementation and in the continuation. -/
-theorem writtenWide (a b : Nat) (s : Nat × Nat) :
-    (Machine.cell (Nat × Nat) Empty).run (((writeTwice a b).subst part).bind again) s =
-      (Machine.cell (Nat × Nat) Empty).run (((writeOnce b).subst part).bind again) s :=
-  Machine.alongCongr (firstLawful Nat Nat) (Machine.cell Nat Empty) part
-    (Machine.cell (Nat × Nat) Empty) partAlong (written a b) again s
-
-/-- The returned value of a result on the runtime of pairs. -/
-def returnedWide : Empty ⊕ (Nat × (Nat × Nat)) → Nat
-  | .inr b => b.1
-
-/-- The equality of the two runs is consumed through a dependent payload, for arbitrary
-values and an arbitrary runtime. -/
-theorem writtenWideValue (a b c q : Nat) :
-    (Eq.rec (motive := fun out _ => Fin (returnedWide out + 1)) ⟨b + b + q, Nat.lt_succ_self _⟩
-      (writtenWide a b (c, q))).val = b + b + q := rfl
 
 /-! The unit runtime. -/
 
@@ -500,38 +408,6 @@ end PreludeTests.Runtime
 /-- info: 'PreludeTests.Runtime.twiceOfSubst' does not depend on any axioms -/
 #guard_msgs in
 #print axioms PreludeTests.Runtime.twiceOfSubst
-
-/-- info: 'PreludeTests.Runtime.firstUpdateUpdate' does not depend on any axioms -/
-#guard_msgs in
-#print axioms PreludeTests.Runtime.firstUpdateUpdate
-
-/-- info: 'PreludeTests.Runtime.firstOfLaws' does not depend on any axioms -/
-#guard_msgs in
-#print axioms PreludeTests.Runtime.firstOfLaws
-
-/-- info: 'PreludeTests.Runtime.firstTwoViewUpdate' does not depend on any axioms -/
-#guard_msgs in
-#print axioms PreludeTests.Runtime.firstTwoViewUpdate
-
-/-- info: 'PreludeTests.Runtime.firstTwoUpdateUpdate' does not depend on any axioms -/
-#guard_msgs in
-#print axioms PreludeTests.Runtime.firstTwoUpdateUpdate
-
-/-- info: 'PreludeTests.Runtime.twiceAlong' does not depend on any axioms -/
-#guard_msgs in
-#print axioms PreludeTests.Runtime.twiceAlong
-
-/-- info: 'PreludeTests.Runtime.writtenWideValue' does not depend on any axioms -/
-#guard_msgs in
-#print axioms PreludeTests.Runtime.writtenWideValue
-
-/-- info: 'Prelude.Container.Comonoid.stateAssoc' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Prelude.Container.Comonoid.stateAssoc
-
-/-- info: 'Prelude.Container.cell.putGet' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Prelude.Container.cell.putGet
 
 /-- info: 'PreludeTests.Runtime.stopThreadZeroRunRefl' does not depend on any axioms -/
 #guard_msgs in

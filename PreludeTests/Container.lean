@@ -37,27 +37,12 @@ abbrev sequence : Container where
   Shape := Nat
   Pos := Fin
 
-def nested : sequence.Ext (sequence.Ext Nat) :=
-  ⟨2, fun i => if i.val = 0 then ⟨0, Fin.elim0⟩ else ⟨3, fun j => j.val + 10⟩⟩
-
-def flattened := Container.flatten nested
-
-#guard flattened.2 ⟨⟨1, by decide⟩, ⟨2, by decide⟩⟩ == 12
-#guard ((Container.unflatten flattened).2 ⟨0, by decide⟩).1 == 0
-#guard ((Container.unflatten flattened).2 ⟨1, by decide⟩).1 == 3
-
--- Sum and product preserve their component values, including empty positions.
+-- Sum preserves its component values, including empty positions.
 def tagged : (sequence.sum pair).Ext Nat := Container.sumIn (.inr values)
 
 #guard match Container.sumOut tagged with
   | .inl _ => false
   | .inr x => x.2 true == 11
-
-def paired : (sequence.product pair).Ext Nat :=
-  Container.productIn (⟨0, Fin.elim0⟩, values)
-
-#guard (Container.productOut paired).1.1 == 0
-#guard paired.2 (.inr true) == 11
 
 -- Position universes can differ across a sum.
 abbrev typePorts : Container.{0, 1} where
@@ -69,7 +54,7 @@ def mixed : (pair.sum typePorts).Ext Nat :=
 
 theorem mixedSumRoundTrip : Container.sumOut mixed = .inr ⟨(), fun _ => 23⟩ := rfl
 
--- The round trips of the sum and of the composite hold definitionally at arbitrary extensions.
+-- The round trips of the sum hold definitionally at arbitrary extensions.
 theorem sumRoundTrip (x : pair.Ext Nat) :
     (Container.sumIso (C := sequence) (D := pair)).inv
       ((Container.sumIso (C := sequence) (D := pair)).to (.inr x)) = .inr x := rfl
@@ -78,14 +63,6 @@ theorem sumRoundTripBack (n : Nat) (f : Fin n → Nat) :
     (Container.sumIso (C := sequence) (D := pair)).to
       ((Container.sumIso (C := sequence) (D := pair)).inv ⟨.inl n, fun i => f i.down⟩) =
       ⟨.inl n, fun i => f i.down⟩ := rfl
-
-theorem compRoundTrip (x : sequence.Ext (sequence.Ext Nat)) :
-    (Container.compIso (C := sequence) (D := sequence)).inv
-      ((Container.compIso (C := sequence) (D := sequence)).to x) = x := rfl
-
-theorem compRoundTripBack (x : (sequence.comp sequence).Ext Nat) :
-    (Container.compIso (C := sequence) (D := sequence)).to
-      ((Container.compIso (C := sequence) (D := sequence)).inv x) = x := rfl
 
 /-- An agreement between two extensions that are not syntactically equal. -/
 theorem addZero (f : Bool → Nat) :

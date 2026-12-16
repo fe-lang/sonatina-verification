@@ -587,6 +587,21 @@ theorem runIncFirstRoundTripStateRefl (a b : Nat) :
 
 /-! ### Mixed-universe `DepPoly.invariant` and `ImplDep.thread` check -/
 
+/-- Local test fixture: a single mutable cell container and its machine. -/
+private inductive CellOp (A : Type) : Type where
+  | get
+  | put (a : A)
+
+private def cell (A : Type) : Container.{0, 0} where
+  Shape := CellOp A
+  Pos
+    | .get => A
+    | .put _ => PUnit
+
+private def cellMachine (A : Type) (E : Type) : Machine (cell A) A E
+  | (.get, a) => .inr (a, a)
+  | (.put b, _) => .inr (⟨⟩, b)
+
 abbrev CellInv (s : Nat) : Type := { w : Nat // s = w }
 abbrev CellHighStop (_ : Empty) : Type 2 := PEmpty.{3}
 
@@ -609,7 +624,7 @@ def tickInvThreaded :
       (highInvCellSpec.invariant CellInv CellHighStop) tickCell.thread :=
   ImplDep.thread (T := CellInv) (Z := CellHighStop) tickInvMixedDep
 
-def cellInvEv : Evidence (highInvCellSpec.invariant CellInv CellHighStop) (Machine.cell Nat Empty)
+def cellInvEv : Evidence (highInvCellSpec.invariant CellInv CellHighStop) (cellMachine Nat Empty)
   | (.get, _), (inv, _) => ⟨(⟨⟩, inv)⟩
   | (.put v, _), _ => ⟨(⟨⟩, ⟨v, rfl⟩)⟩
 
@@ -716,13 +731,13 @@ def IsGet : CellOp Nat → Type
   | .put _ => Empty
 
 theorem getCommute : (a b : CellOp Nat) → IsGet a → IsGet b →
-    (Machine.cell Nat Empty).congruence (α := Nat).Commute a b
+    (cellMachine Nat Empty).congruence (α := Nat).Commute a b
   | .get, .get, _, _ => fun _ _ => rfl
   | .put _, _, h, _ => h.elim
   | _, .put _, _, h => h.elim
 
 theorem getCopy : (a : CellOp Nat) → IsGet a →
-    (Machine.cell Nat Empty).congruence (α := Nat).Copyable a
+    (cellMachine Nat Empty).congruence (α := Nat).Copyable a
   | .get, _ => fun _ _ => rfl
   | .put _, h => h.elim
 
@@ -734,18 +749,18 @@ def readTwiceClass : FreeDep (DepPoly.admit IsGet) (fun _ => Unit) readTwice :=
   .request () fun _ _ => .request () fun _ _ => .pure ()
 
 theorem readTwiceCopyable (k : Nat → Nat → Free (cell Nat) Nat) :
-    (Machine.cell Nat Empty).congruence.Rel
+    (cellMachine Nat Empty).congruence.Rel
       (readTwice.bind fun i => readTwice.bind fun j => k i j)
       (readTwice.bind fun i => k i i) :=
   Free.Congruence.Copyable.bind getCommute getCopy readTwiceClass k
 
 theorem execReadTwiceRefl (s : Nat) :
-    (Machine.cell Nat Empty).exec readTwice s = .inr (s + s, s) :=
+    (cellMachine Nat Empty).exec readTwice s = .inr (s + s, s) :=
   rfl
 
 theorem execEqRunReadTwice (s : Nat) :
-    (Machine.cell Nat Empty).exec readTwice s = (Machine.cell Nat Empty).run readTwice s :=
-  (Machine.cell Nat Empty).execEqRun readTwice s
+    (cellMachine Nat Empty).exec readTwice s = (cellMachine Nat Empty).run readTwice s :=
+  (cellMachine Nat Empty).execEqRun readTwice s
 
 /-! ### Zero-axiom guards -/
 
@@ -791,12 +806,6 @@ theorem execEqRunReadTwice (s : Nat) :
 /-- info: 'Prelude.Container.FreeDep.runReindex' does not depend on any axioms -/
 #guard_msgs in #print axioms Container.FreeDep.runReindex
 
-/-- info: 'Prelude.All.split' does not depend on any axioms -/
-#guard_msgs in #print axioms Prelude.All.split
-
-/-- info: 'Prelude.All.decide' does not depend on any axioms -/
-#guard_msgs in #print axioms Prelude.All.decide
-
 /-- info: 'Prelude.Loop.fuel' does not depend on any axioms -/
 #guard_msgs in #print axioms Prelude.Loop.fuel
 
@@ -814,15 +823,6 @@ theorem execEqRunReadTwice (s : Nat) :
 
 /-- info: 'Prelude.Container.ImplDep.postMap' does not depend on any axioms -/
 #guard_msgs in #print axioms Container.ImplDep.postMap
-
-/-- info: 'Prelude.Elem.ofFilterMap' does not depend on any axioms -/
-#guard_msgs in #print axioms Prelude.Elem.ofFilterMap
-
-/-- info: 'Prelude.Elem.ofFlatMap' does not depend on any axioms -/
-#guard_msgs in #print axioms Prelude.Elem.ofFlatMap
-
-/-- info: 'Prelude.Elem.decide' does not depend on any axioms -/
-#guard_msgs in #print axioms Prelude.Elem.decide
 
 /-- info: 'PreludeTests.Separation.putPutCommute' does not depend on any axioms -/
 #guard_msgs in #print axioms putPutCommute
@@ -895,20 +895,5 @@ theorem execEqRunReadTwice (s : Nat) :
 
 /-- info: 'Prelude.Container.Free.Congruence.Central.commute' does not depend on any axioms -/
 #guard_msgs in #print axioms Container.Free.Congruence.Central.commute
-
-/-- info: 'Prelude.Elem.mapThere' does not depend on any axioms -/
-#guard_msgs in #print axioms Prelude.Elem.mapThere
-
-/-- info: 'Prelude.Elem.Distinct.nil' does not depend on any axioms -/
-#guard_msgs in #print axioms Prelude.Elem.Distinct.nil
-
-/-- info: 'Prelude.All.splitAppend' does not depend on any axioms -/
-#guard_msgs in #print axioms Prelude.All.splitAppend
-
-/-- info: 'Prelude.All.appendSplit' does not depend on any axioms -/
-#guard_msgs in #print axioms Prelude.All.appendSplit
-
-/-- info: 'Prelude.All.lookupSetSame' does not depend on any axioms -/
-#guard_msgs in #print axioms Prelude.All.lookupSetSame
 
 end PreludeTests.Separation

@@ -155,12 +155,6 @@ def unrolling (s : Nat) : Iso (Run s) (Loop (Rel.graph loop).twice (s, 3) (s + 3
 theorem unrollLength (s : Nat) : ((unrolling s).to (run3 s)).length = 2 := rfl
 theorem unrollRoundTrip (s : Nat) : (unrolling s).inv ((unrolling s).to (run3 s)) = run3 s := rfl
 
--- A mark for one iteration of the run moves to the unrolled run and back.
-abbrev Mark (s : Nat) (r : Run s) : Type := Fin r.length
-
-theorem markCheck (s : Nat) (i : Fin 4) :
-    (unrolling s).back (Mark s) (run3 s) ((unrolling s).across (Mark s) (run3 s) i) = i := rfl
-
 -- The two runs have one result, and a family on the result consumes the equality.
 theorem resultCheck (s : Nat) :
     Eq.rec (motive := fun p _ => Fin (p.1 + 1)) ⟨0, Nat.zero_lt_succ _⟩
@@ -235,10 +229,6 @@ theorem codiagonalCheck (s : Nat) :
 /-- info: 'PreludeTests.LoopChecks.agreementRoundTripBack' does not depend on any axioms -/
 #guard_msgs in
 #print axioms agreementRoundTripBack
-
-/-- info: 'PreludeTests.LoopChecks.markCheck' does not depend on any axioms -/
-#guard_msgs in
-#print axioms markCheck
 
 /-- info: 'PreludeTests.LoopChecks.domainUniqueCheck' does not depend on any axioms -/
 #guard_msgs in

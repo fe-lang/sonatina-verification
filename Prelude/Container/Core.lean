@@ -141,18 +141,6 @@ def sum (C : Container.{s, p}) (D : Container.{s', p'}) :
     | .inl a => ULift.{p'} (C.Pos a)
     | .inr b => ULift.{p} (D.Pos b)
 
-/-- A pair of shapes with the positions of both components. -/
-def product (C : Container.{s, p}) (D : Container.{s', p'}) :
-    Container.{max s s', max p p'} where
-  Shape := C.Shape × D.Shape
-  Pos s := Sum (C.Pos s.1) (D.Pos s.2)
-
-/-- Polynomial substitution: `(C.comp D).Ext α` represents `C.Ext (D.Ext α)`. -/
-def comp (C : Container.{s, p}) (D : Container.{s', p'}) :
-    Container.{max s p s', max p p'} where
-  Shape := (s : C.Shape) × (C.Pos s → D.Shape)
-  Pos s := (i : C.Pos s.1) × D.Pos (s.2 i)
-
 variable {C : Container.{s, p}} {D : Container.{s', p'}}
 
 /-- An extension of one of two containers, as an extension of their sum. It adds the lift of
@@ -177,61 +165,6 @@ def sumIso : Iso (Sum (C.Ext α) (D.Ext α)) ((C.sum D).Ext α) where
   toInv
     | ⟨.inl _, _⟩ => rfl
     | ⟨.inr _, _⟩ => rfl
-
-/-- A pair of extensions of two containers, as an extension of their product. -/
-def productIn (x : C.Ext α × D.Ext α) : (C.product D).Ext α :=
-  ⟨(x.1.1, x.2.1), fun i => match i with
-    | .inl i => x.1.2 i
-    | .inr i => x.2.2 i⟩
-
-/-- An extension of a product, as a pair of extensions of the two containers. -/
-def productOut (x : (C.product D).Ext α) : C.Ext α × D.Ext α :=
-  (⟨x.1.1, fun i => x.2 (.inl i)⟩, ⟨x.1.2, fun i => x.2 (.inr i)⟩)
-
-/-- The first round trip of the product holds by computation. -/
-theorem productOutIn (x : C.Ext α × D.Ext α) : productOut (productIn x) = x := rfl
-
-/-- Flatten two layers into the composite container. -/
-def flatten (x : C.Ext (D.Ext α)) : (C.comp D).Ext α :=
-  ⟨⟨x.1, fun i => (x.2 i).1⟩, fun i => (x.2 i.1).2 i.2⟩
-
-/-- Recover the two layers of a composite extension. -/
-def unflatten (x : (C.comp D).Ext α) : C.Ext (D.Ext α) :=
-  ⟨x.1.1, fun i => ⟨x.1.2 i, fun j => x.2 ⟨i, j⟩⟩⟩
-
-/-- The extension of a composite is the extension of the outer container at the extension of
-the inner container. -/
-def compIso : Iso (C.Ext (D.Ext α)) ((C.comp D).Ext α) :=
-  ⟨flatten, unflatten, fun _ => rfl, fun _ => rfl⟩
-
-/-- A map of the values of a composite is the map through the two layers. -/
-theorem flattenMap (f : α → β) (x : C.Ext (D.Ext α)) :
-    flatten (C.map (D.map f) x) = (C.comp D).map f (flatten x) := rfl
-
-namespace Hom
-
-variable {C' : Container.{s'', p''}} {D' : Container.{s''', p'''}}
-
-/-- The action of two morphisms on a composite. -/
-def comp (f : Hom C C') (g : Hom D D') : Hom (C.comp D) (C'.comp D') where
-  shape a := ⟨f.shape a.1, fun i => g.shape (a.2 (f.position a.1 i))⟩
-  position a i := ⟨f.position a.1 i.1, g.position (a.2 (f.position a.1 i.1)) i.2⟩
-
-/-- The left unit of the composition product. -/
-def unitLeft (C : Container.{s, p}) : Hom C (identity.comp C) :=
-  ⟨fun a => ⟨(), fun _ => a⟩, fun _ i => i.2⟩
-
-/-- The right unit of the composition product. -/
-def unitRight (C : Container.{s, p}) : Hom C (C.comp identity) :=
-  ⟨fun a => ⟨a, fun _ => ()⟩, fun _ i => i.1⟩
-
-/-- The associativity of the composition product. -/
-def assoc (C : Container.{s, p}) (D : Container.{s', p'}) (E : Container.{s'', p''}) :
-    Hom ((C.comp D).comp E) (C.comp (D.comp E)) where
-  shape a := ⟨a.1.1, fun i => ⟨a.1.2 i, fun j => a.2 ⟨i, j⟩⟩⟩
-  position _ i := ⟨⟨i.1, i.2.1⟩, i.2.2⟩
-
-end Hom
 
 /-- The sum of a family of containers: a choice of an index and of a shape from the container
 at that index. The index type has its own universe level. -/

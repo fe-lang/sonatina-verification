@@ -82,47 +82,6 @@ def all {x y : C.Ext α} (same : Agreement C x y) (P : α → Type v)
 
 end Agreement
 
-/-- Agreement of two elements of the extension of a composite, at the two layers, without
-function extensionality. -/
-structure CompAgreement {D : Container.{s, p}} {E : Container.{s', p'}}
-    (x y : (D.comp E).Ext α) : Prop where
-  outer : x.1.1 = y.1.1
-  inner : ∀ i : D.Pos x.1.1, x.1.2 i = y.1.2 (outer ▸ i)
-  values : ∀ (i : D.Pos x.1.1) (j : E.Pos (x.1.2 i)),
-    x.2 ⟨i, j⟩ = y.2 ⟨outer ▸ i, inner i ▸ j⟩
-
-namespace CompAgreement
-
-variable {D : Container.{s, p}} {E : Container.{s', p'}}
-
-theorem refl (x : (D.comp E).Ext α) : CompAgreement x x := ⟨rfl, fun _ => rfl, fun _ _ => rfl⟩
-
-private theorem transportTransPos {E : Container.{s', p'}} {a b c : E.Shape}
-    (p : a = b) (q : b = c) (j : E.Pos a) :
-    (q ▸ (p ▸ j) : E.Pos c) = (p.trans q ▸ j) := by
-  cases p; cases q; rfl
-
-theorem trans {x y z : (D.comp E).Ext α} (h : CompAgreement x y) (k : CompAgreement y z) :
-    CompAgreement x z := by
-  rcases x with ⟨⟨d1, φ1⟩, v1⟩
-  rcases y with ⟨⟨d2, φ2⟩, v2⟩
-  rcases z with ⟨⟨d3, φ3⟩, v3⟩
-  rcases h with ⟨o1, i1, val1⟩
-  rcases k with ⟨o2, i2, val2⟩
-  cases o1
-  cases o2
-  refine ⟨rfl, fun i => (i1 i).trans (i2 i), fun i j => ?_⟩
-  have h1 := val1 i j
-  have h2 := val2 i (i1 i ▸ j)
-  exact h1.trans (h2.trans (congrArg (fun w => v3 ⟨i, w⟩) (transportTransPos (i1 i) (i2 i) j)))
-
-/-- A function of the values keeps the agreement. -/
-theorem map {β : Type v} (f : α → β) {x y : (D.comp E).Ext α} (h : CompAgreement x y) :
-    CompAgreement ((D.comp E).map f x) ((D.comp E).map f y) :=
-  ⟨h.outer, h.inner, fun i j => congrArg f (h.values i j)⟩
-
-end CompAgreement
-
 end Ext
 
 variable {C : Container.{s, p}} {D : Container.{s', p'}}
@@ -166,36 +125,6 @@ theorem transCongr {E : Container.{s'', p''}} {f f' : Hom C D} {g g' : Hom D E}
     (h : Agreement f f') (k : Agreement g g') : Agreement (f.trans g) (f'.trans g') :=
   fun a => k.apply (h a)
 
-/-- The position map of a morphism commutes with transport along a shape equality. -/
-theorem positionTransport (f : Hom C D) {a b : C.Shape} (e : a = b) (i : D.Pos (f.shape a)) :
-    (e ▸ f.position a i) = f.position b (congrArg f.shape e ▸ i) := by
-  cases e
-  rfl
-
-/-- Two morphisms into a composite agree at the two layers, at each shape. -/
-def CompAgreement {E : Container.{s'', p''}} (f g : Hom C (D.comp E)) : Prop :=
-  ∀ a : C.Shape, Ext.CompAgreement (f.component a) (g.component a)
-
 end Hom
-
-/-- The action of two morphisms on a composite keeps the agreement of the two layers. -/
-theorem Ext.CompAgreement.comp {E : Container.{s, p}} {C' : Container.{s'', p''}}
-    {D' : Container.{s''', p'''}} (f : Hom E C') (g : Hom D D') {x y : (E.comp D).Ext α}
-    (h : Ext.CompAgreement x y) :
-    Ext.CompAgreement ((Hom.comp f g).apply x) ((Hom.comp f g).apply y) := by
-  rcases x with ⟨⟨d1, φ1⟩, v1⟩
-  rcases y with ⟨⟨d2, φ2⟩, v2⟩
-  rcases h with ⟨outer, inner, values⟩
-  cases outer
-  refine ⟨rfl, fun i => congrArg g.shape (inner (f.position d1 i)), fun i j => ?_⟩
-  exact (values (f.position d1 i) (g.position (φ1 (f.position d1 i)) j)).trans
-    (congrArg (fun w => v2 ⟨f.position d1 i, w⟩)
-      (g.positionTransport (inner (f.position d1 i)) j))
-
-/-- The second round trip of the product holds at each position. -/
-theorem productInOut (x : (C.product D).Ext α) : Ext.Agreement _ (productIn (productOut x)) x :=
-  ⟨rfl, fun i => match i with
-    | .inl _ => rfl
-    | .inr _ => rfl⟩
 
 end Prelude.Container
