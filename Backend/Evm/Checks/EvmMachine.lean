@@ -150,6 +150,29 @@ theorem run_arithmetic : machineRun arithmetic 100 (call 0 [3]) [] =
 theorem run_memorySlice : machineRun memorySlice 100 (call 0 []) [] = some (55, some ([11, 22], [])) := by
   decide +kernel
 
+/-- Observe the stack immediately after executing a straight-line prefix. -/
+private def stackAfter (ops : List Opcode) (s : List Nat := []) : Option (List Nat) :=
+  go ops.length ⟨0, s, [], 0, fun _ => wordMod⟩
+where
+  go : Nat → Machine → Option (List Nat)
+    | 0, m => some m.stack
+    | n+1, m =>
+      match m.step (call 0 []) ops with
+      | some (.next next) => go n next
+      | some (.returned _ _) | some .reverted | none => none
+
+theorem sloadWord : stackAfter [.push0, .sload] = some [0] := rfl
+
+theorem sloadZero : stackAfter [.push0, .sload, .iszero] = some [1] := rfl
+
+theorem oversizedOperands :
+    stackAfter [.div] [wordMod+4, wordMod+2] = some [2] ∧
+    stackAfter [.mod] [5, wordMod] = some [0] ∧
+    stackAfter [.lt] [wordMod, 1] = some [1] ∧
+    stackAfter [.gt] [1, wordMod] = some [1] ∧
+    stackAfter [.eq] [wordMod, 0] = some [1] ∧
+    stackAfter [.iszero] [wordMod] = some [1] := ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
 theorem check_sub_oversized (st : Nat → Nat) :
     Machine.exec (call 0 []) []
       { pc := 0, stack := [5, wordMod + 1], memory := [], activeWords := 0, storage := st } .sub =

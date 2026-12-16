@@ -2,7 +2,7 @@
 
 Sonatina is a **verified optimizing compiler under development in Lean 4**. Our goal is production infrastructure that language and backend authors can share. The first application is compiling smart contracts to the Ethereum Virtual Machine (EVM).
 
-The working prototype compiles a conditional through a single sequent calculus to EVM opcodes. Lean checks the result against the source semantics in a local machine model.
+The prototype compiles pure sequents to typed EVM fragments. It can compare four ways to share arithmetic across two branches and prove that the selected opcode program returns the source result in a local machine model. A separate [conditional compiler](SonatinaExamples/Branch.lean) accepts a small source language on the command line.
 
 [Design brief](CHARTER.md#core-design-brief) · [Architecture](ARCHITECTURE.md) · [Sequent language](docs/architecture/sequents.md) · [Roadmap](ROADMAP.md) · [Run the example](#run-the-proof-of-concept)
 
@@ -14,7 +14,7 @@ A programmer may already have found a good way to short-circuit a test or share 
 
 1. The **frontend** translates the source into an [IR term](ARCHITECTURE.md#from-an-ir-term-to-a-verified-implementation) and establishes how it implements the source program.
 2. The **optimizer** proposes rewrites. Each [`Candidate`](Sonatina/Core/Choice.lean) carries a proof that the replacement preserves the [specified observations](ARCHITECTURE.md#contextual-equivalence).
-3. The **backend** estimates the cost of each candidate for its target and lowers the selected term to instructions.
+3. The **backend** determines which candidates it can compile. The [sharing compiler](SonatinaExamples/Sharing.lean) retains each successful assembly and ranks those programs by target costs.
 
 The selector ([`Candidate.choose`](Sonatina/Core/Choice.lean)) proves that its choice minimizes cost among the original and the supplied alternatives. Whether retaining the frontend’s choices about order and sharing helps us find better code within a fixed search budget is [an open empirical question](ROADMAP.md#3-test-the-sequentialization-hypothesis).
 
@@ -51,16 +51,37 @@ Both commands are well typed. Whether the optimizer may exchange the fields depe
 | Return the first field, any inputs | No, the two tags distinguish the orders ([`firstDistinguishes`](Sonatina/Checks/Hole.lean)) |
 | Any continuation, inputs known equal | Yes, both orders give the same pair ([`equalInputs`](Sonatina/Checks/Hole.lean)) |
 
-[Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. For a pure command and a context with pure fillings, the refill rule ([`Command.refill`](Sonatina/Sequent.lean)) transfers verification to a replacement if the two complete commands give the same answer in every admitted environment.
+[Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. The refill rule ([`Command.refill`](Sonatina/Sequent.lean)) transfers verification between two pure commands if they give the same answer in every admitted environment. Other fillings of the same context may have effects.
 
 The compiler [derives proof obligations from the consumer](docs/architecture/verification.md#deriving-obligations-from-a-consumer). The [exchange pass](docs/architecture/verification.md#eliminating-a-nested-exchange) follows nested right arms and checks symmetry only on pairs that can reach the exchange. It retains the original command alongside a certified alternative for cost comparison. Generalizing the search to other binders and interpreting the rules as [wiring diagrams](ARCHITECTURE.md#open-diagrams-and-their-interpretation) in Kondyrev and Spivak’s \(\mathrm{Int}(\mathrm{Poly}_\star)\) remain open.
 
 ## Run the proof of concept
 
-The [runtime conditional](docs/architecture/verification.md#conditional-returns-from-runtime-operands) returns a full calldata word. Run these commands from the repository root with [Lean 4.29.0](lean-toolchain).
+From the repository root with [Lean 4.29.0](lean-toolchain), run `lake build`.
+
+### Sharing across a branch
+
+In `if p then f(g(h(x))) else f(g′(h(x)))`, moving `h` before the branch and sharing `f` after it are independent choices. The [four sequent terms](SonatinaExamples/Sharing.lean) pass through [`Lower.compileWith`](Backend/Evm/Lower.lean). It uses the input occurrences and exit bindings to construct [typed EVM fragments](Backend/Evm/Typed.lean). [`assemble`](Backend/Evm/Typed.lean) resolves the jumps and checks immediate widths and stack bounds.
+
+Print the winning program’s encoded bytes, peak stack height and gas bound for each of three objectives.
 
 ```sh
-lake build
+lake env lean --stdin <<'EOF'
+import SonatinaExamples.Sharing
+open Sonatina.Examples.Sharing
+#eval [bytes, worst, peak].map fun cost =>
+  let a := (select cost).winner.term
+  (a.bytes, a.peak, a.worst)
+EOF
+```
+
+The [comparison table](ROADMAP.md#4-lower-control-transfers-to-typed-bytecode) includes both paths and two composite objectives. [`Sharing.runSelected`](SonatinaExamples/Sharing.lean) covers every ranking of the assembled pool, arbitrary calldata and storage.
+
+### Runtime word returns
+
+The [runtime conditional](docs/architecture/verification.md#conditional-returns-from-runtime-operands) returns a full calldata word.
+
+```sh
 lake env lean --run scripts/branch.lean bytes 1 7 263 if word0 then return word2 else return word1
 lake env lean --run scripts/branch.lean gas 0 7 263 if word0 then return word2 else return word1
 lake env lean --run scripts/branch.lean gas 1 7 263 if word0 then return word2 else return word2

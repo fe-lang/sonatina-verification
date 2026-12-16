@@ -852,15 +852,16 @@ def Command.reduceVerified (d : Command L D Γ) (h : d.isPure) (hr : d.reduce.is
       (M.trans (d.reduceSound M ρ) (d.reduce.evalRunPure M hr ρ)))) good
 
 /-- Reuse dependent evidence at the same admission when both fillings
-return the very same exit and payload. -/
+return the very same exit and payload. Reconstruction supplies purity
+of the original filling. Other possible fillings may have effects. -/
 def Command.refill {X : Type x} {K : X → Command L D Γ} {d : Command L D Γ}
-    (hk : ∀ x, (K x).isPure) (hd : d.isPure)
+    (hd : d.isPure)
     (S : Container.DepPoly.{_, _, a, b} (interaction V D Γ))
-    (f : Hole.Factor K d) (replacement : X)
-    (same : ∀ ρ : Env V Γ, S.Pre ρ → (K f.original).runPure V ops (hk _) ρ =
-      (K replacement).runPure V ops (hk _) ρ)
+    (f : Hole.Factor K d) (replacement : X) (hr : (K replacement).isPure)
+    (same : ∀ ρ : Env V Γ, S.Pre ρ → (K f.original).runPure V ops (f.rebuild.symm ▸ hd) ρ =
+      (K replacement).runPure V ops hr ρ)
     (good : Container.Evidence S (d.runPure V ops hd)) :
-    Container.Evidence S ((K replacement).runPure V ops (hk _)) := by
+    Container.Evidence S ((K replacement).runPure V ops hr) := by
   obtain ⟨original, rfl⟩ := f
   exact fun ρ h => Eq.rec (motive := fun z _ => S.Post ρ h z) (good ρ h) (same ρ h)
 

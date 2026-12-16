@@ -223,7 +223,7 @@ def refill (S : Container.DepPoly.{_, _, a, b} (interaction V [Pair A] Γ))
     (ok : s.Need V f h (fun ρ => Nonempty (S.Pre ρ)) id)
     (good : Container.Evidence S (d.runPure V f (d.pureOf h))) :
     Container.Evidence S ((s.plug (.covar .here)).runPure V f ((s.plug _).pureOf h)) :=
-  Command.refill V f (fun x => (s.plug x).pureOf h) (d.pureOf h) S s.factor (.covar .here)
+  Command.refill V f (d.pureOf h) S s.factor (.covar .here) ((s.plug _).pureOf h)
     (fun ρ pre => sameExit V (s.sufficient V f h _ id ok ⟨ρ, ⟨pre⟩⟩)) good
 
 end Site

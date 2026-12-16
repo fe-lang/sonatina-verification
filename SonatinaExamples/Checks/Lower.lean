@@ -64,11 +64,12 @@ private def wider (d : Term) := do
   let p ← Typed.Lower.compile (L := L) (ops := ops) compilePure ⟨1, by decide⟩ d (d.pureOf noEff)
   assemble p.fragment
 
-theorem fitsStack : (lower far).isSome = true ∧ peak far = 3 := ⟨rfl, rfl⟩
+theorem fitsStack : (lower far).map (fun p => p.fragment.maxStack) = some 3 := by decide +kernel
 theorem widthFailure : emit far = none := rfl
+theorem widthUnpriced : prepare far = none := rfl
 theorem wideEnough : (wider far).isSome = true := rfl
 
-theorem overflowExcluded (cost : Term → Nat) : (select cost).winner.term ≠ far :=
+theorem overflowExcluded (cost : Artifact → Nat) : (select cost).winner.term.source ≠ far :=
   failedUnselectable cost far widthFailure
 
 end Sonatina.Examples.Checks.Lower

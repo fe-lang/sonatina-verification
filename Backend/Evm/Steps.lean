@@ -77,7 +77,7 @@ theorem mul (hs : s.length = h) :
   refine single .mul (s.length + 2) ?_ (Nat.le_refl _) (Nat.le_succ _) ?_ <;> intros <;> rfl
 
 theorem iszero (hs : s.length = h) :
-    Runs (.iszero (h := h)) cd (x :: s) ((if x = 0 then 1 else 0) :: s) 3 := by
+    Runs (.iszero (h := h)) cd (x :: s) ((if wrap256 x = 0 then 1 else 0) :: s) 3 := by
   subst h
   refine single .iszero (s.length + 1) ?_ (Nat.le_refl _) (Nat.le_refl _) ?_ <;> intros <;> rfl
 

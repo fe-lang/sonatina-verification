@@ -1,4 +1,4 @@
-import Backend.Evm.Steps
+import Backend.Evm.Lower
 
 /-!
 # Label binding and checked EVM layout
@@ -270,5 +270,59 @@ theorem pickLimit :
       (assemble p.code).map (fun ops => (codeSize ops, p.code.maxStack, p.gas))) =
         some (16, 17, 48) ∧
     pick (y := 0) (deepest 16) = none := ⟨rfl, rfl⟩
+
+/-- Address four is the second of two destinations at the same height.
+Transport its precise entry invariant to the importing fragment. -/
+theorem intendedEntry :
+    let ops : List Opcode := [.push w 4, .jump, .jumpdest, .jumpdest, .stop]
+    let inv := fun m : Machine => m.pc = 3 ∧ m.stack.length = 1
+    let bind : Comp ⟨[], [1]⟩ ⟨[1], []⟩ ⟨[], []⟩ := .forward
+    Entry ops inv 1 (bind.imports (F := fun _ => Nat) ⟨⟩ (4, ⟨⟩) ⟨⟩).1.1 := by
+  intro ops inv bind
+  have target : Entry ops inv 1 4 :=
+    ⟨3, rfl, by decide, fun _ pc height => ⟨pc, height⟩⟩
+  exact (Entry.route (b := bind) (code := ops) (Inv := inv) (l := ⟨⟩)
+    (r := (4, ⟨⟩)) (i := ⟨⟩) rfl True.intro ⟨target, True.intro⟩ True.intro).2.1.1
+
+namespace Modular
+
+open Sonatina.Sequent
+
+private abbrev T : Ty Unit := .base ()
+
+private inductive Op : Ty Unit → Ty Unit → Type where
+  | isz : Op T T
+
+private abbrev L : Sig := ⟨Unit, Op, fun _ _ => Empty⟩
+
+private def semantics : PureOp L Lower.V
+  | _, _, .isz, x => if wrap256 x = 0 then (1 : Nat) else (0 : Nat)
+
+private def testZero (h : Nat) : Lower.Unary (L := L) semantics .isz h :=
+  ⟨.iszero, 3, fun _ _ _ hs => Runs.iszero hs⟩
+
+theorem wordModZero (cd : CallData) (st : Nat → Nat) :
+    Machine.Reaches cd [.iszero] ⟨0, [wordMod], [], 0, st⟩ 3 ⟨1, [1], [], 0, st⟩ :=
+  (testZero 0).sound cd wordMod [] rfl st (assemble_placed (code := [.iszero]) (f := (testZero 0).code) rfl)
+
+private def compiler : Lower.Compiler (L := L) semantics
+  | _, _, .isz, h => some (testZero h)
+
+/-- A single reference to an adjacent handler needs neither a jump nor
+a destination marker. The unused calldata flag is consumed explicitly. -/
+private def adjacent : Command L [T] [T, .sum .one .one] :=
+  .join (.cut .var (.right (.left .nil))
+      (.drop (.cut .var (.left .nil) (.covar .here))))
+    (.left (.left .nil)) (.muTilde (.cut (.prim .isz .var) (.left .nil) (.covar .here)))
+
+private def noEffects : NoEff L := fun o => nomatch o
+
+theorem straightLine :
+    (Lower.compile (L := L) (ops := semantics) compiler w adjacent (adjacent.pureOf noEffects)).bind
+      (fun p => assemble p.fragment) =
+    some [.push w 32, .calldataload, .iszero, .iszero, .push0, .calldataload,
+      .swap ⟨0, by decide⟩, .pop, .iszero, .push0, .mstore, .push w 32, .push0, .ret] := rfl
+
+end Modular
 
 end Sonatina.Checks.Typed

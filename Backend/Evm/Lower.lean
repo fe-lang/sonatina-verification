@@ -13,7 +13,6 @@ a gas bound and an erased proof about that code in any enclosing layout.
 
 set_option autoImplicit false
 set_option genInjectivity false
-set_option backward.match.sparseCases false
 
 universe u p e
 
@@ -23,6 +22,7 @@ open Prelude Sonatina.Binding Sonatina.Sequent
 
 abbrev V {B : Type u} (_ : B) := Nat
 
+set_option backward.match.sparseCases false in
 /-- The one-slot fragment admits base words, unit and Boolean sums.
 Check the input ABI and each introduction of a new value shape. -/
 def singleSlot {B : Type u} : Ty B → Bool
@@ -58,7 +58,9 @@ A live bit denotes one import at stack height one. A missing bit still
 counts as an exit occurrence. Only two uses of the *same* occurrence
 contract. The last, external return is inlined at every use. -/
 
-private abbrev Targets := Nat → Nat
+/-- A live occurrence carries the emitted byte offset and its instruction
+index. A fall-through edge needs only the index. -/
+private abbrev Targets := Nat → Nat × Nat
 
 private def ports : List Bool → List Nat
   | [] => []
@@ -67,49 +69,119 @@ private def ports : List Bool → List Nat
 
 private def project : (m : List Bool) → Targets → Addresses (ports m)
   | [], _ => ⟨⟩
-  | true :: m, t => (t 0, project m (fun n => t (n+1)))
+  | true :: m, t => ((t 0).1, project m (fun n => t (n+1)))
   | false :: m, t => project m (fun n => t (n+1))
+
+private def Hits (code : List Opcode) : List Bool → Targets → Prop
+  | [], _ => True
+  | true :: m, t => jumpTarget code (t 0).1 = some (t 0).2 ∧ Hits code m (fun n => t (n+1))
+  | false :: m, t => Hits code m (fun n => t (n+1))
+
+/-- Cover stores its three list indices. Retain the computed suffixes so
+each constructor can share them instead of traversing the masks again. -/
+private structure Wires (X Y Z : List Nat) where
+  xs : List Nat
+  ys : List Nat
+  zs : List Nat
+  witness : Cover xs ys zs
+  hx : xs = X
+  hy : ys = Y
+  hz : zs = Z
+
+namespace Wires
+
+variable {X Y Z : List Nat}
+
+private def get (w : Wires X Y Z) : Cover X Y Z := by
+  rcases w with ⟨_, _, _, c, rfl, rfl, rfl⟩
+  exact c
+
+private def both (w : Wires X Y Z) : Wires (1 :: X) (1 :: Y) (1 :: Z) :=
+  ⟨1 :: w.xs, 1 :: w.ys, 1 :: w.zs, .both w.witness,
+    congrArg (1 :: ·) w.hx, congrArg (1 :: ·) w.hy, congrArg (1 :: ·) w.hz⟩
+
+private theorem get_both (w : Wires X Y Z) :
+    w.both.get = Cover.both w.get := by
+  rcases w with ⟨_, _, _, _, rfl, rfl, rfl⟩
+  rfl
+
+private def left (w : Wires X Y Z) : Wires (1 :: X) Y (1 :: Z) :=
+  ⟨1 :: w.xs, w.ys, 1 :: w.zs, .left w.witness,
+    congrArg (1 :: ·) w.hx, w.hy, congrArg (1 :: ·) w.hz⟩
+
+private theorem get_left (w : Wires X Y Z) :
+    w.left.get = Cover.left w.get := by
+  rcases w with ⟨_, _, _, _, rfl, rfl, rfl⟩
+  rfl
+
+private def right (w : Wires X Y Z) : Wires X (1 :: Y) (1 :: Z) :=
+  ⟨w.xs, 1 :: w.ys, 1 :: w.zs, .right w.witness,
+    w.hx, congrArg (1 :: ·) w.hy, congrArg (1 :: ·) w.hz⟩
+
+private theorem get_right (w : Wires X Y Z) :
+    w.right.get = Cover.right w.get := by
+  rcases w with ⟨_, _, _, _, rfl, rfl, rfl⟩
+  rfl
+
+end Wires
 
 private structure Union (x y : List Bool) where
   live : List Bool
-  cover : Cover (ports x) (ports y) (ports live)
-  route : ∀ t, cover.split (project live t) = (project x t, project y t)
+  wires : Wires (ports x) (ports y) (ports live)
+  route : ∀ t, wires.get.split (project live t) = (project x t, project y t)
+  hits : ∀ {code t}, Hits code live t → Hits code x t ∧ Hits code y t
+
+private def Union.cover {x y : List Bool} (u : Union x y) := u.wires.get
 
 private def unite : (x y : List Bool) → Union x y
-  | [], [] => ⟨[], .nil, fun _ => rfl⟩
-  | [], b :: y => ⟨b :: y, Cover.allRight _, fun _ => passSplit _⟩
-  | b :: x, [] => ⟨b :: x, (Cover.allRight _).flip, fun t => by
-      exact (Cover.splitFlip (F := fun _ => Nat) _ (project (b :: x) t)).trans
-        (congrArg Prod.swap (passSplit _))⟩
+  | [], y =>
+    let p := ports y
+    ⟨y, ⟨[], p, p, Cover.allRight p, rfl, rfl, rfl⟩,
+      fun _ => passSplit _, fun h => ⟨True.intro, h⟩⟩
+  | b :: x, [] =>
+    let p := ports (b :: x)
+    ⟨b :: x, ⟨p, [], p, (Cover.allRight p).flip, rfl, rfl, rfl⟩, fun t => by
+        exact (Cover.splitFlip (F := fun _ => Nat) _ (project (b :: x) t)).trans
+          (congrArg Prod.swap (passSplit _)), fun h => ⟨h, True.intro⟩⟩
   | true :: x, true :: y =>
     let u := unite x y
-    ⟨true :: u.live, .both u.cover, fun t => by
-      exact congrArg (fun p : Addresses (ports x) × Addresses (ports y) => ((t 0, p.1), t 0, p.2))
-        (u.route (fun n => t (n+1)))⟩
+    ⟨true :: u.live, u.wires.both, fun t => by
+        dsimp only [ports]
+        rw [Wires.get_both u.wires]
+        exact congrArg (fun p : Addresses (ports x) × Addresses (ports y) =>
+          (((t 0).1, p.1), (t 0).1, p.2)) (u.route (fun n => t (n+1))),
+      fun h => ⟨⟨h.1, (u.hits h.2).1⟩, h.1, (u.hits h.2).2⟩⟩
   | true :: x, false :: y =>
     let u := unite x y
-    ⟨true :: u.live, .left u.cover, fun t => by
-      exact congrArg (fun p : Addresses (ports x) × Addresses (ports y) => ((t 0, p.1), p.2))
-        (u.route (fun n => t (n+1)))⟩
+    ⟨true :: u.live, u.wires.left, fun t => by
+        dsimp only [ports]
+        rw [Wires.get_left u.wires]
+        exact congrArg (fun p : Addresses (ports x) × Addresses (ports y) =>
+          (((t 0).1, p.1), p.2)) (u.route (fun n => t (n+1))),
+      fun h => ⟨⟨h.1, (u.hits h.2).1⟩, (u.hits h.2).2⟩⟩
   | false :: x, true :: y =>
     let u := unite x y
-    ⟨true :: u.live, .right u.cover, fun t => by
-      exact congrArg (fun p : Addresses (ports x) × Addresses (ports y) => (p.1, t 0, p.2))
-        (u.route (fun n => t (n+1)))⟩
+    ⟨true :: u.live, u.wires.right, fun t => by
+        dsimp only [ports]
+        rw [Wires.get_right u.wires]
+        exact congrArg (fun p : Addresses (ports x) × Addresses (ports y) =>
+          (p.1, (t 0).1, p.2)) (u.route (fun n => t (n+1))),
+      fun h => ⟨(u.hits h.2).1, h.1, (u.hits h.2).2⟩⟩
   | false :: x, false :: y =>
     let u := unite x y
-    ⟨false :: u.live, u.cover, fun t => u.route (fun n => t (n+1))⟩
+    ⟨false :: u.live, u.wires, fun t => u.route (fun n => t (n+1)),
+      fun h => u.hits h⟩
 
-/-- An exit either returns a word or transfers it to a particular byte offset. -/
+/-- An exit either returns a word or transfers it to a particular instruction index. -/
 private abbrev Result := Option Nat × Nat
 
 private def exit {S : Type u} : {D : Ctx S} → Targets → ExitVal V D → Result
   | [], _, z => nomatch z
   | [a], _, z => (none, pack a (ExitVal.get z))
   | a :: b :: d, t, z =>
-    Sum.elim (fun v => (some (t 0), pack a v)) (exit (D := b :: d) (fun n => t (n+1))) z
+    Sum.elim (fun v => (some (t 0).2, pack a v)) (exit (D := b :: d) (fun n => t (n+1))) z
 
-private def pushTarget (a : Nat) (t : Targets) : Targets
+private def pushTarget (a : Nat × Nat) (t : Targets) : Targets
   | 0 => a
   | n+1 => t n
 
@@ -117,7 +189,7 @@ private def Finishes (cd : CallData) (code : List Opcode) (m : Machine)
     (bound : Nat) (r : Result) : Prop :=
   match r.1 with
   | none => ∃ g, g ≤ bound ∧ Machine.Ends cd code m g (some ([r.2], m.storage))
-  | some a => ∀ k, jumpTarget code a = some k →
+  | some k =>
       ∃ g, g ≤ bound ∧ Machine.Reaches cd code m g ⟨k, [r.2], [], 0, m.storage⟩
 
 variable {code : List Opcode} {cd : CallData} {pc stop n m g b : Nat}
@@ -131,47 +203,62 @@ private theorem Finishes.prepend
   cases e : r.1 <;> rw [e] at done
   · obtain ⟨a, le, run⟩ := done
     exact ⟨g + a, Nat.add_le_add_left le _, path.ends run⟩
-  · intro k hit
-    obtain ⟨a, le, run⟩ := done k hit
+  · obtain ⟨a, le, run⟩ := done
     exact ⟨g + a, Nat.add_le_add_left le _, path.trans run⟩
 
 private theorem Finishes.weaken {a : Nat} {state : Machine}
     (done : Finishes cd code state b r) (le : b ≤ a) : Finishes cd code state a r := by
   unfold Finishes at *
-  cases e : r.1 <;> rw [e] at done
-  · obtain ⟨g, h, run⟩ := done
-    exact ⟨g, Nat.le_trans h le, run⟩
-  · intro k hit
-    obtain ⟨g, h, run⟩ := done k hit
-    exact ⟨g, Nat.le_trans h le, run⟩
+  cases e : r.1 <;> rw [e] at done <;>
+    obtain ⟨g, h, run⟩ := done <;> exact ⟨g, Nat.le_trans h le, run⟩
+
+/-- An omitted transfer leaves one word immediately before the handler.
+Only the final arm can use this edge. Other transfers require a live import. -/
+private def post : Bool → Option Nat
+  | true => some 1
+  | false => none
 
 private structure Block (n : Nat) where
   live : List Bool
-  body : Fragment n none ⟨[], ports live⟩
+  falls : Bool
+  body : Fragment n (post falls) ⟨[], ports live⟩
   gas : Nat
 
 private def Block.Valid (x : Block n) (s : List Nat) (t : Targets) (r : Result) : Prop :=
   ∀ {code pc stop}, Placed x.body code pc stop (project x.live t) →
+    Hits code x.live t → (x.falls = true → (t 0).2 = stop) →
     ∀ (cd : CallData) (st : Nat → Nat), Finishes cd code ⟨pc,s,[],0,st⟩ x.gas r
 
 private def Block.before (p : Closed m n) (g : Nat) (x : Block n) : Block m :=
-  ⟨x.live, p.before x.body, g + x.gas⟩
+  ⟨x.live, x.falls, p.before x.body, g + x.gas⟩
 
 private theorem Block.Valid.before {x : Block n} {p : Closed m n} {a : Targets}
     (ok : x.Valid t a r) (run : ∀ cd, Runs p cd s t g) : (x.before p g).Valid s a r := by
-  intro code pc stop atPc cd st
+  intro code pc stop atPc hits adj cd st
   obtain ⟨_, first, next⟩ := Placed.before atPc
-  exact Finishes.prepend (run cd st first) (ok next cd st)
+  exact Finishes.prepend (run cd st first) (ok next hits adj cd st)
 
-private def Block.branch (width : Fin 32) (l r : Block n) : Block (n+1) :=
+private def Block.stopAt {l : Block n} (h : l.falls = false) :
+    Fragment n none ⟨[], ports l.live⟩ :=
+  (congrArg (fun b => Fragment n (post b) ⟨[], ports l.live⟩) h) ▸ l.body
+
+private theorem Block.unstop {l : Block n} {h : l.falls = false} {i : Addresses (ports l.live)}
+    (p : Placed (stopAt h) code pc stop i) : Placed l.body code pc stop i := by
+  rcases l with ⟨_, f, _, _⟩
+  cases f
+  · exact p
+  · contradiction
+
+private def Block.branch (width : Fin 32) (l r : Block n) (closed : l.falls = false) : Block (n+1) :=
   let u := unite l.live r.live
   let test : Fragment (n+1) none ⟨[], n :: ports l.live⟩ :=
-    .seq (.jumpi width) (.parallel .nil (.left (Cover.allRight _))) l.body
-  ⟨u.live, .block test (.link (.right (Split.allRight _).flip) u.cover) r.body,
+    .seq (.jumpi width) (.parallel .nil (.left (Cover.allRight _))) (stopAt closed)
+  ⟨u.live, r.falls, .block test (.link (.right (Split.allRight _).flip) u.cover) r.body,
     13 + Nat.max l.gas (1 + r.gas)⟩
 
 private theorem Block.paths {l r : Block n} {w : Fin 32} {a : Targets}
-    (p : Placed (branch w l r).body code pc stop (project (branch w l r).live a)) :
+    {closed : l.falls = false}
+    (p : Placed (branch w l r closed).body code pc stop (project (branch w l r closed).live a)) :
     ∃ mid dest b, jumpTarget code b = some dest ∧ nth? code dest = some .jumpdest ∧
       Placed (.jumpi (h := n) w) code pc mid (b, ⟨⟩) ∧
       Placed l.body code mid dest (project l.live a) ∧
@@ -181,27 +268,30 @@ private theorem Block.paths {l r : Block n} {w : Fin 32} {a : Targets}
   obtain ⟨mid, test, left⟩ := Placed.parallel pair
   refine ⟨mid, dest, b, hit, mark, ?_⟩
   have e := (unite l.live r.live).route a
+  unfold Union.cover at test left right
   rw [e] at test left right
   dsimp only [Split.merge, Cover.split] at test left
   rw [passMerge, passSplit] at test left
-  exact ⟨test, left, right⟩
+  exact ⟨test, unstop left, right⟩
 
 private theorem Block.Valid.left {l r : Block n} {a : Targets} {z : Result}
-    (ok : l.Valid s a z) (hs : s.length = n) (w : Fin 32) :
-    (branch w l r).Valid (0 :: s) a z := by
-  intro code pc stop p cd st
+    (ok : l.Valid s a z) (hs : s.length = n) (w : Fin 32) (closed : l.falls = false) :
+    (branch w l r closed).Valid (0 :: s) a z := by
+  intro code pc stop p hits adj cd st
   obtain ⟨_, _, _, _, _, test, arm, _⟩ := paths p
   have le : l.gas ≤ Nat.max l.gas (1 + r.gas) := by
     change l.gas ≤ if l.gas ≤ 1 + r.gas then 1 + r.gas else l.gas
     split
     · assumption
     · exact Nat.le_refl _
-  exact Finishes.prepend (test.runJumpiZero hs cd st) ((ok arm cd st).weaken le)
+  have left := (unite l.live r.live).hits hits
+  have path := ok arm left.1 (by rw [closed]; intro; contradiction) cd st
+  exact Finishes.prepend (test.runJumpiZero hs cd st) (path.weaken le)
 
 private theorem Block.Valid.right {l r : Block n} {a : Targets} {z : Result}
-    (ok : r.Valid s a z) (hs : s.length = n) (w : Fin 32) :
-    (branch w l r).Valid (1 :: s) a z := by
-  intro code pc stop p cd st
+    (ok : r.Valid s a z) (hs : s.length = n) (w : Fin 32) (closed : l.falls = false) :
+    (branch w l r closed).Valid (1 :: s) a z := by
+  intro code pc stop p hits adj cd st
   obtain ⟨_, _, _, hit, mark, test, _, arm⟩ := paths p
   have le : 1 + r.gas ≤ Nat.max l.gas (1 + r.gas) := by
     change 1 + r.gas ≤ if l.gas ≤ 1 + r.gas then 1 + r.gas else l.gas
@@ -210,34 +300,86 @@ private theorem Block.Valid.right {l r : Block n} {a : Targets} {z : Result}
     · exact Nat.le_of_not_le (by assumption)
   have path := test.runJumpiNonzero hs hit (x := 1) (by decide) cd st
   have step := runDest (s := s) mark (hs.symm ▸ arm.entry) cd st
-  exact Finishes.prepend path ((Finishes.prepend step (ok arm cd st)).weaken le)
+  have right := ok arm ((unite l.live r.live).hits hits).2 adj cd st
+  exact Finishes.prepend path ((Finishes.prepend step right).weaken le)
 
-private def Block.bind {l : List Bool} (body : Fragment n none ⟨[], 1 :: ports l⟩)
-    (g : Nat) (k : Block 1) : Block n :=
+/-- If another arm refers to the handler it needs a JUMPDEST, even when
+the last arm falls through. The earlier arm supplies its label import. -/
+private def link {l j t' : List Nat} {fall b' : Bool}
+    (body : Fragment n (post fall) ⟨[], 1 :: l⟩) (k : Fragment 1 (post b') ⟨[], j⟩)
+    (c : Cover l j t') : Fragment n (post b') ⟨[], t'⟩ :=
+  match fall, body with
+  | false, x => .block x (.link (.right (Split.allRight _).flip) c) k
+  | true, x => .seq x (.link (.right (Split.allRight _).flip) c) (.seq .jumpdest .label k)
+
+private theorem linkPaths {l j t' : List Nat} {fall b' : Bool} {i : Addresses t'}
+    {body : Fragment n (post fall) ⟨[], 1 :: l⟩} {k : Fragment 1 (post b') ⟨[], j⟩}
+    {c : Cover l j t'} (p : Placed (link body k c) code pc stop i) :
+    ∃ mid a, jumpTarget code a = some mid ∧ nth? code mid = some .jumpdest ∧
+      Placed body code pc mid (a, (c.split i).1) ∧
+      Placed k code (mid+1) stop (c.split i).2 := by
+  cases fall
+  · obtain ⟨mid, b, hit, mark, left, right⟩ := Placed.link p
+    dsimp only [Split.merge] at left
+    rw [passMerge] at left
+    exact ⟨mid, b, hit, mark, left, right⟩
+  · obtain ⟨mid, b, hit, mark, left, right⟩ := Placed.seqLink p
+    dsimp only [Split.merge] at left
+    rw [passMerge] at left
+    exact ⟨mid, b, hit, mark, left, right⟩
+
+private def Block.bind {l : List Bool} {fall : Bool}
+    (body : Fragment n (post fall) ⟨[], 1 :: ports l⟩) (g : Nat) (k : Block 1) : Block n :=
   let u := unite l k.live
-  ⟨u.live, .block body (.link (.right (Split.allRight _).flip) u.cover) k.body,
-    g + (1 + k.gas)⟩
+  ⟨u.live, k.falls, link body k.body u.cover, g + (1 + k.gas)⟩
 
-private theorem Block.bindValid {l : List Bool} {body : Fragment n none ⟨[], 1 :: ports l⟩}
+private theorem Block.bindValid {l : List Bool} {fall : Bool}
+    {body : Fragment n (post fall) ⟨[], 1 :: ports l⟩}
     {k : Block 1} {S : Type u} {A B : Ty S} {D : Ctx S} {out : ExitVal V (A :: B :: D)}
     {f : Val V A → ExitVal V (B :: D)} {a : Targets}
-    (first : ∀ b, (Block.mk (true :: l) body g).Valid s (pushTarget b a)
+    (first : ∀ b, (Block.mk (true :: l) fall body g).Valid s (pushTarget b a)
       (exit (D := A :: B :: D) (pushTarget b a) out))
     (next : ∀ x, k.Valid [pack A x] a (exit (D := B :: D) a (f x))) :
     (bind (l := l) body g k).Valid s a (exit (D := B :: D) a (Sum.elim f id out)) := by
-  intro code pc stop p cd st
+  intro code pc stop p hits adj cd st
   unfold bind at p
-  obtain ⟨mid, b, hit, mark, left, right⟩ := Placed.link p
+  obtain ⟨mid, b, hit, mark, left, right⟩ := linkPaths p
+  unfold Union.cover at left right
   rw [(unite l k.live).route a] at left right
-  dsimp only [Split.merge] at left
-  rw [passMerge] at left
-  have run := first b left cd st
+  obtain ⟨hl, hr⟩ := (unite l k.live).hits hits
+  have run := first (b, mid) left ⟨hit, hl⟩ (fun _ => rfl) cd st
   cases out with
   | inl x =>
-    obtain ⟨gas, le, path⟩ := run mid hit
+    obtain ⟨gas, le, path⟩ := run
     have step := runDest (s := [pack A x]) mark (show 1 ≤ 1024 by decide) cd st
-    have done := Finishes.prepend step (next x right cd st)
+    have done := Finishes.prepend step (next x right hr adj cd st)
     exact (Finishes.prepend path done).weaken (Nat.add_le_add_right le _)
+  | inr y => exact run.weaken (Nat.le_add_right _ _)
+
+/-- An adjacent handler with no explicit jumps needs no marker. -/
+private def Block.inlineAt {l : List Bool} (body : Fragment n (some 1) ⟨[], ports l⟩)
+    (g : Nat) (k : Block 1) : Block n :=
+  let u := unite l k.live
+  ⟨u.live, k.falls, .seq body (.parallel .nil u.cover) k.body, g + k.gas⟩
+
+private theorem Block.inlineValid {l : List Bool} {body : Fragment n (some 1) ⟨[], ports l⟩}
+    {k : Block 1} {S : Type u} {A B : Ty S} {D : Ctx S} {out : ExitVal V (A :: B :: D)}
+    {f : Val V A → ExitVal V (B :: D)} {a : Targets}
+    (first : ∀ b, (Block.mk (false :: l) true body g).Valid s (pushTarget b a)
+      (exit (D := A :: B :: D) (pushTarget b a) out))
+    (next : ∀ x, k.Valid [pack A x] a (exit (D := B :: D) a (f x))) :
+    (inlineAt (l := l) body g k).Valid s a (exit (D := B :: D) a (Sum.elim f id out)) := by
+  intro code pc stop p hits adj cd st
+  unfold inlineAt at p
+  obtain ⟨mid, left, right⟩ := Placed.parallel p
+  unfold Union.cover at left right
+  rw [(unite l k.live).route a] at left right
+  obtain ⟨hl, hr⟩ := (unite l k.live).hits hits
+  have run := first (0, mid) left hl (fun _ => rfl) cd st
+  cases out with
+  | inl x =>
+    obtain ⟨gas, le, path⟩ := run
+    exact (Finishes.prepend path (next x right hr adj cd st)).weaken (Nat.add_le_add_right le _)
   | inr y => exact run.weaken (Nat.le_add_right _ _)
 
 /-! ## Occurrence environments and pure cuts -/
@@ -312,45 +454,76 @@ private def unitCut (ops : PureOp L V) (w : Split [] Δ Θ) (k : Block (Δ.lengt
   intro _ _ _ p
   exact Block.Valid.before h (fun _ => Runs.push0 (height ρ)) p
 
-private def producer (compiler : Compiler (L := L) ops) :
+/-- Every descent and resumption returns control to the tail loop.
+The continuation carries the proof for precisely the block it receives. -/
+private abbrev Search (α : Type) := Bounce (Option α)
+
+private def producer {α : Type} (compiler : Compiler (L := L) ops) :
     {A : Ty L.Base} → {Γ Δ Θ : Ctx L.Base} → (p : Producer L A Γ) → (w : Split Γ Δ Θ) →
-    (k : Block (Δ.length+1)) → Option {x // Feeds ops p w k x}
-  | _, _, _, _, .var, w, k => variableCut ops w k
-  | _, _, _, _, .unit, w, k => some (unitCut ops w k)
-  | A, _, Δ, _, .prim op p, w, k => do
-    guard (singleSlot A)
-    let u ← compiler op Δ.length
-    let b ← producer compiler p w (k.before u.code u.gas)
-    return ⟨b.val, fun ρ a z h => b.property ρ a z
-      (Block.Valid.before h (fun cd => u.sound cd _ _ (height (w.partition ρ).2)))⟩
-  | .sum A B, _, _, _, .inl p, w, k => do
-    guard (singleSlot (.sum A B))
-    let b ← producer compiler p w (k.before (.before .pop .push0) 4)
-    return ⟨b.val, fun ρ a z h => b.property ρ a z (Block.Valid.before h
-      (fun _ => Runs.then (Runs.pop (height (w.partition ρ).2)) (Runs.push0 (height (w.partition ρ).2))))⟩
-  | .sum A B, _, _, _, .inr p, w, k => do
-    guard (singleSlot (.sum A B))
-    let b ← producer compiler p w (k.before (.before .pop (.push ⟨0, by decide⟩ 1)) 5)
-    return ⟨b.val, fun ρ a z h => b.property ρ a z (Block.Valid.before h
-      (fun _ => Runs.then (Runs.pop (height (w.partition ρ).2))
-        (Runs.push ⟨0, by decide⟩ 1 (height (w.partition ρ).2))))⟩
-  | _, _, _, _, .pair _ _ _, _, _ => none
+    (k : Block (Δ.length+1)) → ({x // Feeds ops p w k x} → Search α) → Search α
+  | _, _, _, _, .var, w, k, done =>
+    match variableCut ops w k with
+    | some x => .more fun _ => done x
+    | none => .done none
+  | _, _, _, _, .unit, w, k, done => .more fun _ => done (unitCut ops w k)
+  | A, _, Δ, _, .prim op p, w, k, done =>
+    if singleSlot A then
+      match compiler op Δ.length with
+      | none => .done none
+      | some u => .more fun _ =>
+        producer compiler p w (k.before u.code u.gas) fun b => .more fun _ =>
+          done ⟨b.val, fun ρ a z h => b.property ρ a z
+            (Block.Valid.before h (fun cd => u.sound cd _ _ (height (w.partition ρ).2)))⟩
+    else .done none
+  | .sum A B, _, _, _, .inl p, w, k, done =>
+    if singleSlot (.sum A B) then .more fun _ =>
+      producer compiler p w (k.before (.before .pop .push0) 4) fun b => .more fun _ =>
+        done ⟨b.val, fun ρ a z h => b.property ρ a z (Block.Valid.before h
+          (fun _ => Runs.then (Runs.pop (height (w.partition ρ).2))
+            (Runs.push0 (height (w.partition ρ).2))))⟩
+    else .done none
+  | .sum A B, _, _, _, .inr p, w, k, done =>
+    if singleSlot (.sum A B) then .more fun _ =>
+      producer compiler p w (k.before (.before .pop (.push ⟨0, by decide⟩ 1)) 5) fun b => .more fun _ =>
+        done ⟨b.val, fun ρ a z h => b.property ρ a z (Block.Valid.before h
+          (fun _ => Runs.then (Runs.pop (height (w.partition ρ).2))
+            (Runs.push ⟨0, by decide⟩ 1 (height (w.partition ρ).2))))⟩
+    else .done none
+  | _, _, _, _, .pair _ _ _, _, _, _ => .done none
 
 /-! ## Transfers and handlers -/
 
-private def transfer {S : Type u} (w : Fin 32) {A : Ty S} :
+/-- An outer exit always needs an explicit transfer or a return. -/
+private def outer {S : Type u} (w : Fin 32) {A : Ty S} :
     {D : Ctx S} → (i : Elem A D) →
-    Lowered [A] D (fun ρ => ExitVal.inject i ρ.1)
+    {x : Lowered [A] D (fun ρ => ExitVal.inject i ρ.1) // x.block.falls = false}
   | [_], .here =>
-    ⟨⟨[], returnWord, 13⟩, fun _ _ {_ _ _} p cd st => ⟨13, Nat.le_refl _, runReturn p cd st _⟩⟩
+    ⟨⟨⟨[], false, returnWord, 13⟩, fun _ _ {_ _ _} p _ _ cd st =>
+      ⟨13, Nat.le_refl _, runReturn p cd st _⟩⟩, rfl⟩
   | _ :: _ :: _, .here =>
-    ⟨⟨[true], .jump w, 11⟩, fun ρ _ {_ _ _} p cd st _ hit =>
-      ⟨11, Nat.le_refl _, p.runJump (s := [pack A ρ.1]) rfl hit cd st⟩⟩
+    ⟨⟨⟨[true], false, .jump w, 11⟩, fun ρ _ {_ _ _} p h _ cd st =>
+      ⟨11, Nat.le_refl _, p.runJump (s := [pack A ρ.1]) rfl h.1 cd st⟩⟩, rfl⟩
   | [_], .there i => i.ofNil
   | _ :: _ :: _, .there i =>
-    let sub := transfer w i
-    ⟨⟨false :: sub.block.live, sub.block.body, sub.block.gas⟩,
-      fun ρ a {_ _ _} p cd st => sub.sound ρ (fun n => a (n+1)) p cd st⟩
+    let sub := outer w i
+    ⟨⟨⟨false :: sub.val.block.live, sub.val.block.falls, sub.val.block.body, sub.val.block.gas⟩,
+      fun ρ a {_ _ _} p h _ => sub.val.sound ρ (fun n => a (n+1)) p h
+        (fun e => False.elim (Bool.noConfusion (sub.property.symm.trans e)))⟩, sub.property⟩
+
+set_option backward.match.sparseCases false in
+/-- Only the head of the current join can be adjacent. -/
+private def transfer {S : Type u} (w : Fin 32) {A : Ty S} :
+    {D : Ctx S} → (i : Elem A D) → Bool →
+    Lowered [A] D (fun ρ => ExitVal.inject i ρ.1)
+  | _ :: _ :: _, .here, true =>
+    ⟨⟨[false], true, .skip, 0⟩, by
+      intro ρ a code pc stop p _ adj cd st
+      have eq : (a 0).2 = pc := (adj rfl).trans (Placed.skip p).symm
+      refine ⟨0, Nat.le_refl _, ?_⟩
+      change Machine.Reaches _ _ _ _ ⟨(a 0).2, [pack A ρ.1], [], 0, st⟩
+      rw [eq]
+      exact .refl _⟩
+  | _, i, _ => (outer w i).val
 
 private def handle {S : Type u} {A B : Ty S} {Γ D : Ctx S}
     {d : Env V Γ → ExitVal V (A :: B :: D)}
@@ -358,11 +531,15 @@ private def handle {S : Type u} {A B : Ty S} {Γ D : Ctx S}
     (x : Lowered Γ (A :: B :: D) d) (k : Lowered [A] (B :: D) f) :
     Option (Lowered Γ (B :: D) (fun ρ => Sum.elim (fun v => f (v, ⟨⟩)) id (d ρ))) :=
   match x with
-  | ⟨⟨true :: l, body, gas⟩, sound⟩ =>
+  | ⟨⟨true :: l, _, body, gas⟩, sound⟩ =>
     some ⟨Block.bind (l := l) body gas k.block, fun ρ a =>
       Block.bindValid (out := d ρ) (f := fun v => f (v, ⟨⟩)) (a := a) (B := B) (D := D)
         (fun b => @sound ρ (pushTarget b a)) (fun v => @k.sound (v, ⟨⟩) a)⟩
-  | ⟨⟨[], _, _⟩, _⟩ | ⟨⟨false :: _, _, _⟩, _⟩ => none
+  | ⟨⟨false :: l, true, body, gas⟩, sound⟩ =>
+    some ⟨Block.inlineAt (l := l) body gas k.block, fun ρ a =>
+      Block.inlineValid (out := d ρ) (f := fun v => f (v, ⟨⟩)) (a := a) (B := B) (D := D)
+        (fun b => @sound ρ (pushTarget b a)) (fun v => @k.sound (v, ⟨⟩) a)⟩
+  | ⟨⟨[], _, _, _⟩, _⟩ | ⟨⟨false :: _, false, _, _⟩, _⟩ => none
 
 private def joinCut {S : Type u} {A : Ty S} {Γ Δ Θ D : Ctx S}
     {d : Env V Γ → ExitVal V (A :: D)}
@@ -414,46 +591,53 @@ private def choice {S : Type u} {A B : Ty S} {Γ D : Ctx S}
   | one =>
     cases B with
     | one =>
-      refine some (.use ⟨Block.branch w l.unitArm.block r.unitArm.block, ?_⟩)
-      rintro ⟨v | v, ρ⟩ a
-      · exact Block.Valid.left (l.unitArm.sound ρ a) (height ρ) w
-      · exact Block.Valid.right (r.unitArm.sound ρ a) (height ρ) w
+      cases h : l.unitArm.block.falls with
+      | true => exact none
+      | false =>
+        refine some (.use ⟨Block.branch w l.unitArm.block r.unitArm.block h, ?_⟩)
+        rintro ⟨v | v, ρ⟩ a
+        · exact Block.Valid.left (l.unitArm.sound ρ a) (height ρ) w h
+        · exact Block.Valid.right (r.unitArm.sound ρ a) (height ρ) w h
     | _ => exact none
   | _ => exact none
 
-mutual
-  private def consumer (compiler : Compiler (L := L) ops) (width : Fin 32) :
-      {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) → (hk : k.isPure) →
-      Option (Demand A Γ D (fun ρ => k.runPure V ops hk ρ.2 ρ.1))
-    | _, _, _, .covar i, _ => some (.use (transfer width i))
-    | _, _, _, .muTilde d, h => (command compiler width d h).map Demand.use
-    | A, _, Γ, .drop d, h => do
-      let x ← command compiler width d h
-      return .discard x.block (fun _ ρ a => @x.sound ρ a)
-    | A, _, Γ, .dup d, h => do
-      let x ← command compiler width d h
-      return .use (x.prepend (Γ := A :: Γ) (.dup ⟨0, by decide⟩ (Nat.succ_pos _)) 3
-        (fun ρ => (ρ.1, ρ)) (fun ρ _ => Runs.dup (height ρ.2)))
-    | _, _, _, .caseSum l r, h => do
-      let a ← consumer compiler width l h.1
-      let b ← consumer compiler width r h.2
-      choice width a b
-    | _, _, _, .split _, _ => none
+private def resume {α β : Type} (k : β → Search α) : Option β → Search α
+  | none => .done none
+  | some x => .more fun _ => k x
 
-  private def command (compiler : Compiler (L := L) ops) (width : Fin 32) :
+mutual
+  private def consumer {α : Type} (compiler : Compiler (L := L) ops) (width : Fin 32) :
+      {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) → (hk : k.isPure) →
+      Bool → (Demand A Γ D (fun ρ => k.runPure V ops hk ρ.2 ρ.1) → Search α) → Search α
+    | _, _, _, .covar i, _, adj, done =>
+      .more fun _ => done (.use (transfer width i adj))
+    | _, _, _, .muTilde d, h, adj, done => .more fun _ =>
+      command compiler width d h adj fun x => .more fun _ => done (.use x)
+    | _, _, _, .drop d, h, adj, done => .more fun _ =>
+      command compiler width d h adj fun x => .more fun _ =>
+        done (.discard x.block (fun _ ρ a => @x.sound ρ a))
+    | A, _, Γ, .dup d, h, adj, done => .more fun _ =>
+      command compiler width d h adj fun x => .more fun _ =>
+        done (.use (x.prepend (Γ := A :: Γ) (.dup ⟨0, by decide⟩ (Nat.succ_pos _)) 3
+          (fun ρ => (ρ.1, ρ)) (fun ρ _ => Runs.dup (height ρ.2))))
+    | _, _, _, .caseSum l r, h, adj, done => .more fun _ =>
+      consumer compiler width l h.1 false fun a => .more fun _ =>
+        consumer compiler width r h.2 adj fun b => resume done (choice width a b)
+    | _, _, _, .split _, _, _, _ => .done none
+
+  private def command {α : Type} (compiler : Compiler (L := L) ops) (width : Fin 32) :
       {D Γ : Ctx L.Base} → (d : Command L D Γ) → (hd : d.isPure) →
-      Option (Lowered Γ D (d.runPure V ops hd))
-    | _, _, .cut p w k, h => do
-      let target ← consumer compiler width k h
-      let c := target.receive
-      let x ← producer compiler p w c.block
-      return ⟨x.val, fun ρ a => x.property ρ a _
-        (c.sound (p.evalVal V ops (w.partition ρ).1, (w.partition ρ).2) a)⟩
-    | _, _, .join d w k, h => do
-      let x ← command compiler width d h.1
-      let y ← consumer compiler width k h.2
-      joinCut w x y.receive
-    | _, _, .perform _ _ _ _, h => False.elim h
+      Bool → (Lowered Γ D (d.runPure V ops hd) → Search α) → Search α
+    | _, _, .cut p w k, h, adj, done => .more fun _ =>
+      consumer compiler width k h adj fun target =>
+        let c := target.receive
+        producer compiler p w c.block fun x => .more fun _ =>
+          done ⟨x.val, fun ρ a => x.property ρ a _
+            (c.sound (p.evalVal V ops (w.partition ρ).1, (w.partition ρ).2) a)⟩
+    | _, _, .join d w k, h, adj, done => .more fun _ =>
+      command compiler width d h.1 true fun x => .more fun _ =>
+        consumer compiler width k h.2 adj fun y => resume done (joinCut w x y.receive)
+    | _, _, .perform _ _ _ _, h, _, _ => False.elim h
 end
 
 /-! ## Closed programs -/
@@ -472,14 +656,20 @@ structure Program (answer : CallData → Nat) where
   sound : ∀ {code}, assemble fragment = some code → ∀ cd st,
     ∃ g, g ≤ gas ∧ Machine.Ends cd code ⟨0, [], [], 0, st⟩ g (some ([answer cd], st))
 
-private def close {I : List Nat} (f : Fragment 0 none ⟨[], I⟩) (g : Nat)
-    (i : Addresses I) (answer : CallData → Nat)
-    (sound : ∀ {code}, Placed f code 0 code.length i → ∀ cd st,
-      Finishes cd code ⟨0,[],[],0,st⟩ g (none, answer cd)) :
+private def close (b : Block 0) (answer : CallData → Nat)
+    (sound : ∀ {code}, Placed b.body code 0 code.length (project b.live (fun _ => (0, 0))) →
+      Hits code b.live (fun _ => (0, 0)) → b.falls = false → ∀ cd st,
+      Finishes cd code ⟨0,[],[],0,st⟩ b.gas (none, answer cd)) :
     Option (Program answer) := by
-  cases I with
+  rcases b with ⟨mask, fall, body, gas⟩
+  cases mask with
   | cons => exact none
-  | nil => exact some ⟨f, g, fun h cd st => sound (assemble_placed h) cd st⟩
+  | nil =>
+    cases fall with
+    | true => exact none
+    | false =>
+      exact some ⟨body, gas, fun h cd st =>
+        sound (assemble_placed h) True.intro rfl cd st⟩
 
 /-- Lower a pure, single-word-returning command for a supplied input ABI.
 Unsupported terms and unresolved exits have no compiled program. -/
@@ -487,12 +677,12 @@ def compileWith (compiler : Compiler (L := L) ops) (width : Fin 32) (input : Inp
     {a : L.Base} (d : Command L [.base a] Γ) (hd : d.isPure) :
     Option (Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd)))) := do
   guard (Γ.all singleSlot)
-  let x ← command compiler width d hd
+  let x ← (command compiler width d hd false (fun x => .done (some x))).run
   let b := x.block.before input.code input.gas
-  close b.body b.gas (project b.live (fun _ => 0)) _ (fun p cd st => by
+  close b _ (fun p hits adj cd st => by
     obtain ⟨_, start, body⟩ := Placed.before p
     exact Finishes.prepend (input.sound cd st start)
-      (x.sound (input.read cd) (fun _ => 0) body cd st))
+      (x.sound (input.read cd) (fun _ => (0, 0)) body hits (by change x.block.falls = false at adj; rw [adj]; intro; contradiction) cd st))
 
 /-- End-to-end elimination rule for partial lowering and assembly. The
 bound comes from the very program whose emission succeeded. -/
@@ -525,8 +715,9 @@ def wordFlag {S : Type u} {a : S} : Input [.base a, .sum .one .one] where
         (Runs.then (Runs.iszero rfl) (Runs.then (Runs.iszero rfl)
           (Runs.then (Runs.push0 (s := [_]) rfl) (Runs.calldataload rfl))))) st p
     change Machine.Reaches cd code _ 17
-      ⟨stop,[wrap256 (cd.word 0), if (if wrap256 (cd.word 32) = 0 then 1 else 0) = 0
+      ⟨stop,[wrap256 (cd.word 0), if wrap256 (if wrap256 (wrap256 (cd.word 32)) = 0 then 1 else 0) = 0
         then 1 else 0],[],0,st⟩ at run
+    rw [wrap256_idempotent] at run
     unfold inputs
     split <;> rename_i flag
     · rw [if_pos flag] at run

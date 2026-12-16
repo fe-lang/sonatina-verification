@@ -124,18 +124,10 @@ def alternatives : List (Candidate tests unshared) :=
   [⟨reuseOnly, agrees (reuseCorrect model)⟩, ⟨tailOnly, agrees (tailCorrect model)⟩,
    ⟨shared, agrees (sharedCorrect model)⟩]
 
-def select (cost : Term → Nat) := Candidate.choose cost alternatives
-
 /-- The common suffix reduces the answer modulo the EVM word size. -/
 theorem resultWord (ρ : Env V [T, Flag]) : run unshared ρ < wordMod := by
   rcases ρ with ⟨x, (_ | _), _⟩ <;>
     exact Nat.mod_lt _ (show 0 < wordMod by decide)
-
-theorem selectedWord (cost : Term → Nat) (ρ : Env V [T, Flag]) :
-    run (select cost).winner.term ρ < wordMod := by
-  have same : run unshared ρ = run (select cost).winner.term ρ := (select cost).winner.correct ρ
-  rw [← same]
-  exact resultWord ρ
 
 open Sonatina.Typed
 
@@ -172,65 +164,94 @@ def lower (d : Term) :=
 def emit (d : Term) : Option (List Opcode) :=
   (lower d).bind fun p => assemble p.fragment
 
-/-- Every member of this source-first pool lowers and assembles. The
-selector's position witness transports this fact to any chosen term. -/
-theorem ready : ∀ c : Candidate tests unshared,
-    Elem c (Candidate.original tests unshared :: alternatives) →
-      (emit c.term).isSome = true
-  | _, .here => rfl
-  | _, .there .here => rfl
-  | _, .there (.there .here) => rfl
-  | _, .there (.there (.there .here)) => rfl
+/-- Ranking retains the emitted code and its costs. The lowering witness
+is erased, so the intermediate fragment can be released after assembly. -/
+structure Artifact where
+  source : Term
+  code : List Opcode
+  bytes : Nat
+  peak : Nat
+  worst : Nat
+  valid : ∃ p, lower source = some p ∧ assemble p.fragment = some code ∧
+    p.fragment.byteSize = bytes ∧ p.fragment.maxStack = peak ∧ p.gas = worst
 
-def compile (cost : Term → Nat) : List Opcode :=
-  let result := select cost
-  (emit result.winner.term).get (ready result.winner result.position)
+export Artifact (bytes peak worst)
 
-theorem emitsSelected (cost : Term → Nat) :
-    emit (select cost).winner.term = some (compile cost) :=
-  (Option.some_get (ready _ (select cost).position)).symm
+/-- Lower and assemble once. Either failure excludes the term before costing. -/
+def prepare (d : Term) : Option {a : Artifact // a.source = d} :=
+  match h : lower d with
+  | none => none
+  | some p =>
+    match e : assemble p.fragment with
+    | none => none
+    | some code =>
+      some ⟨⟨d, code, p.fragment.byteSize, p.fragment.maxStack, p.gas,
+        ⟨p, h, e, rfl, rfl, rfl⟩⟩, rfl⟩
 
-theorem failedUnselectable (cost : Term → Nat) (d : Term) (h : emit d = none) :
-    (select cost).winner.term ≠ d := by
+theorem ready (a : Artifact) : emit a.source = some a.code := by
+  obtain ⟨p, h, e, _⟩ := a.valid
+  unfold emit
+  rw [h]
+  exact e
+
+/-- The size used in ranking is the actual length of the encoding. -/
+theorem encodedBytes (a : Artifact) : (encode a.code).length = bytes a := by
+  obtain ⟨p, _, e, size, _⟩ := a.valid
+  exact (assemble_length (f := p.fragment) e).trans size
+
+def baseline : Artifact := ((prepare unshared).get (by rfl)).val
+
+abbrev Eligible := Candidate (tests.pull Artifact.source) baseline
+
+/-- Lowering feasibility and semantic equivalence are separate obligations. -/
+def admit (c : Candidate tests unshared) : Option Eligible := do
+  let a ← prepare c.term
+  return ⟨a.val, by
+    change Contextual.Equivalent tests unshared a.val.source
+    rw [a.property]
+    exact c.correct⟩
+
+/-- Every cost policy sees the same assembled alternatives and source. -/
+def feasible : List Eligible := alternatives.filterMap admit
+
+def select (cost : Artifact → Nat) := Candidate.choose cost feasible
+
+def compile (cost : Artifact → Nat) : List Opcode := (select cost).winner.term.code
+
+theorem emitsSelected (cost : Artifact → Nat) :
+    emit (select cost).winner.term.source = some (compile cost) :=
+  ready (select cost).winner.term
+
+theorem failedUnselectable (cost : Artifact → Nat) (d : Term) (h : emit d = none) :
+    (select cost).winner.term.source ≠ d := by
   intro bad
   have ok := emitsSelected cost
   rw [bad, h] at ok
   cases ok
 
-/-- Costs are queried only on the four terms in the certified pool.
-The fallback for unsupported terms is unreachable by `ready`. -/
-def bytes (d : Term) := ((lower d).map (fun p => p.fragment.byteSize)).getD 0
-def peak (d : Term) := ((lower d).map (fun p => p.fragment.maxStack)).getD 0
-def worst (d : Term) := ((lower d).map (fun p => p.gas)).getD 0
+theorem selectedWord (cost : Artifact → Nat) (ρ : Env V [T, Flag]) :
+    run (select cost).winner.term.source ρ < wordMod := by
+  have same : run unshared ρ = run (select cost).winner.term.source ρ :=
+    (select cost).winner.correct ρ
+  rw [← same]
+  exact resultWord ρ
 
-/-- The size used in ranking is the actual length of the chosen encoding. -/
-theorem encodedBytes (d : Term) {code : List Opcode} (ok : emit d = some code) :
-    (encode code).length = bytes d := by
-  unfold emit at ok
-  unfold bytes
-  cases h : lower d with
-  | none => rw [h] at ok; cases ok
-  | some p =>
-    rw [h] at ok
-    exact assemble_length (f := p.fragment) ok
-
-theorem runCandidate (c : Candidate tests unshared) {code : List Opcode}
-    (ok : emit c.term = some code) (cd : CallData) (st : Nat → Nat) :
+theorem runCandidate (c : Eligible) (cd : CallData) (st : Nat → Nat) :
     ∃ g, g ≤ worst c.term ∧
-      Machine.Ends cd code ⟨0, [], [], 0, st⟩ g
+      Machine.Ends cd c.term.code ⟨0, [], [], 0, st⟩ g
         (some ([run unshared (Lower.inputs cd)], st)) := by
-  have same : run unshared (Lower.inputs cd) = run c.term (Lower.inputs cd) :=
+  obtain ⟨p, _, e, _, _, gas⟩ := c.term.valid
+  have same : run unshared (Lower.inputs cd) = run c.term.source (Lower.inputs cd) :=
     c.correct (Lower.inputs cd)
-  rw [same]
-  exact Lower.compileWith_sound (L := L) (ops := ops) compilePure byte Lower.wordFlag
-    c.term (c.term.pureOf noEff) ok cd st
+  rw [same, ← gas]
+  exact p.sound e cd st
 
 /-- The actual emitted winner executes for every cost policy and calldata.
 The upper bound is that of the selected layout. -/
-theorem runSelected (cost : Term → Nat) (cd : CallData) (st : Nat → Nat) :
+theorem runSelected (cost : Artifact → Nat) (cd : CallData) (st : Nat → Nat) :
     ∃ g, g ≤ worst (select cost).winner.term ∧
       Machine.Ends cd (compile cost) ⟨0, [], [], 0, st⟩ g
         (some ([run unshared (Lower.inputs cd)], st)) :=
-  runCandidate (select cost).winner (emitsSelected cost) cd st
+  runCandidate (select cost).winner cd st
 
 end Sonatina.Examples.Sharing

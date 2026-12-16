@@ -81,8 +81,8 @@ def equalInputs (S : Container.DepPoly.{_, _, a, b} (interaction valBase [.tenso
       ((program (first A) (first A)).pureOf noEff))) :
     Container.Evidence S ((plug (send (second A))).runPure (L := Structural) valBase pureOp
       ((plug (send (second A))).pureOf noEff)) :=
-  Command.refill (L := Structural) valBase pureOp (fun x => (plug x).pureOf noEff)
-    ((program (first A) (first A)).pureOf noEff) S (factor A) (send (second A))
+  Command.refill (L := Structural) valBase pureOp ((program (first A) (first A)).pureOf noEff)
+    S (factor A) (send (second A)) ((plug _).pureOf noEff)
     (fun ρ h => let e := equal ρ h; congrArg Sum.inl (Prod.ext e e.symm)) good
 
 /-- Both arms receive the same two inputs. Filling the right arm with

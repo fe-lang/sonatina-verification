@@ -160,12 +160,12 @@ def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option 
   | .add => m.binary fun a b => wrap256 (a + b)
   | .mul => m.binary fun a b => wrap256 (a * b)
   | .sub => m.binary fun a b => wrap256 (wrap256 a + wordMod - wrap256 b)
-  | .div => m.binary fun a b => a / b
-  | .mod => m.binary fun a b => if b = 0 then 0 else a % b
-  | .lt => m.binary fun a b => if a < b then 1 else 0
-  | .gt => m.binary fun a b => if b < a then 1 else 0
-  | .eq => m.binary fun a b => if a = b then 1 else 0
-  | .iszero => m.unary fun a => if a = 0 then 1 else 0
+  | .div => m.binary fun a b => wrap256 a / wrap256 b
+  | .mod => m.binary fun a b => if wrap256 b = 0 then 0 else wrap256 a % wrap256 b
+  | .lt => m.binary fun a b => if wrap256 a < wrap256 b then 1 else 0
+  | .gt => m.binary fun a b => if wrap256 b < wrap256 a then 1 else 0
+  | .eq => m.binary fun a b => if wrap256 a = wrap256 b then 1 else 0
+  | .iszero => m.unary fun a => if wrap256 a = 0 then 1 else 0
   | .callvalue => some (m.advance (wrap256 cd.callvalue :: m.stack))
   | .calldataload => m.unary fun a => wrap256 (cd.word a)
   | .calldatasize => some (m.advance (wrap256 cd.size :: m.stack))
@@ -194,7 +194,7 @@ def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option 
           else none
       | [_] => none
       | [] => none
-  | .sload => m.unary m.storage
+  | .sload => m.unary fun k => wrap256 (m.storage k)
   | .sstore =>
       match m.stack with
       | k :: v :: t =>
@@ -698,10 +698,11 @@ private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o
       rcases h' with ⟨_, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h'
   | revert => obtain ⟨_, _, _, _, _, h'⟩ := revert_eq_some hx; cases h'
   | add | mul | sub => exact binary_wf hwf hx fun _ _ _ _ => wrap256_lt _
-  | div => exact binary_wf hwf hx fun a b ha _ => Nat.lt_of_le_of_lt (Nat.div_le_self a b) ha
+  | div => exact binary_wf hwf hx fun _ _ _ _ =>
+      Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (wrap256_lt _)
   | mod =>
-      exact binary_wf hwf hx fun a b ha _ => by
-        split <;> first | exact zero_lt_wordMod | exact Nat.lt_of_le_of_lt (Nat.mod_le a b) ha
+      exact binary_wf hwf hx fun _ _ _ _ => by
+        split <;> first | exact zero_lt_wordMod | exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (wrap256_lt _)
   | lt | gt | eq =>
       exact binary_wf hwf hx fun _ _ _ _ => by
         split <;> first | exact one_lt_wordMod | exact zero_lt_wordMod
@@ -727,7 +728,7 @@ private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o
       have hb : b < wordMod := hwf.stack_lt b (hs ▸ .tail _ (.head _))
       exact ⟨memWrite_len hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ (.tail _ ht)),
         memWrite_lt hwf.mem_lt hb, hwf.storage_lt⟩
-  | sload => exact unary_wf hwf hx fun a _ => hwf.storage_lt a
+  | sload => exact unary_wf hwf hx fun _ _ => wrap256_lt _
   | sstore =>
       obtain ⟨_, v, _, hs, hne⟩ := sstore_eq_some hx; cases hne
       have hv : v < wordMod := hwf.stack_lt v (hs ▸ .tail _ (.head _))
