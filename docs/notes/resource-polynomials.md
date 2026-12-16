@@ -102,7 +102,7 @@ Verified.under h σ ok : Verified S E (under m σ k)
 
 At a leaf, the wand receives the incoming split unchanged. At a call, [`Step.under`](../../Prelude/Separation/Polynomial.lean#L133) joins the caller’s resource to the retained part of the issue. On return, [reassociation](resource-lenses.md#extend-across-the-caller) turns the reply’s split and the retained split into two witnesses. One resumes the subtree and the other keeps the caller’s resource alongside it. [`underOne`](../../Sonatina/Checks/Universes.lean#L180) checks that both the term and its evidence reduce to the one-step operations for a single interaction.
 
-**Why locality matters.** In the [tagged algebra](resource-lenses.md#why-fusion-needs-a-proof), a [contract](../../PreludeTests/ResourceLens.lean#L473) admits an issue only when its split’s second bit is false. Adding a frame changes the issue witness from \((0,0)\) to \((1,1)\). [`blocked`](../../PreludeTests/ResourceLens.lean#L485) verifies both premises separately and refutes verification of the composite. A more general rule needs evidence that admissions and postconditions survive the change of split.
+**Why locality matters.** In the [tagged algebra](resource-lenses.md#why-fusion-needs-a-proof), a [contract](../../PreludeTests/ResourceLens.lean#L506) admits an issue only when its split’s second bit is false. Adding a frame changes the issue witness from \((0,0)\) to \((1,1)\). [`blocked`](../../PreludeTests/ResourceLens.lean#L518) verifies both premises separately and refutes verification of the composite. A more general rule needs evidence that admissions and postconditions survive the change of split.
 
 ### What the two increments establish
 

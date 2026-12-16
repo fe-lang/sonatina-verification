@@ -208,6 +208,33 @@ def runsOfMap {Q' : α → Type v'} (g : (a : α) → Q a → Q' a) :
   | .pure _, _, _, e => e
   | .request _ k, h, _, t => ⟨t.1, t.2.1, runsOfMap g (k t.1) (h.parts.2 t.1 t.2.1) t.2.2⟩
 
+/-- Keep the admissions and discard the result witness. -/
+def admit (x : Free C α) (h : FreeDep r Q x) : FreeDep r (fun _ => PUnit.{1}) x :=
+  mapQ (fun _ _ => PUnit.unit) x h
+
+/-- Any path through those admissions recovers its original result witness. -/
+def resume (x : Free C α) (h : FreeDep r Q x) {o : α} (path : Runs x (admit x h) o) : Q o :=
+  atRun x h (runsOfMap (fun _ _ => PUnit.unit) x h path)
+
+private def runResumeAux {provider : Section C} (e : Evidence r provider)
+    {T : α → Type (max p z u)} :
+    (x : Free C α) → (h : FreeDep r Q x) →
+    (pack : {o : α} → Runs x (admit x h) o → T o) →
+    (read : {o : α} → T o → Q o) →
+    ({o : α} → (path : Runs x (admit x h) o) → read (pack path) ≡ resume x h path) →
+    read ((ownAux x (admit x h) pack).run e) ≡ h.run e
+  | .pure _, _, _, _, law => law ⟨.refl⟩
+  | .request a k, h, pack, read, law =>
+    let i := provider a
+    let post := e a h.parts.1
+    runResumeAux e (k i) (h.parts.2 i post)
+      (fun rest => pack ⟨i, post, rest⟩) read (fun rest => law ⟨i, post, rest⟩)
+
+/-- Following the provider's actual path recovers exactly the evidence it computed. -/
+def runResume {provider : Section C} (e : Evidence r provider) (x : Free C α) (h : FreeDep r Q x) :
+    resume x h ((own x (admit x h)).run e) ≡ h.run e :=
+  runResumeAux e x h _root_.id (fun path => resume x h path) (fun _ => .refl)
+
 end FreeDep
 
 /-- The dependent lift of an implementation. For each shape and each witness of its
@@ -375,13 +402,13 @@ def Impl.specDep (f : Impl C D) (t : DepPoly.{s', p', w', z'} D) : ImplDep (f.sp
 of the specification of the implementation. -/
 def Impl.specPre {f : Impl C D} {t : DepPoly.{s', p', w', z'} D} {q : DepPoly.{s, p, w, z} C}
     (ff : ImplDep q t f) (a : C.Shape) (pre : q.Pre a) : (f.spec t).Pre a :=
-  FreeDep.mapQ (fun _ _ => PUnit.unit) (f a) (ff a pre)
+  FreeDep.admit (f a) (ff a pre)
 
 /-- Each run along that witness has the postcondition of the specification with the lift. -/
 def Impl.specPost {f : Impl C D} {t : DepPoly.{s', p', w', z'} D} {q : DepPoly.{s, p, w, z} C}
     (ff : ImplDep q t f) (a : C.Shape) (pre : q.Pre a) (b : C.Pos a)
     (run : (f.spec t).Post a (Impl.specPre ff a pre) b) : q.Post a pre b :=
-  FreeDep.atRun (f a) (ff a pre) (FreeDep.runsOfMap (fun _ _ => PUnit.unit) (f a) (ff a pre) run)
+  FreeDep.resume (f a) (ff a pre) run
 
 /-- A verified implementation maps its interface specification to the specification of its calls
 composed according to the implementation. -/

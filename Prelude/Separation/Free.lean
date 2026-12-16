@@ -339,4 +339,112 @@ def Free.substTrans (f : Impl P.expanded Q) (g : Impl Q.expanded U) (m : P.Free 
   let lower := (Container.Free.Agreement.refl m.toFree).subst (Impl.toImplTrans f g)
   (Free.toFreeSubst g (m.subst f)).symm.trans
     (stage.trans (compose.trans (lower.trans (Free.toFreeSubst (f.trans g) m))))
+
+/-! ## What a continuation requires
+
+For a fixed continuation, the required postcondition on a reply is
+verification of the remaining computation at that reply. Bind supplies
+one direction of this rule. The converse cuts the proof at each return
+of the implementation, preserving the admissions of its calls. -/
+
+namespace Free
+
+variable {Y : R → Type y} {S : Spec.{r,c,b,p,q} P}
+  {E : (u : R) → Y u → Type w} {k : (u : R) → X u → P.Free Y u}
+
+abbrev demand (S : P.Spec) (E : (u : R) → Y u → Type w)
+    (k : (u : R) → X u → P.Free Y u) (u : R) (x : X u) :=
+  Verified S E (k u x)
+
+def Verified.toDemand (k : (u : R) → X u → P.Free Y u) :
+    {t : R} → {m : P.Free X t} → Verified S E (m.bind k) → Verified S (demand S E k) m
+  | _, .pure _, h => .pure h
+  | _, .impure _ _ next, h =>
+    .request h.parts.1 fun d post =>
+      Verified.toDemand k (m := next d.2.split d.2.value) (h.parts.2 d post)
+
+def Verified.ofDemand {m : P.Free X t} (h : Verified S (demand S E k) m) :
+    Verified S E (m.bind k) :=
+  Verified.bind (k := k) h fun _ _ proof => proof
+
+/-- Running the extracted continuation proof gives exactly the witness
+of the enclosing computation, including any data it carries. -/
+def Verified.runToDemand {p : Container.Section (Container.sigma P.signature)}
+    (good : Container.Evidence (Container.DepPoly.sigma S) p)
+    (k : (u : R) → X u → P.Free Y u) :
+    {t : R} → {m : P.Free X t} → (h : Verified S E (m.bind k)) →
+      Identity.transport (fun z : Sigma Y => E z.1 z.2) (Free.runBind p k m) (h.run good) ≡
+        ((Verified.toDemand k (m := m) h).run good).run good
+  | _, .pure _, _ => .refl
+  | t, .impure cmd σ next, h =>
+    let d := p ⟨t, cmd, σ⟩
+    Verified.runToDemand good k (m := next d.2.split d.2.value) (h.parts.2 d (good _ h.parts.1))
+
+end Free
+
+/-! ## A shared implementation
+
+When the same implementation fills several calls, each continuation can
+depend on its replies to later calls. The ordinary implementation
+specification records the target runs possible at an admission. -/
+
+namespace Impl
+
+/-- The ordinary specification at each input index. -/
+def spec (f : Impl P Q) (T : Q.Spec) : P.Contract := fun a =>
+  let S := f.toImpl.spec (Container.DepPoly.sigma T)
+  { Pre := fun c => S.Pre ⟨a, c⟩, Post := fun c => S.Post ⟨a, c⟩ }
+
+def specDep (f : Impl P Q) (T : Q.Spec) : f.Verified (f.spec T) T :=
+  f.toImpl.specDep (Container.DepPoly.sigma T)
+
+end Impl
+
+namespace Free.Verified
+
+variable {T : Spec.{r,c',b',p',q'} Q}
+
+/-- Recover verification of the caller against the implementation's runs.
+The converse is substitution with f.specDep. -/
+def toSpec (f : Impl P.expanded Q) :
+    {t : R} → {m : P.Free X t} → Verified T D (m.subst f) → Verified (f.spec T) D m
+  | _, .pure _, h => .pure h.result
+  | t, .impure cmd σ next, h =>
+    let s : P.Issue t := ⟨cmd, σ⟩
+    let k := fun u (d : P.Reply s u) => (next d.split d.value).subst f
+    let a := f t s
+    let w := Verified.toDemand k (m := a) h
+    .request (Container.FreeDep.admit a.toFree w) fun d path =>
+      toSpec f (m := next d.2.split d.2.value)
+        (Container.FreeDep.resume a.toFree w path)
+
+/-- Running the recovered proof with the induced provider computes
+the same result witness as the original proof of the lowering. -/
+def runToSpec (f : Impl P.expanded Q)
+    {p : Container.Section (Container.sigma Q.signature)}
+    (good : Container.Evidence (Container.DepPoly.sigma T) p) :
+    {t : R} → {m : P.Free X t} → (h : Verified T D (m.subst f)) →
+    Identity.transport (fun z : Sigma X => D z.1 z.2) (Free.runSubst f p m) (h.run good) ≡
+      (toSpec f (m := m) h).run (Container.ImplDep.run (f.specDep T) good)
+  | _, .pure _, _ => .refl
+  | t, .impure cmd σ next, h =>
+    let s : P.Issue t := ⟨cmd, σ⟩
+    let k := fun u (d : P.Reply s u) => (next d.split d.value).subst f
+    let a := f t s
+    let w := Verified.toDemand k (m := a) h
+    let d := a.run p
+    let rest := next d.2.split d.2.value
+    let path := (Container.FreeDep.own a.toFree (Container.FreeDep.admit a.toFree w)).run good
+    let suffix := Container.FreeDep.resume a.toFree w path
+    let first := Free.runBind p k a
+    let second := Free.runSubst f p rest
+    let part := (Verified.runToDemand good k (m := a) h).trans
+      (Identity.cong (fun e : Verified T D (rest.subst f) => e.run good)
+        (Container.FreeDep.runResume good a.toFree w).symm)
+    let G := fun z : Sigma X => D z.1 z.2
+    (Identity.transportTrans G first second _).trans
+      ((Identity.cong (Identity.transport G second) part).trans
+        (runToSpec f good (m := rest) suffix))
+
+end Free.Verified
 end Prelude.PRSA.Poly

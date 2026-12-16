@@ -235,6 +235,40 @@ def composeOne {R : Type r} [PRSA R]
         Impl.Verified.ofLift (ff.trans gg)) :=
   ⟨.refl, .refl⟩
 
+/-- A site selects an issue and sends each reply to its remaining computation.
+At a selected issue the pure lens demand gives the exact bind postcondition. -/
+def siteDemand {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cmd',resp'} R}
+    {X : R → Type result} {t : R} {I : Type u} (site : I → P.Step (Q.Free X) t)
+    (T : Spec.{r,cmd',resp',pre',post'} Q) (A : I → Type v)
+    (D : (i : I) → A i → (u : R) → X u → Type proof) (i : I) (h : A i) :
+    let layer := fun i => (P.expose (Q.Free X) t).to (site i)
+    let C : Container := ⟨I, fun _ => Sigma (Q.Free X)⟩
+    let l : Container.Hom C (P.signature t) :=
+      ⟨fun i => (layer i).1, fun i d => ⟨d.1, (layer i).2 d.1 d.2⟩⟩
+    let S : Container.DepPoly C := ⟨A, fun j a m => Free.Verified T (D j a) m.2⟩
+    (u : R) → (d : P.Reply (l.shape i) u) →
+      (l.demand S).Post (l.shape i) ⟨i, h, .refl⟩ ⟨u, d⟩ ≡
+        Free.demand T (D i h) (layer i).2 u d :=
+  fun _ _ => .refl
+
+/-- Factor the proof through the source and substitute back. The resulting
+verification computes exactly the original witness at each total provider. -/
+def recoverSubst {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cmd',resp'} R}
+    {X : R → Type result} {t : R} {m : P.Free X t}
+    {T : Spec.{r,cmd',resp',pre',post'} Q} {D : (u : R) → X u → Type proof}
+    (f : Impl P.expanded Q) (h : Free.Verified T D (m.subst f))
+    {p : Container.Section (Container.sigma Q.signature)}
+    (good : Container.Evidence (Container.DepPoly.sigma T) p) :
+    let recovered := Free.Verified.toSpec f (m := m) h
+    (Free.Verified.subst (f.specDep T) recovered).run good ≡ h.run good :=
+  let G := fun z : Sigma X => D z.1 z.2
+  let e := Free.runSubst f p m
+  let w := Free.Verified.toSpec f (m := m) h
+  let same := (Free.Verified.runSubst (f.specDep T) good w).trans
+    (Free.Verified.runToSpec f good (m := m) h).symm
+  (Identity.transportSymm G e _).symm.trans
+    ((Identity.cong (Identity.transport G e.symm) same).trans (Identity.transportSymm G e _))
+
 end Iteration
 
 end Sonatina.Checks.Universes

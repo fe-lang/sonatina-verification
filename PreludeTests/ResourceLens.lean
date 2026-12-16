@@ -419,8 +419,13 @@ def lower : Impl advance request
 def lowerOk : lower.Verified plusTwo increment.framed
   | ⟨_, n, .refl⟩, _ => valid n
 
+def issue (z n : Nat) : advance.Issue (both z n) := ⟨⟨n, .refl⟩, outer z n⟩
+
+def finish {P : Poly Store} (z n : Nat) (u : Store) (d : advance.Reply (issue z n) u) :
+    P.Free (fun _ => Nat) u := .pure (d.value + z)
+
 def enclosing (z n : Nat) : advance.Free (fun _ => Nat) (both z n) :=
-  .impure ⟨n, .refl⟩ (outer z n) fun _ x => .pure (x + z)
+  (Free.call (issue z n)).bind (finish z n)
 
 def enclosingOk (z n : Nat) :
     Free.Verified plusTwo.framed (result z n) (enclosing z n) :=
@@ -446,6 +451,34 @@ def skipObserved (z n : Nat) :
 def skipRejected (ok : skip.Verified plusTwo increment.framed) : Empty :=
   let e : second 0 ≡ second 2 := (ok ⟨second 0, 0, .refl⟩ ()).result.1
   nomatch e.toEq
+
+/-- Require the sum and the untouched frame. The second cell is private. -/
+def privateCell (z n : Nat) (s : Store) (x : Nat) :=
+  (s.1 ≡ some z) × (s.2.2 ≡ none) × (x ≡ n + 2 + z)
+
+/-- The original two calls establish the demand of this continuation. -/
+def lowerPrivate (z n : Nat) :
+    Free.Verified increment.framed
+      (Free.demand increment.framed (privateCell z n) (finish z n))
+      (lower.extend _ (issue z n)) :=
+  let h := Free.Verified.subst lowerOk.extend (enclosingOk z n)
+  Free.Verified.toDemand (finish z n) (m := lower.extend _ (issue z n))
+    (Container.FreeDep.mapQ (Q' := fun x => privateCell z n x.1 x.2)
+      (fun _ post => ⟨Identity.cong Prod.fst post.1,
+        Identity.cong (fun s => s.2.2) post.1, post.2.1⟩) (lowered z n).toFree h)
+
+/-- A pure reply also suffices for the same caller and observer. -/
+def skipPrivate (z n : Nat) :
+    Free.Verified increment.framed (privateCell z n) ((enclosing z n).subst skip.extend) :=
+  Free.Verified.ofDemand (k := finish z n) (m := skip.extend _ (issue z n))
+    (.pure (.pure ⟨.refl, .refl, .refl⟩))
+
+/-- Publishing the cell makes the same replacement fail at this site. -/
+def skipPublic (z n : Nat) (h : Free.Verified increment.framed
+    (Free.demand increment.framed (result z n) (finish z n)) (skip.extend _ (issue z n))) :
+    Empty :=
+  let e : n ≡ n + 2 := Identity.someInject (Identity.cong (fun s => s.2.1) h.result.result.1)
+  (Nat.ne_of_lt (Nat.lt_succ_of_lt (Nat.lt_succ_self n)) e.toEq).elim
 
 end Reuse
 
@@ -494,4 +527,52 @@ def blocked :
     nomatch e.toEq⟩
 
 end Tagged
+
+namespace Correlation
+
+/-- Two commands distinguished by their tags, each returning a bit. -/
+abbrev bits := Ordinary.trivial ⟨Bool, fun _ => Bool⟩
+
+def caller : bits.Free (fun _ => Bool × Bool) .unit :=
+  .impure (a := .unit) (f := .unit) false .unit fun _ x =>
+    .impure (a := .unit) (f := .unit) true .unit fun _ y => .pure (x, y)
+
+def answer (g : Bool → Bool) : Impl bits.expanded bits :=
+  fun _ s => .pure { received := .unit, split := .unit, value := g s.cmd }
+
+variable {T : bits.Spec} {g : Bool → Bool}
+
+def equal (_ : PUnit) (xy : Bool × Bool) := xy.1 ≡ xy.2
+
+abbrev agrees (T : bits.Spec) (g : Bool → Bool) :=
+  Free.Verified T equal (caller.subst (answer g))
+
+/-- Each admitted run of a pure implementation ends at its stated answer. -/
+def sufficient (h : g false ≡ g true) : agrees T g :=
+  Free.Verified.subst ((answer g).specDep T) (m := caller) (D := equal)
+    (.request (.pure .unit) fun _ a => by
+      cases a.down
+      exact .request (.pure .unit) fun _ b => by
+        cases b.down
+        exact .pure h)
+
+/-- The two paths through the implementation recover the joint requirement. -/
+def necessary (h : agrees T g) : g false ≡ g true :=
+  let w := Free.Verified.toSpec (answer g) (m := caller) (D := equal) h
+  let k := w.parts.2 _ ⟨.refl⟩
+  (k.parts.2 _ ⟨.refl⟩).result
+
+/-- Pointwise verification admits mixing the choices once per command. -/
+def mix {S : bits.Spec} (ok : (b : Bool) → (answer (fun _ => b)).Verified S T) :
+    (answer id).Verified S T :=
+  fun s h => ok s.2.cmd s h
+
+/-- No fixed contract on individual issues characterizes this caller's requirement. -/
+def noExact (S T : bits.Spec)
+    (extract : (g : Bool → Bool) → agrees T g → (answer g).Verified S T)
+    (plug : (g : Bool → Bool) → (answer g).Verified S T → agrees T g) : Empty :=
+  let mixed := mix (T := T) (S := S) (fun b => extract (fun _ => b) (sufficient .refl))
+  nomatch (necessary (plug id mixed)).toEq
+
+end Correlation
 end PreludeTests.ResourceLens
