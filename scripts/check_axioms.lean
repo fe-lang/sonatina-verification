@@ -1,13 +1,14 @@
 import Lean
 
 /-!
-# Compiled-Environment Axiom, Import-Wall, & Coverage Checker
+# Compiled-Environment Axiom, Import-Wall, Coverage, & Doc-Symbol Checker
 
 Inspects compiled `.olean` environments directly via memoized transitive axiom collection
 (self-checked against `Lean.collectAxioms`), banned primitive checks (`sorryAx`, `ofReduce*`,
 `trustCompiler`, `axiom`, `@[implemented_by]`, `@[extern]`, `@[csimp]`, `unsafe`, `opaque`,
 and non-`EvmBridge` `noncomputable`), `Prelude` self-sufficiency, test/check import isolation,
-and dynamic `lakefile.toml` orphan & check-coverage checks.
+dynamic `lakefile.toml` orphan & check-coverage checks, and semantic verification of
+``[`Symbol`](Path/To/Module.lean)`` references in tracked Markdown files.
 
 Usage:
   lake env lean --run scripts/check_axioms.lean [--root MOD ...]
@@ -479,8 +480,383 @@ def checkOrphansAndCoverage (libs : Array (Name × Array Name)) (repoRoots : Nam
 
   return failures
 
+private def isExternalUrl (s : String) : Bool :=
+  let arr := s.toList.toArray
+  if h : 0 < arr.size then
+    let c0 := arr[0]
+    if !c0.isAlpha then
+      false
+    else Id.run do
+      for i in [1:arr.size] do
+        let c := arr[i]!
+        if c == ':' then
+          return true
+        if !(c.isAlphanum || c == '+' || c == '-' || c == '.') then
+          return false
+      return false
+  else
+    false
+
+private def parentDir (path : String) : String :=
+  match (path.splitOn "/").reverse with
+  | [] => ""
+  | [_] => ""
+  | _ :: rest => "/".intercalate rest.reverse
+
+private def normalizeRelPath (baseDir : String) (relTarget : String) : Option String := Id.run do
+  let baseParts := if baseDir.isEmpty then [] else baseDir.splitOn "/"
+  let relParts := relTarget.splitOn "/"
+  let mut stack : Array String := #[]
+  for part in baseParts ++ relParts do
+    if part.isEmpty || part == "." then
+      continue
+    else if part == ".." then
+      if stack.isEmpty then
+        return none
+      stack := stack.pop
+    else
+      stack := stack.push part
+  return some ("/".intercalate stack.toList)
+
+private def isWhitespaceChar (c : Char) : Bool :=
+  c == ' ' || c == '\t' || c == '\r' || c == '\n'
+
+private def stripLinkTitle (raw : String) : String := Id.run do
+  let t := raw.trimAscii.toString
+  let arr := t.toList.toArray
+  let mut out := ""
+  for c in arr do
+    if isWhitespaceChar c then
+      break
+    out := out.push c
+  return out
+
+private def extractCodeSpans (label : String) : Array String := Id.run do
+  let arr := label.toList.toArray
+  let n := arr.size
+  let mut out : Array String := #[]
+  let mut i := 0
+  while i < n do
+    let c := arr[i]!
+    if c == '\\' && i + 1 < n then
+      i := i + 2
+      continue
+    if c == '`' then
+      let mut j := i
+      while j < n && arr[j]! == '`' do
+        j := j + 1
+      let ticks := j - i
+      let mut k := j
+      let mut closed := false
+      while k < n do
+        if arr[k]! == '`' then
+          let mut m := k
+          while m < n && arr[m]! == '`' do
+            m := m + 1
+          if m - k == ticks then
+            let mut inner := ""
+            for idx in [j:k] do
+              inner := inner.push arr[idx]!
+            out := out.push inner
+            i := m
+            closed := true
+            break
+          k := m
+        else
+          k := k + 1
+      if !closed then
+        i := j
+    else
+      i := i + 1
+  return out
+
+private def parseRefDef? (line : String) : Option (String × String) := Id.run do
+  let arr := line.toList.toArray
+  let n := arr.size
+  let mut i := 0
+  while i < n && i < 3 && arr[i]! == ' ' do
+    i := i + 1
+  if i >= n || arr[i]! != '[' then
+    return none
+  let mut j := i + 1
+  while j < n && arr[j]! != ']' do
+    if arr[j]! == '\\' && j + 1 < n then
+      j := j + 2
+    else
+      j := j + 1
+  if j + 1 >= n || arr[j]! != ']' || arr[j + 1]! != ':' then
+    return none
+  let mut label := ""
+  for idx in [i + 1:j] do
+    label := label.push arr[idx]!
+  let mut p := j + 2
+  while p < n && isWhitespaceChar arr[p]! do
+    p := p + 1
+  if p >= n then
+    return none
+  let mut rest := ""
+  for idx in [p:n] do
+    rest := rest.push arr[idx]!
+  let dest0 := stripLinkTitle rest
+  let dest :=
+    if dest0.startsWith "<" && dest0.endsWith ">" && dest0.length >= 2 then
+      ((dest0.drop 1).dropEnd 1).toString
+    else
+      dest0
+  return some (label, dest)
+
+private def extractMarkdownLinks (text : String) : Array (Nat × String × String) := Id.run do
+  let lines := text.splitOn "\n"
+  let mut links : Array (Nat × String × String) := #[]
+  let mut fenceChar : Option Char := none
+  let mut fenceLen : Nat := 0
+  let mut lineno : Nat := 0
+
+  for rawLine in lines do
+    lineno := lineno + 1
+    let line := if rawLine.endsWith "\r" then (rawLine.dropEnd 1).toString else rawLine
+    let arr := line.toList.toArray
+    let n := arr.size
+    let mut indent := 0
+    while indent < n && arr[indent]! == ' ' do
+      indent := indent + 1
+
+    match fenceChar with
+    | some fc =>
+      if indent <= 3 then
+        let mut r := indent
+        while r < n && arr[r]! == fc do
+          r := r + 1
+        if r - indent >= fenceLen then
+          let mut onlySpace := true
+          for idx in [r:n] do
+            if !isWhitespaceChar arr[idx]! then
+              onlySpace := false
+              break
+          if onlySpace then
+            fenceChar := none
+            fenceLen := 0
+      continue
+    | none =>
+      if indent <= 3 && indent + 2 < n && (arr[indent]! == '`' || arr[indent]! == '~') then
+        let fc := arr[indent]!
+        let mut r := indent
+        while r < n && arr[r]! == fc do
+          r := r + 1
+        let run := r - indent
+        if run >= 3 then
+          let mut okFence := true
+          if fc == '`' then
+            for idx in [r:n] do
+              if arr[idx]! == '`' then
+                okFence := false
+                break
+          if okFence then
+            fenceChar := some fc
+            fenceLen := run
+            continue
+
+    if let some (refLbl, refDest) := parseRefDef? line then
+      links := links.push (lineno, refLbl, refDest)
+      continue
+
+    let mut i := 0
+    while i < n do
+      let c := arr[i]!
+      if c == '\\' && i + 1 < n then
+        i := i + 2
+        continue
+      if c == '`' then
+        let mut j := i
+        while j < n && arr[j]! == '`' do
+          j := j + 1
+        let ticks := j - i
+        let mut k := j
+        let mut closed := false
+        while k < n do
+          if arr[k]! == '`' then
+            let mut m := k
+            while m < n && arr[m]! == '`' do
+              m := m + 1
+            if m - k == ticks then
+              i := m
+              closed := true
+              break
+            k := m
+          else
+            k := k + 1
+        if !closed then
+          i := j
+        continue
+      if c == '[' then
+        let mut j := i + 1
+        let mut depth : Nat := 1
+        while j < n && depth > 0 do
+          let ch := arr[j]!
+          if ch == '\\' && j + 1 < n then
+            j := j + 2
+            continue
+          if ch == '`' then
+            let t0 := j
+            while j < n && arr[j]! == '`' do
+              j := j + 1
+            let ticks := j - t0
+            let mut k := j
+            while k < n do
+              if arr[k]! == '`' then
+                let mut m := k
+                while m < n && arr[m]! == '`' do
+                  m := m + 1
+                if m - k == ticks then
+                  j := m
+                  break
+                k := m
+              else
+                k := k + 1
+            continue
+          if ch == '[' then
+            depth := depth + 1
+          else if ch == ']' then
+            depth := depth - 1
+            if depth == 0 then
+              break
+          j := j + 1
+        if depth == 0 && j + 1 < n && arr[j + 1]! == '(' then
+          let mut label := ""
+          for idx in [i + 1:j] do
+            label := label.push arr[idx]!
+          let mut p := j + 2
+          while p < n && (arr[p]! == ' ' || arr[p]! == '\t') do
+            p := p + 1
+          if p < n && arr[p]! == '<' then
+            let mut endA := p + 1
+            while endA < n && arr[endA]! != '>' do
+              endA := endA + 1
+            if endA < n && arr[endA]! == '>' then
+              let mut closeP := endA + 1
+              while closeP < n && arr[closeP]! != ')' do
+                closeP := closeP + 1
+              if closeP < n && arr[closeP]! == ')' then
+                let mut dest := ""
+                for idx in [p + 1:endA] do
+                  dest := dest.push arr[idx]!
+                links := links.push (lineno, label, dest.trimAscii.toString)
+                i := closeP + 1
+                continue
+          let mut pDepth : Nat := 1
+          let mut q := p
+          while q < n && pDepth > 0 do
+            let ch := arr[q]!
+            if ch == '\\' && q + 1 < n then
+              q := q + 2
+              continue
+            if ch == '(' then
+              pDepth := pDepth + 1
+            else if ch == ')' then
+              pDepth := pDepth - 1
+              if pDepth == 0 then
+                break
+            q := q + 1
+          if pDepth == 0 then
+            let mut rawDest := ""
+            for idx in [p:q] do
+              rawDest := rawDest.push arr[idx]!
+            links := links.push (lineno, label, stripLinkTitle rawDest)
+            i := q + 1
+            continue
+        i := i + 1
+        continue
+      i := i + 1
+  return links
+
+private def isSuffixOf (suf full : List String) : Bool :=
+  let k := suf.length
+  let m := full.length
+  m >= k && full.drop (m - k) == suf
+
+private def buildModuleDeclIndex (env : Environment) (modNames : Array Name) :
+    CoreM (Std.HashMap Name (Array (List String))) := do
+  let mut idx : Std.HashMap Name (Array (List String)) := {}
+  for (name, cinfo) in env.constants.toList do
+    let some modIdx := env.getModuleIdxFor? name | continue
+    let some modName := modNames[modIdx.toNat]? | continue
+    if isCompilerAux env name then
+      continue
+    let hasRange := (← Lean.findDeclarationRanges? name).isSome
+    let isProj := env.isProjectionFn name
+    let isCtor := match cinfo with | .ctorInfo _ => true | _ => false
+    if hasRange || isProj || isCtor then
+      let userName := Lean.privateToUserName name
+      let mut arr := idx[modName]?.getD #[]
+      arr := arr.push (userName.components.map toString)
+      if let .inductInfo _ := cinfo then
+        if let some sinfo := Lean.getStructureInfo? env name then
+          for field in sinfo.fieldNames do
+            let fieldName := userName ++ field
+            arr := arr.push (fieldName.components.map toString)
+      idx := idx.insert modName arr
+  return idx
+
+private def trackedMarkdownFiles : IO (Except String (Array String)) := do
+  let out ← IO.Process.output { cmd := "git", args := #["ls-files", "-z"] }
+  if out.exitCode != 0 then
+    return .error s!"`git ls-files -z` failed (exit {out.exitCode}): {out.stderr.trimAscii.toString}"
+  let nul := String.singleton (Char.ofNat 0)
+  let files := (out.stdout.splitOn nul).foldl (init := #[]) fun acc entry =>
+    if !entry.isEmpty && entry.endsWith ".md" then acc.push entry else acc
+  return .ok files
+
+def checkDocSymbols (env : Environment) (modNames : Array Name) (loadedMods : NameSet) :
+    CoreM (Array String × Nat) := do
+  let mut failures : Array String := #[]
+  let mut checkedSyms : Nat := 0
+  let mdFiles ← match ← (trackedMarkdownFiles : IO _) with
+    | .ok fs => pure fs
+    | .error err =>
+        return (#[s!"[DOC SYMBOL] {err}"], 0)
+  let declIndex ← buildModuleDeclIndex env modNames
+
+  for mdFile in mdFiles do
+    let mdPath := System.FilePath.mk mdFile
+    if !(← mdPath.pathExists) then
+      continue
+    let text ← IO.FS.readFile mdPath
+    let mdDir := parentDir mdFile
+    for (lineno, label, rawDest) in extractMarkdownLinks text do
+      if rawDest.isEmpty || isExternalUrl rawDest then
+        continue
+      let pathPart := (rawDest.splitOn "#").headD ""
+      if !pathPart.endsWith ".lean" then
+        continue
+      let some relPath := normalizeRelPath mdDir pathPart
+        | failures := failures.push s!"[DOC SYMBOL] {mdFile}:{lineno}: target escapes workspace: `{rawDest}`"
+          continue
+      if !(← System.FilePath.mk relPath |>.pathExists) then
+        failures := failures.push s!"[DOC LINK MISSING] {mdFile}:{lineno}: missing Lean target `{relPath}`"
+        continue
+      let codeSpans := extractCodeSpans label
+      if codeSpans.isEmpty then
+        continue
+      let modPath := (relPath.dropEnd 5).toString.replace "/" "."
+      let targetMod := parseModuleName modPath
+      if !loadedMods.contains targetMod then
+        continue
+      let modDecls := declIndex[targetMod]?.getD #[]
+      for rawSym in codeSpans do
+        let sym := rawSym.trimAscii.toString
+        if sym == targetMod.toString || sym == relPath || sym == pathPart then
+          continue
+        checkedSyms := checkedSyms + 1
+        let hasSpace := sym.toList.any isWhitespaceChar
+        let symParts := sym.splitOn "."
+        let validIdent := !sym.isEmpty && !hasSpace && symParts.all fun p => !p.isEmpty
+        if !validIdent || !modDecls.any (isSuffixOf symParts ·) then
+          failures := failures.push
+            s!"[DOC SYMBOL] {mdFile}:{lineno}: `{sym}` not found in compiled module `{targetMod}` ({relPath})"
+  return (failures, checkedSyms)
+
 def inspectAll (env : Environment) (libs : Array (Name × Array Name)) :
-    MetaM (Array String × Nat) := do
+    MetaM (Array String × Nat × Nat) := do
   let mut repoRoots : NameSet := {}
   for (libName, roots) in libs do
     repoRoots := repoRoots.insert libName.getRoot
@@ -517,6 +893,9 @@ def inspectAll (env : Environment) (libs : Array (Name × Array Name)) :
   let orphanFailures ←
     (checkOrphansAndCoverage libs repoRoots modNames modData loadedMods : IO (Array String))
   failures := failures ++ orphanFailures
+
+  let (docFailures, docSymCount) ← checkDocSymbols env modNames loadedMods
+  failures := failures ++ docFailures
 
   let mut candidates : Array (String × String × Name × Name) := #[]
   for (declName, modName, cinfo) in decls do
@@ -621,7 +1000,7 @@ def inspectAll (env : Environment) (libs : Array (Name × Array Name)) :
                ax != ``propext && ax != ``Classical.choice && ax != ``Quot.sound then
               failures := failures.push s!"[PROP AXIOM IN EvmBridge] {modName}: {declName} uses {ax}"
 
-  return (failures, checkedCount)
+  return (failures, checkedCount, docSymCount)
 
 def parseCliArgs (args : List String) : Except String (Array String) :=
   go args #[]
@@ -667,16 +1046,16 @@ def runCheckAxioms (cliRoots : Array String := #[]) : IO UInt32 := do
   let env ← importModules roots {} (trustLevel := 1024) (loadExts := true)
   let ctx : Core.Context := { fileName := "scripts/check_axioms.lean", fileMap := default }
   let st : Core.State := { env := env }
-  let ((failures, checkedCount), _) ←
+  let ((failures, checkedCount, docSymCount), _) ←
     Core.CoreM.toIO (Meta.MetaM.run' (inspectAll env libs)) ctx st
 
   if failures.isEmpty then
-    IO.println s!"check_axioms: PASS ({checkedCount} repo declarations, import walls, and coverage verified)."
+    IO.println s!"check_axioms: PASS ({checkedCount} repo declarations, {docSymCount} doc symbol links, import walls, and coverage verified)."
     return 0
   else
     for f in failures do
       IO.eprintln s!"FAIL: {f}"
-    IO.eprintln s!"check_axioms: FAILED ({failures.size} violations across {checkedCount} declarations)."
+    IO.eprintln s!"check_axioms: FAILED ({failures.size} violations across {checkedCount} declarations and {docSymCount} doc symbol links)."
     return 1
 
 def main (args : List String) : IO UInt32 := do

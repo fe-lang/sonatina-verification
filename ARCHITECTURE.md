@@ -4,27 +4,27 @@ The [core design brief](CHARTER.md#core-design-brief) sets the direction. **Sona
 
 ## From an IR term to a verified implementation
 
-An IR program is a [command](Sonatina/Sequent.lean#L55) indexed by one list of types. The head gives the result type and the tail lists the free inputs. Consider two commands that return a pair, with κ marking the output.
+An IR program is a [`Command`](Sonatina/Sequent.lean) indexed by one list of types. The head gives the result type and the tail lists the free inputs. Consider two commands that return a pair, with κ marking the output.
 
 ```text
 ⟨(x,y) | κ⟩             ⟨(y,x) | κ⟩
 ```
 
-In both cases the [context](Sonatina/Sequent.lean#L27) is `[A ⊗ A, A, A]`. The environment supplies the two inputs of type A. The [split at the pair](docs/architecture/sequents.md#how-a-split-routes-occurrences) determines which occurrence supplies each field. The interpreter follows the split to distribute the environment. Substitution follows it to distribute replacements. These decisions are available to an optimizer directly from the syntax.
+In both cases the context ([`Ctx`](Sonatina/Sequent.lean)) is `[A ⊗ A, A, A]`. The environment supplies the two inputs of type A. The [split at the pair](docs/architecture/sequents.md#how-a-split-routes-occurrences) determines which occurrence supplies each field. The interpreter follows the split to distribute the environment. Substitution follows it to distribute replacements. These decisions are available to an optimizer directly from the syntax.
 
 Formation checks types, binding and linear use. A proof of [satisfaction](docs/architecture/sequents.md#execution-and-verification) \(c \models S\) establishes that the command meets the specification in every admitted environment. The [pure cut rule](docs/architecture/verification.md#verifying-a-pure-cut) composes a producer proof with a consumer obligation at the same split as the term. Deriving such evidence for all formation rules remains open.
 
-A frontend must also explain how source inputs supply the open ports and how to observe the result. The conditional compiler’s [`Program`](SonatinaExamples/Branch/Source.lean#L53) packages a command, its input convention and a caller. The frontend [proves source agreement](SonatinaExamples/Branch/Source.lean#L69) for the initial program. The [lowering proof](SonatinaExamples/Branch.lean#L85) composes that evidence with the selected rewrite and the backend’s execution theorem.
+A frontend must also explain how source inputs supply the open ports and how to observe the result. The conditional compiler’s [`Program`](SonatinaExamples/Branch/Source.lean) packages a command, its input convention and a caller. The frontend proves source agreement ([`initialCorrect`](SonatinaExamples/Branch/Source.lean)) for the initial program. The lowering proof ([`runCandidate`](SonatinaExamples/Branch.lean)) composes that evidence with the selected rewrite and the backend’s execution theorem.
 
 ## What does sequentialization have to recover?
 
 Alan C. Lawrence, [*Optimizing compilation with the Value State Dependence Graph*](https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-705.pdf), University of Cambridge Computer Laboratory, UCAM-CL-TR-705 (2007), §§1.7–1.7.1, §5.3.1 n. 9 and ch. 8, describes a tradeoff. Leaving control order open can expose better schedules. Reconstructing a useful sharing decision, such as an existing short circuit, can be expensive. The [thesis study](docs/vsdg-sequentialization.md) follows both effects through examples.
 
-**Sonatina's hypothesis** is that an optimizer can find better code within a fixed search budget by retaining the frontend's IR term and the choices it records about order and sharing. A rewrite can change those choices while keeping the original term available. The [finite selector](Sonatina/Core/Choice.lean#L80) includes the original and proves minimality within the supplied pool. The [planned experiment](ROADMAP.md#3-test-the-sequentialization-hypothesis) measures whether keeping the original factorization improves the candidates the optimizer can find.
+**Sonatina's hypothesis** is that an optimizer can find better code within a fixed search budget by retaining the frontend's IR term and the choices it records about order and sharing. A rewrite can change those choices while keeping the original term available. The finite selector ([`Candidate.choose`](Sonatina/Core/Choice.lean)) includes the original and proves minimality within the supplied pool. The [planned experiment](ROADMAP.md#3-test-the-sequentialization-hypothesis) measures whether keeping the original factorization improves the candidates the optimizer can find.
 
 ## Contextual equivalence
 
-A [test family](Sonatina/Core/Contextual.lean#L19) \(\Delta\) specifies the admitted ways to close a fragment and observe it. Two terms are [equivalent](Sonatina/Core/Contextual.lean#L25) when every test gives the same observation on both.
+A test family ([`Tests`](Sonatina/Core/Contextual.lean)) \(\Delta\) specifies the admitted ways to close a fragment and observe it. Two terms are [`Equivalent`](Sonatina/Core/Contextual.lean) when every test gives the same observation on both.
 
 $$
 d \simeq_\Delta e
@@ -33,40 +33,40 @@ d \simeq_\Delta e
   \big(\Delta.\mathrm{observe}(t,d)=\Delta.\mathrm{observe}(t,e)\big).
 $$
 
-An optimizer [candidate](Sonatina/Core/Choice.lean#L21) pairs a proposed replacement with evidence of this equivalence to the original. Satisfying the same specification can be weaker. Suppose the specification permits either ordering of the input pair. Both commands above satisfy it, yet a caller projecting the first field can tell them apart on distinct inputs.
+An optimizer [`Candidate`](Sonatina/Core/Choice.lean) pairs a proposed replacement with evidence of this equivalence to the original. Satisfying the same specification can be weaker. Suppose the specification permits either ordering of the input pair. Both commands above satisfy it, yet a caller projecting the first field can tell them apart on distinct inputs.
 
 ### What the continuation can distinguish
 
-With every input pair admitted, [the two commands agree](Sonatina/Checks/Hole.lean#L38) for a fixed observer \(f\) exactly when \(f(x,y)=f(y,x)\) for all \(x,y\). [Addition permits the swap](Sonatina/Checks/Hole.lean#L64). [First projection distinguishes it](Sonatina/Checks/Hole.lean#L53) on the two distinct tags of `1 ⊕ 1`. If the [admission requires equal fields](Sonatina/Checks/Hole.lean#L76), even that projection permits it. The test family must come from the program's contract, independently of which transformation the compiler wants to apply.
+With every input pair admitted, the two commands agree ([`exchange`](Sonatina/Checks/Hole.lean)) for a fixed observer \(f\) exactly when \(f(x,y)=f(y,x)\) for all \(x,y\). Addition permits the swap ([`swapped`](Sonatina/Checks/Hole.lean)). First projection distinguishes it ([`firstDistinguishes`](Sonatina/Checks/Hole.lean)) on the two distinct tags of `1 ⊕ 1`. If admission requires equal fields ([`equalInputs`](Sonatina/Checks/Hole.lean)), even that projection permits it. The test family must come from the program's contract, independently of which transformation the compiler wants to apply.
 
-For effectful languages the observation policy must account for visible state, public interactions, failure and divergence. An operation may have a required order relative to another without having a fixed instruction position. The [two-exit model](Sonatina/Checks/Contextual.lean#L19) shows how an early halt can expose a write that a later operation would otherwise erase. These effects still need a sequent interpretation.
+For effectful languages the observation policy must account for visible state, public interactions, failure and divergence. An operation may have a required order relative to another without having a fixed instruction position. The two-exit model ([`haltDistinguishes`](Sonatina/Checks/Contextual.lean)) shows how an early halt can expose a write that a later operation would otherwise erase. These effects still need a sequent interpretation.
 
 ## Factoring an IR term
 
 ### Pulling observations back through a context
 
-Given a command \(d\), a [factorization](Sonatina/Core/Hole.lean#L22) at a chosen context \(K\) supplies a filler \(x_0\) and a witness that \(K(x_0)=d\). In the [tensor example](Sonatina/Checks/Hole.lean#L23) the hole is the body of `split`. The surrounding cut fixes the producer, the split and the order of the two bound occurrences.
+Given a command \(d\), a factorization ([`Factor`](Sonatina/Core/Hole.lean)) at a chosen context \(K\) supplies a filler \(x_0\) and a witness that \(K(x_0)=d\). In the tensor example ([`plug`](Sonatina/Checks/Hole.lean)) the hole is the body of `split`. The surrounding cut fixes the producer, the split and the order of the two bound occurrences.
 
-[`Tests.pull`](Sonatina/Core/Contextual.lean#L49) tests a replacement by plugging it into \(K\). At this boundary, the [sufficient](Sonatina/Core/Hole.lean#L35) and [necessary](Sonatina/Core/Hole.lean#L40) conditions coincide.
+[`Tests.pull`](Sonatina/Core/Contextual.lean) tests a replacement by plugging it into \(K\). At this boundary, the sufficient ([`Factor.refill`](Sonatina/Core/Hole.lean)) and necessary ([`Factor.necessary`](Sonatina/Core/Hole.lean)) conditions coincide.
 
 $$
 x_0\simeq_{K^*\Delta}x \quad\Longleftrightarrow\quad d\simeq_\Delta K(x).
 $$
 
-The [verified refill rule](docs/architecture/verification.md#refilling-a-command) uses a supplied factorization. At a consumer the compiler can [derive obligations from its syntax](docs/architecture/verification.md#deriving-obligations-from-a-consumer). In the tensor example the resulting condition is exactly symmetry of the observer. Finding the hole and deriving conditions through nested command bodies remain open. A pass can also [change the context and filler together](Sonatina/Core/Hole.lean#L30), provided it establishes agreement of the two complete commands.
+The [verified refill rule](docs/architecture/verification.md#refilling-a-command) uses a supplied factorization. At a consumer the compiler can [derive obligations from its syntax](docs/architecture/verification.md#deriving-obligations-from-a-consumer). In the tensor example the resulting condition is exactly symmetry of the observer. Finding the hole and deriving conditions through nested command bodies remain open. A pass can also change the context and filler together ([`Factor.refactor`](Sonatina/Core/Hole.lean)), provided it establishes agreement of the two complete commands.
 
 ### Dependent separation at the hole
 
-There are two dependencies. The context can determine the type of filler. The obligation on the result can depend on the actual filler and the witness of composition. In [`PRSA.Conj`](Prelude/Separation.lean#L116), a context \(k:L(r)\), a split \(w:\mathrm{Sep}(r,s,t)\) and a filler \(x:U_k(s)\) form a decomposition of \(t\). For a requirement \(D\) on such decompositions, the [dependent separating implication](Prelude/Separation.lean#L136) at \(k\) is
+There are two dependencies. The context can determine the type of filler. The obligation on the result can depend on the actual filler and the witness of composition. In [`PRSA.Conj`](Prelude/Separation.lean), a context \(k:L(r)\), a split \(w:\mathrm{Sep}(r,s,t)\) and a filler \(x:U_k(s)\) form a decomposition of \(t\). For a requirement \(D\) on such decompositions, the dependent separating implication ([`DWand`](Prelude/Separation.lean)) at \(k\) is
 
 $$
 \prod_{s,t}\prod_{w:\mathrm{Sep}(r,s,t)}\prod_{x:U_k(s)}
 D(t,\langle k,w,x\rangle).
 $$
 
-[Currying](Prelude/Separation.lean#L141) fixes \(k\) and leaves a function of the compatible [extension](Prelude/Separation.lean#L125) \((w,x)\). Uncurrying applies this function to the remaining fields of the decomposition. Lean checks both round trips pointwise.
+Currying ([`DWand.curry`](Prelude/Separation.lean)) fixes \(k\) and leaves a function of the compatible extension ([`DWand.At`](Prelude/Separation.lean)) \((w,x)\). Uncurrying applies this function to the remaining fields of the decomposition. Lean checks both round trips pointwise.
 
-The [ordinary conjunction](Prelude/Separation.lean#L162) applies when the filler predicate is independent of \(k\). The [ordinary implication](Prelude/Separation.lean#L231) applies when the required result type depends only on \(t\). These conditions are independent. At a [pure cut](docs/architecture/verification.md#verifying-a-pure-cut) the consumer judgment is fixed by the types, yet verification mentions the particular producer, split and consumer.
+The ordinary conjunction ([`Star`](Prelude/Separation.lean)) applies when the filler predicate is independent of \(k\). The ordinary implication ([`Wand`](Prelude/Separation.lean)) applies when the required result type depends only on \(t\). These conditions are independent. At a [pure cut](docs/architecture/verification.md#verifying-a-pure-cut) the consumer judgment is fixed by the types, yet verification mentions the particular producer, split and consumer.
 
 The consumer and the split determine [exactly what the producer must guarantee](docs/architecture/verification.md#what-must-a-replacement-producer-prove). Extending this construction to arbitrary holes requires following the enclosing rules through binders. The [one-interaction calculation](docs/notes/resource-polynomials.md) studies how a postcondition indexed by admission evidence can enter this implication. A split of syntactic occurrences alone cannot establish ownership of runtime memory.
 
@@ -74,7 +74,7 @@ The consumer and the split determine [exactly what the producer must guarantee](
 
 **Proposed semantics.** Grigory Kondyrev and David I. Spivak, [*The compact double category Int(Poly★) models control flow and data transformations*](https://arxiv.org/pdf/2509.05462v2#page=19), arXiv:2509.05462v2 (2026), §§3.2–3.3, describe wiring diagrams, nesting and an algebra of partial functions. The goal is to derive the diagram of a sequent from its formation.
 
-At a cut the [occurrence injections](Sonatina/Binding.lean#L29) identify each child's free occurrences in the parent. [Reassociation preserves these injections](Sonatina/Binding.lean#L130). A graphical semantics must also account for the principal connection, the output made available by `mu` and the inputs bound by `muTilde` and `split`. For `caseSum` it must explain how alternative routes use the same inputs on different executions. It must explain how substitution corresponds to nesting and why interpreting the resulting diagram agrees with [execution](Sonatina/Sequent.lean#L189).
+At a cut the occurrence injections ([`Split.fromLeft`](Sonatina/Binding.lean)) identify each child's free occurrences in the parent. Reassociation preserves these injections ([`Split.assocPreserves`](Sonatina/Binding.lean)). A graphical semantics must also account for the principal connection, the output made available by `mu` and the inputs bound by `muTilde` and `split`. For `caseSum` it must explain how alternative routes use the same inputs on different executions. It must explain how substitution corresponds to nesting and why interpreting the resulting diagram agrees with execution ([`Command.run`](Sonatina/Sequent.lean)).
 
 For a hole of interface \(P\), surrounding boxes \(R\) and outer interface \(Q\), compact closure gives
 \(\mathcal C(R+P,Q)\cong\mathcal C(R,P^\vee+Q)\)

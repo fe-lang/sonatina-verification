@@ -9,14 +9,14 @@ Lean 4.29 verified compiler workspace. Read [ROADMAP.md](ROADMAP.md) first for c
 - Keep reusable APIs universe-polymorphic. Give independent data and evidence independent levels. Document any required coupling and [test clients at different levels](Sonatina/Checks/Universes.lean). Concrete examples may use small types.
 - Apply the [charter's design questions](CHARTER.md#develop-the-theory-and-the-compiler-together) before adding to `Sonatina.Core`. Keep fixtures in `Sonatina.Checks` and executable examples in `SonatinaExamples`.
 - Keep `Sonatina.Core` and `Backend.Evm` free of test imports. Register checks through a separate root in [lakefile.toml](lakefile.toml) or import them from an existing check root.
-- Axiom ceilings, banned primitives, import walls, coverage, build flags, and forbidden git paths are enforced by [scripts/verify.py](scripts/verify.py) and [scripts/check_axioms.lean](scripts/check_axioms.lean).
+- Axiom ceilings, banned primitives, import walls, coverage, build flags, doc links, and forbidden git paths are enforced by [scripts/verify.py](scripts/verify.py) and [scripts/check_axioms.lean](scripts/check_axioms.lean).
 
 ## Commands
 
 - Worktrees: `scripts/wt.sh new <slug>` symlinks `.lake/packages` as a shared read-only cache; run `lake update` only in the primary checkout.
 - Verification:
   ```sh
-  python3 scripts/verify.py --fast             # git hygiene, lakefile, elaborator-flag checks (<2s)
+  python3 scripts/verify.py --fast             # git hygiene, lakefile, doc-link, elaborator-flag checks (<2s)
   python3 scripts/verify.py --file PATH.lean   # fast checks + single-file check with repo flags
   python3 scripts/verify.py                    # full gate: fast + lake build + check_axioms + leanchecker
   ```
@@ -25,6 +25,6 @@ Lean 4.29 verified compiler workspace. Read [ROADMAP.md](ROADMAP.md) first for c
 
 - Never commit on `main` or push unless asked.
 - Give each contract one home in the architecture. Group chapters by the question a compiler client needs answered. Link to definitions from other chapters, the README and skills. When extracting a chapter, preserve inbound links and leave a short pointer at the original heading.
-- Keep a specification's scope, construction, laws, distinguishing example and unresolved obligations together. Distinguish cited results, proposed definitions and checked claims. Link checked claims to their precise Lean declarations or checks and state their assumptions.
+- Keep a specification's scope, construction, laws, distinguishing example and unresolved obligations together. Distinguish cited results, proposed definitions and checked claims. Link checked claims by file and exact Lean declaration name (e.g. ``[`DeclName`](Path/To/File.lean)``) without `#L<n>` line fragments, and state their assumptions; [scripts/verify.py](scripts/verify.py) and [scripts/check_axioms.lean](scripts/check_axioms.lean) verify local links and declaration names mechanically.
 - Use [ROADMAP.md](ROADMAP.md) for implementation status and acceptance tests. Keep exploratory notes in `docs/notes/` keyed by the question under investigation. Record assumptions, alternatives, counterexamples and what would settle the question. When adopting a conclusion, put the contract in its owning chapter and leave only independent evidence or a link in the note.
 - Verify foundational claims against the primary sources and checked results against the types of the linked Lean declarations. Cite papers by author, title, venue and year with a precise section or figure. Keep edition information and provenance in [CITATIONS.md](CITATIONS.md). Local PDFs in `resources/` are gitignored.

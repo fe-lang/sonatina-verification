@@ -2,7 +2,7 @@
 """Standardized verification entrypoint for sonatina-verification.
 
 Modes:
-  python3 scripts/verify.py --fast          # git hygiene + lakefile + elaborator flags (<2s)
+  python3 scripts/verify.py --fast          # git hygiene + lakefile + doc links + elaborator flags (<2s)
   python3 scripts/verify.py --file PATH     # fast checks + `lake lean PATH` (strict repo flags)
   python3 scripts/verify.py                 # full gate: fast + `lake build` + `check_axioms` + `leanchecker`
 """
@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -485,10 +486,266 @@ def run_leanchecker_groups(active_roots: dict[str, list[str]]) -> int:
     return 0
 
 
+def _is_external_url(target: str) -> bool:
+    return bool(re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", target))
+
+
+def _iter_markdown_links(text: str) -> list[tuple[int, str, str]]:
+    """Extract inline and reference-definition Markdown links outside fenced/inline code."""
+    links: list[tuple[int, str, str]] = []
+    fence_char: str | None = None
+    fence_len = 0
+    ref_re = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*(\S+)")
+
+    for lineno, line in enumerate(text.splitlines(), 1):
+        stripped = line.lstrip(" ")
+        indent = len(line) - len(stripped)
+        if fence_char is not None:
+            if indent <= 3 and stripped.startswith(fence_char * fence_len):
+                rest = stripped.lstrip(fence_char)
+                if not rest.strip():
+                    fence_char = None
+                    fence_len = 0
+            continue
+        if indent <= 3 and len(stripped) >= 3 and stripped[0] in ("`", "~"):
+            ch = stripped[0]
+            run = len(stripped) - len(stripped.lstrip(ch))
+            if run >= 3 and (ch == "~" or "`" not in stripped[run:]):
+                fence_char = ch
+                fence_len = run
+                continue
+
+        rm = ref_re.match(line)
+        if rm:
+            dest = rm.group(2).strip()
+            if dest.startswith("<") and dest.endswith(">"):
+                dest = dest[1:-1]
+            links.append((lineno, rm.group(1), dest))
+            continue
+
+        i, n = 0, len(line)
+        while i < n:
+            c = line[i]
+            if c == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if c == "`":
+                j = i
+                while j < n and line[j] == "`":
+                    j += 1
+                ticks = j - i
+                # Match the next exact run of `ticks` backticks on this line.
+                k = j
+                closed = False
+                while k < n:
+                    if line[k] == "`":
+                        m = k
+                        while m < n and line[m] == "`":
+                            m += 1
+                        if m - k == ticks:
+                            i = m
+                            closed = True
+                            break
+                        k = m
+                    else:
+                        k += 1
+                if not closed:
+                    i = j
+                continue
+            if c == "[":
+                # Parse label up to matching ']', respecting inline code spans and escapes.
+                j = i + 1
+                depth = 1
+                while j < n and depth > 0:
+                    ch = line[j]
+                    if ch == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if ch == "`":
+                        t0 = j
+                        while j < n and line[j] == "`":
+                            j += 1
+                        ticks = j - t0
+                        k = j
+                        while k < n:
+                            if line[k] == "`":
+                                m = k
+                                while m < n and line[m] == "`":
+                                    m += 1
+                                if m - k == ticks:
+                                    j = m
+                                    break
+                                k = m
+                            else:
+                                k += 1
+                        continue
+                    if ch == "[":
+                        depth += 1
+                    elif ch == "]":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    j += 1
+                if depth == 0 and j + 1 < n and line[j + 1] == "(":
+                    label = line[i + 1 : j]
+                    p = j + 2
+                    while p < n and line[p] in " \t":
+                        p += 1
+                    if p < n and line[p] == "<":
+                        end_a = line.find(">", p + 1)
+                        if end_a != -1:
+                            dest = line[p + 1 : end_a].strip()
+                            close_p = line.find(")", end_a + 1)
+                            if close_p != -1:
+                                links.append((lineno, label, dest))
+                                i = close_p + 1
+                                continue
+                    p_depth = 1
+                    q = p
+                    while q < n and p_depth > 0:
+                        ch = line[q]
+                        if ch == "\\" and q + 1 < n:
+                            q += 2
+                            continue
+                        if ch == "(":
+                            p_depth += 1
+                        elif ch == ")":
+                            p_depth -= 1
+                            if p_depth == 0:
+                                break
+                        q += 1
+                    if p_depth == 0:
+                        raw_dest = line[p:q].strip()
+                        # Strip optional link title separated by whitespace.
+                        dest = raw_dest.split(None, 1)[0] if raw_dest else ""
+                        links.append((lineno, label, dest))
+                        i = q + 1
+                        continue
+                i += 1
+                continue
+            i += 1
+    return links
+
+
+def _github_heading_slug(raw: str) -> str:
+    h = raw.strip()
+    h = re.sub(r"\s+#+$", "", h)
+    h = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", h)
+    h = h.replace("`", "")
+    h = h.lower()
+    h = re.sub(r"[^\w\s-]", "", h)
+    return h.replace(" ", "-")
+
+
+def _markdown_heading_anchors(path: Path) -> set[str]:
+    text = path.read_text(encoding="utf-8")
+    fence_char: str | None = None
+    fence_len = 0
+    counts: dict[str, int] = {}
+    anchors: set[str] = set()
+    for line in text.splitlines():
+        stripped = line.lstrip(" ")
+        indent = len(line) - len(stripped)
+        if fence_char is not None:
+            if indent <= 3 and stripped.startswith(fence_char * fence_len):
+                if not stripped.lstrip(fence_char).strip():
+                    fence_char = None
+                    fence_len = 0
+            continue
+        if indent <= 3 and len(stripped) >= 3 and stripped[0] in ("`", "~"):
+            ch = stripped[0]
+            run = len(stripped) - len(stripped.lstrip(ch))
+            if run >= 3 and (ch == "~" or "`" not in stripped[run:]):
+                fence_char = ch
+                fence_len = run
+                continue
+        m = re.match(r"^ {0,3}#{1,6}\s+(.*)$", line)
+        if m:
+            slug = _github_heading_slug(m.group(1))
+            n = counts.get(slug, 0)
+            counts[slug] = n + 1
+            anchors.add(slug if n == 0 else f"{slug}-{n}")
+    return anchors
+
+
+def check_doc_links() -> int:
+    """Reject line-pinned #L<n> links and verify local Markdown links & heading anchors."""
+    proc = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True)
+    if proc.returncode != 0:
+        print(
+            f"FAIL [doc-links] `git ls-files -z` failed (exit {proc.returncode}): "
+            f"{proc.stderr.decode('utf-8', errors='replace').strip()}",
+            file=sys.stderr,
+        )
+        return 1
+
+    md_files = [
+        ROOT / raw.decode("utf-8", errors="replace")
+        for raw in proc.stdout.split(b"\x00")
+        if raw.endswith(b".md")
+    ]
+    anchor_cache: dict[Path, set[str]] = {}
+    errors: list[str] = []
+    checked_links = 0
+
+    for md_path in sorted(md_files):
+        if not md_path.is_file():
+            continue
+        rel_md = md_path.relative_to(ROOT).as_posix()
+        text = md_path.read_text(encoding="utf-8")
+        for lineno, _label, raw_target in _iter_markdown_links(text):
+            if not raw_target:
+                errors.append(f"{rel_md}:{lineno}: empty link target")
+                continue
+            if _is_external_url(raw_target):
+                continue
+            checked_links += 1
+            path_part, has_hash, frag = raw_target.partition("#")
+            decoded_path = urllib.parse.unquote(path_part)
+            target_path = (md_path.parent / decoded_path).resolve() if decoded_path else md_path.resolve()
+
+            if has_hash:
+                if re.match(r"^L\d+", frag) or (target_path.suffix != ".md" and re.match(r"^[Ll]\d+", frag)):
+                    errors.append(
+                        f"{rel_md}:{lineno}: forbidden line-pinned fragment `#{frag}` in `{raw_target}`"
+                    )
+                    continue
+
+            if not target_path.exists():
+                errors.append(f"{rel_md}:{lineno}: broken local link `{raw_target}`")
+                continue
+
+            if has_hash:
+                if target_path.is_file() and target_path.suffix == ".md":
+                    anchors = anchor_cache.get(target_path)
+                    if anchors is None:
+                        anchors = _markdown_heading_anchors(target_path)
+                        anchor_cache[target_path] = anchors
+                    decoded_frag = urllib.parse.unquote(frag)
+                    if frag not in anchors and decoded_frag not in anchors:
+                        target_rel = target_path.relative_to(ROOT).as_posix()
+                        errors.append(
+                            f"{rel_md}:{lineno}: broken heading anchor `#{frag}` in `{target_rel}`"
+                        )
+                else:
+                    errors.append(
+                        f"{rel_md}:{lineno}: unsupported fragment `#{frag}` on non-Markdown link `{raw_target}`"
+                    )
+
+    if errors:
+        for e in errors:
+            print(f"FAIL [doc-links] {e}", file=sys.stderr)
+        return 1
+    print(f"OK   [doc-links] {checked_links} local links valid across {len(md_files)} Markdown files (0 `#L<n>` links)")
+    return 0
+
+
 def run_fast_checks() -> dict[str, list[str]]:
     if rc := check_git_hygiene():
         sys.exit(rc)
     active_roots = check_lakefile()
+    if rc := check_doc_links():
+        sys.exit(rc)
     if rc := check_elab_options(active_roots):
         sys.exit(rc)
     return active_roots
@@ -496,7 +753,7 @@ def run_fast_checks() -> dict[str, list[str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fast", action="store_true", help="Run git hygiene, lakefile, and elaborator-flag checks only (<2s).")
+    parser.add_argument("--fast", action="store_true", help="Run git hygiene, lakefile, doc-link, and elaborator-flag checks only (<2s).")
     parser.add_argument("--file", metavar="PATH", help="Run fast checks plus `lake lean PATH` with strict repo flags.")
     parser.add_argument("--leanchecker-only", action="store_true", help="Run only `lake env leanchecker` across all workspace libraries.")
     parser.add_argument("--skip-leanchecker", action="store_true", help="Skip the final `leanchecker` pass in full mode.")
