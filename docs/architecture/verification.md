@@ -84,7 +84,7 @@ The scope of \(a\) matters. Suppose one admission guarantees a zero payload on t
 
 For small offered types, [`Consumer.decideFinite`](../../Sonatina/Analysis/Consumer.lean) takes a decision procedure for each \(Q(x,r)\) and returns evidence or a refutation of the generated obligation. It holds \(v\) fixed and stops at the first failed arm. Enumerating all combinations of offered fields and retaining their witnesses can cost exponential time and space.
 
-In the checks, a nested case ([`Consumer.choose`](../../Sonatina/Checks/Consumer.lean)) swaps a pair on the last of three routes. The check rejects first projection ([`Consumer.projectionRejected`](../../Sonatina/Checks/Consumer.lean)) and accepts testing field equality ([`Consumer.symmetryAccepted`](../../Sonatina/Checks/Consumer.lean)). The symbolic rules require no enumeration. Both methods use the interpreter at command bodies. The exact demand can retain the whole consumer. Simplifying that contract, finding admissions automatically and deriving conditions inside command bodies remain open.
+In the checks, a nested case ([`Consumer.choose`](../../Sonatina/Checks/Consumer.lean)) swaps a pair on the last of three routes. The check rejects first projection ([`Consumer.projectionRejected`](../../Sonatina/Checks/Consumer.lean)) and accepts testing field equality ([`Consumer.symmetryAccepted`](../../Sonatina/Checks/Consumer.lean)). The symbolic rules require no enumeration. Both methods use the interpreter at command bodies. The exact demand can retain the whole consumer. Simplifying that contract and finding admissions automatically remain open.
 
 ### What does a case require of both arms?
 
@@ -124,6 +124,45 @@ Fix a command \(d:\mathrm{Command}\,(R :: \Gamma)\) and a [dependent specificati
 The rule [pulls the tests back through the context](../../ARCHITECTURE.md#pulling-observations-back-through-a-context). It uses reconstruction and result equality to transport the original postcondition at the same \(\rho\) and \(h\). The result is evidence of \(K(x) \models S\).
 
 In the tensor example ([`Hole.factor`](../../Sonatina/Checks/Hole.lean)) the pass supplies the hole at the body of `split`. For the replacement that exchanges the fields, take \(Q(p,r)\) to mean \(f(p)=f(r)\). The generated obligation reduces to \(f(x,y)=f(y,x)\) for all \(x,y\). This is sufficient ([`Hole.exchange`](../../Sonatina/Checks/Hole.lean)) and necessary ([`Hole.necessary`](../../Sonatina/Checks/Hole.lean)) for this factorization with all inputs admitted. A sum of labels ([`Hole.swapped`](../../Sonatina/Checks/Hole.lean)) passes even for unequal fields. That agreement licenses a candidate for this observer. Transporting arbitrary postconditions requires equality of the whole pair, as in [`equalInputs`](../../Sonatina/Checks/Hole.lean).
+
+## Eliminating a nested exchange
+
+[`Exchange.find`](../../Sonatina/Analysis/Exchange.lean) searches a command returning \(A \otimes A\). It follows zero or more cuts whose consumer is a case with a right arm of the form `dropUnit body`. At the final cut it recognizes a consumer that splits the incoming pair and returns the two bound occurrences in reverse order. The split witnesses distinguish the occurrences even when every input has the same type.
+
+The hole is the whole exchanging consumer. [`Site.factor`](../../Sonatina/Analysis/Exchange.lean) reconstructs the input with [`Exchange.swap`](../../Sonatina/Analysis/Exchange.lean) in that hole. Plugging `covar` instead sends the pair straight to the result. This preserves the producer's own ordering ([`Rewrite.keepProducerOrder`](../../Sonatina/Checks/Exchange.lean)). It needs no substitution for bound variables and builds no identity substitution for unrelated inputs.
+
+The same traversal derives a relation \(H(\rho,z)\) describing which pair reaches the hole. At each cut let \((u,v)\) be the partition of \(\rho\) given by its split.
+
+| Cut | Condition for reaching the hole with \(z\) |
+| --- | --- |
+| Pair supplier \(p\) at the exchange | \(p(u)=z\) |
+| Tag producer \(p\) with a right subtree \(r\) | \(p(u)=\mathrm{inr}(()) \land H_r(v,z)\) |
+
+For every filler, [`Site.visit`](../../Sonatina/Analysis/Exchange.lean) identifies the whole result with the filler's answer on a reached pair. [`Site.cover`](../../Sonatina/Analysis/Exchange.lean) accounts for every input, including those where every filler gives the source result. Thus the exact obligation ([`Site.Need`](../../Sonatina/Analysis/Exchange.lean)) for admission \(D\) and observer \(f\) is
+
+$$
+\forall \rho,\ D(\rho) \to \forall (x,y),\ H(\rho,(x,y)) \to f(y,x)=f(x,y).
+$$
+
+[`Site.sufficient`](../../Sonatina/Analysis/Exchange.lean) supplies the pulled-back tests for [`Site.certify`](../../Sonatina/Analysis/Exchange.lean). Conversely, agreement of the whole commands implies this condition ([`Site.necessary`](../../Sonatina/Analysis/Exchange.lean)). With first projection the condition reduces to equality of the fields only when the producer delivers right ([`Rewrite.firstCondition`](../../Sonatina/Checks/Exchange.lean)). A second right arm contributes a second guard ([`Rewrite.nestedCondition`](../../Sonatina/Checks/Exchange.lean)). No field values are enumerated.
+
+The caller keeps the search result and supplies a proof, a refutation or no decision. Symmetry ([`Exchange.bySymmetry`](../../Sonatina/Analysis/Exchange.lean)) suffices for every path. [`Exchange.select`](../../Sonatina/Analysis/Exchange.lean) passes the original and any certified alternative to [`Candidate.choose`](../../Sonatina/Core/Choice.lean). A miss, refutation or unknown condition leaves the original alone. Ties favor the original. The pass has no general solver for arbitrary observers or admissions.
+
+The selected sum-preserving term can change the pair ([`Rewrite.differentAnswers`](../../Sonatina/Checks/Exchange.lean)). For this particular exchange, first-projection agreement implies full equality ([`Site.samePair`](../../Sonatina/Analysis/Exchange.lean)). [`Site.refill`](../../Sonatina/Analysis/Exchange.lean) uses full equality at every inhabited precondition to transport the original proof at the same admission. With the guarded input contract and the test cost, the winner is definitionally this refill. [`Rewrite.selectedEvidence`](../../Sonatina/Checks/Exchange.lean) uses the winner's certificate to carry a dependent receipt to its result.
+
+### Cost of the exchange pass
+
+Run `lake build Sonatina.Analysis.Exchange` followed by `python3 scripts/benchmark_exchange.py`. The [native probe](../../scripts/benchmark_exchange.lean) times search, direct reconstruction and certified reconstruction in separate batches. The last two phases start from the same sites. Each batch crosses 8,192 right arms. Selection and execution checks run outside the timings.
+
+| Nesting depth | Searches per batch | Small allocations per search | Per direct reconstruction | Per certified reconstruction |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 1,024 | 19 | 26 | 27 |
+| 64 | 128 | 131 | 194 | 195 |
+| 512 | 16 | 1,027 | 1,538 | 1,539 |
+
+On Lean 4.29, macOS arm64, the five-run median times across these fixtures ranged from 329 to 503 µs per search batch, 240 to 354 µs for reconstruction and 256 to 357 µs for certified reconstruction. Counts include the harness and measure small allocations with `IO.getNumHeartbeats`. Increasing the shared left arm from 1 to 1,024 wrappers left counts unchanged. Pointer checks found the original sibling at every rebuilt level and distinguished fresh controls.
+
+The runtime retains a plug closure and the syntax data needed to rebuild the path. The reachability predicate, equations and symmetry proof erase. The timings include constructing a certified term given that proof. They exclude Lean elaboration, proof search and the caller's cost function. Both descent and reconstruction use stack space with nesting depth. The largest measured depth is 512.
 
 ## Conditional return example
 

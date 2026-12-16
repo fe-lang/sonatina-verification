@@ -1,4 +1,5 @@
 import Sonatina.Analysis.Consumer
+import Sonatina.Analysis.Exchange
 import Sonatina.Core.Choice
 import Sonatina.Analysis.Sharing
 import Sonatina.Checks.Store
@@ -117,6 +118,14 @@ def reducePost {R : Ty} {Γ : Ctx}
     (good : Container.Evidence S d.run) (ρ : Env Γ) (admit : S.Pre ρ) :
     S.Post ρ admit (d.reduce.run ρ) :=
   d.reduceVerified good ρ admit
+
+/-- A refilled path retains the original admission at independent evidence levels. -/
+def exchangePost {A : Ty} {Γ : Ctx}
+    {d : Command (.tensor A A :: Γ)} (s : Sequent.Exchange.Site d)
+    {S : Container.DepPoly.{_, _, a, b} (interaction (.tensor A A) Γ)}
+    (ok : s.Need (fun ρ => Nonempty (S.Pre ρ)) id) (good : Container.Evidence S d.run)
+    (ρ : Env Γ) (h : S.Pre ρ) : S.Post ρ h ((s.plug .covar).run ρ) :=
+  s.refill S ok good ρ h
 
 /-- Uncurry verification on the formation witness at independent contract levels. -/
 def cutPost {A R : Ty} {Θ : Ctx}

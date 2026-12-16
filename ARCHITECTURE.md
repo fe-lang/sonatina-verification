@@ -53,7 +53,7 @@ $$
 x_0\simeq_{K^*\Delta}x \quad\Longleftrightarrow\quad d\simeq_\Delta K(x).
 $$
 
-The [verified refill rule](docs/architecture/verification.md#refilling-a-command) uses a supplied factorization. At a consumer the compiler can [derive obligations from its syntax](docs/architecture/verification.md#deriving-obligations-from-a-consumer). In the tensor example the resulting condition is exactly symmetry of the observer. Finding the hole and deriving conditions through nested command bodies remain open. A pass can also change the context and filler together ([`Factor.refactor`](Sonatina/Core/Hole.lean)), provided it establishes agreement of the two complete commands.
+The [verified refill rule](docs/architecture/verification.md#refilling-a-command) uses a supplied factorization. At a consumer the compiler can [derive obligations from its syntax](docs/architecture/verification.md#deriving-obligations-from-a-consumer). The [exchange pass](docs/architecture/verification.md#eliminating-a-nested-exchange) finds the tensor consumer under nested right arms and derives the condition for returning its input directly. A pass can also change the context and filler together ([`Factor.refactor`](Sonatina/Core/Hole.lean)), provided it establishes agreement of the two complete commands.
 
 ### Dependent separation at the hole
 

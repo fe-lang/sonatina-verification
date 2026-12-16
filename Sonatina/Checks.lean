@@ -1,5 +1,6 @@
 import Sonatina.Checks.Consumer
 import Sonatina.Checks.Contextual
+import Sonatina.Checks.Exchange
 import Sonatina.Checks.HeapUpdate
 import Sonatina.Checks.Hole
 import Sonatina.Checks.Reassociation

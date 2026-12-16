@@ -51,7 +51,7 @@ Both commands are well typed. Whether the optimizer may exchange the fields depe
 
 [Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. Given a verified command and a hole in it, the refill rule ([`Command.refill`](Sonatina/Sequent.lean)) transfers verification to a replacement if the two complete commands give the same answer in every admitted environment.
 
-The compiler [derives proof obligations from the consumer](docs/architecture/verification.md#deriving-obligations-from-a-consumer). A case requires a proof for each arm. A tensor elimination exposes the two fields, so the exchange above requires exactly the symmetry of the observer. Deriving obligations through nested command bodies remains open, as does interpreting the rules as [wiring diagrams](ARCHITECTURE.md#open-diagrams-and-their-interpretation) in Kondyrev and Spivak’s \(\mathrm{Int}(\mathrm{Poly}_\star)\).
+The compiler [derives proof obligations from the consumer](docs/architecture/verification.md#deriving-obligations-from-a-consumer). The [exchange pass](docs/architecture/verification.md#eliminating-a-nested-exchange) follows nested right arms and checks symmetry only on pairs that can reach the exchange. It retains the original command alongside a certified alternative for cost comparison. Generalizing the search to other binders and interpreting the rules as [wiring diagrams](ARCHITECTURE.md#open-diagrams-and-their-interpretation) in Kondyrev and Spivak’s \(\mathrm{Int}(\mathrm{Poly}_\star)\) remain open.
 
 ## Run the proof of concept
 
