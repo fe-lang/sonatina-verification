@@ -149,6 +149,8 @@ Start at the resource sent with \(c\). If the computation finishes at \(b\), it 
 
 At a call site the source is \(\widehat P\), the [expanded interface](resource-polynomials.md#expand-the-two-connectives). The implementation sees the whole issue and must return a reply containing a split that recombines the response with the caller’s frame. [`Impl.extend`](../../Prelude/Separation/Free.lean#L214) builds this implementation from a local one by carrying the caller’s frame through the target calls. [The proof](../../Prelude/Separation/Free.lean#L217) uses local contracts on both sides. The [frame rule](../../Prelude/Separation/Free.lean#L145) receives the sent resource first at issue and the frame first at resumption. It exchanges the sides only when needed. The algebra need not recover a witness after two exchanges.
 
+An arbitrary expanded implementation can [use the retained cell and restore it](prototype-audit.md#who-can-touch-the-frame). A final split alone cannot authorize concurrent use of that cell by its owner.
+
 A [one-call map](../../Prelude/Separation/Free.lean#L307) gives the special case of a computation issuing one request and decoding its reply. [Extending one adapter](../../Sonatina/Checks/Universes.lean#L201) and [composing two lenses](../../Sonatina/Checks/Universes.lean#L228) give definitionally equal terms and verification evidence whether the embedding happens before or after the operation.
 
 ### What happens to the caller’s proof?
@@ -196,7 +198,7 @@ $$
 \mathrm{Verified}(T,K,a).
 $$
 
-[Extraction](../../Prelude/Separation/Free.lean#L359) follows the calls of \(a\), keeping each admission. At a return it leaves the proof of the continuation intact. [Reassembly](../../Prelude/Separation/Free.lean#L366) uses dependent bind, passing that proof on unchanged. [Execution](../../Prelude/Separation/Free.lean#L372) recovers the same result witness for every total provider satisfying \(T\). Each double arrow in this section gives maps of verification evidence in both directions. Exactness is relative to the verification rules for well-founded calls. These rules can require proofs on branches a particular provider never takes. The extraction proof uses the constructors of [Aberlé’s `FreeDep`](https://arxiv.org/pdf/2604.01303v1#page=26), Appendix D, p. 26, in the indexed interpretation above.
+[Extraction](../../Prelude/Separation/Free.lean#L359) follows the calls of \(a\), keeping each admission. At a return it leaves the proof of the continuation intact. [Reassembly](../../Prelude/Separation/Free.lean#L366) uses dependent bind, passing that proof on unchanged. [Execution](../../Prelude/Separation/Free.lean#L372) recovers the same result witness for every total provider satisfying \(T\). Each double arrow in this section gives maps of verification evidence in both directions. Exactness is relative to the verification rules for well-founded calls. These rules can require evidence on [paths that no fixed section can take](prototype-audit.md#the-same-issue-twice). The extraction proof uses the constructors of [Aberlé’s `FreeDep`](https://arxiv.org/pdf/2604.01303v1#page=26), Appendix D, p. 26, in the indexed interpretation above.
 
 ### One implementation used throughout a caller
 
@@ -212,7 +214,7 @@ $$
 
 [Extract](../../Prelude/Separation/Free.lean#L409) the demand at each source issue. [Keep its admissions](../../Prelude/Container/Verified.lean#L212) and [recover the next proof](../../Prelude/Container/Verified.lean#L216) from each possible path. Conversely, [substitute](../../Prelude/Separation/Free.lean#L241) the implementation using its [own verification](../../Prelude/Separation/Free.lean#L398). [The round trip](../../Sonatina/Checks/Universes.lean#L256) preserves the computed result witness under a total verified target provider. For the bit example, the single equation \(g(\mathrm{false})=g(\mathrm{true})\) on the candidate answer function \(g\) is [sufficient](../../PreludeTests/ResourceLens.lean#L551) and [necessary](../../PreludeTests/ResourceLens.lean#L560).
 
-**Compiler consequence.** A search can derive a fixed obligation for one occurrence, or retain a joint constraint while choosing several implementations. Forming \(K\) captures the continuation. Checking it may still require verifying that continuation for each admitted reply. The shared criterion depends on the candidate and can retain whole paths. It gives a correctness test for proposed simplifications of those obligations. Computing a compact, decidable test for a useful fragment remains open.
+**Compiler consequence.** A search can derive a fixed obligation for one occurrence, or retain a joint constraint while choosing several implementations. Forming \(K\) captures the continuation. Checking it may still require verifying that continuation for each admitted reply. The shared criterion depends on the candidate and can retain whole paths. It gives a correctness test for proposed simplifications of those obligations. [One shared bit suffices for this example](prototype-audit.md#two-different-issues). Deriving compact, decidable tests automatically for a useful fragment remains open.
 
 ## What would settle the compiler question?
 

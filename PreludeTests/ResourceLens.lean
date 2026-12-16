@@ -574,5 +574,173 @@ def noExact (S T : bits.Spec)
   let mixed := mix (T := T) (S := S) (fun b => extract (fun _ => b) (sufficient .refl))
   nomatch (necessary (plug id mixed)).toEq
 
+/-- Choose the bit once for the whole implementation. Both commands must return it. -/
+def sharedBit (b : Bool) : bits.Spec := fun _ =>
+  { Pre := fun _ => Unit, Post := fun _ _ d => d.2.value ≡ b }
+
+def extractShared (h : agrees T g) : (b : Bool) × (answer g).Verified (sharedBit b) T :=
+  ⟨g false, fun s _ => .pure
+    (show g s.2.cmd ≡ g false from
+      match s.2.cmd with
+      | false => .refl
+      | true => (necessary h).symm)⟩
+
+def plugShared (h : (b : Bool) × (answer g).Verified (sharedBit b) T) : agrees T g :=
+  let w := fun b => h.2 ⟨.unit, {sent := .unit, frame := .unit, cmd := b, split := .unit}⟩ ()
+  sufficient ((w false).result.trans (w true).result.symm)
+
+def askTwice : bits.Free (fun _ => Bool × Bool) .unit :=
+  .impure (a := .unit) (f := .unit) false .unit fun _ x =>
+    .impure (a := .unit) (f := .unit) false .unit fun _ y => .pure (x, y)
+
+def anyReply : bits.Spec := fun _ =>
+  { Pre := fun _ => Unit, Post := fun _ _ _ => Unit }
+
+def providerOk (p : Container.Section (Container.sigma bits.signature)) :
+    Container.Evidence (Container.DepPoly.sigma anyReply) p := fun _ _ => ()
+
+def witness : (p : Container.Section (Container.sigma bits.signature)) ×
+    Container.Evidence (Container.DepPoly.sigma anyReply) p :=
+  ⟨fun _ => ⟨.unit, {received := .unit, split := .unit, value := false}⟩, providerOk _⟩
+
+/-- A section gives the same reply at both occurrences of the identical issue. -/
+def everyRunOK (p : Container.Section (Container.sigma bits.signature)) :
+    equal (askTwice.run p).1 (askTwice.run p).2 := .refl
+
+/-- Verification must also cover the branch with two different replies. -/
+def noVerification (h : Free.Verified anyReply equal askTwice) : Empty :=
+  let k := h.parts.2 ⟨.unit, {received := .unit, split := .unit, value := false}⟩ ()
+  let e : false ≡ true :=
+    (k.parts.2 ⟨.unit, {received := .unit, split := .unit, value := true}⟩ ()).result
+  nomatch e.toEq
+
 end Correlation
+
+namespace FrameAccess
+
+abbrev Cell := Option Bool
+
+def flip : Cell → Cell
+  | none => none
+  | some b => some (!b)
+
+private def twice : (a : Cell) → flip (flip a) ≡ a
+  | none | some false | some true => .refl
+
+/-- The reply type enforces the update on the sent cell. -/
+abbrev op (f : Cell → Cell) : Poly Cell where
+  Pre _ := Unit
+  Post a _ b := f a ≡ b
+
+def contract (f : Cell → Cell) : Contract (op f) := fun _ =>
+  { Pre := fun _ => Unit, Post := fun _ _ _ => Unit }
+
+private def sendAll (t : Cell) : (op flip).Issue t :=
+  { sent := t, frame := none, cmd := (), split := idRight t }
+
+private def after {t u : Cell} (d : (op flip).Reply (sendAll t) u) : flip t ≡ u :=
+  d.value.trans d.split
+
+/-- An expanded implementation sends the whole input to both calls and
+reconstructs the original split after the second flip. -/
+def restore : Impl (op id).expanded (op flip) := fun t s =>
+  (Free.call (sendAll t)).bind fun u d =>
+    (Free.call (sendAll u)).bind fun v e =>
+      let same : t ≡ v := ((twice t).symm.trans (Identity.cong flip (after d))).trans (after e)
+      .pure { received := s.sent, value := .refl
+              split := Identity.transport (Join s.frame s.sent) same (Join.comm s.split) }
+
+def verified : restore.Verified (contract id).framed (contract flip).framed :=
+  fun _ _ => .request () fun _ _ => .request () fun _ _ => .pure ()
+
+private def deliver : {a f t : Cell} → Join a f t → (v : Cell) × Join f (flip a) v
+  | none, f, _, _ => ⟨f, idRight f⟩
+  | some b, none, _, _ => ⟨some (!b), .refl⟩
+  | some _, some _, _, h => h.elim
+
+def provider : Container.Section (Container.sigma (op flip).signature) := fun ⟨_, s⟩ =>
+  let r := deliver s.split
+  ⟨r.1, { received := flip s.sent, split := r.2, value := .refl }⟩
+
+def providerOk : Container.Evidence (Container.DepPoly.sigma (contract flip).framed) provider :=
+  fun _ _ => ()
+
+/-- The caller sends nothing and retains its exclusive bit. -/
+def caller := Free.call (P := op id) (t := some false)
+  { sent := none, frame := some false, cmd := (), split := .refl }
+
+def preservesFrame : Free.Verified (contract id).framed (fun u _ => some false ≡ u) caller :=
+  .request () fun d _ => .pure
+    (Identity.transport (fun r => Join (some false) r d.1) d.2.value.symm d.2.split)
+
+def accepted : Free.Verified (contract flip).framed
+    (fun u _ => some false ≡ u) (caller.subst restore) :=
+  Free.Verified.subst verified preservesFrame
+
+def finalState : some false ≡ ((caller.subst restore).run provider).1 :=
+  accepted.run providerOk
+
+/-- Record the sent cell, retained frame and resulting total at each target call. -/
+def trace {X : Cell → Type} : {t : Cell} → (op flip).Free X t → List (Cell × Cell × Cell)
+  | _, .pure _ => []
+  | t, .impure (a := a) (f := f) cmd σ k =>
+    let d := provider ⟨t, cmd, σ⟩
+    (a, f, d.1) :: trace (k d.2.split d.2.value)
+
+def intermediateState : trace (caller.subst restore) ≡
+    [(some false, none, some true), (some true, none, some false)] := .refl
+
+def untouched : Impl (op id) (op flip) := fun _ _ => .pure .refl
+
+def localOk : untouched.Verified (contract id) (contract flip).framed :=
+  fun _ _ => .pure ()
+
+def localFinalState : some false ≡ ((caller.subst untouched.extend).run provider).1 :=
+  (Free.Verified.subst localOk.extend preservesFrame).run providerOk
+
+def noAccess : trace (caller.subst untouched.extend) ≡ [] := .refl
+
+end FrameAccess
+
+/-! Can ordinary free computations express both indexed extractions? -/
+namespace Extraction
+
+universe s p s' p' u v w z i j
+
+section
+open Container
+variable {C : Container.{s,p}} {D : Container.{s',p'}} {X : Type u} {Y : Type v}
+  {S : DepPoly.{s,p,w,z} C} {T : DepPoly.{s',p',w,z} D}
+  {E : Y → Type i} {A : X → Type j}
+
+private def demand (k : X → Container.Free C Y) :
+    {a : Container.Free C X} → FreeDep S E (a.bind k) → FreeDep S (fun x => FreeDep S E (k x)) a
+  | .pure _, h => .pure h
+  | .request _ f, h => .request h.parts.1 fun d post => demand k (a := f d) (h.parts.2 d post)
+
+private def spec (f : Container.Impl C D) :
+    {a : Container.Free C X} → FreeDep T A (a.subst f) → FreeDep (f.spec T) A a
+  | .pure _, h => .pure h.result
+  | .request s k, h =>
+    let w := demand (fun d => (k d).subst f) (a := f s) h
+    .request (FreeDep.admit (f s) w) fun d path =>
+      spec f (a := k d) (FreeDep.resume (f s) w path)
+end
+
+universe r b c b' c'
+variable {R : Type r} [PRSA R] {P : Poly.{r,c,b} R} {Q : Poly.{r,c',b'} R}
+  {X : R → Type u} {Y : R → Type v} {t : R} {m : P.Free X t}
+  {S : Spec.{r,c,b,w,z} P} {T : Spec.{r,c',b',w,z} Q}
+  {E : (u : R) → Y u → Type i} {A : (u : R) → X u → Type j}
+
+def recoverDemand (k : (u : R) → X u → P.Free Y u) (h : Free.Verified S E (m.bind k)) :
+    Free.Verified S (Free.demand S E k) m :=
+  demand (fun x : Sigma X => (k x.1 x.2).toFree)
+    (a := m.toFree) (h.reindex (Free.toFreeBind k m).symm)
+
+def recoverSpec (f : Impl P.expanded Q) (h : Free.Verified T A (m.subst f)) :
+    Free.Verified (f.spec T) A m :=
+  spec f.toImpl (a := m.toFree) (h.reindex (Free.toFreeSubst f m).symm)
+
+end Extraction
 end PreludeTests.ResourceLens

@@ -215,6 +215,11 @@ theorem check_symbolic_add_step (cd : CallData) (a b : Nat) (t mem : List Nat) (
     Machine.bounded, List.length_cons]
   rw [if_pos hlen]
 
+/-- `STOP` has no next stack, so the model misses an oversized entry stack. -/
+theorem run_stop_oversized_entry (cd : CallData) (st : Nat → Nat) :
+    Machine.run cd [.stop] 1 ⟨0, List.replicate 1025 0, [], 0, st⟩ =
+      some (0, some ([], st)) := rfl
+
 /-! ### Axiom audit -/
 
 /-! #### `Sonatina.EvmCode` -/

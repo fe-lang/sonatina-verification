@@ -1,0 +1,44 @@
+import SonatinaExamples.Branch
+
+/-! Standalone probes for the Lean interpreter and the branch bytecode checker. -/
+
+set_option autoImplicit false
+
+open Sonatina Sonatina.Examples.Branch Sonatina.Examples.BranchCompiler
+
+private def parity : Contextual.Tests Nat Nat := ⟨Unit, fun _ n => n % 2⟩
+
+private def evenCandidate (n : Nat) : Candidate parity 0 :=
+  ⟨2 * n, fun _ => by
+    show Prelude.Identity 0 ((2 * n) % 2)
+    rw [Nat.mul_mod_right]
+    exact .refl⟩
+
+private def rank (count : Nat) : IO Unit := do
+  let pool := (List.range count).map evenCandidate
+  let winner := (Candidate.choose id pool).winner.term
+  unless winner == 0 do throw (IO.userError s!"Expected 0, got {winner}")
+  IO.println s!"{count} alternatives, winner {winner}"
+
+private def headerByte (n : Nat) : IO UInt8 := do
+  if n >= 256 then throw (IO.userError s!"Header value {n} exceeds one byte")
+  return n.toUInt8
+
+/-- One binary record per objective. Length and both path gas bounds precede the code. -/
+private def branchBytes : IO Unit := do
+  let out ← IO.getStdout
+  for lo in [:256] do
+    for hi in [:256] do
+      let s : Source := ⟨lo + 256, hi + 2 ^ 256⟩
+      for o in [Objective.bytes, Objective.gas] do
+        let p := chosen o s
+        let code := bytes o s
+        let header ← [code.length, gas o p false, gas o p true].mapM headerByte
+        out.write (ByteArray.mk (header ++ code).toArray)
+
+def main : List String → IO Unit
+  | ["bytes"] => branchBytes
+  | ["rank", n] => do
+    let some count := n.toNat? | throw (IO.userError "Expected a natural number")
+    rank count
+  | _ => throw (IO.userError "Usage  lake env lean --run scripts/prototype_audit.lean (rank N|bytes)")

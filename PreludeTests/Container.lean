@@ -350,6 +350,29 @@ def nestedDemand (m : Hom D E) {g : Section E}
 
 end OneCall
 
+namespace Permission
+open Container
+
+private def forbidden : DepPoly identity := DepPoly.noCall identity
+private def ask := Free.call (C := identity) ()
+
+/-- The provider has no obligations, even at the issue the caller wants to send. -/
+def conforms (p : Section identity) : Evidence forbidden p := fun _ a => nomatch a
+
+def witness : (p : Section identity) × Evidence forbidden p :=
+  ⟨fun _ => (), conforms _⟩
+
+def everyRunOK (p : Section identity) : ask.run p ≡ () := .refl
+
+def byGraph (p : Section identity) : FreeDep p.graph (fun x => x ≡ ()) ask :=
+  .request .unit fun _ same => .pure same.symm
+
+/-- Observing the expected result supplies no permission to issue the call. -/
+def noAdmission (h : FreeDep forbidden (fun x => x ≡ ()) ask) : Empty :=
+  nomatch h.parts.1
+
+end Permission
+
 /-- info: 'PreludeTests.Containers.mapRoundPost' does not depend on any axioms -/
 #guard_msgs in
 #print axioms mapRoundPost

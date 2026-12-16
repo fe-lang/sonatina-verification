@@ -88,6 +88,8 @@ All three runs return `7`. The [Lean theorem](SonatinaExamples/Branch.lean#L85) 
 
 Lean checks [semantic substitution and principal cut reduction](docs/architecture/sequents.md#why-substitution-preserves-the-answer) for the pure language. At a cut the compiler can [derive the exact producer contract](docs/architecture/verification.md#what-must-a-replacement-producer-prove) from the consumer, split and enclosing specification. It can also [use a supplied contract](docs/architecture/verification.md#verifying-a-pure-cut) when that contract suffices. For one conditional we know [exactly when first projection permits a rewrite](docs/architecture/verification.md#what-does-a-case-require-of-both-arms). The [next IR test](ROADMAP.md#1-compose-verified-ir-terms) asks the compiler to locate a subterm under a binder, derive its replacement condition and rebuild the verified command.
 
+The [prototype audit](docs/notes/prototype-audit.md) gives checked counterexamples and replay commands. The [acceptance criteria](ROADMAP.md#audit-acceptance-criteria) cover execution, resource ownership and the proof connecting an optimized command to the source.
+
 The [0.1.0 goal](ROADMAP.md#planned-compiler-milestones) is a Stele frontend using EquiVM as a source oracle and an EVM backend checked against EVMLean. Fe is a planned production frontend.
 
 Use `import Sonatina.Sequent` for the IR, `import Sonatina.Core` for general compiler operations and `import Backend.Evm` for the target model. Run `python3 scripts/verify.py` for the build, axiom audit, import checks and proof replay. See the [workspace guidelines](AGENTS.md) and [source and dependency references](CITATIONS.md).

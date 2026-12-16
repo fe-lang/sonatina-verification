@@ -85,3 +85,36 @@ def symmetryAccepted :
       (fun t out => decideEq (same (payload t)) (same out))).isYes ≡ true := .refl
 
 end Sonatina.Checks.Consumer
+
+namespace Sonatina.Checks.Admissions
+
+open Prelude Sonatina.Sequent Exchange
+open scoped Prelude
+
+/-- A section supplies the postconditions for both admissions at the same answer. -/
+private def both : Container.DepPoly (interaction (.sum Tag Tag) []) where
+  Pre _ := Unit
+  Post u _ x := (a : offered.Pre u) → offered.Post u a x
+
+def toBoth (p : Container.Section (interaction (.sum Tag Tag) []))
+    (h : Container.Evidence offered p) : Container.Evidence both p :=
+  fun u _ => h u
+
+def fromBoth (p : Container.Section (interaction (.sum Tag Tag) []))
+    (h : Container.Evidence both p) : Container.Evidence offered p :=
+  fun u => h u ()
+
+def sharedBoth : forget.Requirements .nil both zero :=
+  fun _ _ => ⟨(), fun _ h => h false, fun _ h => h true⟩
+
+/-- Despite `noShared`, every section satisfying `offered` makes the cut return zero. -/
+def forEverySection (p : Container.Section (interaction (.sum Tag Tag) []))
+    (h : Container.Evidence offered p) :
+    Container.Evidence zero ((forget.lens .nil).run p) :=
+  fun u a => (forget.toAccepts .nil both zero sharedBoth u a).eval (toBoth p h)
+
+def forEveryProducer (p : Producer (.sum Tag Tag) []) (h : Container.Evidence offered p.run) :
+    Container.Evidence zero (Command.cut p .nil forget).run :=
+  forEverySection p.run h
+
+end Sonatina.Checks.Admissions

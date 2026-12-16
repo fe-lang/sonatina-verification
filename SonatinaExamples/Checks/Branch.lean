@@ -62,4 +62,17 @@ def onNonzero (st : Nat → Nat) :
       some (35, some ([42], st)) := by
   with_unfolding_all exact BranchCompiler.correct .gas program (call 1) st
 
+/-- The source certificates alone imply equivalence under the byte observer. -/
+def sameSourceEquivalence {s : Source} (p q : Program s) : Contextual.Equivalent (tests s) p q :=
+  fun b => (implements p b).symm.trans (implements q b)
+
+/-- The machine result follows for any program, independently of the optimizer's proof. -/
+def emitWithoutSelection {s : Source} (o : Objective) (p : Program s) (cd : CallData)
+    (st : Nat → Nat) :
+    Machine.run cd (emit o p) 16 ⟨0, [], [], 0, st⟩ ≡
+      some (gas o p (BranchCode.flag cd), some ([s.eval (BranchCode.flag cd)], st)) :=
+  let b := BranchCode.flag cd
+  (BranchCompiler.run o p cd st).trans
+    (Identity.cong (fun v => some (gas o p b, some ([v], st))) (implements p b).symm)
+
 end Sonatina.Examples.Checks.CompiledBranch
