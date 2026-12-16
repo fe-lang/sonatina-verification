@@ -5,8 +5,8 @@ import SonatinaExamples.Branch.Code
 
 /-! # Routing two open operands through a conditional
 
-The caller observes the first field. Keeping the other field in the
-result accounts for both inputs in each linear arm. -/
+The caller observes the first field. Both arms return both operands
+in the order determined by their occurrence covers. -/
 
 set_option autoImplicit false
 set_option genInjectivity false
@@ -17,7 +17,7 @@ open Sonatina.Sequent Sonatina.Binding
 
 variable {A : Ty Structural.Base}
 
-abbrev Order (A : Ty Structural.Base) := Split [A] [A] [A, A]
+abbrev Order (A : Ty Structural.Base) := Cover [A] [A] [A, A]
 abbrev Arm (A : Ty Structural.Base) := Command Structural [.tensor A A] [A, A]
 abbrev Term (A : Ty Structural.Base) := Command Structural [.tensor A A] [A, Branch.bit, A]
 
@@ -25,14 +25,14 @@ abbrev Term (A : Ty Structural.Base) := Command Structural [.tensor A A] [A, Bra
   .cut (.pair .var w .var) (.left (.left .nil)) k
 
 @[match_pattern] def branchOn (l r : Arm A) : Term A :=
-  .cut .var (.right (.left (.right .nil))) (.caseSum (.drop l) (.drop r))
+  .cut .var (.right (.left (.right .nil))) (.caseSum (.drop l) (.both (.both .nil)) (.drop r))
 
 def xSlot : Fin 256 := ⟨32, by decide⟩
 def ySlot : Fin 256 := ⟨64, by decide⟩
 
-/-- Apply the same occurrence split to symbolic calldata addresses. -/
+/-- Apply the same occurrence cover to symbolic calldata addresses. -/
 private def slots (w : Order A) (x y : Fin 256) :=
-  let p := w.partition (F := fun _ => Fin 256) ⟨x, y, ⟨⟩⟩
+  let p := w.split (F := fun _ => Fin 256) ⟨x, y, ⟨⟩⟩
   (p.1.1, p.2.1)
 
 private def tracks (d : Arm A) (x y a : Fin 256) : Prop :=
@@ -132,11 +132,11 @@ theorem initialCorrect (s : Source) (cd : CallData) :
   cases s with
   | mk lo hi => cases lo <;> cases hi <;> unfold Source.eval <;> cases BranchCode.flag cd <;> rfl
 
-/-- Move a field exchange into the pair's input split. This is valid even
+/-- Move a field exchange into the pair's input cover. This is valid even
 on unequal operands because the supplier changes with the consumer. -/
 theorem fuse (w : Order A) (ρ : Env Structural.valBase [A, A]) :
     Structural.run (pairWith w (Exchange.swap A)) ρ = Structural.run (pairWith w.flip (.covar .here)) ρ :=
-  (congrArg (fun r : Env Structural.valBase [A] × Env Structural.valBase [A] => (r.1.1, r.2.1)) (w.partitionFlip ρ)).symm
+  (congrArg (fun r : Env Structural.valBase [A] × Env Structural.valBase [A] => (r.1.1, r.2.1)) (w.splitFlip ρ)).symm
 
 def reduced (s : Source) : Candidate tests (initial s) :=
   let w := (order (A := word) s.onNonzero).flip

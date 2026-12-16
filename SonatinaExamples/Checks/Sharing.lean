@@ -46,7 +46,7 @@ theorem sizeStackChoice :
 def wrongArm : Term :=
   let p : Sequent.Producer L T [T] := .prim .f (.prim .g (.prim .h .var))
   let arm : Sequent.Consumer L .one [T] [T] := .drop (.cut p (.left .nil) (.covar .here))
-  .cut .var (.right (.left .nil)) (.caseSum arm arm)
+  .cut .var (.right (.left .nil)) (.caseSum arm (.diag _) arm)
 
 /-- The bad term passes the independent stack and address checks. -/
 theorem wrongArmAssembles : (emit wrongArm).isSome = true := rfl

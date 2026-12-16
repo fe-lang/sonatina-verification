@@ -20,6 +20,7 @@ private def tag : Val HeapVal bit → Bool
 private def negate : Transform bit :=
   ⟨.cut .var (.left .nil) (.caseSum
     (.drop (.cut (.inr .unit) .nil (.covar .here)))
+    .nil
     (.drop (.cut (.inl .unit) .nil (.covar .here)))), ⟨trivial, trivial⟩⟩
 
 private def flip : Val HeapVal bit → Val HeapVal bit
@@ -150,6 +151,7 @@ private def skipStore : Command HeapSig [.sum bit .one] [] :=
     (.caseSum
       (.muTilde (.join (negate.val.route (Route.head (L := HeapSig) bit _)) (.left .nil)
         (.muTilde (.cut (.inl .var) (.left .nil) (.covar .here)))))
+      .nil
       (.muTilde (.cut (.inr .var) (.left .nil) (.covar .here))))
 
 /-- A permitted load gives the expected return. Omitting the store

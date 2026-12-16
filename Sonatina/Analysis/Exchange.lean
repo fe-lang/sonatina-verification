@@ -6,7 +6,7 @@ import Sonatina.Core.Choice
 
 Follow right unit arms to a tensor elimination that returns its two fields
 in reverse order. The hole consumes the original pair, so the producer, its
-split and every skipped arm can be shared with the input command.
+cover and every skipped arm can be shared with the input command.
 -/
 
 set_option autoImplicit false
@@ -41,27 +41,28 @@ structure Site (V : L.Base → Type v) (d : Command L [Pair A] Γ) where
 
 variable {V : L.Base → Type v}
 
-private def here (p : Producer L (Pair A) Γ) (w : Split Γ [] Θ) :
+private def here (p : Producer L (Pair A) Γ) (w : Cover Γ [] Θ) :
     Site V (.cut p w (swap A)) where
   plug := fun k => .cut p w k
   rebuild := rfl
-  reaches := fun f _ ρ xy => p.evalVal V f (w.partition ρ).1 = xy
+  reaches := fun f _ ρ xy => p.evalVal V f (w.split ρ).1 = xy
   visit := fun _ _ _ _ e _ => e ▸ rfl
   cover := fun _ _ _ => .inl ⟨_, rfl⟩
 
 -- Keep D abstract when building a plug closure so every level reuses
 -- the same exit context. Specialize to the singleton only in the proofs.
 private def right {D : Ctx L.Base} (e : D = [Pair A]) (p : Producer L (.sum B .one) Γ)
-    (w : Split Γ Δ Θ) (l : Consumer L B D Δ) {d : Command L D Δ}
-    (s : Site V (A := A) (Γ := Δ) (e ▸ d)) :
-    Site V (A := A) (Γ := Θ) (e ▸ Command.cut p w (.caseSum l (.drop d))) where
-  plug := fun k => e ▸ Command.cut p w (.caseSum l (.drop (e.symm ▸ s.plug k)))
+    {U W : Ctx L.Base} (w : Cover Γ Δ Θ) (l : Consumer L B D U)
+    (c : Cover U W Δ) {d : Command L D W}
+    (s : Site V (A := A) (Γ := W) (e ▸ d)) :
+    Site V (A := A) (Γ := Θ) (e ▸ Command.cut p w (.caseSum l c (.drop d))) where
+  plug := fun k => e ▸ Command.cut p w (.caseSum l c (.drop (e.symm ▸ s.plug k)))
   rebuild := by
     cases e
-    exact congrArg (fun x => Command.cut p w (.caseSum l (.drop x))) s.rebuild
+    exact congrArg (fun x => Command.cut p w (.caseSum l c (.drop x))) s.rebuild
   reaches := fun f h ρ xy =>
-    let r := w.partition ρ
-    p.evalVal V f r.1 = Sum.inr ⟨⟩ ∧ s.reaches f h r.2 xy
+    let r := w.split ρ
+    p.evalVal V f r.1 = Sum.inr ⟨⟩ ∧ s.reaches f h (c.split r.2).2 xy
   visit := by
     cases e
     intro f h ρ xy hit k
@@ -71,7 +72,7 @@ private def right {D : Ctx L.Base} (e : D = [Pair A]) (p : Producer L (.sum B .o
   cover := by
     cases e
     intro f h ρ
-    cases tag : p.evalVal V f (w.partition ρ).1 with
+    cases tag : p.evalVal V f (w.split ρ).1 with
     | inl x =>
       right
       intro k
@@ -79,7 +80,7 @@ private def right {D : Ctx L.Base} (e : D = [Pair A]) (p : Producer L (.sum B .o
       rw [tag]
       rfl
     | inr x =>
-      cases s.cover f h (w.partition ρ).2 with
+      cases s.cover f h (c.split (w.split ρ).2).2 with
       | inl hit =>
         obtain ⟨xy, a⟩ := hit
         exact .inl ⟨xy, tag, a⟩
@@ -92,16 +93,17 @@ private def right {D : Ctx L.Base} (e : D = [Pair A]) (p : Producer L (.sum B .o
 
 -- A tag command can take a different exit and bypass the entire case.
 private def joined {D : Ctx L.Base} (e : D = [Pair A]) (p : Command L (.sum B .one :: D) Γ)
-    (w : Split Γ Δ Θ) (l : Consumer L B D Δ) {d : Command L D Δ}
-    (s : Site V (A := A) (Γ := Δ) (e ▸ d)) :
-    Site V (A := A) (Γ := Θ) (e ▸ Command.join p w (.caseSum l (.drop d))) where
-  plug := fun k => e ▸ Command.join p w (.caseSum l (.drop (e.symm ▸ s.plug k)))
+    {U W : Ctx L.Base} (w : Cover Γ Δ Θ) (l : Consumer L B D U)
+    (c : Cover U W Δ) {d : Command L D W}
+    (s : Site V (A := A) (Γ := W) (e ▸ d)) :
+    Site V (A := A) (Γ := Θ) (e ▸ Command.join p w (.caseSum l c (.drop d))) where
+  plug := fun k => e ▸ Command.join p w (.caseSum l c (.drop (e.symm ▸ s.plug k)))
   rebuild := by
     cases e
-    exact congrArg (fun x => Command.join p w (.caseSum l (.drop x))) s.rebuild
+    exact congrArg (fun x => Command.join p w (.caseSum l c (.drop x))) s.rebuild
   reaches := fun f h ρ xy =>
-    let r := w.partition ρ
-    p.runPure V f (p.pureOf h) r.1 = Sum.inl (.inr ⟨⟩) ∧ s.reaches f h r.2 xy
+    let r := w.split ρ
+    p.runPure V f (p.pureOf h) r.1 = Sum.inl (.inr ⟨⟩) ∧ s.reaches f h (c.split r.2).2 xy
   visit := by
     cases e
     intro f h ρ xy hit k
@@ -111,7 +113,7 @@ private def joined {D : Ctx L.Base} (e : D = [Pair A]) (p : Command L (.sum B .o
   cover := by
     cases e
     intro f h ρ
-    cases tag : p.runPure V f (p.pureOf h) (w.partition ρ).1 with
+    cases tag : p.runPure V f (p.pureOf h) (w.split ρ).1 with
     | inr z =>
       right
       intro k
@@ -127,7 +129,7 @@ private def joined {D : Ctx L.Base} (e : D = [Pair A]) (p : Command L (.sum B .o
         rw [tag]
         rfl
       | inr _ =>
-        cases s.cover f h (w.partition ρ).2 with
+        cases s.cover f h (c.split (w.split ρ).2).2 with
         | inl hit =>
           obtain ⟨xy, a⟩ := hit
           exact .inl ⟨xy, tag, a⟩
@@ -142,10 +144,10 @@ private def joined {D : Ctx L.Base} (e : D = [Pair A]) (p : Command L (.sum B .o
 set_option backward.match.sparseCases false in
 private def scan {A : Ty L.Base} : {D Γ : Ctx L.Base} → (d : Command L D Γ) →
     (e : D = [Pair A]) → Option (Site V (A := A) (Γ := Γ) (e ▸ d))
-  | _, _, .cut p w (.caseSum l (.drop (A := .one) body)), e =>
-    (scan (A := A) body e).map (right e p w l)
-  | _, _, .join p w (.caseSum l (.drop (A := .one) body)), e =>
-    (scan (A := A) body e).map (joined e p w l)
+  | _, _, .cut p w (.caseSum l c (.drop (A := .one) body)), e =>
+    (scan (A := A) body e).map (right e p w l c)
+  | _, _, .join p w (.caseSum l c (.drop (A := .one) body)), e =>
+    (scan (A := A) body e).map (joined e p w l c)
   | _, _, .cut p w (swap _), rfl => some (here p w)
   | _, _, _, _ => none
 

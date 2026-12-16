@@ -33,11 +33,11 @@ cut : (Producer L A ∗ Consumer L A Δ) Γ → Command L Δ Γ
 
 The [signature](docs/architecture/sequents.md#judgments-and-rules) L names base types and separates pure operations from effectful ones. A [`Model`](Sonatina/Sequent.lean) gives these symbols meaning. The same term can run under different interpretations ([`LargeSharing.interpret`](Sonatina/Checks/Universes.lean)). Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over a list Γ of input types. A producer is pure. A consumer or command can also name alternative exits Δ. For example, `var : Producer L A [A]` reads one input and `covar i : Consumer L A Δ []` forwards its argument to exit `i`.
 
-At a cut, the separating conjunction `∗` divides the inputs between the two sides. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), both arms require the same inputs and only the selected arm runs. The interpreter ([`Command.eval`](Sonatina/Sequent.lean)) and substitution algorithm ([`Command.subst`](Sonatina/Sequent.lean)) use those same assignments. A `join` binds a local exit to a handler. The other exits bypass it.
+At a cut, the separating conjunction `∗` routes each input to the producer, the consumer or both. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), each arm records exactly which inputs it needs. Only the selected arm runs. The interpreter ([`Command.eval`](Sonatina/Sequent.lean)) and substitution algorithm ([`Command.subst`](Sonatina/Sequent.lean)) use those same assignments. A `join` binds a local exit to a handler. The other exits bypass it.
 
-The [heap signature](Sonatina/Sequent/Heap.lean) supports loads and stores at runtime addresses and publication of values. A `dup` gives two occurrences of a computed value without repeating its computation. The [private-write pass](docs/architecture/verification.md#private-writes) removes an overwritten store and preserves the caller’s frame at every access. This path runs on a heap model. The EVM example below uses the pure fragment.
+The [heap signature](Sonatina/Sequent/Heap.lean) supports loads and stores at runtime addresses and publication of values. A [`Cover.both`](Sonatina/Binding.lean) supplies a computed value to both children from a single occurrence. The [private-write pass](docs/architecture/verification.md#private-writes) removes an overwritten store and preserves the caller’s frame at every access. This path runs on a heap model. The EVM example below uses the pure fragment.
 
-For example, let x and y name two inputs of the same type. Changing only the split at the pair ([`Exchange.send`](Sonatina/Checks/Sequent.lean)) changes the pair returned at κ.
+For example, let x and y name two inputs of the same type. Changing only the cover at the pair ([`Exchange.send`](Sonatina/Checks/Sequent.lean)) changes the pair returned at κ.
 
 ```text
 ⟨(x, y) | κ⟩         ⟨(y, x) | κ⟩
@@ -129,7 +129,7 @@ All three runs return `7`. The Lean theorem ([`BranchCompiler.correct`](Sonatina
 
 ## Development and verification
 
-Lean checks [semantic substitution and principal cut reduction](docs/architecture/sequents.md#why-substitution-preserves-the-answer) for any [`LawfulModel`](Sonatina/Sequent.lean). At a pure cut the compiler can [derive the exact producer contract](docs/architecture/verification.md#what-must-a-replacement-producer-prove) from the consumer, split and enclosing specification. It can also [use a supplied contract](docs/architecture/verification.md#verifying-a-pure-cut) when that contract suffices. For one conditional we know [exactly when first projection permits a rewrite](docs/architecture/verification.md#what-does-a-case-require-of-both-arms).
+Lean checks [semantic substitution and principal cut reduction](docs/architecture/sequents.md#why-substitution-preserves-the-answer) for any [`LawfulModel`](Sonatina/Sequent.lean). At a pure cut the compiler can [derive the exact producer contract](docs/architecture/verification.md#what-must-a-replacement-producer-prove) from the consumer, cover and enclosing specification. It can also [use a supplied contract](docs/architecture/verification.md#verifying-a-pure-cut) when that contract suffices. For one conditional we know [exactly when first projection permits a rewrite](docs/architecture/verification.md#what-does-a-case-require-of-both-arms).
 
 The [prototype audit](docs/notes/prototype-audit.md) gives checked counterexamples and replay commands. The [acceptance criteria](ROADMAP.md#audit-acceptance-criteria) cover execution, resource ownership and the proof connecting an optimized command to the source.
 

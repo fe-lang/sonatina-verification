@@ -93,12 +93,13 @@ private def receive (f : Transform A) (key : Nat) :
     Consumer HeapSig (.sum A .one) [.sum A .one] [] :=
   .caseSum
     (.muTilde (.join (f.val.route (Route.head (L := HeapSig) A _)) (.left .nil)
-      (.dup (.perform HeapEff.store (.pair (.key key) (.right .nil) .var) (.left (.right .nil))
+      (.muTilde (.perform HeapEff.store (.pair (.key key) (.right .nil) .var) (.both .nil)
         (.drop (.cut (.inl .var) (.left .nil) (.covar .here)))))))
+    .nil
     (.muTilde (.cut (.inr .var) (.left .nil) (.covar .here)))
 
-/-- Load the owned cell once. On success, duplicate the pure result for
-the store and the return. The mismatch arm needs neither a store nor a copy. -/
+/-- Load the owned cell once. On success, share the pure result between
+the store and the return. The mismatch arm leaves the heap unchanged. -/
 def body (f : Transform A) (key : Nat) : Command HeapSig [.sum A .one] [] :=
   .perform (HeapEff.load A) (.key key) .nil (receive f key)
 
@@ -167,7 +168,7 @@ private theorem runAt (f : Transform A) {x : Val HeapVal A} (h : t i = some ⟨A
   change Heap.machine.run
     (lowerRequests ((receive f i).eval HeapModel.toModel ⟨⟩ (Cell.read A ⟨A, x⟩)) []) t = _
   rw [Cell.read_same]
-  dsimp only [receive, Consumer.eval, Command.eval, Binding.Split.partition, Sum.elim]
+  dsimp only [receive, Consumer.eval, Command.eval, Binding.Cover.split, Sum.elim]
   rw [resumeStore]
   change Heap.afterStore (fun _ => .pure (returned y)) (t i) next = _
   rw [h]

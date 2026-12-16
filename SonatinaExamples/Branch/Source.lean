@@ -40,6 +40,7 @@ def lookup (s : Source) : Val valBase bit → Nat
 def arms (onZero onNonzero : Producer Structural bit []) : Consumer Structural bit [bit] [] :=
   .caseSum
     (.drop (.cut onZero .nil (.covar .here)))
+    .nil
     (.drop (.cut onNonzero .nil (.covar .here)))
 
 def branch (lo hi : Producer Structural bit []) : Command Structural [bit] [bit] :=

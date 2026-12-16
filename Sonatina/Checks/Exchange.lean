@@ -19,7 +19,7 @@ type in all three positions, so only the cut witness identifies the tag. -/
 private def branch (p : Producer Structural Tag [Tag]) (right : Command Structural [Pair A] [A, A]) :
     Command Structural [Pair A] [A, Tag, A] :=
   .cut p (.right (.left (.right .nil)))
-    (.caseSum (.drop (send (first A))) (.drop right))
+    (.caseSum (.drop (send (first A))) (.diag _) (.drop right))
 
 def source (A : Ty Structural.Base) (p : Producer Structural Tag [Tag]) :=
   branch p (program (first A) (second A))
@@ -32,8 +32,8 @@ private def allInputs (_ : Env valBase [A, Tag, A]) := True
 -- Price the remaining tensor elimination in the right arm.
 set_option backward.match.sparseCases false in
 private def cost : Command Structural [Pair A] [A, Tag, A] → Nat
-  | .cut _ _ (.caseSum _ (.drop (.cut _ _ (.split _))))
-  | .join _ _ (.caseSum _ (.drop (.cut _ _ (.split _)))) => 1
+  | .cut _ _ (.caseSum _ _ (.drop (.cut _ _ (.split _))))
+  | .join _ _ (.caseSum _ _ (.drop (.cut _ _ (.split _)))) => 1
   | _ => 0
 
 theorem found (p : Producer Structural Tag [Tag]) : (find (V := valBase) (source A p)).isSome = true := rfl
@@ -100,7 +100,7 @@ Only a jump to the handler carrying a right tag reaches the exchange. -/
 private def joined (p : Command Structural [Tag, Pair A] [Tag]) (right : Command Structural [Pair A] [A, A]) :
     Command Structural [Pair A] [A, Tag, A] :=
   .join p (.right (.left (.right .nil)))
-    (.caseSum (.drop (send (first A))) (.drop right))
+    (.caseSum (.drop (send (first A))) (.diag _) (.drop right))
 
 theorem joinedCondition (p : Command Structural [Tag, Pair A] [Tag]) (admit : Env valBase [A, Tag, A] → Prop) :
     obligation valBase pureOp noEff admit Prod.fst (find (joined p (program (first A) (second A)))) ↔
@@ -189,7 +189,7 @@ theorem receipt (ρ : Env valBase [A, Tag, A]) (h : onRight ρ) (n : Nat) :
 /-- Exchange in the inner right arm is reached only on two delivered right tags. -/
 private def nested (A : Ty Structural.Base) : Command Structural [Pair A] [Tag, A, Tag, A] :=
   .cut .var (.left (.right (.right (.right .nil))))
-    (.caseSum (.drop (direct A .var)) (.drop (source A .var)))
+    (.caseSum (.drop (direct A .var)) (.diag _) (.drop (source A .var)))
 
 theorem nestedCondition (admit : Env valBase [Tag, A, Tag, A] → Prop) :
     obligation valBase pureOp noEff admit Prod.fst (find (nested A)) ↔

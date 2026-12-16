@@ -16,7 +16,7 @@ private def terminal : Term :=
   .cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) (swap Tag)
 
 private def branch (left : Sibling) (right : Term) : Term :=
-  .cut (.inr .unit) (.right (.right .nil)) (.caseSum left (.drop right))
+  .cut (.inr .unit) (.right (.right .nil)) (.caseSum left (.diag _) (.drop right))
 
 private def wrap (x : Term) : Term :=
   .join (.cut .unit .nil (.covar .here)) (.right (.right .nil)) (.drop x)
@@ -38,7 +38,7 @@ private def certified (x : Hit) : Term :=
 
 private def checkArms (left : Sibling) : Nat → Term → Bool
   | 0, _ => true
-  | n + 1, .cut (@Producer.inr _ .one .one [] .unit) (.right (.right .nil)) (.caseSum l (.drop r)) =>
+  | n + 1, .cut (@Producer.inr _ .one .one [] .unit) (.right (.right .nil)) (.caseSum l (.both (.both .nil)) (.drop r)) =>
     track "copied left arm" left l && checkArms left n r
   | _, _ => false
 

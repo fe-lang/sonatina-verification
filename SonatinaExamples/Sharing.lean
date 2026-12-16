@@ -52,7 +52,7 @@ private def arm {D : Ctx Unit} (p : WordExpr) : Consumer L .one (T :: D) [T] :=
   .drop (.cut p (.left .nil) (.covar .here))
 
 private def fork {D : Ctx Unit} (p q : WordExpr) : Command L (T :: D) [T, Flag] :=
-  .cut .var (.right (.left .nil)) (.caseSum (arm p) (arm q))
+  .cut .var (.right (.left .nil)) (.caseSum (arm p) (.diag _) (arm q))
 
 private def reuse {D : Ctx Unit} (p q : WordExpr) : Command L (T :: D) [T, Flag] :=
   .cut (.prim .h .var) (.left (.right .nil)) (.muTilde (fork p q))

@@ -400,56 +400,68 @@ private def Lowered.prepend {S : Type u} {Γ Δ D : Ctx S} {f : Env V Δ → Exi
     (sound : ∀ ρ cd, Runs p cd (stack ρ) (stack (φ ρ)) g) : Lowered Γ D (fun ρ => f (φ ρ)) :=
   ⟨c.block.before p g, fun ρ a => Block.Valid.before (c.sound (φ ρ) a) (sound ρ)⟩
 
-private theorem mapSplit {S : Type u} : {X Y Z : Ctx S} → (w : Split X Y Z) → (ρ : Env V Z) →
-    w.partition (All.map pack ρ) =
-      (All.map pack (w.partition ρ).1, All.map pack (w.partition ρ).2)
-  | _, _, _, .nil, _ => rfl
-  | _, _, _, .left w, ρ => by
-    dsimp only [All.map, Split.partition]
-    rw [mapSplit w ρ.2]
-  | _, _, _, .right w, ρ => by
-    dsimp only [All.map, Split.partition]
-    rw [mapSplit w ρ.2]
+private theorem mapThin {S : Type u} : {X Y : Ctx S} → (w : Thin X Y) → (ρ : Env V Y) →
+    w.select (All.map pack ρ) = All.map pack (w.select ρ)
+  | _, _, .nil, _ => rfl
+  | _, _, .keep w, ρ => congrArg (pack _ ρ.1, ·) (mapThin w ρ.2)
+  | _, _, .skip w, ρ => mapThin w ρ.2
+
+private theorem mapCover {S : Type u} {X Y Z : Ctx S} (w : Cover X Y Z) (ρ : Env V Z) :
+    w.split (All.map pack ρ) =
+      (All.map pack (w.split ρ).1, All.map pack (w.split ρ).2) := by
+  apply Prod.ext
+  · rw [← w.selectLeft, mapThin, w.selectLeft]
+  · rw [← w.selectRight, mapThin, w.selectRight]
 
 variable {ops : PureOp L V}
 
 /-- Lower a producer against an already emitted continuation. The semantic
 argument occurs only in the proposition, so code generation does not build
 a closure computing the source function at every primitive. -/
-private def Feeds (ops : PureOp L V) (p : Producer L A Γ) (w : Split Γ Δ Θ)
+private def Feeds (ops : PureOp L V) (p : Producer L A Γ) (w : Cover Γ Δ Θ)
     (k : Block (Δ.length+1)) (x : Block Θ.length) : Prop :=
   ∀ (ρ : Env V Θ) a z,
-    k.Valid (pack A (p.evalVal V ops (w.partition ρ).1) :: stack (w.partition ρ).2) a z →
+    k.Valid (pack A (p.evalVal V ops (w.split ρ).1) :: stack (w.split ρ).2) a z →
     x.Valid (stack ρ) a z
 
-private def variableCut (ops : PureOp L V) (w : Split [A] Δ Θ) (k : Block (Δ.length+1)) :
+private def variableCut (ops : PureOp L V) (w : Cover [A] Δ Θ) (k : Block (Δ.length+1)) :
     Option {x // Feeds ops .var w k x} := by
   cases w with
   | left w =>
     cases w.emptyLeftInv
     refine some ⟨k, ?_⟩
     intro ρ a z h
-    have e := w.partitionEmptyLeft ρ.2
-    change (w.partition ρ.2).2 = ρ.2 at e
-    dsimp only [Split.partition] at h
+    have e := w.splitEmptyLeft ρ.2
+    change (w.split ρ.2).2 = ρ.2 at e
+    dsimp only [Cover.split] at h
     rw [e] at h
     exact @h
+  | both w =>
+    cases w.emptyLeftInv
+    refine some ⟨k.before (.dup ⟨0, by decide⟩ (Nat.succ_pos _)) 3, ?_⟩
+    intro ρ a z h
+    have e := w.splitEmptyLeft ρ.2
+    change (w.split ρ.2).2 = ρ.2 at e
+    dsimp only [Cover.split] at h
+    rw [e] at h
+    intro _ _ _ p
+    exact Block.Valid.before h (fun _ => Runs.dup (height ρ.2)) p
   | right w =>
     exact (pick w).map fun y => ⟨k.before y.code y.gas, by
       intro ρ a z h
       refine Block.Valid.before h ?_
       intro cd code pc stop st p
       have path := y.sound cd (All.map pack ρ) st p
-      rw [mapSplit _ ρ] at path
+      rw [mapCover _ ρ] at path
       exact path⟩
 
-private def unitCut (ops : PureOp L V) (w : Split [] Δ Θ) (k : Block (Δ.length+1)) :
+private def unitCut (ops : PureOp L V) (w : Cover [] Δ Θ) (k : Block (Δ.length+1)) :
     {x // Feeds ops .unit w k x} := by
   cases w.emptyLeftInv
   refine ⟨k.before .push0 2, ?_⟩
   intro ρ a z h
-  have e := w.partitionEmptyLeft ρ
-  change (w.partition ρ).2 = ρ at e
+  have e := w.splitEmptyLeft ρ
+  change (w.split ρ).2 = ρ at e
   rw [e] at h
   intro _ _ _ p
   exact Block.Valid.before h (fun _ => Runs.push0 (height ρ)) p
@@ -459,7 +471,7 @@ The continuation carries the proof for precisely the block it receives. -/
 private abbrev Search (α : Type) := Bounce (Option α)
 
 private def producer {α : Type} (compiler : Compiler (L := L) ops) :
-    {A : Ty L.Base} → {Γ Δ Θ : Ctx L.Base} → (p : Producer L A Γ) → (w : Split Γ Δ Θ) →
+    {A : Ty L.Base} → {Γ Δ Θ : Ctx L.Base} → (p : Producer L A Γ) → (w : Cover Γ Δ Θ) →
     (k : Block (Δ.length+1)) → ({x // Feeds ops p w k x} → Search α) → Search α
   | _, _, _, _, .var, w, k, done =>
     match variableCut ops w k with
@@ -473,21 +485,21 @@ private def producer {α : Type} (compiler : Compiler (L := L) ops) :
       | some u => .more fun _ =>
         producer compiler p w (k.before u.code u.gas) fun b => .more fun _ =>
           done ⟨b.val, fun ρ a z h => b.property ρ a z
-            (Block.Valid.before h (fun cd => u.sound cd _ _ (height (w.partition ρ).2)))⟩
+            (Block.Valid.before h (fun cd => u.sound cd _ _ (height (w.split ρ).2)))⟩
     else .done none
   | .sum A B, _, _, _, .inl p, w, k, done =>
     if singleSlot (.sum A B) then .more fun _ =>
       producer compiler p w (k.before (.before .pop .push0) 4) fun b => .more fun _ =>
         done ⟨b.val, fun ρ a z h => b.property ρ a z (Block.Valid.before h
-          (fun _ => Runs.then (Runs.pop (height (w.partition ρ).2))
-            (Runs.push0 (height (w.partition ρ).2))))⟩
+          (fun _ => Runs.then (Runs.pop (height (w.split ρ).2))
+            (Runs.push0 (height (w.split ρ).2))))⟩
     else .done none
   | .sum A B, _, _, _, .inr p, w, k, done =>
     if singleSlot (.sum A B) then .more fun _ =>
       producer compiler p w (k.before (.before .pop (.push ⟨0, by decide⟩ 1)) 5) fun b => .more fun _ =>
         done ⟨b.val, fun ρ a z h => b.property ρ a z (Block.Valid.before h
-          (fun _ => Runs.then (Runs.pop (height (w.partition ρ).2))
-            (Runs.push ⟨0, by decide⟩ 1 (height (w.partition ρ).2))))⟩
+          (fun _ => Runs.then (Runs.pop (height (w.split ρ).2))
+            (Runs.push ⟨0, by decide⟩ 1 (height (w.split ρ).2))))⟩
     else .done none
   | _, _, _, _, .pair _ _ _, _, _, _ => .done none
 
@@ -544,9 +556,9 @@ private def handle {S : Type u} {A B : Ty S} {Γ D : Ctx S}
 private def joinCut {S : Type u} {A : Ty S} {Γ Δ Θ D : Ctx S}
     {d : Env V Γ → ExitVal V (A :: D)}
     {f : Env V (A :: Δ) → ExitVal V D}
-    (w : Split Γ Δ Θ) (x : Lowered Γ (A :: D) d) (k : Lowered (A :: Δ) D f) :
+    (w : Cover Γ Δ Θ) (x : Lowered Γ (A :: D) d) (k : Lowered (A :: Δ) D f) :
     Option (Lowered Θ D (fun ρ =>
-      Sum.elim (fun v => f (v, (w.partition ρ).2)) id (d (w.partition ρ).1))) := by
+      Sum.elim (fun v => f (v, (w.split ρ).2)) id (d (w.split ρ).1))) := by
   cases Δ with
   | cons => exact none
   | nil =>
@@ -555,8 +567,8 @@ private def joinCut {S : Type u} {A : Ty S} {Γ Δ Θ D : Ctx S}
     | cons B D =>
       cases w.emptyRightInv
       exact (handle x k).map fun z => ⟨z.block, fun ρ a => by
-        have h := w.partitionEmptyRight ρ
-        change (w.partition ρ).1 = ρ at h
+        have h := w.splitEmptyRight ρ
+        change (w.split ρ).1 = ρ at h
         rw [h]
         exact @z.sound ρ a⟩
 
@@ -582,22 +594,38 @@ private def Demand.unitArm {S : Type u} {Γ D : Ctx S}
   | .use c => c.prepend .push0 2 (fun ρ => (⟨⟩, ρ)) (fun ρ _ => Runs.push0 (height ρ))
   | .discard b h => ⟨b, h ⟨⟩⟩
 
-private def choice {S : Type u} {A B : Ty S} {Γ D : Ctx S}
-    {f : Env V (A :: Γ) → ExitVal V D} {g : Env V (B :: Γ) → ExitVal V D}
-    (w : Fin 32) (l : Demand A Γ D f) (r : Demand B Γ D g) :
-    Option (Demand (.sum A B) Γ D (fun ρ =>
-      Sum.elim (fun v => f (v, ρ.2)) (fun v => g (v, ρ.2)) ρ.1)) := by
+/-- After JUMPI consumes the tag, each arm removes exactly the slots used
+only by its sibling. Shared slots keep their relative order on both paths. -/
+private def Lowered.restrict {S : Type u} {Γ Θ D : Ctx S} {f : Env V Γ → ExitVal V D}
+    (c : Lowered Γ D f) (t : Thin Γ Θ) :
+    Option (Lowered Θ D (fun ρ => f (t.select ρ))) := do
+  let q ← trim 0 t
+  return c.prepend q.project q.gas t.select (fun ρ cd => by
+    intro _ _ _ st placed
+    have run := q.run cd (All.map pack ρ) st placed
+    rw [mapThin] at run
+    exact run)
+
+private def choice {S : Type u} {A B : Ty S} {Γ Δ Θ D : Ctx S}
+    {f : Env V (A :: Γ) → ExitVal V D} {g : Env V (B :: Δ) → ExitVal V D}
+    (w : Fin 32) (l : Demand A Γ D f) (c : Cover Γ Δ Θ) (r : Demand B Δ D g) :
+    Option (Demand (.sum A B) Θ D (fun ρ =>
+      Sum.elim (fun v => f (v, (c.split ρ.2).1)) (fun v => g (v, (c.split ρ.2).2)) ρ.1)) := by
   cases A with
   | one =>
     cases B with
     | one =>
-      cases h : l.unitArm.block.falls with
+      refine (l.unitArm.restrict c.thinLeft).bind fun a =>
+        (r.unitArm.restrict c.thinRight).bind fun b => ?_
+      cases h : a.block.falls with
       | true => exact none
       | false =>
-        refine some (.use ⟨Block.branch w l.unitArm.block r.unitArm.block h, ?_⟩)
-        rintro ⟨v | v, ρ⟩ a
-        · exact Block.Valid.left (l.unitArm.sound ρ a) (height ρ) w h
-        · exact Block.Valid.right (r.unitArm.sound ρ a) (height ρ) w h
+        refine some (.use ⟨Block.branch w a.block b.block h, ?_⟩)
+        rintro ⟨v | v, ρ⟩ t
+        · rw [← c.selectLeft ρ]
+          exact Block.Valid.left (a.sound ρ t) (height ρ) w h
+        · rw [← c.selectRight ρ]
+          exact Block.Valid.right (b.sound ρ t) (height ρ) w h
     | _ => exact none
   | _ => exact none
 
@@ -616,13 +644,9 @@ mutual
     | _, _, _, .drop d, h, adj, done => .more fun _ =>
       command compiler width d h adj fun x => .more fun _ =>
         done (.discard x.block (fun _ ρ a => @x.sound ρ a))
-    | A, _, Γ, .dup d, h, adj, done => .more fun _ =>
-      command compiler width d h adj fun x => .more fun _ =>
-        done (.use (x.prepend (Γ := A :: Γ) (.dup ⟨0, by decide⟩ (Nat.succ_pos _)) 3
-          (fun ρ => (ρ.1, ρ)) (fun ρ _ => Runs.dup (height ρ.2))))
-    | _, _, _, .caseSum l r, h, adj, done => .more fun _ =>
+    | _, _, _, .caseSum l c r, h, adj, done => .more fun _ =>
       consumer compiler width l h.1 false fun a => .more fun _ =>
-        consumer compiler width r h.2 adj fun b => resume done (choice width a b)
+        consumer compiler width r h.2 adj fun b => resume done (choice width a c b)
     | _, _, _, .split _, _, _, _ => .done none
 
   private def command {α : Type} (compiler : Compiler (L := L) ops) (width : Fin 32) :
@@ -633,7 +657,7 @@ mutual
         let c := target.receive
         producer compiler p w c.block fun x => .more fun _ =>
           done ⟨x.val, fun ρ a => x.property ρ a _
-            (c.sound (p.evalVal V ops (w.partition ρ).1, (w.partition ρ).2) a)⟩
+            (c.sound (p.evalVal V ops (w.split ρ).1, (w.split ρ).2) a)⟩
     | _, _, .join d w k, h, adj, done => .more fun _ =>
       command compiler width d h.1 true fun x => .more fun _ =>
         consumer compiler width k h.2 adj fun y => resume done (joinCut w x y.receive)

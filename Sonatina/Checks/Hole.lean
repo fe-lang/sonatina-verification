@@ -88,13 +88,13 @@ def equalInputs (S : Container.DepPoly.{_, _, a, b} (interaction valBase [.tenso
 /-- Both arms receive the same two inputs. Filling the right arm with
 `first A` makes the arms identical while still consuming the tag. -/
 private def selectOrder (right : Order A) : Consumer Structural Tag [.tensor A A] [A, A] :=
-  .caseSum (.drop (send (first A))) (.drop (send right))
+  .caseSum (.drop (send (first A))) (.diag _) (.drop (send right))
 
-private def flagSplit (A : Ty Structural.Base) : Binding.Split [Tag] [A, A] [Tag, A, A] :=
+private def flagCover (A : Ty Structural.Base) : Binding.Cover [Tag] [A, A] [Tag, A, A] :=
   .left (.right (.right .nil))
 
 def branch (right : Order A) : Command Structural [.tensor A A] [Tag, A, A] :=
-  .cut .var (flagSplit A) (selectOrder right)
+  .cut .var (flagCover A) (selectOrder right)
 
 theorem bothArms (x y : Val valBase A) :
     let c := branch (second A)
@@ -128,19 +128,19 @@ structure requirement (ρ : Env valBase [Tag, A, A]) where
 
 def sufficient (derive : (ρ : Env valBase [Tag, A, A]) → admit ρ → requirement P ρ) :
     (selectOrder (second A)).Accepts (L := Structural) valBase pureOp
-      ((selectOrder (second A)).pureOf noEff) (flagSplit A) P (keepFirst A admit) :=
+      ((selectOrder (second A)).pureOf noEff) (flagCover A) P (keepFirst A admit) :=
   (selectOrder (second A)).toAccepts (L := Structural) valBase pureOp
-      ((selectOrder (second A)).pureOf noEff) (flagSplit A) P (keepFirst A admit)
+      ((selectOrder (second A)).pureOf noEff) (flagCover A) P (keepFirst A admit)
     fun ρ h =>
       let req := derive ρ h
       ⟨req.admit, (fun _ _ => ⟨rfl⟩), (fun _ e => ⟨(req.onRight e).symm⟩)⟩
 
 def required (accept :
     (selectOrder (second A)).Accepts (L := Structural) valBase pureOp
-      ((selectOrder (second A)).pureOf noEff) (flagSplit A) P (keepFirst A admit))
+      ((selectOrder (second A)).pureOf noEff) (flagCover A) P (keepFirst A admit))
     (ρ : Env valBase [Tag, A, A]) (h : admit ρ) : requirement P ρ :=
   let arms := (selectOrder (second A)).ofAccepts (L := Structural) valBase pureOp
-      ((selectOrder (second A)).pureOf noEff) (flagSplit A) P
+      ((selectOrder (second A)).pureOf noEff) (flagCover A) P
     (keepFirst A admit) accept ρ h
   ⟨arms.1, fun e => (arms.2.2 () e).down.symm⟩
 
@@ -148,7 +148,7 @@ end
 
 private def flagLens (A : Ty Structural.Base) :=
   (selectOrder (second A)).lens (L := Structural) valBase pureOp
-      ((selectOrder (second A)).pureOf noEff) (flagSplit A)
+      ((selectOrder (second A)).pureOf noEff) (flagCover A)
 
 section
 variable (p : Container.Section (valueInteraction valBase Tag [Tag])) (admit : Env valBase [Tag, A, A] → Type a)
@@ -188,7 +188,7 @@ theorem equalFields (flag : Val valBase Tag) (x y : Val valBase A) (e : x = y) :
 /-- The tag command can run under any additional return interface. -/
 def alwaysLeft {D : Ctx Structural.Base} : Command Structural (Tag :: D) [Tag] :=
   let left : Consumer Structural .one (Tag :: D) [] := .drop (.cut (.inl .unit) .nil (.covar .here))
-  .cut .var (.left .nil) (.caseSum left left)
+  .cut .var (.left .nil) (.caseSum left .nil left)
 
 def alwaysLeftMeets (A : Ty Structural.Base) :
     Container.Evidence ((flagLens A).demand (keepFirst A (fun _ => Unit))) (Structural.run alwaysLeft) :=
@@ -215,7 +215,7 @@ private def reversed : Candidate (tests (A := Tag) sum) (program (first Tag) (fi
 
 private def consumerCost {T : Ty Structural.Base} {Δ Γ : Ctx Structural.Base} : Consumer Structural T Δ Γ → Nat
   | .covar _ => 0
-  | .muTilde _ | .dup _ | .drop _ | .caseSum _ _ | .split _ => 1
+  | .muTilde _ | .drop _ | .caseSum _ _ _ | .split _ => 1
 
 private def cost {Δ Γ : Ctx Structural.Base} : Command Structural Δ Γ → Nat
   | .cut _ _ c => consumerCost c

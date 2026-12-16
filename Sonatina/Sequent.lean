@@ -3,9 +3,10 @@ import Sonatina.Core.Hole
 import Sonatina.Resources.IteratedSeparation
 
 /-!
-# Pure producers, linear inputs and additive return interfaces
+# Pure producers, Cartesian supports and additive return interfaces
 
-The co-de Bruijn rules follow A. J. Rouvoet, *Correct by Construction Language
+Cartesian supports follow Conor McBride, *Everybody’s Got To Be Somewhere*
+(MSFP 2018), §§5–6. The judgment predicates follow A. J. Rouvoet, *Correct by Construction Language
 Implementations* (TU Delft, 2021), §§4.2 and 4.5. The three judgments adapt
 Schuster et al., *Compiling Classical Sequent Calculus to Stock Hardware*
 (OOPSLA 2025, extended report, §2.1). See docs/architecture/sequents.md.
@@ -37,7 +38,7 @@ abbrev Structural : Sig.{0,0,0} := ⟨Empty, fun _ _ => Empty, fun _ _ => Empty�
 abbrev Ctx (Base : Type s) := List (Ty Base)
 abbrev Pred (X : Type u) := X → Type w
 
-scoped instance {Base : Type s} : PRSA (Ctx Base) := Split.disjoint
+scoped instance {Base : Type s} : PRSA (Ctx Base) := Cover.overlapping
 local infixr:65 " ∗ " => PRSA.Star
 
 /-- Values use only the data part of the signature. -/
@@ -46,7 +47,7 @@ inductive Producer (L : Sig.{s,p,e}) : Ty L.Base → Pred.{_, max s p} (Ctx L.Ba
   | unit : Producer L .one []
   | inl {A B Γ} : Producer L A Γ → Producer L (.sum A B) Γ
   | inr {A B Γ} : Producer L B Γ → Producer L (.sum A B) Γ
-  | pair {A B Γ Δ Θ} : Producer L A Γ → Split Γ Δ Θ → Producer L B Δ →
+  | pair {A B Γ Δ Θ} : Producer L A Γ → Cover Γ Δ Θ → Producer L B Δ →
       Producer L (.tensor A B) Θ
   | prim {A B Γ} : L.Pure A B → Producer L A Γ → Producer L B Γ
 
@@ -54,17 +55,16 @@ mutual
   inductive Consumer (L : Sig.{s,p,e}) : Ty L.Base → Ctx L.Base → Pred.{_, max s p e} (Ctx L.Base) where
     | covar {A D} : Elem A D → Consumer L A D []
     | muTilde {A D Γ} : Command L D (A :: Γ) → Consumer L A D Γ
-    | dup {A D Γ} : Command L D (A :: A :: Γ) → Consumer L A D Γ
     | drop {A D Γ} : Command L D Γ → Consumer L A D Γ
-    | caseSum {A B D Γ} : Consumer L A D Γ → Consumer L B D Γ →
+    | caseSum {A B D Γ₁ Γ₂ Γ} : Consumer L A D Γ₁ → Cover Γ₁ Γ₂ Γ → Consumer L B D Γ₂ →
         Consumer L (.sum A B) D Γ
     | split {A B D Γ} : Command L D (A :: B :: Γ) → Consumer L (.tensor A B) D Γ
 
   inductive Command (L : Sig.{s,p,e}) : Ctx L.Base → Pred.{_, max s p e} (Ctx L.Base) where
-    | cut {A D Γ Δ Θ} : Producer L A Γ → Split Γ Δ Θ → Consumer L A D Δ → Command L D Θ
-    | join {A D Γ Δ Θ} : Command L (A :: D) Γ → Split Γ Δ Θ →
+    | cut {A D Γ Δ Θ} : Producer L A Γ → Cover Γ Δ Θ → Consumer L A D Δ → Command L D Θ
+    | join {A D Γ Δ Θ} : Command L (A :: D) Γ → Cover Γ Δ Θ →
         Consumer L A D Δ → Command L D Θ
-    | perform {A B D Γ Δ Θ} : L.Eff A B → Producer L A Γ → Split Γ Δ Θ →
+    | perform {A B D Γ Δ Θ} : L.Eff A B → Producer L A Γ → Cover Γ Δ Θ →
         Consumer L B D Δ → Command L D Θ
 end
 
@@ -76,25 +76,31 @@ def pair (s : (Producer L A ∗ Producer L B) Γ) : Producer L (.tensor A B) Γ 
 def cut (s : (Producer L A ∗ Consumer L A D) Γ) : Command L D Γ :=
   .cut s.px s.sep s.qx
 
-/-- One producer per free input, with disjoint supports. -/
+/-- One producer per free input, with a joint support. -/
 abbrev Sub (L : Sig) := Stars (Producer L)
 
 /-- Cross a value binder by routing the fresh occurrence to itself. -/
 def Sub.lift (A : Ty L.Base) (s : Sub L Γ Δ) : Sub L (A :: Γ) (A :: Δ) :=
-  ⟨.var, Split.left (Split.allRight Δ), s⟩
+  ⟨.var, Cover.left (Cover.allRight Δ), s⟩
 
 def Sub.identity : (Γ : Ctx L.Base) → Sub L Γ Γ
   | [] => ⟨⟨⟨rfl⟩⟩⟩
   | x :: Γ => lift x (identity Γ)
 
-/-- Distribute a simultaneous substitution using exactly the split at this node. -/
-def Sub.divide : {Γ Δ Θ : Ctx L.Base} → Split Γ Δ Θ →
+/-- Distribute a simultaneous substitution along the node’s cover. -/
+def Sub.divide : {Γ Δ Θ : Ctx L.Base} → Cover Γ Δ Θ →
     {Ω : Ctx L.Base} → Sub L Θ Ω → (Sub L Γ ∗ Sub L Δ) Ω
-  | _, _, _, .nil, Ω, s => ⟨identity [], Split.allRight Ω, s⟩
+  | _, _, _, .nil, Ω, s => ⟨identity [], Cover.allRight Ω, s⟩
   | _, _, _, .left w, _, s =>
     PRSA.Star.assocLeft (PRSA.Star.map (fun t => t) (fun r => divide w r) s)
   | _, _, _, .right w, _, s =>
     (PRSA.Star.assocLeft (PRSA.Star.map (fun t => t) (fun r => (divide w r).comm) s)).comm
+  | _, _, _, .both w, _, s =>
+    -- Both occurrences refer to one replacement. Its free inputs must
+    -- also reach both children, including overlaps with the remaining tail.
+    let r := divide w s.qx
+    let u := Cover.distribute s.sep r.sep
+    ⟨⟨s.px, u.2.2.1, r.px⟩, u.2.2.2.2, ⟨s.px, u.2.2.2.1, r.qx⟩⟩
 
 def Sub.single {x : Ty L.Base} (s : Sub L [x] Γ) : Producer L x Γ :=
   PRSA.Star.elimEmpRight (A := Ctx L.Base)
@@ -126,7 +132,7 @@ def Producer.primCount : {A : Ty L.Base} → {Γ : Ctx L.Base} → Producer L A 
   | _, _, .pair p _ q => p.primCount + q.primCount
 
 def Sub.swapTop (A B : Ty L.Base) (Γ : Ctx L.Base) : Sub L (A :: B :: Γ) (B :: A :: Γ) :=
-  ⟨.var, Split.right (.left (Split.allRight Γ)), Sub.identity _⟩
+  ⟨.var, Cover.right (.left (Cover.allRight Γ)), Sub.identity _⟩
 
 def Producer.subst : {A : Ty L.Base} → {Γ Δ : Ctx L.Base} → Producer L A Γ → Sub L Γ Δ → Producer L A Δ
   | _, _, _, .var, s => s.single
@@ -143,9 +149,10 @@ mutual
       Consumer L A D Γ → Sub L Γ Δ → Consumer L A D Δ
     | _, _, _, _, .covar i, ⟨⟨⟨rfl⟩⟩⟩ => .covar i
     | _, _, _, _, .muTilde body, s => .muTilde (body.subst (s.lift _))
-    | _, _, _, _, .dup d, s => .dup (d.subst ((s.lift _).lift _))
     | _, _, _, _, .drop d, s => .drop (d.subst s)
-    | _, _, _, _, .caseSum l r, s => .caseSum (l.subst s) (r.subst s)
+    | _, _, _, _, .caseSum l w r, s =>
+      let t := Sub.divide w s
+      .caseSum (l.subst t.px) t.sep (r.subst t.qx)
     | _, _, _, _, .split body, s => .split (body.subst ((s.lift _).lift _))
 
   def Command.subst : {D Γ Δ : Ctx L.Base} →
@@ -285,7 +292,7 @@ def Producer.evalVal (V : L.Base → Type v) (ops : PureOp L V) :
   | _, _, .inr q, ρ => .inr (q.evalVal V ops ρ)
   | _, _, .prim op p, ρ => ops op (p.evalVal V ops ρ)
   | _, _, .pair p w q, ρ =>
-    let r := w.partition ρ
+    let r := w.split ρ
     (p.evalVal V ops r.1, q.evalVal V ops r.2)
 
 @[inline] abbrev Producer.eval (M : Model L) (p : Producer L A Γ) :=
@@ -300,21 +307,20 @@ mutual
       Consumer L A D Γ → Env M.ValBase Γ → Val M.ValBase A → M.Comp (ExitVal M.ValBase D)
     | _, _, _, .covar i, _, x => M.ret (ExitVal.inject i x)
     | _, _, _, .muTilde d, ρ, x => d.eval M ⟨x, ρ⟩
-    | _, _, _, .dup d, ρ, x => d.eval M ⟨x, x, ρ⟩
     | _, _, _, .drop d, ρ, _ => d.eval M ρ
-    | _, _, _, .caseSum l r, ρ, x => Sum.elim (l.eval M ρ) (r.eval M ρ) x
+    | _, _, _, .caseSum l w r, ρ, x => Sum.elim (l.eval M (w.split ρ).1) (r.eval M (w.split ρ).2) x
     | _, _, _, .split d, ρ, x => d.eval M ⟨x.1, x.2, ρ⟩
 
   def Command.eval (M : Model L) : {D Γ : Ctx L.Base} →
       Command L D Γ → Env M.ValBase Γ → M.Comp (ExitVal M.ValBase D)
     | _, _, .cut p w k, ρ =>
-      let r := w.partition ρ
+      let r := w.split ρ
       k.eval M r.2 (p.eval M r.1)
     | _, _, .join d w k, ρ =>
-      let r := w.partition ρ
+      let r := w.split ρ
       resume M (d.eval M r.1) (k.eval M r.2)
     | _, _, .perform op p w k, ρ =>
-      let r := w.partition ρ
+      let r := w.split ρ
       M.effOp op (p.eval M r.1) (k.eval M r.2)
 end
 
@@ -323,8 +329,8 @@ end
 mutual
   def Consumer.isPure : {A : Ty L.Base} → {D Γ : Ctx L.Base} → Consumer L A D Γ → Prop
     | _, _, _, .covar _ => True
-    | _, _, _, .muTilde d | _, _, _, .drop d | _, _, _, .dup d | _, _, _, .split d => d.isPure
-    | _, _, _, .caseSum l r => l.isPure ∧ r.isPure
+    | _, _, _, .muTilde d | _, _, _, .drop d | _, _, _, .split d => d.isPure
+    | _, _, _, .caseSum l _ r => l.isPure ∧ r.isPure
 
   def Command.isPure : {D Γ : Ctx L.Base} → Command L D Γ → Prop
     | _, _, .cut _ _ k => k.isPure
@@ -336,8 +342,8 @@ mutual
   def Consumer.decidePure : {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) →
       Decidable k.isPure
     | _, _, _, .covar _ => .isTrue True.intro
-    | _, _, _, .muTilde d | _, _, _, .drop d | _, _, _, .dup d | _, _, _, .split d => d.decidePure
-    | _, _, _, .caseSum l r =>
+    | _, _, _, .muTilde d | _, _, _, .drop d | _, _, _, .split d => d.decidePure
+    | _, _, _, .caseSum l _ r =>
       match l.decidePure with
       | .isFalse h => .isFalse fun e => h e.1
       | .isTrue hl =>
@@ -361,8 +367,8 @@ mutual
   theorem Consumer.pureOf (no : NoEff L) : {A : Ty L.Base} → {D Γ : Ctx L.Base} →
       (k : Consumer L A D Γ) → k.isPure
     | _, _, _, .covar _ => True.intro
-    | _, _, _, .muTilde d | _, _, _, .drop d | _, _, _, .dup d | _, _, _, .split d => d.pureOf no
-    | _, _, _, .caseSum l r => ⟨l.pureOf no, r.pureOf no⟩
+    | _, _, _, .muTilde d | _, _, _, .drop d | _, _, _, .split d => d.pureOf no
+    | _, _, _, .caseSum l _ r => ⟨l.pureOf no, r.pureOf no⟩
 
   theorem Command.pureOf (no : NoEff L) : {D Γ : Ctx L.Base} → (d : Command L D Γ) → d.isPure
     | _, _, .cut _ _ k => k.pureOf no
@@ -376,19 +382,18 @@ mutual
       k.isPure → Env V Γ → Val V A → ExitVal V D
     | _, _, _, .covar i, _, _, x => ExitVal.inject i x
     | _, _, _, .muTilde d, h, ρ, x => d.runPure V ops h ⟨x, ρ⟩
-    | _, _, _, .dup d, h, ρ, x => d.runPure V ops h ⟨x, x, ρ⟩
     | _, _, _, .drop d, h, ρ, _ => d.runPure V ops h ρ
-    | _, _, _, .caseSum l r, h, ρ, x =>
-      Sum.elim (l.runPure V ops h.1 ρ) (r.runPure V ops h.2 ρ) x
+    | _, _, _, .caseSum l w r, h, ρ, x =>
+      Sum.elim (l.runPure V ops h.1 (w.split ρ).1) (r.runPure V ops h.2 (w.split ρ).2) x
     | _, _, _, .split d, h, ρ, x => d.runPure V ops h ⟨x.1, x.2, ρ⟩
 
   def Command.runPure (V : L.Base → Type v) (ops : PureOp L V) :
       {D Γ : Ctx L.Base} → (d : Command L D Γ) → d.isPure → Env V Γ → ExitVal V D
     | _, _, .cut p w k, h, ρ =>
-      let r := w.partition ρ
+      let r := w.split ρ
       k.runPure V ops h r.2 (p.evalVal V ops r.1)
     | _, _, .join d w k, h, ρ =>
-      let r := w.partition ρ
+      let r := w.split ρ
       Sum.elim (k.runPure V ops h.2 r.2) id (d.runPure V ops h.1 r.1)
     | _, _, .perform _ _ _ _, h, _ => False.elim h
 end
@@ -412,24 +417,23 @@ mutual
       M.Rel (k.eval M.toModel ρ x) (M.ret (k.runPure M.ValBase M.pureOp h ρ x))
     | _, _, _, .covar _, _, _, _ => M.refl _
     | _, _, _, .muTilde d, h, ρ, x => d.evalRunPure M h ⟨x, ρ⟩
-    | _, _, _, .dup d, h, ρ, x => d.evalRunPure M h ⟨x, x, ρ⟩
     | _, _, _, .drop d, h, ρ, _ => d.evalRunPure M h ρ
-    | _, _, _, .caseSum l r, h, ρ, x => by
+    | _, _, _, .caseSum l w r, h, ρ, x => by
       cases x with
-      | inl a => exact l.evalRunPure M h.1 ρ a
-      | inr b => exact r.evalRunPure M h.2 ρ b
+      | inl a => exact l.evalRunPure M h.1 (w.split ρ).1 a
+      | inr b => exact r.evalRunPure M h.2 (w.split ρ).2 b
     | _, _, _, .split d, h, ρ, x => d.evalRunPure M h ⟨x.1, x.2, ρ⟩
 
   theorem Command.evalRunPure (M : LawfulModel L) :
       {D Γ : Ctx L.Base} → (d : Command L D Γ) → (h : d.isPure) → (ρ : Env M.ValBase Γ) →
       M.Rel (d.eval M.toModel ρ) (M.ret (d.runPure M.ValBase M.pureOp h ρ))
-    | _, _, .cut p w k, h, ρ => k.evalRunPure M h (w.partition ρ).2 (p.eval M.toModel (w.partition ρ).1)
+    | _, _, .cut p w k, h, ρ => k.evalRunPure M h (w.split ρ).2 (p.eval M.toModel (w.split ρ).1)
     | _, _, .join d w k, h, ρ => by
-      let r := w.partition ρ
+      let r := w.split ρ
       dsimp only [Command.eval, Command.runPure, resume]
       refine M.trans (M.bindCongr (d.evalRunPure M h.1 r.1) (fun _ => M.refl _))
         (M.trans (M.retBind _ _) ?_)
-      cases d.runPure M.ValBase M.pureOp h.1 (w.partition ρ).1 with
+      cases d.runPure M.ValBase M.pureOp h.1 (w.split ρ).1 with
       | inl x => exact k.evalRunPure M h.2 r.2 x
       | inr _ => exact M.refl _
     | _, _, .perform _ _ _ _, h, _ => False.elim h
@@ -458,22 +462,21 @@ mutual
       M.Rel (M.fold (k.eval (Model.free L M.ValBase M.pureOp) ρ x)) (k.eval M.toModel ρ x)
     | _, _, _, .covar _, _, _ => M.refl _
     | _, _, _, .muTilde d, ρ, x => d.evalFold M ⟨x, ρ⟩
-    | _, _, _, .dup d, ρ, x => d.evalFold M ⟨x, x, ρ⟩
     | _, _, _, .drop d, ρ, _ => d.evalFold M ρ
-    | _, _, _, .caseSum l r, ρ, x => by
+    | _, _, _, .caseSum l w r, ρ, x => by
       cases x with
-      | inl a => exact l.evalFold M ρ a
-      | inr b => exact r.evalFold M ρ b
+      | inl a => exact l.evalFold M (w.split ρ).1 a
+      | inr b => exact r.evalFold M (w.split ρ).2 b
     | _, _, _, .split d, ρ, x => d.evalFold M ⟨x.1, x.2, ρ⟩
 
   theorem Command.evalFold (M : LawfulModel L) :
       {D Γ : Ctx L.Base} → (d : Command L D Γ) → (ρ : Env M.ValBase Γ) →
       M.Rel (M.fold (d.eval (Model.free L M.ValBase M.pureOp) ρ)) (d.eval M.toModel ρ)
-    | _, _, .cut p w k, ρ => k.evalFold M (w.partition ρ).2 (p.eval M.toModel (w.partition ρ).1)
+    | _, _, .cut p w k, ρ => k.evalFold M (w.split ρ).2 (p.eval M.toModel (w.split ρ).1)
     | _, _, .perform op p w k, ρ =>
-      M.effOpCongr op (p.eval M.toModel (w.partition ρ).1) (k.evalFold M (w.partition ρ).2)
+      M.effOpCongr op (p.eval M.toModel (w.split ρ).1) (k.evalFold M (w.split ρ).2)
     | _, _, .join d w k, ρ => by
-      let r := w.partition ρ
+      let r := w.split ρ
       let free := Model.free L M.ValBase M.pureOp
       refine M.trans (foldBind M (d.eval free r.1) (Sum.elim (k.eval free r.2) free.ret)
         (Sum.elim (k.eval M.toModel r.2) M.ret) ?_) (M.bindCongr (d.evalFold M r.1) (fun _ => M.refl _))
@@ -489,14 +492,14 @@ end
 def Sub.env (M : Model L) : {Γ Δ : Ctx L.Base} → Sub L Γ Δ → Env M.ValBase Δ → Env M.ValBase Γ
   | [], _, _, _ => ⟨⟩
   | _ :: _, _, s, ρ =>
-    let r := Split.partition s.sep ρ
+    let r := Cover.split s.sep ρ
     ⟨Producer.eval M s.px r.1, Sub.env M s.qx r.2⟩
 
 namespace Sub
 
 private theorem envLift (M : Model L) (x : Ty L.Base) (s : Sub L Γ Δ) (a : Val M.ValBase x) (ρ : Env M.ValBase Δ) :
     env M (lift x s) ⟨a, ρ⟩ = (a, env M s ρ) :=
-  congrArg (fun r : _ × _ => (a, env M s r.2)) (Split.partitionAllRight ρ)
+  congrArg (fun r : _ × _ => (a, env M s r.2)) (Cover.splitAllRight ρ)
 
 theorem envIdentity (M : Model L) : {Γ : Ctx L.Base} → (ρ : Env M.ValBase Γ) → env M (identity Γ) ρ = ρ
   | [], _ => rfl
@@ -518,42 +521,42 @@ private theorem envSingle (M : Model L) {x : Ty L.Base} (s : Sub L [x] Γ) (ρ :
     change b = [] at e
     cases e
     exact (congrArg (Producer.eval M (Eq.rec (motive := fun Λ _ => Producer L x Λ) t
-      (Split.emptyRightInv w))) (Split.partitionEmptyRight w ρ).symm).trans
+      (Cover.emptyRightInv w))) (Cover.splitEmptyRight w ρ).symm).trans
       (runTransport M (x := x) t _ _)
 
 private def both (M : Model L) (r : (Sub L Γ ∗ Sub L Δ) Ω) (ρ : Env M.ValBase Ω) : Env M.ValBase Γ × Env M.ValBase Δ :=
-  let z := Split.partition r.sep ρ
+  let z := Cover.split r.sep ρ
   (env M r.px z.1, env M r.qx z.2)
 
 private theorem bothComm (M : Model L) (r : (Sub L Γ ∗ Sub L Δ) Ω) (ρ : Env M.ValBase Ω) :
     both M r.comm ρ = (both M r ρ).swap :=
-  congrArg (fun z : _ × _ => (env M r.qx z.1, env M r.px z.2)) (Split.partitionFlip r.sep ρ)
+  congrArg (fun z : _ × _ => (env M r.qx z.1, env M r.px z.2)) (Cover.splitFlip r.sep ρ)
 
-private theorem bothCons (M : Model L) {x : Ty L.Base} {Ξ : Ctx L.Base} (p : Producer L x Ξ) (w : Split Ξ Θ Ω)
+private theorem bothCons (M : Model L) {x : Ty L.Base} {Ξ : Ctx L.Base} (p : Producer L x Ξ) (w : Cover Ξ Θ Ω)
     (r : (Sub L Γ ∗ Sub L Δ) Θ) (ρ : Env M.ValBase Ω) :
-    let a := w.partition ρ
+    let a := w.split ρ
     let b := both M r a.2
     ((p.eval M a.1, b.1), b.2) =
       both M (Γ := x :: Γ) (PRSA.Star.assocLeft (P := Producer L x) ⟨p, w, r⟩) ρ :=
   congrArg (fun z : Env M.ValBase Ξ × Env M.ValBase r.left × Env M.ValBase r.right =>
     ((p.eval M z.1, env M r.px z.2.1), env M r.qx z.2.2))
-    (Split.partitionAssocLeft w r.sep ρ)
+    (Cover.splitAssocLeft w r.sep ρ)
 
-/-- Dividing a substitution gives each child the same environment as partitioning
-the values of the replacements at the original split. -/
-private theorem envDivide (M : Model L) : {Γ Δ Θ : Ctx L.Base} → (w : Split Γ Δ Θ) →
+/-- Dividing a substitution gives each child the same environment as splitting
+the values of the replacements at the original cover. -/
+private theorem envDivide (M : Model L) : {Γ Δ Θ : Ctx L.Base} → (w : Cover Γ Δ Θ) →
     {Ω : Ctx L.Base} → (s : Sub L Θ Ω) → (ρ : Env M.ValBase Ω) →
-    w.partition (env M s ρ) = both M (divide w s) ρ
+    w.split (env M s ρ) = both M (divide w s) ρ
   | _, _, _, .nil, _, s, ρ =>
     congrArg (fun z : _ × _ => (All.nil (P := Val M.ValBase), env M s z.2))
-      (Split.partitionAllRight ρ).symm
+      (Cover.splitAllRight ρ).symm
   | _, _, _, .left (x := x) w, _, s, ρ =>
-    let a := Split.partition s.sep ρ
+    let a := Cover.split s.sep ρ
     let v := Producer.eval M s.px a.1
     (congrArg (fun z : _ × _ => ((v, z.1), z.2)) (envDivide M w s.qx a.2)).trans
       (bothCons M (x := x) s.px s.sep (divide w s.qx) ρ)
   | Γ, _ :: Δ, _, .right (x := x) w, _, s, ρ =>
-    let a := Split.partition s.sep ρ
+    let a := Cover.split s.sep ρ
     let v := Producer.eval M s.px a.1
     let r := divide w s.qx
     let ih := (congrArg Prod.swap (envDivide M w s.qx a.2)).trans
@@ -563,6 +566,16 @@ private theorem envDivide (M : Model L) : {Γ Δ Θ : Ctx L.Base} → (w : Split
     (congrArg Prod.swap step).trans
       (bothComm M (Γ := x :: Δ) (Δ := Γ) (PRSA.Star.assocLeft (P := Producer L x)
         ⟨s.px, s.sep, r.comm⟩) ρ).symm
+  | _, _, _, .both (x := x) w, _, s, ρ =>
+    let a := Cover.split s.sep ρ
+    let v := Producer.eval M s.px a.1
+    let r := divide w s.qx
+    let read := fun z : (Env M.ValBase s.left × Env M.ValBase r.left) ×
+        (Env M.ValBase s.left × Env M.ValBase r.right) =>
+      ((Producer.eval M s.px z.1.1, env M r.px z.1.2),
+       (Producer.eval M s.px z.2.1, env M r.qx z.2.2))
+    (congrArg (fun t : _ × _ => ((v, t.1), (v, t.2))) (envDivide M w s.qx a.2)).trans
+      (congrArg read (Cover.splitDistribute s.sep r.sep ρ))
 
 end Sub
 
@@ -575,8 +588,8 @@ private theorem Sub.envPair (M : Model L) (s : Sub L Γ Δ) (x : Val M.ValBase A
 theorem Sub.envSwapTop (M : Model L) (A B : Ty L.Base) (Γ : Ctx L.Base)
     (a : Val M.ValBase A) (b : Val M.ValBase B) (ρ : Env M.ValBase Γ) :
     Sub.env M (Sub.swapTop A B Γ) ⟨b, a, ρ⟩ = (a, b, ρ) := by
-  dsimp only [Sub.swapTop, Sub.env, Split.partition, Producer.eval, Producer.evalVal]
-  rw [Split.partitionAllRight]
+  dsimp only [Sub.swapTop, Sub.env, Cover.split, Producer.eval, Producer.evalVal]
+  rw [Cover.splitAllRight]
   exact congrArg (fun σ => (a, σ)) (Sub.envIdentity M (Γ := B :: Γ) ⟨b, ρ⟩)
 
 /-! ## Semantic substitution -/
@@ -590,7 +603,7 @@ theorem Producer.substSound (M : Model L) : {A : Ty L.Base} → {Γ Δ : Ctx L.B
   | _, _, _, .inr q, s, ρ => congrArg Sum.inr (q.substSound M s ρ)
   | _, _, _, .pair p w q, s, ρ =>
     let r := Sub.divide w s
-    let a := Split.partition r.sep ρ
+    let a := Cover.split r.sep ρ
     (congrArg (fun z : _ × _ => (p.eval M z.1, q.eval M z.2)) (Sub.envDivide M w s ρ)).trans
       (Prod.ext (p.substSound M r.px a.1) (q.substSound M r.qx a.2))
 
@@ -603,15 +616,15 @@ mutual
       change M.Rel (body.eval M.toModel ⟨x, s.env M.toModel ρ⟩) _
       rw [← Sub.envLift]
       exact body.evalSubst M (s.lift A) ⟨x, ρ⟩
-    | A, _, _, _, .dup d, s, ρ, x => by
-      change M.Rel (d.eval M.toModel ⟨x, x, s.env M.toModel ρ⟩) _
-      erw [← Sub.envPair M.toModel (A := A) (B := A) s x x ρ]
-      exact d.evalSubst M ((s.lift A).lift A) ⟨x, x, ρ⟩
     | _, _, _, _, .drop d, s, ρ, _ => d.evalSubst M s ρ
-    | _, _, _, _, .caseSum l r, s, ρ, x =>
-      match x with
-      | .inl a => l.evalSubst M s ρ a
-      | .inr b => r.evalSubst M s ρ b
+    | _, _, _, _, .caseSum l w r, s, ρ, x => by
+      let u := Sub.divide w s
+      let a := Cover.split u.sep ρ
+      dsimp only [Consumer.eval]
+      rw [Sub.envDivide]
+      cases x with
+      | inl x => exact l.evalSubst M u.px a.1 x
+      | inr y => exact r.evalSubst M u.qx a.2 y
     | .tensor A B, _, _, _, .split body, s, ρ, x => by
       change M.Rel (body.eval M.toModel ⟨x.1, x.2, s.env M.toModel ρ⟩) _
       erw [← Sub.envPair M.toModel (A := A) (B := B) s x.1 x.2 ρ]
@@ -622,7 +635,7 @@ mutual
       M.Rel (d.eval M.toModel (s.env M.toModel ρ)) ((d.subst s).eval M.toModel ρ)
     | _, _, _, .cut p w c, s, ρ => by
       let r := Sub.divide w s
-      let a := Split.partition r.sep ρ
+      let a := Cover.split r.sep ρ
       dsimp only [Command.eval]
       rw [Sub.envDivide]
       dsimp only [Sub.both]
@@ -630,13 +643,13 @@ mutual
       exact c.evalSubst M r.qx a.2 _
     | _, _, _, .join d w c, s, ρ => by
       let r := Sub.divide w s
-      let a := Split.partition r.sep ρ
+      let a := Cover.split r.sep ρ
       dsimp only [Command.eval]
       rw [Sub.envDivide]
       exact resumeCongr M (d.evalSubst M r.px a.1) (c.evalSubst M r.qx a.2)
     | _, _, _, .perform op p w c, s, ρ => by
       let r := Sub.divide w s
-      let a := Split.partition r.sep ρ
+      let a := Cover.split r.sep ρ
       dsimp only [Command.eval]
       rw [Sub.envDivide]
       dsimp only [Sub.both]
@@ -645,14 +658,14 @@ mutual
 end
 
 /-- Reify the first substitution as a cut, keeping the producer shared. -/
-theorem Command.anfPeel (M : LawfulModel L) (p : Producer L A Γ) (w : Split Γ Δ Θ)
+theorem Command.anfPeel (M : LawfulModel L) (p : Producer L A Γ) (w : Cover Γ Δ Θ)
     (body : Command L D (A :: Δ)) (ρ : Env M.ValBase Θ) :
     M.Rel ((body.subst ⟨p, w, Sub.identity Δ⟩).eval M.toModel ρ)
       ((Command.cut p w (.muTilde body)).eval M.toModel ρ) := by
   apply M.symm
   have h := body.evalSubst M ⟨p, w, Sub.identity Δ⟩ ρ
   change M.Rel (body.eval M.toModel
-    ⟨p.eval M.toModel (w.partition ρ).1, Sub.env M.toModel (Sub.identity Δ) (w.partition ρ).2⟩) _ at h
+    ⟨p.eval M.toModel (w.split ρ).1, Sub.env M.toModel (Sub.identity Δ) (w.split ρ).2⟩) _ at h
   rw [Sub.envIdentity] at h
   exact h
 
@@ -668,30 +681,26 @@ private theorem Sub.countSingle (s : Sub L [A] Γ) : s.single.primCount = s.prim
     obtain ⟨⟨⟨e⟩⟩⟩ := e
     change b = [] at e
     cases e
-    change (Eq.rec (motive := fun Λ _ => Producer L A Λ) t (Split.emptyRightInv w)).primCount =
+    change (Eq.rec (motive := fun Λ _ => Producer L A Λ) t (Cover.emptyRightInv w)).primCount =
       t.primCount + 0
-    generalize Split.emptyRightInv w = h
+    generalize Cover.emptyRightInv w = h
     cases h
     rfl
 
-private theorem Sub.countDivide : {Γ Δ Θ : Ctx L.Base} → (w : Split Γ Δ Θ) →
-    {Ω : Ctx L.Base} → (s : Sub L Θ Ω) →
-    (divide w s).px.primCount + (divide w s).qx.primCount = s.primCount
-  | _, _, _, .nil, _, s => Nat.zero_add s.primCount
-  | _, _, _, .left w, _, s =>
-    let r := divide w s.qx
-    (Nat.add_assoc s.px.primCount r.px.primCount r.qx.primCount).trans
-      (congrArg (s.px.primCount + ·) (countDivide w s.qx))
-  | _, _, _, .right w, _, s =>
-    let r := divide w s.qx
-    (Nat.add_left_comm r.px.primCount s.px.primCount r.qx.primCount).trans
-      (congrArg (s.px.primCount + ·) (countDivide w s.qx))
+/-- Count the cost of each replacement at every use. The two operands
+of a pair can receive the same producer through an overlapping cover. -/
+def Producer.substCost : {A : Ty L.Base} → {Γ Δ : Ctx L.Base} →
+    Producer L A Γ → Sub L Γ Δ → Nat
+  | _, _, _, .var, s => s.primCount
+  | _, _, _, .unit, _ => 0
+  | _, _, _, .inl p, s | _, _, _, .inr p, s | _, _, _, .prim _ p, s => p.substCost s
+  | _, _, _, .pair p w q, s =>
+    let r := Sub.divide w s
+    p.substCost r.px + q.substCost r.qx
 
-/-- A producer uses each replacement once. Alternative command arms
-can duplicate syntax, so this count law is specific to producers. -/
 theorem Producer.primCountSubst : {A : Ty L.Base} → {Γ Δ : Ctx L.Base} →
     (p : Producer L A Γ) → (s : Sub L Γ Δ) →
-    (p.subst s).primCount = p.primCount + s.primCount
+    (p.subst s).primCount = p.primCount + p.substCost s
   | _, _, _, .var, s => s.countSingle.trans (Nat.zero_add _).symm
   | _, _, _, .unit, ⟨⟨⟨rfl⟩⟩⟩ => rfl
   | _, _, _, .inl p, s | _, _, _, .inr p, s => p.primCountSubst s
@@ -700,20 +709,20 @@ theorem Producer.primCountSubst : {A : Ty L.Base} → {Γ Δ : Ctx L.Base} →
   | _, _, _, .pair p w q, s => by
     let r := Sub.divide w s
     change (p.subst r.px).primCount + (q.subst r.qx).primCount =
-      p.primCount + q.primCount + s.primCount
-    rw [p.primCountSubst, q.primCountSubst, Nat.add_assoc, Nat.add_left_comm r.px.primCount,
-      ← Nat.add_assoc, Sub.countDivide]
+      p.primCount + q.primCount + (p.substCost r.px + q.substCost r.qx)
+    rw [p.primCountSubst, q.primCountSubst, Nat.add_assoc,
+      Nat.add_left_comm (p.substCost r.px), ← Nat.add_assoc]
 
 /-! ## Reducing a principal cut without copying primitive trees -/
 
-private def letCut (p : Producer L A Γ) (w : Split Γ Δ Θ) (body : Command L D (A :: Δ)) :
+private def letCut (p : Producer L A Γ) (w : Cover Γ Δ Θ) (body : Command L D (A :: Δ)) :
     Command L D Θ :=
   match p.isVal with
   | true => body.subst ⟨p, w, Sub.identity Δ⟩
   | false => .cut p w (.muTilde body)
 
-private def splitCut (p : Producer L A Γ) (v : Split Γ Δ Θ) (q : Producer L B Δ)
-    {Ξ : Ctx L.Base} (w : Split Θ Ξ Ω) (body : Command L D (A :: B :: Ξ)) : Command L D Ω :=
+private def splitCut (p : Producer L A Γ) (v : Cover Γ Δ Θ) (q : Producer L B Δ)
+    {Ξ : Ctx L.Base} (w : Cover Θ Ξ Ω) (body : Command L D (A :: B :: Ξ)) : Command L D Ω :=
   match p.isVal && q.isVal with
   | true =>
     let parts : ((Producer L A ∗ Producer L B) ∗ Sub L Ξ) Ω :=
@@ -721,51 +730,38 @@ private def splitCut (p : Producer L A Γ) (v : Split Γ Δ Θ) (q : Producer L 
     body.subst parts.assoc
   | false => .cut (.pair p v q) w (.split body)
 
-set_option backward.match.sparseCases false in
-def Command.reduce (d : Command L D Γ) : Command L D Γ :=
-  match d with
-  | .join _ _ _ => d
-  | .perform _ _ _ _ => d
-  | .cut p w k =>
-    match p with
-    | .var =>
-      match k with
-      | .covar _ => d
-      | .muTilde d => letCut .var w d
-      | .dup _ => d
-      | .drop _ => d
-      | .caseSum _ _ => d
-      | .split _ => d
-    | .unit =>
-      match k with
-      | .covar _ => d
-      | .muTilde d => letCut .unit w d
-      | .dup _ => d
-      | .drop d => Eq.rec (motive := fun Γ _ => Command L D Γ) d (Split.emptyLeftInv w)
-    | .inl p =>
-      match k with
-      | .covar _ => d
-      | .muTilde d => letCut (.inl p) w d
-      | .dup _ => d
-      | .drop _ => d
-      | .caseSum l _ => .cut p w l
-    | .inr q =>
-      match k with
-      | .covar _ => d
-      | .muTilde d => letCut (.inr q) w d
-      | .dup _ => d
-      | .drop _ => d
-      | .caseSum _ r => .cut q w r
-    | .pair p v q =>
-      match k with
-      | .covar _ => d
-      | .muTilde d => letCut (.pair p v q) w d
-      | .dup _ => d
-      | .drop _ => d
-      | .split d => splitCut p v q w d
-    | .prim _ _ => d
+/-- A known injection retains the payload and just the inputs of its arm.
+Overlaps with the payload remain live through the new cover. -/
+private def selectArm {Ξ : Ctx L.Base} (p : Producer L A Γ) (w : Cover Γ Δ Θ)
+    (i : Thin Ξ Δ) (k : Consumer L A D Ξ) : Thinned (Command L D) Θ :=
+  let u := w.thinR i
+  ⟨u.1, u.2.1, .cut p u.2.2 k⟩
 
-private theorem letSound (M : LawfulModel L) (p : Producer L A Γ) (w : Split Γ Δ Θ)
+set_option backward.match.sparseCases false in
+/-- A principal reduction can release occurrences. The thinning records
+where the remaining inputs came from, including at asymmetric cases. -/
+def Command.reduce (d : Command L D Γ) : Thinned (Command L D) Γ :=
+  match d with
+  | .join _ _ _ => .full d
+  | .perform _ _ _ _ => .full d
+  | .cut p w k =>
+    match k with
+    | .covar _ => .full d
+    | .muTilde body => .full (letCut p w body)
+    | .drop body => ⟨_, w.thinRight, body⟩
+    | .caseSum l v r =>
+      match p with
+      | .var => .full d
+      | .inl x => selectArm x w v.thinLeft l
+      | .inr y => selectArm y w v.thinRight r
+      | .prim _ _ => .full d
+    | .split body =>
+      match p with
+      | .var => .full d
+      | .pair x v y => .full (splitCut x v y w body)
+      | .prim _ _ => .full d
+
+private theorem letSound (M : LawfulModel L) (p : Producer L A Γ) (w : Cover Γ Δ Θ)
     (body : Command L D (A :: Δ)) (ρ : Env M.ValBase Θ) :
     M.Rel ((Command.cut p w (.muTilde body)).eval M.toModel ρ)
       ((letCut p w body).eval M.toModel ρ) := by
@@ -774,16 +770,8 @@ private theorem letSound (M : LawfulModel L) (p : Producer L A Γ) (w : Split Γ
   · exact M.refl _
   · exact M.symm (Command.anfPeel M p w body ρ)
 
-private theorem unitSound (M : Model L) (d : Command L D Γ) (e : Γ = Δ)
-    (ρ : Env M.ValBase Γ) (σ : Env M.ValBase Δ)
-    (h : Eq.rec (motive := fun Λ _ => Env M.ValBase Λ) ρ e = σ) :
-    d.eval M ρ = (Eq.rec (motive := fun Γ _ => Command L D Γ) d e).eval M σ := by
-  cases e
-  cases h
-  rfl
-
 private theorem tensorSound (M : LawfulModel L) {Ξ : Ctx L.Base} (p : Producer L A Γ)
-    (w : Split Γ Δ Θ) (q : Producer L B Δ) (z : Split Θ Ξ Ω)
+    (w : Cover Γ Δ Θ) (q : Producer L B Δ) (z : Cover Θ Ξ Ω)
     (body : Command L D (A :: B :: Ξ)) (ρ : Env M.ValBase Ω) :
     M.Rel ((Command.cut (.pair p w q) z (.split body)).eval M.toModel ρ)
       ((splitCut p w q z body).eval M.toModel ρ) := by
@@ -792,8 +780,8 @@ private theorem tensorSound (M : LawfulModel L) {Ξ : Ctx L.Base} (p : Producer 
   | false => exact M.refl _
   | true =>
     let parts : ((Producer L A ∗ Producer L B) ∗ Sub L Ξ) Ω := ⟨⟨p, w, q⟩, z, Sub.identity Ξ⟩
-    let a := z.partition ρ
-    let b := w.partition a.1
+    let a := z.split ρ
+    let b := w.split a.1
     let applyBody := fun r : Env M.ValBase Γ × Env M.ValBase Δ × Env M.ValBase Ξ =>
       body.eval M.toModel ⟨p.eval M.toModel r.1, q.eval M.toModel r.2.1,
         Sub.env M.toModel (Sub.identity Ξ) r.2.2⟩
@@ -802,29 +790,67 @@ private theorem tensorSound (M : LawfulModel L) {Ξ : Ctx L.Base} (p : Producer 
       _ = applyBody (b.1, b.2, a.2) :=
         congrArg (fun τ => body.eval M.toModel ⟨p.eval M.toModel b.1, q.eval M.toModel b.2, τ⟩)
           (Sub.envIdentity M.toModel a.2).symm
-      _ = _ := congrArg applyBody (Split.partitionAssoc w z ρ)
+      _ = _ := congrArg applyBody (Cover.splitAssoc w z ρ)
+
+/-- Dropping the result releases precisely the producer-only inputs. -/
+theorem Command.cutDrop (M : LawfulModel L) (p : Producer L A Γ) (w : Cover Γ Δ Θ)
+    (d : Command L D Δ) (ρ : Env M.ValBase Θ) :
+    M.Rel ((Command.cut p w (.drop d)).eval M.toModel ρ)
+      (d.eval M.toModel (w.thinRight.select ρ)) := by
+  rw [w.selectRight]
+  exact M.refl _
+
+private theorem selectEval {Ξ : Ctx L.Base} (M : Model L)
+    (p : Producer L A Γ) (w : Cover Γ Δ Θ) (i : Thin Ξ Δ) (k : Consumer L A D Ξ)
+    (ρ : Env M.ValBase Θ) :
+    let u := selectArm p w i k
+    u.term.eval M (u.thin.select ρ) =
+      k.eval M (i.select (w.split ρ).2) (p.eval M (w.split ρ).1) :=
+  congrArg (fun r : Env M.ValBase Γ × Env M.ValBase Ξ => k.eval M r.2 (p.eval M r.1))
+    (w.selectThinR i ρ)
 
 theorem Command.reduceSound (M : LawfulModel L) (d : Command L D Γ) (ρ : Env M.ValBase Γ) :
-    M.Rel (d.eval M.toModel ρ) (d.reduce.eval M.toModel ρ) := by
+    M.Rel (d.eval M.toModel ρ) (d.reduce.term.eval M.toModel (d.reduce.thin.select ρ)) := by
   cases d with
-  | join | perform => exact M.refl _
+  | join | perform =>
+    dsimp only [reduce, Thinned.full]
+    rw [Thin.selectId]
+    exact M.refl _
   | cut p w k =>
-    cases p with
-    | prim => exact M.refl _
-    | unit =>
-      cases k with
-      | drop d => exact M.ofEq (unitSound M.toModel d _ _ ρ (Split.partitionEmptyLeft w ρ))
-      | muTilde d => exact letSound M .unit w d ρ
-      | covar | dup => exact M.refl _
-    | pair p v q =>
-      cases k with
-      | split d => exact tensorSound M p v q w d ρ
-      | muTilde d => exact letSound M (.pair p v q) w d ρ
-      | covar | dup | drop => exact M.refl _
-    | var | inl | inr =>
-      cases k with
-      | muTilde d => exact letSound M _ w d ρ
-      | _ => exact M.refl _
+    cases k with
+    | drop d => exact Command.cutDrop M p w d ρ
+    | muTilde d =>
+      dsimp only [reduce, Thinned.full]
+      rw [Thin.selectId]
+      exact letSound M p w d ρ
+    | covar =>
+      dsimp only [reduce, Thinned.full]
+      rw [Thin.selectId]
+      exact M.refl _
+    | split d =>
+      cases p with
+      | var | prim =>
+        dsimp only [reduce, Thinned.full]
+        rw [Thin.selectId]
+        exact M.refl _
+      | pair x v y =>
+        change M.Rel _ ((splitCut x v y w d).eval M.toModel ((Thin.id Γ).select ρ))
+        rw [Thin.selectId]
+        exact tensorSound M x v y w d ρ
+    | caseSum l v r =>
+      cases p with
+      | var | prim =>
+        dsimp only [reduce, Thinned.full]
+        rw [Thin.selectId]
+        exact M.refl _
+      | inl x =>
+        have e := selectEval M.toModel x w v.thinLeft l ρ
+        rw [Cover.selectLeft] at e
+        exact M.ofEq e.symm
+      | inr y =>
+        have e := selectEval M.toModel y w v.thinRight r ρ
+        rw [Cover.selectRight] at e
+        exact M.ofEq e.symm
 
 /-! ## Verification at a pure cut -/
 
@@ -842,14 +868,14 @@ variable (V : L.Base → Type v) (ops : PureOp L V)
 
 /-- Restrict the general rewrite to pure endpoints. The free model records
 the actual exit, so the postcondition can distinguish repeated payload types. -/
-def Command.reduceVerified (d : Command L D Γ) (h : d.isPure) (hr : d.reduce.isPure)
+def Command.reduceVerified (d : Command L D Γ) (h : d.isPure) (hr : d.reduce.term.isPure)
     {S : Container.DepPoly.{_, _, a, b} (interaction V D Γ)}
     (good : Container.Evidence S (d.runPure V ops h)) :
-    Container.Evidence S (d.reduce.runPure V ops hr) :=
+    Container.Evidence S (fun ρ => d.reduce.term.runPure V ops hr (d.reduce.thin.select ρ)) :=
   let M := LawfulModel.free L V ops
   Container.Evidence.reindex (fun ρ => Container.Free.Agreement.pureEq (C := Eff L V)
     (M.trans (M.symm (d.evalRunPure M h ρ))
-      (M.trans (d.reduceSound M ρ) (d.reduce.evalRunPure M hr ρ)))) good
+      (M.trans (d.reduceSound M ρ) (d.reduce.term.evalRunPure M hr (d.reduce.thin.select ρ))))) good
 
 /-- Reuse dependent evidence at the same admission when both fillings
 return the very same exit and payload. Reconstruction supplies purity
@@ -865,22 +891,22 @@ def Command.refill {X : Type x} {K : X → Command L D Γ} {d : Command L D Γ}
   obtain ⟨original, rfl⟩ := f
   exact fun ρ h => Eq.rec (motive := fun z _ => S.Post ρ h z) (good ρ h) (same ρ h)
 
-def Consumer.lens (k : Consumer L A D Δ) (hk : k.isPure) (w : Split Γ Δ Θ) :
+def Consumer.lens (k : Consumer L A D Δ) (hk : k.isPure) (w : Cover Γ Δ Θ) :
     Container.Hom (interaction V D Θ) (valueInteraction V A Γ) where
-  shape ρ := (w.partition ρ).1
-  position ρ := k.runPure V ops hk (w.partition ρ).2
+  shape ρ := (w.split ρ).1
+  position ρ := k.runPure V ops hk (w.split ρ).2
 
-theorem Consumer.runCut (k : Consumer L A D Δ) (hk : k.isPure) (w : Split Γ Δ Θ)
+theorem Consumer.runCut (k : Consumer L A D Δ) (hk : k.isPure) (w : Cover Γ Δ Θ)
     (p : Producer L A Γ) :
     (k.lens V ops hk w).run (p.evalVal V ops) =
       (Command.cut p w k).runPure V ops hk := rfl
 
-abbrev Consumer.Accepts (k : Consumer L A D Δ) (hk : k.isPure) (w : Split Γ Δ Θ)
+abbrev Consumer.Accepts (k : Consumer L A D Δ) (hk : k.isPure) (w : Cover Γ Δ Θ)
     (P : Container.DepPoly.{_, _, i, j} (valueInteraction V A Γ))
     (S : Container.DepPoly.{_, _, a, b} (interaction V D Θ)) :=
   (k.lens V ops hk w).Lift S P
 
-/-- Each extension supplies the same split to the verification and the cut.
+/-- Each extension supplies the same cover to the verification and the cut.
 The admission can depend on the ambient inputs but not on a future reply. -/
 def Producer.verifyCut (p : Producer L A Γ) :
     PRSA.DWand (fun Θ (s : (Producer L A ∗ (fun Δ => Consumer L A D Δ)) Θ) =>
@@ -944,9 +970,8 @@ mutual
       let a := r A i
       .muTilde (.cut a.2.1 (.left .nil) (.covar a.2.2))
     | _, _, _, _, .muTilde d, r => .muTilde (d.route r)
-    | _, _, _, _, .dup d, r => .dup (d.route r)
     | _, _, _, _, .drop d, r => .drop (d.route r)
-    | _, _, _, _, .caseSum l h, r => .caseSum (l.route r) (h.route r)
+    | _, _, _, _, .caseSum l w h, r => .caseSum (l.route r) w (h.route r)
     | _, _, _, _, .split d, r => .split (d.route r)
 
   def Command.route : {D Γ E : Ctx L.Base} →
@@ -986,12 +1011,11 @@ mutual
       rw [Route.sendInject]
       exact M.refl _
     | _, _, _, _, .muTilde d, r, ρ, x => d.evalRoute M r ⟨x, ρ⟩
-    | _, _, _, _, .dup d, r, ρ, x => d.evalRoute M r ⟨x, x, ρ⟩
     | _, _, _, _, .drop d, r, ρ, _ => d.evalRoute M r ρ
-    | _, _, _, _, .caseSum l h, r, ρ, x => by
+    | _, _, _, _, .caseSum l w h, r, ρ, x => by
       cases x with
-      | inl a => exact l.evalRoute M r ρ a
-      | inr b => exact h.evalRoute M r ρ b
+      | inl a => exact l.evalRoute M r (w.split ρ).1 a
+      | inr b => exact h.evalRoute M r (w.split ρ).2 b
     | _, _, _, _, .split d, r, ρ, x => d.evalRoute M r ⟨x.1, x.2, ρ⟩
 
   theorem Command.evalRoute (M : LawfulModel L) : {D Γ E : Ctx L.Base} →
@@ -999,13 +1023,13 @@ mutual
       M.Rel ((d.route r).eval M.toModel ρ)
         (M.bind (d.eval M.toModel ρ) (fun z => M.ret (r.send M.toModel z)))
     | _, _, _, .cut p w k, r, ρ =>
-      let e := w.partition ρ
+      let e := w.split ρ
       k.evalRoute M r e.2 (p.eval M.toModel e.1)
     | _, _, _, .join d w k, r, ρ =>
-      let e := w.partition ρ
+      let e := w.split ρ
       resumeRoute M r (d.evalRoute M (r.lift _) e.1) (k.evalRoute M r e.2)
     | _, _, _, .perform op p w k, r, ρ =>
-      let e := w.partition ρ
+      let e := w.split ρ
       M.trans (M.effOpCongr op (p.eval M.toModel e.1) (k.evalRoute M r e.2))
         (M.symm (M.effOpBind op _ _ _))
 end
@@ -1014,21 +1038,21 @@ end
 
 variable {Ξ : Ctx L.Base}
 
-/-- Remove a cut's empty consumer support from the following split. -/
-def splice {Base : Type s} {X Y Z W : Ctx Base} (w : Split X [] Y) (z : Split Y Z W) :
-    Split X Z W :=
-  Eq.rec (motive := fun Γ _ => Split Γ Z W) z (Split.emptyRightInv w).symm
+/-- Remove a cut's empty consumer support from the following cover. -/
+def splice {Base : Type s} {X Y Z W : Ctx Base} (w : Cover X [] Y) (z : Cover Y Z W) :
+    Cover X Z W :=
+  Eq.rec (motive := fun Γ _ => Cover Γ Z W) z (Cover.emptyRightInv w).symm
 
-private theorem splicePartition (M : LawfulModel L) (w : Split Γ [] Θ) (z : Split Θ Δ Ω) (ρ : Env M.ValBase Ω) :
-    ((w.partition (z.partition ρ).1).1, (z.partition ρ).2) = (splice w z).partition ρ := by
-  have h := Split.partitionEmptyRight w (z.partition ρ).1
+private theorem splicePartition (M : LawfulModel L) (w : Cover Γ [] Θ) (z : Cover Θ Δ Ω) (ρ : Env M.ValBase Ω) :
+    ((w.split (z.split ρ).1).1, (z.split ρ).2) = (splice w z).split ρ := by
+  have h := Cover.splitEmptyRight w (z.split ρ).1
   unfold splice
-  generalize Split.emptyRightInv w = e at *
+  generalize Cover.emptyRightInv w = e at *
   cases e
-  exact congrArg (fun v => (v, (z.partition ρ).2)) h
+  exact congrArg (fun v => (v, (z.split ρ).2)) h
 
 /-- Resuming at the bound exit feeds the producer directly to the handler. -/
-theorem Command.joinBeta (M : LawfulModel L) (p : Producer L A Γ) (w : Split Γ [] Θ) (z : Split Θ Δ Ω)
+theorem Command.joinBeta (M : LawfulModel L) (p : Producer L A Γ) (w : Cover Γ [] Θ) (z : Cover Θ Δ Ω)
     (k : Consumer L A D Δ) (ρ : Env M.ValBase Ω) :
     M.Rel ((Command.join (.cut p w (.covar .here)) z k).eval M.toModel ρ)
       ((Command.cut p (splice w z) k).eval M.toModel ρ) := by
@@ -1036,69 +1060,59 @@ theorem Command.joinBeta (M : LawfulModel L) (p : Producer L A Γ) (w : Split Γ
   have h := congrArg applyK (splicePartition M w z ρ)
   exact M.trans (M.retBind _ _) (M.ofEq h)
 
-/-- Drop each unused occurrence before forwarding control. -/
-def dispose (L : Sig) {D : Ctx L.Base} : (Γ : Ctx L.Base) → Command L (.one :: D) Γ
-  | [] => .cut .unit .nil (.covar .here)
-  | _ :: Γ => .cut .var (.left (Split.allRight Γ)) (.drop (dispose L Γ))
-
-private theorem disposeEval (M : Model L) {D : Ctx L.Base} (Γ : Ctx L.Base)
-    (ρ : Env M.ValBase Γ) :
-    (dispose L (D := D) Γ).eval M ρ = M.ret (.inl ⟨⟩) := by
-  induction Γ with
-  | nil => rfl
-  | cons _ _ ih => exact ih _
-
-def disposeRight (z : Split Θ Δ Ω) (d : Command L D Θ) : Command L D Ω :=
-  .join (dispose L Δ) z.flip (.drop d)
-
-theorem disposeRightEval (M : LawfulModel L) (z : Split Θ Δ Ω) (d : Command L D Θ)
-    (ρ : Env M.ValBase Ω) :
-    M.Rel ((disposeRight z d).eval M.toModel ρ) (d.eval M.toModel (z.partition ρ).1) := by
-  dsimp only [disposeRight, Command.eval, resume]
-  rw [disposeEval, Split.partitionFlip]
-  exact M.retBind _ _
-
+/-- An outer exit skips the handler and all its private inputs. -/
 theorem Command.joinBypass (M : LawfulModel L) (p : Producer L B Γ) (i : Elem B D)
-    (w : Split Γ [] Θ) (z : Split Θ Δ Ω) (k : Consumer L A D Δ)
+    (w : Cover Γ [] Θ) (z : Cover Θ Δ Ω) (k : Consumer L A D Δ)
     (ρ : Env M.ValBase Ω) :
     M.Rel ((Command.join (.cut p w (.covar (.there i))) z k).eval M.toModel ρ)
-      ((disposeRight z (.cut p w (.covar i))).eval M.toModel ρ) :=
-  M.trans (M.retBind _ _) (M.symm (disposeRightEval M z (.cut p w (.covar i)) ρ))
+      ((Command.cut p w (.covar i)).eval M.toModel (z.thinLeft.select ρ)) := by
+  rw [z.selectLeft]
+  exact M.retBind _ _
 
 /-- Bind the head exit of a consumer, retaining the inputs of both handlers. -/
-def Consumer.follow (k : Consumer L A (B :: D) Γ) (w : Split Γ Δ Θ)
+def Consumer.follow (k : Consumer L A (B :: D) Γ) (w : Cover Γ Δ Θ)
     (h : Consumer L B D Δ) : Consumer L A D Θ :=
-  .muTilde (.join (.cut .var (.left (Split.allRight Γ)) k) (.left w) h)
+  .muTilde (.join (.cut .var (.left (Cover.allRight Γ)) k) (.left w) h)
 
-theorem Consumer.evalFollow (M : Model L) (k : Consumer L A (B :: D) Γ) (w : Split Γ Δ Θ)
+theorem Consumer.evalFollow (M : Model L) (k : Consumer L A (B :: D) Γ) (w : Cover Γ Δ Θ)
     (h : Consumer L B D Δ) (ρ : Env M.ValBase Θ) (a : Val M.ValBase A) :
     (k.follow w h).eval M ρ a =
-      resume M (k.eval M (w.partition ρ).1 a) (h.eval M (w.partition ρ).2) := by
-  dsimp only [follow, Consumer.eval, Command.eval, Split.partition]
-  rw [Split.partitionAllRight]
+      resume M (k.eval M (w.split ρ).1 a) (h.eval M (w.split ρ).2) := by
+  dsimp only [follow, Consumer.eval, Command.eval, Cover.split]
+  rw [Cover.splitAllRight]
   rfl
 
-/-- Splitting a shared tail across both alternatives preserves every exit
-and request. The split among the three input contexts is reassociated once. -/
-theorem Command.joinCase (M : LawfulModel L) (p : Producer L (.sum A B) Γ) (w : Split Γ Δ Θ)
-    (l : Consumer L A (R :: D) Δ) (r : Consumer L B (R :: D) Δ)
-    (z : Split Θ Ξ Ω) (k : Consumer L R D Ξ) (ρ : Env M.ValBase Ω) :
-    let a := Split.disjoint.assoc w z
-    M.Rel ((Command.join (.cut p w (.caseSum l r)) z k).eval M.toModel ρ)
-      ((Command.cut p a.2.1 (.caseSum (l.follow a.2.2 k) (r.follow a.2.2 k))).eval M.toModel ρ) := by
-  let a := Split.disjoint.assoc w z
-  let b := a.2.1.partition ρ
+/-- Distribute the same handler into both arms, sharing its inputs with
+each arm's actual support. The arms can use different inputs. -/
+theorem Command.joinCase (M : LawfulModel L) {U W : Ctx L.Base}
+    (p : Producer L (.sum A B) Γ) (w : Cover Γ Δ Θ)
+    (l : Consumer L A (R :: D) U) (v : Cover U W Δ) (r : Consumer L B (R :: D) W)
+    (z : Cover Θ Ξ Ω) (k : Consumer L R D Ξ) (ρ : Env M.ValBase Ω) :
+    let a := w.assoc z
+    let b := a.2.2.flip.distribute v
+    M.Rel ((Command.join (.cut p w (.caseSum l v r)) z k).eval M.toModel ρ)
+      ((Command.cut p a.2.1 (.caseSum (l.follow b.2.2.1.flip k) b.2.2.2.2
+        (r.follow b.2.2.2.1.flip k))).eval M.toModel ρ) := by
+  let a := w.assoc z
+  let t := a.2.1.split ρ
   let execute := fun x : Env M.ValBase Γ × Env M.ValBase Δ × Env M.ValBase Ξ =>
-    resume M.toModel ((l.caseSum r).eval M.toModel x.2.1 (p.eval M.toModel x.1)) (k.eval M.toModel x.2.2)
-  have e : execute ((w.partition (z.partition ρ).1).1, (w.partition (z.partition ρ).1).2,
-      (z.partition ρ).2) = execute (b.1, (a.2.2.partition b.2).1, (a.2.2.partition b.2).2) :=
-    congrArg execute (Split.partitionAssoc w z ρ)
-  change M.Rel (execute ((w.partition (z.partition ρ).1).1, (w.partition (z.partition ρ).1).2,
-      (z.partition ρ).2)) ((Consumer.caseSum (l.follow a.2.2 k)
-    (r.follow a.2.2 k)).eval M.toModel b.2 (p.eval M.toModel b.1))
-  rw [e]
-  dsimp only [execute]
-  cases p.eval M.toModel b.1 <;> dsimp only [Consumer.eval, Sum.elim] <;> rw [Consumer.evalFollow] <;> exact M.refl _
+    resume M.toModel ((l.caseSum v r).eval M.toModel x.2.1 (p.eval M.toModel x.1)) (k.eval M.toModel x.2.2)
+  apply M.ofEq
+  refine Eq.trans (congrArg execute (w.splitAssoc z ρ)) ?_
+  have e := a.2.2.flip.splitDistribute v t.2
+  rw [Cover.splitFlip] at e
+  dsimp only [execute, Consumer.eval, Command.eval]
+  cases p.eval M.toModel (a.2.1.split ρ).1 with
+  | inl x =>
+    dsimp only [Sum.elim]
+    rw [Consumer.evalFollow, Cover.splitFlip]
+    exact congrArg (fun pair : Env M.ValBase Ξ × Env M.ValBase U =>
+      resume M.toModel (l.eval M.toModel pair.2 x) (k.eval M.toModel pair.1)) (congrArg Prod.fst e)
+  | inr y =>
+    dsimp only [Sum.elim]
+    rw [Consumer.evalFollow, Cover.splitFlip]
+    exact congrArg (fun pair : Env M.ValBase Ξ × Env M.ValBase W =>
+      resume M.toModel (r.eval M.toModel pair.2 y) (k.eval M.toModel pair.1)) (congrArg Prod.snd e)
 
 /-- Tag the two exits handled by successive joins. Later exits stay distinct. -/
 def Route.pack : Route L (A :: B :: D) (.sum A B :: D)
@@ -1106,27 +1120,11 @@ def Route.pack : Route L (A :: B :: D) (.sum A B :: D)
   | _, .there .here => ⟨_, .inr .var, .here⟩
   | _, .there (.there i) => ⟨_, .var, .there i⟩
 
-
-private def bypass (w : Split Γ Δ Θ) (k : Consumer L B D Δ) : Consumer L B D Θ :=
-  .muTilde (.join (dispose L Γ) (.right w)
-    (.drop (.cut .var (.left (Split.allRight Δ)) k)))
-
-private theorem bypassEval (M : LawfulModel L) (w : Split Γ Δ Θ) (k : Consumer L B D Δ)
-    (ρ : Env M.ValBase Θ) (x : Val M.ValBase B) :
-    M.Rel ((bypass w k).eval M.toModel ρ x) (k.eval M.toModel (w.partition ρ).2 x) := by
-  dsimp only [bypass, Consumer.eval, Command.eval, Split.partition, resume]
-  rw [disposeEval]
-  refine M.trans (M.retBind _ _) ?_
-  dsimp only [Sum.elim, Consumer.eval, Command.eval, Split.partition]
-  rw [Split.partitionAllRight]
-  exact M.refl _
-
 /-- Dispatch both local exits. A direct jump to the second one must reach h
 even when k never executes. -/
-def Consumer.cascade (k : Consumer L A (B :: D) Γ) (w : Split Γ Δ Θ)
+def Consumer.cascade (k : Consumer L A (B :: D) Γ) (w : Cover Γ Δ Θ)
     (h : Consumer L B D Δ) : Consumer L (.sum A B) D Θ :=
-  .caseSum (k.follow w h) (bypass w h)
-
+  .caseSum (k.follow w h) w.thinRight.cover h
 
 private theorem sendPack (M : Model L) (z : ExitVal M.ValBase D) :
     Route.send M (Route.pack (A := A) (B := B)) (.inr (.inr z)) = Sum.inr z := by
@@ -1148,13 +1146,15 @@ private theorem sendPack (M : Model L) (z : ExitVal M.ValBase D) :
     (congrArg Sum.inr (identity D z))
 
 private theorem cascadeRun (M : LawfulModel L) (k : Consumer L A (B :: D) Γ)
-    (w : Split Γ Δ Θ) (h : Consumer L B D Δ) (ρ : Env M.ValBase Θ)
+    (w : Cover Γ Δ Θ) (h : Consumer L B D Δ) (ρ : Env M.ValBase Θ)
     (x : M.Comp (ExitVal M.ValBase (A :: B :: D)))
     {y : M.Comp (ExitVal M.ValBase (.sum A B :: D))}
     (e : M.Rel y (M.bind x (fun z => M.ret (Route.pack.send M.toModel z)))) :
-    M.Rel (resume M.toModel (resume M.toModel x (k.eval M.toModel (w.partition ρ).1))
-        (h.eval M.toModel (w.partition ρ).2))
+    M.Rel (resume M.toModel (resume M.toModel x (k.eval M.toModel (w.split ρ).1))
+        (h.eval M.toModel (w.split ρ).2))
       (resume M.toModel y ((k.cascade w h).eval M.toModel ρ)) := by
+  dsimp only [Consumer.cascade, Consumer.eval]
+  rw [Thin.splitCover, Cover.selectRight]
   unfold resume
   refine M.trans (M.bindAssoc _ _ _) (M.symm (M.trans (M.bindCongr e (fun _ => M.refl _))
     (M.trans (M.bindAssoc _ _ _) ?_)))
@@ -1166,25 +1166,25 @@ private theorem cascadeRun (M : LawfulModel L) (k : Consumer L A (B :: D) Γ)
   | inr z =>
     refine M.trans ?_ (M.symm (M.retBind _ _))
     cases z with
-    | inl b => exact bypassEval M w h ρ b
+    | inl b => exact M.refl _
     | inr z =>
       rw [sendPack]
       exact M.refl _
 
 /-- Reassociate two joins by moving the second inside the first handler.
 The tagged bypass arm accounts for direct jumps from d to the second handler. -/
-theorem Command.joinAssoc (M : LawfulModel L) (d : Command L (A :: B :: D) Γ) (w : Split Γ Δ Θ)
-    (k : Consumer L A (B :: D) Δ) (z : Split Θ Ξ Ω) (h : Consumer L B D Ξ) (ρ : Env M.ValBase Ω) :
-    let a := Split.disjoint.assoc w z
+theorem Command.joinAssoc (M : LawfulModel L) (d : Command L (A :: B :: D) Γ) (w : Cover Γ Δ Θ)
+    (k : Consumer L A (B :: D) Δ) (z : Cover Θ Ξ Ω) (h : Consumer L B D Ξ) (ρ : Env M.ValBase Ω) :
+    let a := Cover.overlapping.assoc w z
     M.Rel ((Command.join (.join d w k) z h).eval M.toModel ρ)
       ((Command.join (d.route Route.pack) a.2.1 (k.cascade a.2.2 h)).eval M.toModel ρ) := by
-  let a := Split.disjoint.assoc w z
-  let b := a.2.1.partition ρ
+  let a := Cover.overlapping.assoc w z
+  let b := a.2.1.split ρ
   let execute := fun x : Env M.ValBase Γ × Env M.ValBase Δ × Env M.ValBase Ξ =>
     resume M.toModel (resume M.toModel (d.eval M.toModel x.1) (k.eval M.toModel x.2.1)) (h.eval M.toModel x.2.2)
-  change M.Rel (execute ((w.partition (z.partition ρ).1).1, (w.partition (z.partition ρ).1).2,
-      (z.partition ρ).2)) _
-  rw [Split.partitionAssoc w z ρ]
+  change M.Rel (execute ((w.split (z.split ρ).1).1, (w.split (z.split ρ).1).2,
+      (z.split ρ).2)) _
+  rw [Cover.splitAssoc w z ρ]
   exact cascadeRun M k a.2.2 h b.2 (d.eval M.toModel b.1) (d.evalRoute M Route.pack b.1)
 
 
@@ -1235,114 +1235,109 @@ section Rewrites
 variable {L : Sig.{s,p,e}} {A B C E T : Ty L.Base} {Γ Δ Θ Ω Ξ D : Ctx L.Base}
   (M : LawfulModel.{s,p,e,v,c} L)
 
-/-- Discarding the output of a pure producer has the same behavior as
-discarding its inputs, even if it contains primitive computations. -/
-theorem Command.cutDrop (p : Producer L A Γ) (w : Split Γ Δ Θ) (d : Command L D Δ)
-    (ρ : Env M.ValBase Θ) :
-    M.Rel ((Command.cut p w (.drop d)).eval M.toModel ρ)
-      ((disposeRight w.flip d).eval M.toModel ρ) := by
-  have h := disposeRightEval M w.flip d ρ
-  rw [Split.partitionFlip] at h
-  exact M.symm h
-
 /-- Expose the outer primitive and its consumer as a join handler. The
 producer to its left can now be replaced by a branch with several callers. -/
-theorem Command.tailPeel (f : L.Pure A B) (p : Producer L A Γ) (w : Split Γ Δ Θ)
+theorem Command.tailPeel (f : L.Pure A B) (p : Producer L A Γ) (w : Cover Γ Δ Θ)
     (k : Consumer L B D Δ) (ρ : Env M.ValBase Θ) :
     M.Rel ((Command.cut (.prim f p) w k).eval M.toModel ρ)
-      ((Command.join (.cut p (Split.allRight Γ).flip (.covar .here)) w
-        (.muTilde (.cut (.prim f .var) (.left (Split.allRight Δ)) k))).eval M.toModel ρ) := by
-  dsimp only [Command.eval, Consumer.eval, Split.partition]
-  rw [Split.partitionFlip, Split.partitionAllRight]
+      ((Command.join (.cut p (Cover.allRight Γ).flip (.covar .here)) w
+        (.muTilde (.cut (.prim f .var) (.left (Cover.allRight Δ)) k))).eval M.toModel ρ) := by
+  dsimp only [Command.eval, Consumer.eval, Cover.split]
+  rw [Cover.splitFlip, Cover.splitAllRight]
   apply M.symm
   apply M.trans (M.retBind _ _)
   dsimp only [Sum.elim]
-  rw [Split.partitionAllRight]
+  rw [Cover.splitAllRight]
   exact M.refl _
 
 /-- Exchange the offered value with the first retained input. Routing at
 the boundary leaves the body of the consumer untouched. -/
 def Consumer.turn (k : Consumer L A D (B :: Γ)) : Consumer L B D (A :: Γ) :=
-  .muTilde (.cut .var (.right (.left (Split.allRight Γ))) k)
+  .muTilde (.cut .var (.right (.left (Cover.allRight Γ))) k)
 
 private theorem Consumer.evalTurn (N : Model L) (k : Consumer L A D (B :: Γ))
     (ρ : Env N.ValBase Γ) (a : Val N.ValBase A) (b : Val N.ValBase B) :
     k.turn.eval N ⟨a, ρ⟩ b = k.eval N ⟨b, ρ⟩ a := by
-  dsimp only [turn, Consumer.eval, Command.eval, Split.partition]
-  rw [Split.partitionAllRight]
+  dsimp only [turn, Consumer.eval, Command.eval, Cover.split]
+  rw [Cover.splitAllRight]
   rfl
 
 /-- Compute the first retained input inside the selected alternative. -/
 def Consumer.sinkPure (k : Consumer L A D (T :: Ξ)) (p : Producer L T Γ)
-    (w : Split Γ Ξ Θ) : Consumer L A D Θ :=
+    (w : Cover Γ Ξ Θ) : Consumer L A D Θ :=
   .muTilde (.cut p (.right w) k.turn)
 
 /-- A cut before a branch shares one pure computation between the arms.
 Sinking duplicates syntax, so the optimizer chooses the direction. -/
-theorem Command.cutCase (p : Producer L T Γ) (w : Split Γ Θ Ω)
-    (q : Producer L (.sum A B) Δ) (z : Split Δ Ξ Θ)
+theorem Command.cutCase (p : Producer L T Γ) (w : Cover Γ Θ Ω)
+    (q : Producer L (.sum A B) Δ) (z : Cover Δ Ξ Θ)
     (l : Consumer L A D (T :: Ξ)) (r : Consumer L B D (T :: Ξ)) (ρ : Env M.ValBase Ω) :
     let a := w.swapOuter z
-    M.Rel ((Command.cut p w (.muTilde (.cut q (.right z) (.caseSum l r)))).eval M.toModel ρ)
-      ((Command.cut q a.2.1 (.caseSum (l.sinkPure p a.2.2) (r.sinkPure p a.2.2))).eval
+    M.Rel ((Command.cut p w (.muTilde (.cut q (.right z) (.caseSum l (.diag _) r)))).eval M.toModel ρ)
+      ((Command.cut q a.2.1 (.caseSum (l.sinkPure p a.2.2) (.diag _) (r.sinkPure p a.2.2))).eval
         M.toModel ρ) := by
   let a := w.swapOuter z
-  let b := a.2.1.partition ρ
+  let b := a.2.1.split ρ
   let run := fun x : Env M.ValBase Γ × Env M.ValBase Δ × Env M.ValBase Ξ =>
-    (l.caseSum r).eval M.toModel ⟨p.eval M.toModel x.1, x.2.2⟩ (q.eval M.toModel x.2.1)
+    (l.caseSum (.diag _) r).eval M.toModel ⟨p.eval M.toModel x.1, x.2.2⟩ (q.eval M.toModel x.2.1)
   apply M.ofEq
-  change run ((w.partition ρ).1, (z.partition (w.partition ρ).2).1,
-    (z.partition (w.partition ρ).2).2) =
-    ((l.sinkPure p a.2.2).caseSum (r.sinkPure p a.2.2)).eval M.toModel b.2 (q.eval M.toModel b.1)
-  rw [Split.partitionSwapOuter w z ρ]
-  dsimp only [run]
+  change run ((w.split ρ).1, (z.split (w.split ρ).2).1,
+    (z.split (w.split ρ).2).2) =
+    ((l.sinkPure p a.2.2).caseSum (.diag _) (r.sinkPure p a.2.2)).eval M.toModel b.2 (q.eval M.toModel b.1)
+  rw [Cover.splitSwapOuter w z ρ]
+  dsimp only [run, Consumer.eval]
+  rw [Cover.splitDiag, Cover.splitDiag]
   cases q.eval M.toModel b.1 <;> exact (Consumer.evalTurn _ _ _ _ _).symm
 
 /-- Exchange two independent discriminants. Each of the four consumers
 still receives its branch payloads in the original order. -/
-theorem Command.caseComm (p : Producer L (.sum A B) Γ) (w : Split Γ Θ Ω)
-    (q : Producer L (.sum C E) Δ) (z : Split Δ Ξ Θ)
+theorem Command.caseComm (p : Producer L (.sum A B) Γ) (w : Cover Γ Θ Ω)
+    (q : Producer L (.sum C E) Δ) (z : Cover Δ Ξ Θ)
     (ll : Consumer L C D (A :: Ξ)) (lr : Consumer L E D (A :: Ξ))
     (rl : Consumer L C D (B :: Ξ)) (rr : Consumer L E D (B :: Ξ)) (ρ : Env M.ValBase Ω) :
     let a := w.swapOuter z
     M.Rel ((Command.cut p w (.caseSum
-      (.muTilde (.cut q (.right z) (.caseSum ll lr)))
-      (.muTilde (.cut q (.right z) (.caseSum rl rr))))).eval M.toModel ρ)
+      (.muTilde (.cut q (.right z) (.caseSum ll (.diag _) lr)))
+      (.diag _) (.muTilde (.cut q (.right z) (.caseSum rl (.diag _) rr))))).eval M.toModel ρ)
       ((Command.cut q a.2.1 (.caseSum
-        (.muTilde (.cut p (.right a.2.2) (.caseSum ll.turn rl.turn)))
-        (.muTilde (.cut p (.right a.2.2) (.caseSum lr.turn rr.turn))))).eval M.toModel ρ) := by
+        (.muTilde (.cut p (.right a.2.2) (.caseSum ll.turn (.diag _) rl.turn)))
+        (.diag _) (.muTilde (.cut p (.right a.2.2) (.caseSum lr.turn (.diag _) rr.turn))))).eval M.toModel ρ) := by
   let a := w.swapOuter z
-  let b := a.2.1.partition ρ
-  let c := a.2.2.partition b.2
+  let b := a.2.1.split ρ
+  let c := a.2.2.split b.2
   let run := fun x : Env M.ValBase Γ × Env M.ValBase Δ × Env M.ValBase Ξ =>
     Sum.elim
-      (fun u => (ll.caseSum lr).eval M.toModel ⟨u, x.2.2⟩ (q.eval M.toModel x.2.1))
-      (fun u => (rl.caseSum rr).eval M.toModel ⟨u, x.2.2⟩ (q.eval M.toModel x.2.1))
+      (fun u => (ll.caseSum (.diag _) lr).eval M.toModel ⟨u, x.2.2⟩ (q.eval M.toModel x.2.1))
+      (fun u => (rl.caseSum (.diag _) rr).eval M.toModel ⟨u, x.2.2⟩ (q.eval M.toModel x.2.1))
       (p.eval M.toModel x.1)
   apply M.ofEq
-  refine Eq.trans ?_ (Eq.trans (congrArg run (Split.partitionSwapOuter w z ρ)) ?_)
+  refine Eq.trans ?_ (Eq.trans (congrArg run (Cover.splitSwapOuter w z ρ)) ?_)
   · dsimp only [run, Command.eval, Consumer.eval]
-    cases p.eval M.toModel (w.partition ρ).1 <;> rfl
-  · dsimp only [run, Command.eval, Consumer.eval, Split.partition]
+    rw [Cover.splitDiag]
+    cases p.eval M.toModel (w.split ρ).1 <;> rfl
+  · dsimp only [run, Command.eval, Consumer.eval, Cover.split]
+    rw [Cover.splitDiag]
     cases q.eval M.toModel b.1 <;> cases p.eval M.toModel c.1 <;>
+      dsimp only [Sum.elim] <;> rw [Cover.splitDiag, Cover.splitDiag] <;>
       exact (Consumer.evalTurn _ _ _ _ _).symm
 
-/-- Starting with the splits in the distributed term, reconstruct one
-shared handler and its split from the whole branching computation. -/
-theorem Command.factorJoin (p : Producer L (.sum A B) Γ) (w : Split Γ Θ Ω)
+/-- Starting with the covers in the distributed term, reconstruct one
+shared handler and its cover from the whole branching computation. -/
+theorem Command.factorJoin (p : Producer L (.sum A B) Γ) (w : Cover Γ Θ Ω)
     (l : Consumer L A (T :: D) Δ) (r : Consumer L B (T :: D) Δ)
-    (z : Split Δ Ξ Θ) (k : Consumer L T D Ξ) (ρ : Env M.ValBase Ω) :
-    let u := Split.disjoint.assocLeftOuter (fun _ => w) (fun _ => z)
-    let t := Split.disjoint.assocLeftInner (fun _ => w) (fun _ => z)
-    M.Rel ((Command.cut p w (.caseSum (l.follow z k) (r.follow z k))).eval M.toModel ρ)
-      ((Command.join (.cut p u (.caseSum l r)) t k).eval M.toModel ρ) := by
+    (z : Cover Δ Ξ Θ) (k : Consumer L T D Ξ) (ρ : Env M.ValBase Ω) :
+    let u := Cover.overlapping.assocLeftOuter (fun _ => w) (fun _ => z)
+    let t := Cover.overlapping.assocLeftInner (fun _ => w) (fun _ => z)
+    M.Rel ((Command.cut p w (.caseSum (l.follow z k) (.diag _) (r.follow z k))).eval M.toModel ρ)
+      ((Command.join (.cut p u (.caseSum l (.diag _) r)) t k).eval M.toModel ρ) := by
   let run := fun x : Env M.ValBase Γ × Env M.ValBase Δ × Env M.ValBase Ξ =>
-    resume M.toModel ((l.caseSum r).eval M.toModel x.2.1 (p.eval M.toModel x.1))
+    resume M.toModel ((l.caseSum (.diag _) r).eval M.toModel x.2.1 (p.eval M.toModel x.1))
       (k.eval M.toModel x.2.2)
   apply M.ofEq
-  refine Eq.trans ?_ (congrArg run (Split.partitionAssocLeft w z ρ))
-  dsimp only [run, Command.eval]
-  cases p.eval M.toModel (w.partition ρ).1 <;> exact Consumer.evalFollow _ _ _ _ _ _
+  refine Eq.trans ?_ (congrArg run (Cover.splitAssocLeft w z ρ))
+  dsimp only [run, Command.eval, Consumer.eval]
+  rw [Cover.splitDiag, Cover.splitDiag]
+  cases p.eval M.toModel (w.split ρ).1 <;> exact Consumer.evalFollow _ _ _ _ _ _
 
 /-! ## Independence of two effectful steps -/
 
@@ -1354,13 +1349,14 @@ def LawfulModel.Commutes (op₁ : L.Eff A B) (a₁ : Val M.ValBase A)
     M.Rel (M.effOp op₁ a₁ fun b => M.effOp op₂ a₂ (k b))
       (M.effOp op₂ a₂ fun e => M.effOp op₁ a₁ fun b => k b e)
 
-/-- The occurrence splits establish data independence. Reordering effects
+/-- Neither operand depends on the other reply. Both may read one input.
+Reordering effects
 also requires the model's commutation law at the two actual arguments. -/
-theorem Command.performComm (op₁ : L.Eff A B) (p : Producer L A Γ) (w : Split Γ Θ Ω)
-    (op₂ : L.Eff C E) (q : Producer L C Δ) (z : Split Δ Ξ Θ)
+theorem Command.performComm (op₁ : L.Eff A B) (p : Producer L A Γ) (w : Cover Γ Θ Ω)
+    (op₂ : L.Eff C E) (q : Producer L C Δ) (z : Cover Δ Ξ Θ)
     (body : Command L D (E :: B :: Ξ)) (ρ : Env M.ValBase Ω)
-    (comm : M.Commutes op₁ (p.eval M.toModel (w.partition ρ).1)
-      op₂ (q.eval M.toModel (z.partition (w.partition ρ).2).1)) :
+    (comm : M.Commutes op₁ (p.eval M.toModel (w.split ρ).1)
+      op₂ (q.eval M.toModel (z.split (w.split ρ).2).1)) :
     let a := w.swapOuter z
     M.Rel ((Command.perform op₁ p w (.muTilde
       (.perform op₂ q (.right z) (.muTilde body)))).eval M.toModel ρ)
@@ -1371,10 +1367,10 @@ theorem Command.performComm (op₁ : L.Eff A B) (p : Producer L A Γ) (w : Split
     M.effOp op₂ (q.eval M.toModel x.2.1) fun e =>
       M.effOp op₁ (p.eval M.toModel x.1) fun b =>
         (body.subst (Sub.swapTop E B Ξ)).eval M.toModel ⟨b, e, x.2.2⟩
-  refine M.trans (comm (fun b e => body.eval M.toModel ⟨e, b, (z.partition (w.partition ρ).2).2⟩)) ?_
-  refine M.trans ?_ (M.ofEq (congrArg run (Split.partitionSwapOuter w z ρ)))
+  refine M.trans (comm (fun b e => body.eval M.toModel ⟨e, b, (z.split (w.split ρ).2).2⟩)) ?_
+  refine M.trans ?_ (M.ofEq (congrArg run (Cover.splitSwapOuter w z ρ)))
   refine M.effOpCongr _ _ fun e => M.effOpCongr _ _ fun b => ?_
-  have h := body.evalSubst M (Sub.swapTop E B Ξ) ⟨b, e, (z.partition (w.partition ρ).2).2⟩
+  have h := body.evalSubst M (Sub.swapTop E B Ξ) ⟨b, e, (z.split (w.split ρ).2).2⟩
   rw [Sub.envSwapTop] at h
   exact h
 

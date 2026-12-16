@@ -9,7 +9,7 @@ Consider two commands with inputs \([A,A]\) and one exit \([A \otimes A]\). Writ
 ⟨(y,x) | split (u,v). ⟨(v,u) | κ⟩⟩   ↦   ⟨(x,y) | κ⟩
 ```
 
-A caller projecting the first field receives y in the first case and x in the second. Both terms ([`Exchange.program`](../../Sonatina/Checks/Sequent.lean)) use `var` for each input. A split witness in the first pair determines which occurrence supplies each field. Removing the outer cut must preserve that routing.
+A caller projecting the first field receives y in the first case and x in the second. Both terms ([`Exchange.program`](../../Sonatina/Checks/Sequent.lean)) use `var` for each input. A cover in the first pair determines which occurrence supplies each field. Removing the outer cut must preserve that routing.
 
 ## Judgments and rules
 
@@ -33,7 +33,7 @@ For a fixed signature L each judgment is a predicate ([`Pred`](../../Sonatina/Se
 | [`Consumer`](../../Sonatina/Sequent.lean) `L A Δ Γ` | Accept an A and continue with Γ available and exits Δ. |
 | [`Command`](../../Sonatina/Sequent.lean) `L Δ Γ` | Use Γ. On return, select one occurrence in Δ and deliver a value of its type. |
 
-The formation rules below omit L and write `∗` for proof-relevant separating conjunction over inputs. Its [split witness](#how-a-split-routes-occurrences) implements co-de Bruijn binding. Exits are additive. Each control path can select a destination from the same Δ.
+The formation rules below omit L and write `∗` for proof-relevant separating conjunction over inputs. Its [cover](#how-a-split-routes-occurrences) implements co-de Bruijn binding. Exits are additive. Each control path can select a destination from the same Δ.
 
 ```text
 Producer : Ty → Pred Ctx
@@ -49,9 +49,8 @@ prim     : L.Pure A B → Producer A Γ → Producer B Γ
 
 covar    : Elem A Δ → Consumer A Δ []
 muTilde  : Command Δ (A :: Γ) → Consumer A Δ Γ
-dup      : Command Δ (A :: A :: Γ) → Consumer A Δ Γ
 drop     : Command Δ Γ → Consumer A Δ Γ
-caseSum  : Consumer A Δ Γ → Consumer B Δ Γ → Consumer (A ⊕ B) Δ Γ
+caseSum  : (Consumer A Δ ∗ Consumer B Δ) Γ → Consumer (A ⊕ B) Δ Γ
 split    : Command Δ (A :: B :: Γ) → Consumer (A ⊗ B) Δ Γ
 
 cut      : (Producer A ∗ Consumer A Δ) Γ → Command Δ Γ
@@ -63,46 +62,48 @@ A constant [`Producer.const`](../../Sonatina/Sequent.lean) is `prim c unit` for 
 
 ### When do two subterms use the same inputs?
 
-- **Separate inputs.** The singleton support of `var` implements [Rouvoet’s](#sources) `Own [A]`. Each pair, cut, join and request partitions its free occurrences between two children. The body of `muTilde` gains one input. The body of `split` gains both fields in order.
-- **Reusing a value.** [`Consumer.dup`](../../Sonatina/Sequent.lean) evaluates its body with \((x,x,\rho)\). The body can route the two occurrences to different children. [`dupComputed`](../../Sonatina/Checks/Sequent.lean) substitutes a producer, publishes one copy and returns the other. Duplicating a key grants no extra authority over the cell.
-- **Alternative uses.** Both arms of [`Consumer.caseSum`](../../Sonatina/Sequent.lean) have the same Γ and Δ. Only the selected arm receives the retained environment and its own payload. This follows the shared context of [Schuster et al.’s Data-L rule](#sources). A Boolean conditional can use `caseSum (drop l) (drop r)`.
-- **Discarding a value.** [`Consumer.drop`](../../Sonatina/Sequent.lean) ignores the offered value and continues with Γ. Discarding a reply still issues the request. A discarded read ([`HeapUpdate.hiddenRead`](../../Sonatina/Checks/HeapUpdate.lean)) can violate ownership even if the final answer agrees.
+- **Exact supports.** The singleton support of `var` implements [Rouvoet’s](#sources) `Own [A]`. Each pair, cut, join, request and case records whether each input occurs on the left, on the right or on both sides. A term’s support includes all syntactic uses across alternative paths.
+- **Sharing.** [`Cover.both`](../../Sonatina/Binding.lean) supplies one occurrence to both children. [`sharedComputed`](../../Sonatina/Checks/Sequent.lean) substitutes a producer whose result is published and returned. Sharing a key grants no extra authority over its cell.
+- **Alternative uses.** In `caseSum l c r`, c covers the two arm supports. Both arms have the same exits Δ. Only the selected arm receives its payload and its projection of the environment. [`Cover.diag`](../../Sonatina/Binding.lean) recovers the common input context of [Schuster et al.’s Data-L rule](#sources) when the arms use the same occurrences.
+- **Binding.** `muTilde` keeps the offered value as a fresh input. The body of `split` gains both fields in order. [`Consumer.drop`](../../Sonatina/Sequent.lean) ignores the offered value and continues with Γ. Discarding a reply still issues the request. A discarded read ([`HeapUpdate.hiddenRead`](../../Sonatina/Checks/HeapUpdate.lean)) can violate ownership even if the final answer agrees.
 
 ### How does a join bind an exit?
 
-The rule `covar i` needs no free inputs. Its [`Elem`](../../Prelude/Indexed.lean) witness selects an exact exit occurrence ([`cutRetainsExit`](../../Sonatina/Checks/Sequent.lean)). In `join body w k` the split w reserves inputs for k. The body gains a new head exit. With a handler for A and an outer interface `[A,A]`, it has three exits of the same type.
+The rule `covar i` needs no free inputs. Its [`Elem`](../../Prelude/Indexed.lean) witness selects an exact exit occurrence ([`cutRetainsExit`](../../Sonatina/Checks/Sequent.lean)). In `join body w k` the cover w records which inputs k needs, including any shared with the body. The body gains a new head exit. With a handler for A and an outer interface `[A,A]`, it has three exits of the same type.
 
 | Exit selected in `body` | Behavior of the join |
 | --- | --- |
-| `.here` | Run k on the payload and its reserved inputs. |
+| `.here` | Run k on the payload and its projected inputs. |
 | `.there .here` | Skip k and forward the payload to the first outer exit. |
 | `.there (.there .here)` | Skip k and forward the payload to the second outer exit. |
 
-For example, [`Join.program`](../../Sonatina/Checks/Sequent.lean) duplicates a runtime key and reserves one occurrence for the handler. Given an owned key, the body stores and publishes unit. On the local exit ([`Join.handles`](../../Sonatina/Checks/Sequent.lean)), the handler overwrites the cell with x and publishes another input y. On the second outer exit ([`Join.bypasses`](../../Sonatina/Checks/Sequent.lean)), the caller receives x, the cell still contains unit and the log has only the first publication. The [private-write pass](verification.md#private-writes) must account for both possibilities.
+For example, [`Join.program`](../../Sonatina/Checks/Sequent.lean) shares a runtime key between the body and handler. Given an owned key, the body stores and publishes unit. On the local exit ([`Join.handles`](../../Sonatina/Checks/Sequent.lean)), the handler overwrites the cell with x and publishes another input y. On the second outer exit ([`Join.bypasses`](../../Sonatina/Checks/Sequent.lean)), the caller receives x, the cell still contains unit and the log has only the first publication. The [private-write pass](verification.md#private-writes) must account for both possibilities.
 
 A [`Route`](../../Sonatina/Sequent.lean) assigns each exit occurrence a new destination and a pure producer adapting its payload. [`Command.route`](../../Sonatina/Sequent.lean) and [`Consumer.route`](../../Sonatina/Sequent.lean) propagate it to covariables. [`Route.lift`](../../Sonatina/Sequent.lean) keeps local exits fixed under joins. [`Route.head`](../../Sonatina/Sequent.lean) embeds `[A]` into `A :: Δ` so a single-exit command can serve as a join body. The [owned update](verification.md#lowering-an-owned-update) uses this to run a branching command before storing its result.
 
 ## How a split routes occurrences
 
-A [`Split`](../../Sonatina/Binding.lean) witness partitions Γ into two subsequences, preserving order within each. For [`Split.disjoint`](../../Sonatina/Binding.lean), separating conjunction ([`PRSA.Star`](../../Prelude/Separation.lean)) expands to
+Cartesian co-de Bruijn binding follows [McBride’s covering and thinning construction](#sources). A [`Cover`](../../Sonatina/Binding.lean) relates two ordered subsequences to their union Γ. Each position has at least one use. Under [`Cover.overlapping`](../../Sonatina/Binding.lean), separating conjunction ([`PRSA.Star`](../../Prelude/Separation.lean)) expands to
 
 $$
 (P \ast Q)(\Gamma) =
 \sum_{\Gamma_1,\Gamma_2}\;
-\sum_{w:\mathrm{Split}(\Gamma_1,\Gamma_2,\Gamma)}
+\sum_{w:\mathrm{Cover}(\Gamma_1,\Gamma_2,\Gamma)}
 P(\Gamma_1)\times Q(\Gamma_2).
 $$
 
 At fixed Γ each choice of subcontexts and witness gives a polynomial shape with two positions, one for a P term and one for a Q term. Lean’s constructors store the two children and witness directly. [`Sequent.pair`](../../Sonatina/Sequent.lean) and [`Sequent.cut`](../../Sonatina/Sequent.lean) accept the conjunction and unpack it.
 
-In the opening example the outer cut sends both inputs to the producer. Its pair has two possible splits into singletons.
+In the opening example the outer cut sends both inputs to the producer. Its pair has two possible covers into singletons.
 
 | Witness at the pair | First occurrence x | Second occurrence y | Pair delivered |
 | --- | --- | --- | --- |
 | `left (right nil)` | left field | right field | (x,y) |
 | `right (left nil)` | right field | left field | (y,x) |
 
-The consumer binds the fields in the order delivered. Its body reverses them, so the two swaps in the second example cancel. The [conditional compiler](verification.md#which-occurrence-supplies-the-load) follows the same witnesses over calldata offsets to select runtime operands.
+The consumer binds the fields in the order delivered. Its body reverses them, so the two swaps in the second example cancel. With just one input x, `both nil` supplies the pair (x,x). The [conditional compiler](verification.md#which-occurrence-supplies-the-load) follows the same witnesses over calldata offsets.
+
+A [`Thin`](../../Sonatina/Binding.lean) selects an ordered subsequence by keeping or skipping each occurrence. A [`Thinned`](../../Sonatina/Binding.lean) term packages its support, the embedding into an ambient context and the term on that support. [`Thin.select`](../../Sonatina/Binding.lean) projects an ambient environment. [`Thin.coprod`](../../Sonatina/Binding.lean) takes two such embeddings and computes their union, its embedding and a cover. When a child shrinks, [`Cover.thinL`](../../Sonatina/Binding.lean) or [`Cover.thinR`](../../Sonatina/Binding.lean) recomputes the parent support, retaining every occurrence still used by the sibling.
 
 ## Execution and verification
 
@@ -119,7 +120,7 @@ Command L Δ Γ      → Env V Γ → M.Comp (ExitVal V Δ)
 
 [`ExitVal.inject`](../../Sonatina/Sequent.lean) maps `here` to a left injection and adds a right injection for each `there`. The path of tags identifies the exit without storing a type in the result. For `V : L.Base → Type v`, the sum lives in `Type v` and `Comp` may return a type at an independent level c.
 
-[`Producer.evalVal`](../../Sonatina/Sequent.lean) uses only V and the pure functions. Two models sharing these interpret producers identically by construction. [`LargeSharing.interpret`](../../Sonatina/Checks/Universes.lean) runs one term with two interpretations, one on natural numbers and one on a larger singleton type. At a cut, [`Command.eval`](../../Sonatina/Sequent.lean) uses [`Split.partition`](../../Sonatina/Binding.lean) to obtain \((\rho_p,\rho_k)\) and calls [`Consumer.eval`](../../Sonatina/Sequent.lean) on \(\rho_k\) and the producer’s value. At a join, [`resume`](../../Sonatina/Sequent.lean) binds the computation to a case on the sum. The left injection runs the handler and the right returns the remaining sum.
+[`Producer.evalVal`](../../Sonatina/Sequent.lean) uses only V and the pure functions. Two models sharing these interpret producers identically by construction. [`LargeSharing.interpret`](../../Sonatina/Checks/Universes.lean) runs one term with two interpretations, one on natural numbers and one on a larger singleton type. At a cut, [`Command.eval`](../../Sonatina/Sequent.lean) uses [`Cover.split`](../../Sonatina/Binding.lean) to obtain \((\rho_p,\rho_k)\) and calls [`Consumer.eval`](../../Sonatina/Sequent.lean) on \(\rho_k\) and the producer’s value. At a join, [`resume`](../../Sonatina/Sequent.lean) binds the computation to a case on the sum. The left injection runs the handler and the right returns the remaining sum.
 
 ### What does a request guarantee?
 
@@ -172,7 +173,7 @@ d \models S
 S.\mathrm{Post}(\rho,a,\mathrm{runPure}(d,\rho)).
 $$
 
-The postcondition may distinguish repeated exit types and depend on the specific admission. At a [pure cut](verification.md#verifying-a-pure-cut), [`Consumer.lens`](../../Sonatina/Sequent.lean) uses the consumer and the original split to turn a producer’s response into the command’s exit sum. [`Producer.verifyCut`](../../Sonatina/Sequent.lean) combines producer evidence and a verified lens for any exit interface. [`LargeSharing.secondExit`](../../Sonatina/Checks/Universes.lean) requires the second of two exits with the same payload type. The [refill rule](verification.md#refilling-a-command) transports evidence when all admissible environments give the same exit and payload.
+The postcondition may distinguish repeated exit types and depend on the specific admission. At a [pure cut](verification.md#verifying-a-pure-cut), [`Consumer.lens`](../../Sonatina/Sequent.lean) uses the consumer and the original cover to turn a producer’s response into the command’s exit sum. [`Producer.verifyCut`](../../Sonatina/Sequent.lean) combines producer evidence and a verified lens for any exit interface. [`LargeSharing.secondExit`](../../Sonatina/Checks/Universes.lean) requires the second of two exits with the same payload type. The [refill rule](verification.md#refilling-a-command) transports evidence when all admissible environments give the same exit and payload.
 
 ## Substitution and cut reduction
 
@@ -184,29 +185,29 @@ Sub L (A :: Γ)  = Producer L A ∗ Sub L Γ
 Command.subst   : Command L Δ Γ → Sub L Γ Θ → Command L Δ Θ
 ```
 
-[`Producer.subst`](../../Sonatina/Sequent.lean) replaces each `var` by its producer. [`Sub.divide`](../../Sonatina/Sequent.lean) follows each binary node’s split to allocate the replacements between its children. [`Sub.lift`](../../Sonatina/Sequent.lean) maps fresh inputs to themselves once under `muTilde` and twice under `dup` or `split`. A join binds an exit, so its body needs no extra input replacement.
+[`Producer.subst`](../../Sonatina/Sequent.lean) replaces each `var` by its producer. [`Sub.divide`](../../Sonatina/Sequent.lean) routes replacements along the cover. At `both` it uses [`Cover.distribute`](../../Sonatina/Binding.lean) to include the replacement’s support in each child, even when other replacements already use some of those inputs. [`Sub.lift`](../../Sonatina/Sequent.lean) maps fresh inputs to themselves once under `muTilde` and twice under `split`. A join binds an exit, so its body needs no extra input replacement.
 
-**Substitution has different costs in expressions and branches.** For one producer p and substitution s, [`Producer.primCountSubst`](../../Sonatina/Sequent.lean) proves
+**Substitution cost counts uses.** For one producer p and substitution s, [`Producer.primCountSubst`](../../Sonatina/Sequent.lean) proves
 
 $$
-\mathrm{primCount}(p[s])=\mathrm{primCount}(p)+\mathrm{primCount}(s).
+\mathrm{primCount}(p[s])=\mathrm{primCount}(p)+\mathrm{substCost}(p,s).
 $$
 
-[`Consumer.subst`](../../Sonatina/Sequent.lean) sends the same substitution into both arms of `caseSum`. Only one runs, but the compiler could copy a primitive tree into both. [`Producer.isVal`](../../Sonatina/Sequent.lean) recognizes structural terms containing no `prim`, excluding even constants. [`Command.reduce`](../../Sonatina/Sequent.lean) uses this test to guard substitution at a root cut.
+[`Producer.substCost`](../../Sonatina/Sequent.lean) counts each replacement’s primitives once per use. Substituting one primitive into (x,x) introduces two primitive occurrences ([`Regions.sharedCost`](../../Sonatina/Checks/Sequent.lean)). A shared input can also occur in both arms of `caseSum`. [`Producer.isVal`](../../Sonatina/Sequent.lean) recognizes structural terms containing no `prim`, excluding even constants. [`Command.reduce`](../../Sonatina/Sequent.lean) uses this test to guard substitution at a root cut.
 
 ```text
-⟨unit  | drop d⟩           ↦   d
-⟨inl p | caseSum l r⟩      ↦   ⟨p | l⟩
-⟨inr q | caseSum l r⟩      ↦   ⟨q | r⟩
+⟨p     | drop d⟩           ↦   d
+⟨inl p | caseSum l c r⟩    ↦   ⟨p | l⟩
+⟨inr q | caseSum l c r⟩    ↦   ⟨q | r⟩
 ⟨p     | muTilde x. d⟩     ↦   d[p/x]        when isVal p
 ⟨(p,q) | split (x,y). d⟩   ↦   d[p/x, q/y]   when isVal p and isVal q
 ```
 
-The sum rules reconnect a single payload with its selected arm. They need no substitution. The tensor rule reassociates the pair and the identity substitution for d’s remaining inputs, preserving all three occurrence injections ([`Split.assocPreserves`](../../Sonatina/Binding.lean)). [`Regions.guarded`](../../Sonatina/Checks/Sequent.lean) checks that the last two rules leave primitive work in place and reduce structural inputs. Unmatched roots, including `join` and `perform`, stay intact.
+Reduction returns a thinned command. A discard keeps only the consumer body. In [`dropShared`](../../Sonatina/Checks/Sequent.lean), discarding a pair removes the first input while retaining the second for the body. Each sum rule reconnects the payload to the chosen arm and releases sibling-only inputs ([`selectArms`](../../Sonatina/Checks/Sequent.lean)). The tensor rule reassociates the pair and the identity substitution for d’s remaining inputs, preserving all three environments ([`Cover.splitAssoc`](../../Sonatina/Binding.lean)). [`Regions.guarded`](../../Sonatina/Checks/Sequent.lean) checks that the last two rules leave primitive work in place and reduce structural inputs. Unmatched roots, including `join` and `perform`, stay intact.
 
 ### Why substitution preserves the answer
 
-Write \(x \simeq_M y\) for `M.Rel x y` in a lawful model M. For \(s:\mathrm{Sub}(L,\Gamma,\Theta)\), [`Sub.env`](../../Sonatina/Sequent.lean) interprets replacements in an environment for Θ to obtain one for Γ. Dividing the substitution and interpreting each part gives the same two environments as interpreting first and partitioning at the original split.
+Write \(x \simeq_M y\) for `M.Rel x y` in a lawful model M. For \(s:\mathrm{Sub}(L,\Gamma,\Theta)\), [`Sub.env`](../../Sonatina/Sequent.lean) interprets replacements in an environment for Θ to obtain one for Γ. Dividing the substitution and interpreting each part gives the same two environments as interpreting first and projecting along the original cover.
 
 [`Producer.substSound`](../../Sonatina/Sequent.lean) gives equality of values. [`Consumer.evalSubst`](../../Sonatina/Sequent.lean) and [`Command.evalSubst`](../../Sonatina/Sequent.lean) give agreement of computations. For every command d and environment ρ,
 
@@ -215,29 +216,29 @@ $$
 \mathrm{eval}_M(d[s],\rho).
 $$
 
-[`Command.reduceSound`](../../Sonatina/Sequent.lean) preserves this model-relative behavior for every exit interface, including an effectful command returning through its second exit ([`Regions.reduceEffect`](../../Sonatina/Checks/Sequent.lean)). For the opening example Lean checks both input orders ([`Exchange.once`](../../Sonatina/Checks/Sequent.lean), [`Exchange.twice`](../../Sonatina/Checks/Sequent.lean)) and refutes a wrong one ([`Exchange.wrongOrder`](../../Sonatina/Checks/Sequent.lean)). Given purity proofs for both endpoints, [`Command.reduceVerified`](../../Sonatina/Sequent.lean) uses free agreement to transport the dependent postcondition at each admission.
+[`Command.reduceSound`](../../Sonatina/Sequent.lean) compares the original behavior with evaluation on `d.reduce.thin.select ρ` for every exit interface, including an effectful command returning through its second exit ([`Regions.reduceEffect`](../../Sonatina/Checks/Sequent.lean)). For the opening example Lean checks both input orders ([`Exchange.once`](../../Sonatina/Checks/Sequent.lean), [`Exchange.twice`](../../Sonatina/Checks/Sequent.lean)) and refutes a wrong one ([`Exchange.wrongOrder`](../../Sonatina/Checks/Sequent.lean)). Given purity proofs for both endpoints, [`Command.reduceVerified`](../../Sonatina/Sequent.lean) uses free agreement to transport the dependent postcondition at each admission.
 
 ## Rewriting joins
 
-These laws hold in every lawful model at every environment. The equations suppress the input splits.
+These laws hold in every lawful model at every environment. The equations suppress the input covers and projections.
 
 ```text
 join ⟨p | here⟩ k         ≈ ⟨p | k⟩
-join ⟨p | there i⟩ k      ≈ disposeRight ⟨p | i⟩
+join ⟨p | there i⟩ k      ≈ ⟨p | i⟩ on the body support
 join ⟨p | case l r⟩ k     ≈ ⟨p | case (follow l k) (follow r k)⟩
 join (join d k₁) k₂       ≈ join (route d pack) (cascade k₁ k₂)
 ```
 
-- [`Command.joinBeta`](../../Sonatina/Sequent.lean) feeds p directly to k using their original partition.
-- [`Command.joinBypass`](../../Sonatina/Sequent.lean) removes a skipped handler. [`disposeRight`](../../Sonatina/Sequent.lean) consumes its reserved inputs explicitly, even if the handler could have mutated a region ([`Regions.bypass`](../../Sonatina/Checks/Sequent.lean)).
-- [`Command.joinCase`](../../Sonatina/Sequent.lean) distributes k to both alternatives. [`Consumer.follow`](../../Sonatina/Sequent.lean) binds the head exit of each arm. The inverse [`Command.factorJoin`](../../Sonatina/Sequent.lean) starts with the input splits of the distributed term and constructs the partition for one shared handler.
+- [`Command.joinBeta`](../../Sonatina/Sequent.lean) feeds p directly to k using their original cover.
+- [`Command.joinBypass`](../../Sonatina/Sequent.lean) removes a skipped handler. [`Cover.thinLeft`](../../Sonatina/Binding.lean) retains just the body’s inputs, including any shared with the skipped handler ([`Regions.bypass`](../../Sonatina/Checks/Sequent.lean)).
+- [`Command.joinCase`](../../Sonatina/Sequent.lean) distributes k to both alternatives. [`Consumer.follow`](../../Sonatina/Sequent.lean) binds the head exit of each arm. [`distributeHandler`](../../Sonatina/Checks/Sequent.lean) checks an asymmetric case in which only one arm shares an input with k. For equal arm supports with the same routing, [`Command.factorJoin`](../../Sonatina/Sequent.lean) constructs the cover for one shared handler.
 
 [`Command.joinAssoc`](../../Sonatina/Sequent.lean) requires both input reassociation and exit routing. The body d has exits `A :: B :: Δ`. The first handler k₁ accepts A and may exit through `B :: Δ`. The second accepts B and has exits Δ. [`Route.pack`](../../Sonatina/Sequent.lean) combines the two local exits into a sum. [`Consumer.cascade`](../../Sonatina/Sequent.lean) dispatches the result.
 
 | Exit from d | Path after reassociation |
 | --- | --- |
 | `.here` | Run k₁, following it with k₂ on its B exit. |
-| `.there .here` | Discard k₁’s reserved inputs and enter k₂ directly. |
+| `.there .here` | Project just k₂’s inputs and enter it directly. |
 | `.there (.there i)` | Forward to i in Δ, bypassing both handlers. |
 
 The middle path explains why nesting k₂ inside k₁ alone would lose a destination. In [`Join.reassociate`](../../Sonatina/Checks/Sequent.lean) the two handlers reserve separate key occurrences. [`Join.directJump`](../../Sonatina/Checks/Sequent.lean) allows an absent first key when the second exists. Both programs reach the second handler without touching the first key. More generally, [`Command.evalRoute`](../../Sonatina/Sequent.lean) and [`Consumer.evalRoute`](../../Sonatina/Sequent.lean) show that routing the syntax agrees with routing its result.
@@ -265,20 +266,20 @@ return f(v)
 Three other laws let a pass change the boundaries of a computation.
 
 - [`Command.anfPeel`](../../Sonatina/Sequent.lean) exposes a substituted producer as a cut with a named input. The equation applies even when the guarded reducer declines to inline the producer.
-- [`Command.cutDrop`](../../Sonatina/Sequent.lean) replaces a discarded producer with explicit disposal of its inputs. It applies to pure primitives. Removing a request requires a separate [observational argument](verification.md#private-writes).
-- [`Command.caseComm`](../../Sonatina/Sequent.lean) exchanges two independent pure discriminants. [`Split.swapOuter`](../../Sonatina/Binding.lean) and [`Split.partitionSwapOuter`](../../Sonatina/Binding.lean) preserve both operand environments and the remaining inputs. [`Consumer.turn`](../../Sonatina/Sequent.lean) restores the payload order at each arm. [`Regions.gamma`](../../Sonatina/Checks/Sequent.lean) distinguishes all four destinations and both payloads.
+- [`Command.cutDrop`](../../Sonatina/Sequent.lean) removes a discarded producer and evaluates the remaining command on the inputs selected by [`Cover.thinRight`](../../Sonatina/Binding.lean). It applies to pure primitives. Removing a request requires a separate [observational argument](verification.md#private-writes).
+- [`Command.caseComm`](../../Sonatina/Sequent.lean) exchanges two pure discriminants, even when they share an input ([`Regions.sameTest`](../../Sonatina/Checks/Sequent.lean)). [`Cover.swapOuter`](../../Sonatina/Binding.lean) and [`Cover.splitSwapOuter`](../../Sonatina/Binding.lean) preserve both operand environments and the remaining inputs. [`Consumer.turn`](../../Sonatina/Sequent.lean) restores the payload order at each arm. [`Regions.gamma`](../../Sonatina/Checks/Sequent.lean) distinguishes all four destinations and both payloads.
 
 ### Which effects may exchange order?
 
-A split can show that neither operation needs the other’s reply to compute its argument. The addresses may still alias. [`LawfulModel.Commutes`](../../Sonatina/Sequent.lean) asks whether the two operations at their **actual arguments** agree in both orders for every result type and continuation. The continuation receives the replies in logical order in both runs.
+A cover can show that neither operation needs the other’s reply to compute its argument. The addresses may still alias. [`LawfulModel.Commutes`](../../Sonatina/Sequent.lean) asks whether the two operations at their **actual arguments** agree in both orders for every result type and continuation. The continuation receives the replies in logical order in both runs.
 
-Given this premise, [`Command.performComm`](../../Sonatina/Sequent.lean) exchanges the operand splits and uses [`Sub.swapTop`](../../Sonatina/Sequent.lean) in the body to restore the binding order ([`Sub.envSwapTop`](../../Sonatina/Sequent.lean)). In a two-region state model, [`Regions.schedule`](../../Sonatina/Checks/Sequent.lean) exchanges the right location first, returns the old values left to right and installs the new values in their respective locations. [`Regions.alias`](../../Sonatina/Checks/Sequent.lean) refutes commutation for two distinct writes to the same location.
+Given this premise, [`Command.performComm`](../../Sonatina/Sequent.lean) exchanges the operand covers and uses [`Sub.swapTop`](../../Sonatina/Sequent.lean) in the body to restore the binding order ([`Sub.envSwapTop`](../../Sonatina/Sequent.lean)). [`LargeSharing.sharedCommute`](../../Sonatina/Checks/Universes.lean) routes the same input to both requests. In a two-region state model, [`Regions.schedule`](../../Sonatina/Checks/Sequent.lean) exchanges the right location first, returns the old values left to right and installs the new values in their respective locations. [`Regions.alias`](../../Sonatina/Checks/Sequent.lean) refutes commutation for two distinct writes to the same location.
 
 [`Regions.fold`](../../Sonatina/Checks/Sequent.lean) recovers this state result by interpreting the reordered free tree. The free trees record different first requests ([`Regions.traceOrder`](../../Sonatina/Checks/Sequent.lean)). The [frame check](verification.md#private-writes) must still exclude unauthorized accesses at every intermediate request.
 
 ## Engineering limits and proof obligations
 
-Each pair, cut, join and request stores one routing choice per free input. [`Sub.identity`](../../Sonatina/Sequent.lean) on \(n\) inputs builds a left choice followed by a right choice for every remaining input at each step, or \(n(n+1)/2\) choices. The [measured exchange pass](verification.md#cost-of-the-exchange-pass) avoids simultaneous substitution and shares the skipped arm. [`Producer.stackDepth`](../../Sonatina/Sequent.lean) estimates expression pressure using one abstract slot per subtree result and free choice of evaluation order. A target stack bound still needs operand widths, placement and instruction semantics.
+Each pair, cut, join, case and request stores one routing choice per free input. [`Sub.identity`](../../Sonatina/Sequent.lean) on \(n\) inputs builds a left choice followed by a right choice for every remaining input at each step, or \(n(n+1)/2\) choices. The [measured exchange pass](verification.md#cost-of-the-exchange-pass) avoids simultaneous substitution and shares the skipped arm. [`Producer.stackDepth`](../../Sonatina/Sequent.lean) estimates expression pressure using one abstract slot per subtree result and free choice of evaluation order. A target stack bound still needs operand widths, placement and instruction semantics.
 
 The following constraints guide future extensions.
 
@@ -288,6 +289,7 @@ The following constraints guide future extensions.
 
 ## Sources
 
+- Conor McBride, [*Everybody’s Got To Be Somewhere*](https://arxiv.org/pdf/1807.04085#page=8), MSFP 2018, §§5–6, pp. 60–61 on covers, coproducts of thinnings and relevant pairing.
 - A. J. Rouvoet, [*Correct by Construction Language Implementations*](https://doi.org/10.4233/uuid:f0312839-3444-41ee-9313-b07b21b59c11), TU Delft dissertation (2021), §4.2 pp. 72–74, §4.4 pp. 79–80 and §4.5 pp. 82–86 on co-de Bruijn syntax, predicates and environment splitting.
 - Schuster, Müller, Ostermann and Brachthäuser, [*Compiling Classical Sequent Calculus to Stock Hardware: The Duality of Compilation*](https://pl.cs.uni-tuebingen.de/publications/schuster25compiling.pdf#page=6), OOPSLA 2025, extended report §2.1 Figs. 1–2 and §§2.2.1–2.2.2 on judgments, case contexts and principal cuts.
 - Mario Román and Pawel Sobociński, [*String Diagrams for Premonoidal Categories*](https://doi.org/10.46298/LMCS-21(2:9)2025), LMCS 21(2), 2025, Definitions 3.1 and 3.7–3.8. Sonatina adapts the two families of generators with common objects, encoding arities by types and sequencing requests by continuations.

@@ -26,7 +26,7 @@ private def zero : Container.DepPoly (interaction valBase [Tag] []) where
   Pre _ := Unit
   Post _ _ x := PLift (ExitVal.get x = Sum.inl ())
 
-private def forget : Consumer Structural (.sum Tag Tag) [Tag] [] := .caseSum (.covar .here) (.covar .here)
+private def forget : Consumer Structural (.sum Tag Tag) [Tag] [] := .caseSum (.covar .here) .nil (.covar .here)
 private def leftZero : Producer Structural (.sum Tag Tag) [] := .inl (.inl .unit)
 
 /-- The actual producer meets both admissions and the cut returns zero. -/
@@ -74,8 +74,8 @@ open Structural
 private abbrev PairTy := Ty.tensor Tag Tag
 private abbrev Input := Ty.sum PairTy (.sum PairTy PairTy)
 private def choose : Consumer Structural Input [PairTy] [] :=
-  .caseSum (.covar .here) (.caseSum (.muTilde (.cut .var (.left .nil) (.covar .here)))
-    (.split (send (second Tag))))
+  .caseSum (.covar .here) .nil (.caseSum (.muTilde (.cut .var (.left .nil) (.covar .here)))
+    .nil (.split (send (second Tag))))
 
 private def payload : Val valBase Input → Val valBase PairTy
   | .inl xy | .inr (.inl xy) | .inr (.inr xy) => xy
@@ -86,7 +86,7 @@ private instance : DecidableEq (Val valBase Tag) := inferInstanceAs (DecidableEq
 arms, so a caller requiring the first exit must reject the second. -/
 theorem secondExitRejected :
     let k : Consumer Structural Tag [.one, .one] [] :=
-      .caseSum (.covar .here) (.covar (.there .here))
+      .caseSum (.covar .here) .nil (.covar (.there .here))
     (k.decideFinite ⟨⟩ (fun _ z => PLift (Sum.isLeft z = true))
       (fun _ z => Dec.ofDecidable (Sum.isLeft z = true))).isYes = false := rfl
 
@@ -97,12 +97,24 @@ theorem dropRequiresAll {R : Ty Structural.Base} {Γ : Ctx Structural.Base}
       (fun t _ => PLift (t = Sum.inl ()))
       (fun t _ => Dec.ofDecidable (t = Sum.inl ()))).isYes = false := rfl
 
-/-- Duplication supplies one tag to both binders. Two independent tags
-would fail this test at the first unequal pair. -/
-theorem dupAgrees :
-    ((Sequent.Consumer.dup (send (first Tag))).decideFinite ⟨⟩
+/-- The two outputs refer to the same occurrence of the tag. -/
+theorem sharedAgrees :
+    let k : Consumer Structural Tag [PairTy] [] :=
+      .muTilde (.cut (.pair .var (.both .nil) .var) (.left .nil) (.covar .here))
+    (k.decideFinite ⟨⟩
       (fun _ out => PLift ((ExitVal.get out).1 = (ExitVal.get out).2))
       (fun _ out => Dec.ofDecidable ((ExitVal.get out).1 = (ExitVal.get out).2))).isYes = true := rfl
+
+/-- The same arm syntax reads a different retained tag in each branch. -/
+theorem armSupports :
+    let arm : Consumer Structural .one [Tag] [Tag] :=
+      .drop (.cut .var (.left .nil) (.covar .here))
+    let k : Consumer Structural Tag [Tag] [Tag, Tag] :=
+      .caseSum arm (.left (.right .nil)) arm
+    let test := fun ρ => (k.decideFinite ρ (fun t out => PLift (ExitVal.get out = t))
+      (fun t out => Dec.ofDecidable (ExitVal.get out = t))).isYes
+    test ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩ = true ∧
+    test ⟨Sum.inr (), Sum.inl (), ⟨⟩⟩ = false := ⟨rfl, rfl⟩
 
 /-- A projection fails only on the last route with unequal fields. -/
 theorem projectionRejected :
@@ -137,9 +149,9 @@ def regroup {C : Container.{s,p}} (P : Container.DepPoly.{s,p,i,j} C) (f : Conta
   invTo _ := rfl
   toInv _ := rfl
 
-/-- The existing cut consumes the regrouped proof at the term's original split. -/
+/-- The existing cut consumes the regrouped proof at the term's original cover. -/
 def verifyTogether {A R : Ty Structural.Base} {Γ Δ Θ : Ctx Structural.Base} (p : Producer Structural A Γ)
-    (w : Binding.Split Γ Δ Θ) (k : Consumer Structural A [R] Δ)
+    (w : Binding.Cover Γ Δ Θ) (k : Consumer Structural A [R] Δ)
     {P : Container.DepPoly.{_,_,i,j} (valueInteraction valBase A Γ)}
     {S : Container.DepPoly.{_,_,a,b} (interaction valBase [R] Θ)}
     (good : Container.Evidence P (fun ρ => p.evalVal valBase pureOp ρ))

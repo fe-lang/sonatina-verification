@@ -92,3 +92,12 @@ theorem Command.lowerAgreement {D Γ : Ctx Unit} {d e : Command HeapSig D Γ} {�
   lowerCongr h []
 
 end Sonatina.Sequent
+
+namespace Sonatina.Binding.Thinned
+open Sonatina.Sequent
+
+/-- A pass may shrink the input support while preserving the caller's interface. -/
+def lower {D Γ : Ctx Unit} (d : Thinned (Command HeapSig D) Γ) (ρ : Env HeapVal Γ) :=
+  d.term.lower (d.thin.select ρ)
+
+end Sonatina.Binding.Thinned

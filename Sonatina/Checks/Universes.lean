@@ -107,12 +107,12 @@ open Sonatina.Sequent
 universe code prim op
 variable {L : Sig.{code, prim, op}} (V : L.Base → Type v) (ops : PureOp L V)
 
-/-- Substitution crosses both binders of dup. The supplied constant
-lands between the two copies even when all three types coincide. -/
-theorem dupSubst {A : Ty L.Base} (x : Val V A) (y : L.Pure .one A) :
+/-- The cover sends the bound value to both subtrees. Substitution for the
+other input lands between its two uses, even at equal types. -/
+theorem sharedSubst {A : Ty L.Base} (x : Val V A) (y : L.Pure .one A) :
     let k : Consumer L A [.tensor A (.tensor A A)] [A] :=
-      .dup (.cut (.pair .var (.left (.right (.right .nil)))
-        (.pair .var (.right (.left .nil)) .var)) (.left (.left (.left .nil))) (.covar .here))
+      .muTilde (.cut (.pair .var (.both (.right .nil))
+        (.pair .var (.right (.left .nil)) .var)) (.left (.left .nil)) (.covar .here))
     let s : Sub L [A] [] := ⟨.const y, .nil, Sub.identity []⟩
     Container.Free.Agreement ((k.subst s).eval (Model.free L V ops) ⟨⟩ x)
       (.pure (Sum.inl (x, ops y ⟨⟩, x))) := by
@@ -129,17 +129,17 @@ theorem issueLiteral {A B : Ty L.Base} (op : L.Eff A B) (x : L.Pure .one A) :
 /-- Observe a command composed with a receiving consumer. A tail exit
 bypasses that consumer and keeps its occurrence. -/
 theorem observeCut {A : Ty L.Base} {Γ Δ Θ D : Ctx L.Base} {O : Type y}
-    (d : Command L (A :: D) Γ) (w : Binding.Split Γ Δ Θ) (k : Consumer L A D Δ)
+    (d : Command L (A :: D) Γ) (w : Binding.Cover Γ Δ Θ) (k : Consumer L A D Δ)
     (hd : d.isPure) (hk : k.isPure) (ρ : Env V Θ) (observe : ExitVal V D → O) :
-    let r := w.partition ρ
+    let r := w.split ρ
     observe ((Command.join d w k).runPure V ops ⟨hd, hk⟩ ρ) =
       observe (Sum.elim (k.runPure V ops hk r.2) id (d.runPure V ops hd r.1)) :=
   rfl
 
-def reducePost {D Γ : Ctx L.Base} (d : Command L D Γ) (hd : d.isPure) (hr : d.reduce.isPure)
+def reducePost {D Γ : Ctx L.Base} (d : Command L D Γ) (hd : d.isPure) (hr : d.reduce.term.isPure)
     {S : Container.DepPoly.{_, _, a, b} (interaction V D Γ)}
     (good : Container.Evidence S (d.runPure V ops hd)) (ρ : Env V Γ) (admit : S.Pre ρ) :
-    S.Post ρ admit (d.reduce.runPure V ops hr ρ) :=
+    S.Post ρ admit (d.reduce.term.runPure V ops hr (d.reduce.thin.select ρ)) :=
   d.reduceVerified V ops hd hr good ρ admit
 
 def exchangePost {A : Ty L.Base} {Γ : Ctx L.Base} (h : NoEff L)
@@ -164,7 +164,7 @@ def cutPost {A : Ty L.Base} {D : Ctx L.Base} {Θ : Ctx L.Base}
 /-- Sending a consumer proof through the structural obligations recovers
 the same dependent postcondition witness for the actual producer. -/
 theorem recoverPost {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
-    (p : Producer L A Γ) (split : Binding.Split Γ Δ Θ) (k : Consumer L A D Δ) (hk : k.isPure)
+    (p : Producer L A Γ) (split : Binding.Cover Γ Δ Θ) (k : Consumer L A D Δ) (hk : k.isPure)
     {P : Container.DepPoly.{_, _, u, w} (valueInteraction V A Γ)}
     {S : Container.DepPoly.{_, _, a, b} (interaction V D Θ)}
     (good : Container.Evidence P (p.evalVal V ops)) (accept : k.Accepts V ops hk split P S)
@@ -172,7 +172,7 @@ theorem recoverPost {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
     let recovered := k.toAccepts V ops hk split P S (k.ofAccepts V ops hk split P S accept)
     cutPost V ops ⟨p, split, k⟩ hk (P := P) (S := S) good recovered ρ h =
       cutPost V ops ⟨p, split, k⟩ hk (P := P) (S := S) good accept ρ h :=
-  let r := split.partition ρ
+  let r := split.split ρ
   let step := accept ρ h
   let Q := fun x y => P.Post r.1 step.admit x → S.Post ρ h y
   congrArg (fun f => f (good r.1 step.admit))
@@ -181,7 +181,7 @@ theorem recoverPost {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
 /-- Linking a verified producer through a specification map or as a
 one-call implementation gives exactly the evidence of the separating rule. -/
 theorem cutEvidence {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
-    (p : Producer L A Γ) (witness : Binding.Split Γ Δ Θ) (k : Consumer L A D Δ) (hk : k.isPure)
+    (p : Producer L A Γ) (witness : Binding.Cover Γ Δ Θ) (k : Consumer L A D Δ) (hk : k.isPure)
     {P : Container.DepPoly.{_, _, u, w} (valueInteraction V A Γ)}
     {S : Container.DepPoly.{_, _, a, b} (interaction V D Θ)}
     (good : Container.Evidence P (p.evalVal V ops)) (accept : k.Accepts V ops hk witness P S) :
@@ -192,13 +192,13 @@ theorem cutEvidence {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
   ⟨rfl, rfl⟩
 
 /-- The consumer's premise specializes the dependent action at exactly
-the producer inputs chosen by the split. -/
+the producer inputs chosen by the cover. -/
 theorem cutAction {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
-    (k : Consumer L A D Δ) (hk : k.isPure) (s : Binding.Split Γ Δ Θ)
+    (k : Consumer L A D Δ) (hk : k.isPure) (s : Binding.Cover Γ Δ Θ)
     (P : Container.DepPoly.{_, _, u, w} (valueInteraction V A Γ))
     (S : Container.DepPoly.{_, _, a, b} (interaction V D Θ)) :
     k.Accepts V ops hk s P S = ((ρ : Env V Θ) → (h : S.Pre ρ) →
-      P.act (s.partition ρ).1 (fun x => S.Post ρ h (k.runPure V ops hk (s.partition ρ).2 x))) :=
+      P.act (s.split ρ).1 (fun x => S.Post ρ h (k.runPure V ops hk (s.split ρ).2 x))) :=
   rfl
 
 end
@@ -348,11 +348,13 @@ private def ask : Consumer L T [T, T] [T] := .drop request
 
 theorem order (ρ : Env V [.sum T T, .sum T T]) :
     model.Rel ((Command.cut .var (.left (.right .nil)) (.caseSum
-      (.muTilde (.cut .var (.right (.left .nil)) (.caseSum ask keep)))
-      (.muTilde (.cut .var (.right (.left .nil)) (.caseSum ask ask))))).eval model.toModel ρ)
+      (.muTilde (.cut .var (.right (.left .nil)) (.caseSum ask (.diag _) keep)))
+      (.diag _)
+      (.muTilde (.cut .var (.right (.left .nil)) (.caseSum ask (.diag _) ask))))).eval model.toModel ρ)
       ((Command.cut .var (.right (.left .nil)) (.caseSum
-        (.muTilde (.cut .var (.right (.left .nil)) (.caseSum ask.turn ask.turn)))
-        (.muTilde (.cut .var (.right (.left .nil)) (.caseSum keep.turn ask.turn))))).eval
+        (.muTilde (.cut .var (.right (.left .nil)) (.caseSum ask.turn (.diag _) ask.turn)))
+        (.diag _)
+        (.muTilde (.cut .var (.right (.left .nil)) (.caseSum keep.turn (.diag _) ask.turn))))).eval
           model.toModel ρ) :=
   Command.caseComm model .var (.left (.right .nil)) .var (.left .nil) ask keep ask ask ρ
 
@@ -377,6 +379,17 @@ theorem commute (ρ : Env V [T, T]) :
         (.perform Symbol.step .var (.right (.left .nil))
           (.muTilde (done.subst (Sub.swapTop (L := L) T T [])))))).eval model.toModel ρ) :=
   Command.performComm model Symbol.step .var (.left (.right .nil))
+    Symbol.step .var (.left .nil) done ρ (independent _ _)
+
+/-- The two requests read a common input. Their order still requires
+value-specific commutation in the execution model. -/
+theorem sharedCommute (ρ : Env V [T]) :
+    model.Rel ((Command.perform Symbol.step .var (.both .nil) (.muTilde
+      (.perform Symbol.step .var (.right (.left .nil)) (.muTilde done)))).eval model.toModel ρ)
+      ((Command.perform Symbol.step .var (.both .nil) (.muTilde
+        (.perform Symbol.step .var (.right (.left .nil))
+          (.muTilde (done.subst (Sub.swapTop (L := L) T T [])))))).eval model.toModel ρ) :=
+  Command.performComm model Symbol.step .var (.both .nil)
     Symbol.step .var (.left .nil) done ρ (independent _ _)
 
 theorem bypass (ρ : Env V [T, T]) :
@@ -417,6 +430,37 @@ def secondExit : Container.Evidence target (fun ρ => step.runPure V ops True.in
   Producer.verifyCut (L := L) (D := [T, T]) V ops (.prim Symbol.step .var)
     (.left .nil) (.covar (.there .here)) True.intro (P := input) (S := target)
     (fun _ _ => ()) (fun ρ _ => ⟨(), fun y _ => by cases y; cases ρ.1; exact ⟨rfl⟩⟩)
+
+/-- One input feeds an increment and the consumer of that increment.
+The shared occurrence in the separating conjunction is computational. -/
+private def sharing : PRSA.Star (Producer L T) (Consumer L T [.tensor T T]) [T] :=
+  ⟨.prim Symbol.step .var, .both .nil, .muTilde
+    (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) (.covar .here))⟩
+
+private def incSpec : Container.DepPoly (valueInteraction (fun _ => Nat) T [T]) where
+  Pre _ := Unit
+  Post ρ _ y := PLift (y = Nat.succ ρ.1)
+
+private def pairSpec : Container.DepPoly (interaction (fun _ => Nat) [.tensor T T] [T]) where
+  Pre _ := Unit
+  Post ρ _ z := PLift (z = .inl (Nat.succ ρ.1, ρ.1))
+
+/-- Uncurrying the dependent wand with a shared formation witness proves
+the result contains both the incremented and the original input. -/
+def sharedCut : Container.Evidence pairSpec
+    (fun ρ => (cut sharing).runPure (fun _ => Nat) increment True.intro ρ) :=
+  cutPost (fun _ => Nat) increment sharing True.intro (P := incSpec) (S := pairSpec)
+    (fun _ _ => ⟨rfl⟩)
+    (fun ρ _ => ⟨(), fun _ eq => ⟨congrArg (fun n => Sum.inl (n, ρ.1)) eq.down⟩⟩)
+
+/-- In a four-position ambient context, skip the second position and
+share the third. Repeated types do not identify distinct occurrences. -/
+theorem selections (A : Type) (a b c d : A) :
+    let l : Thin [A, A] [A, A, A, A] := .keep (.skip (.keep (.skip .nil)))
+    let r : Thin [A, A] [A, A, A, A] := .skip (.skip (.keep (.keep .nil)))
+    let u := l.coprod r
+    u.2.2.split (F := id) (u.2.1.select (a, b, c, d, ⟨⟩)) = ((a, c, ⟨⟩), c, d, ⟨⟩) :=
+  Thin.selectCoprod _ _ _
 
 end Sonatina.Checks.Universes.LargeSharing
 

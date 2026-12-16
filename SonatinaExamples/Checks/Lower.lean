@@ -25,7 +25,7 @@ private def jumpTo (i : Elem T [T, T, T]) : Consumer L .one [T, T, T] [T] :=
 outer multiplication. Both handlers have an entry height of one. -/
 def nested : Term :=
   let body : Command L [T, T, T] [T, Flag] :=
-    .cut .var (.right (.left .nil)) (.caseSum (jumpTo .here) (jumpTo (.there .here)))
+    .cut .var (.right (.left .nil)) (.caseSum (jumpTo .here) (.both .nil) (jumpTo (.there .here)))
   .join (.join body (.left (.left .nil)) (applyAt .g)) (.left (.left .nil)) (applyAt .g')
 
 private def result (d : Term) (flag : Nat) : Option (List Nat) := do
@@ -36,15 +36,13 @@ private def result (d : Term) (flag : Nat) : Option (List Nat) := do
 
 theorem bypass : result nested 0 = some [77] ∧ result nested 1 = some [14] := ⟨rfl, rfl⟩
 
-private def useCopy (op : Ops T T) : Consumer L .one [T] [T, T] :=
-  .drop (.cut .var (.left (.right .nil)) (.drop (.cut (.prim op .var) (.left .nil) (.covar .here))))
-
-/-- Replace the runtime tag by an injected unit. The generated DUP and
-POPs come from explicit contraction and disposal of data occurrences. -/
+/-- Both injected alternatives use the same input. Exactly one arm runs,
+so the case cover shares the slot without any stack duplication. -/
 def inject (tag : Producer L Flag []) : Term :=
+  let arm (op : Ops T T) : Consumer L .one [T] [T] :=
+    .drop (.cut (.prim op .var) (.left .nil) (.covar .here))
   .cut .var (.right (.left .nil)) (.drop
-    (.cut .var (.left .nil) (.dup
-      (.cut tag (.right (.right .nil)) (.caseSum (useCopy .g) (useCopy .g'))))))
+    (.cut tag (.right .nil) (.caseSum (arm .g) (.both .nil) (arm .g'))))
 
 theorem injected :
     result (inject (.inl .unit)) 1 = some [11] ∧
@@ -58,7 +56,7 @@ private def chain : Nat → Producer L T [T]
 def far : Term :=
   let first : Consumer L .one [T] [T] :=
     .drop (.cut (chain 20) (.left .nil) (.covar .here))
-  .cut .var (.right (.left .nil)) (.caseSum first (.drop (.cut .var (.left .nil) (.covar .here))))
+  .cut .var (.right (.left .nil)) (.caseSum first (.both .nil) (.drop (.cut .var (.left .nil) (.covar .here))))
 
 private def wider (d : Term) := do
   let p ← Typed.Lower.compile (L := L) (ops := ops) compilePure ⟨1, by decide⟩ d (d.pureOf noEff)

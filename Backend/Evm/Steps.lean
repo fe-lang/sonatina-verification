@@ -91,13 +91,6 @@ theorem pop (hs : s.length = h) :
   subst h
   refine single .pop (s.length + 1) ?_ (Nat.le_refl _) (Nat.le_succ _) ?_ <;> intros <;> rfl
 
-theorem dup (hs : s.length = h) :
-    Runs (.dup (h := h + 1) ⟨0, by decide⟩ (Nat.succ_pos _)) cd
-      (x :: s) (x :: x :: s) 3 := by
-  subst h
-  refine single (.dup ⟨0, by decide⟩) (s.length + 2) ?_
-    (Nat.le_succ _) (Nat.le_refl _) ?_ <;> intros <;> rfl
-
 end Runs
 
 variable {a : Nat} {w : Fin 32}
@@ -204,13 +197,12 @@ theorem words_length : {Γ : List S} → (s : All (fun _ => Nat) Γ) → (words 
   | [], _ => rfl
   | _ :: _, s => congrArg Nat.succ (words_length s.2)
 
-/-- A checked rotation that extracts one operand and preserves the order
-of every remaining occurrence. -/
-structure Pick {S : Type v} {x : S} {Γ Θ : List S} (w : Split [x] Γ Θ) where
+/-- A checked operand access preserves every occurrence needed by the continuation. -/
+structure Pick {S : Type v} {x : S} {Γ Θ : List S} (w : Cover [x] Γ Θ) where
   code : Closed Θ.length (Γ.length + 1)
   gas : Nat
   sound : ∀ (cd : CallData) (s : All (fun _ => Nat) Θ),
-    Runs code cd (words s) ((w.partition s).1.1 :: words (w.partition s).2) gas
+    Runs code cd (words s) ((w.split s).1.1 :: words (w.split s).2) gas
 
 private theorem lengthJoin (p t : List Nat) : (p ++ t).length = p.length + t.length := by
   induction p with
@@ -223,6 +215,24 @@ private theorem exchangeAt (p t : List Nat) (x y : Nat) :
   induction p with
   | nil => exact ⟨rfl, rfl⟩
   | cons a p ih => exact ⟨ih.1, congrArg (List.cons a) ih.2⟩
+
+/-- DUP1 through DUP16 copy a word directly without moving the prefix. -/
+theorem Runs.dupAt (width : n < 16) (access : n < h) {p : List Nat}
+    (atN : p.length = n) (hs : (p ++ x :: s).length = h) :
+    Runs (.dup ⟨n, width⟩ access) cd (p ++ x :: s) (x :: (p ++ x :: s)) 3 := by
+  subst n
+  subst h
+  refine Runs.single (.dup ⟨p.length, width⟩) _ ?_ (Nat.le_succ _) (Nat.le_refl _) ?_
+  · rfl
+  · intro code pc st
+    dsimp only [Machine.exec]
+    rw [(exchangeAt p s x x).1]
+    rfl
+
+theorem Runs.dup (hs : s.length = h) :
+    Runs (.dup (h := h + 1) ⟨0, by decide⟩ (Nat.succ_pos _)) cd
+      (x :: s) (x :: x :: s) 3 := by
+  exact Runs.dupAt (n := 0) (by decide) (Nat.succ_pos _) (p := []) rfl (congrArg Nat.succ hs)
 
 /-- The operand at depth n + 1 trades places with the top word. -/
 theorem Runs.swapAt (width : n < 16) (access : n + 1 < h) {p : List Nat}
@@ -296,53 +306,164 @@ private theorem rotateRuns (width : n < 16) (access : n + 1 < h) (p : List Nat)
     rw [lengthJoin, List.length_cons, List.length_cons] at hs
     exact hs
 
-private def position : {A Γ Θ : List S} → Split A Γ Θ → Nat
-  | _, _, _, .nil => 0
-  | _, _, _, .left _ => 0
-  | _, _, _, .right w => position w + 1
-termination_by structural _ _ _ w => w
+/-- The depth of the selected word and whether its continuation still needs it. -/
+private def position : {A Γ Θ : List S} → Cover A Γ Θ → Nat × Bool
+  | _, _, _, .nil => (0, false)
+  | _, _, _, .left _ => (0, false)
+  | _, _, _, .both _ => (0, true)
+  | _, _, _, .right w =>
+    let p := position w
+    (p.1 + 1, p.2)
 
-private theorem positionBound {x : S} : {Γ Θ : List S} → (w : Split [x] Γ Θ) →
-    position w < Θ.length ∧ Θ.length = Γ.length + 1
+private theorem positionBound {x : S} : {Γ Θ : List S} → (w : Cover [x] Γ Θ) →
+    (position w).1 < Θ.length ∧ Θ.length + (position w).2.toNat = Γ.length + 1
   | _, _, .left w => ⟨Nat.succ_pos _, congrArg Nat.succ (congrArg List.length w.emptyLeftInv.symm)⟩
-  | _, _, .right w => ⟨Nat.succ_lt_succ (positionBound w).1, congrArg Nat.succ (positionBound w).2⟩
+  | _, _, .both w => ⟨Nat.succ_pos _,
+    congrArg Nat.succ (congrArg Nat.succ (congrArg List.length w.emptyLeftInv.symm))⟩
+  | _, _, .right w => ⟨Nat.succ_lt_succ (positionBound w).1,
+    (Nat.succ_add _ _).trans (congrArg Nat.succ (positionBound w).2)⟩
 
-private theorem positionSpec {x : S} : {Γ Θ : List S} → (w : Split [x] Γ Θ) →
-    (s : All (fun _ => Nat) Θ) → ∃ p t, p.length = position w ∧
-    words s = p ++ (w.partition s).1.1 :: t ∧ words (w.partition s).2 = p ++ t
+private theorem positionSpec {x : S} : {Γ Θ : List S} → (w : Cover [x] Γ Θ) →
+    (s : All (fun _ => Nat) Θ) → ∃ p t, p.length = (position w).1 ∧
+    words s = p ++ (w.split s).1.1 :: t ∧
+    words (w.split s).2 = p ++ (if (position w).2 then (w.split s).1.1 :: t else t)
   | _, _, .left w, s => by
     cases w.emptyLeftInv
-    exact ⟨[], words s.2, rfl, rfl, congrArg words (w.partitionEmptyLeft s.2)⟩
+    exact ⟨[], words s.2, rfl, rfl, congrArg words (w.splitEmptyLeft s.2)⟩
+  | _, _, .both w, s => by
+    cases w.emptyLeftInv
+    exact ⟨[], words s.2, rfl, rfl, congrArg (List.cons s.1) (congrArg words (w.splitEmptyLeft s.2))⟩
   | _, _, .right w, s => by
     obtain ⟨p, t, hp, l, r⟩ := positionSpec w s.2
     exact ⟨s.1 :: p, t, congrArg Nat.succ hp, congrArg (List.cons s.1) l,
       congrArg (List.cons s.1) r⟩
 
-private theorem Runs.changeHeight {f : Closed n m} (run : Runs f cd s t g) (e : m = h) :
-    Runs (e ▸ f : Closed n h) cd s t g := by
-  cases e
+private theorem Runs.reindex {f : Closed n m} (run : Runs f cd s t g)
+    {n' m' : Nat} (a : n = n') (b : m = m') :
+    Runs (cast (congr (congrArg Closed a) b) f) cd s t g := by
+  cases a
+  cases b
   exact run
 
-/-- A non-head occurrence is accessible exactly through SWAP1 … SWAP16.
-A head occurrence needs no instruction. -/
-def pick {x y : S} (w : Split [x] Γ Θ) : Option (Pick (w.right (x := y))) :=
-  if width : position w < 16 then
+/-- SWAP indices are one less than the depth. DUP indices equal the depth. -/
+private def fetch (n : Nat) (shared : Bool) (access : n + 1 < h)
+    (width : n + shared.toNat < 16) : Closed h (h + shared.toNat) :=
+  match shared with
+  | true => .dup ⟨n + 1, width⟩ access
+  | false => rotate n width access
+
+private theorem fetchRuns (shared : Bool) (access : n + 1 < h)
+    (width : n + shared.toNat < 16) {p : List Nat}
+    (hp : p.length = n + 1) (hs : (p ++ x :: s).length = h) :
+    Runs (fetch n shared access width) cd (p ++ x :: s)
+      (x :: (p ++ (if shared then x :: s else s))) (if shared then 3 else (n + 1) * 3) := by
+  cases shared
+  · exact rotateRuns width access p hp hs
+  · exact Runs.dupAt width access hp hs
+
+/-- A non-head last use at depth k requires SWAP1 … SWAPk. A shared
+occurrence at depth k needs just DUP(k+1), leaving all slots in place. -/
+def pick {x y : S} (w : Cover [x] Γ Θ) : Option (Pick (w.right (x := y))) :=
+  let pos := position w
+  if width : pos.1 + pos.2.toNat < 16 then
     let bound := positionBound w
     let access := Nat.succ_lt_succ bound.1
-    let code := rotate (position w) width access
-    let e : Θ.length + 1 = (y :: Γ).length + 1 := congrArg Nat.succ bound.2
-    some ⟨e ▸ code, (position w + 1) * 3, by
+    let code := fetch pos.1 pos.2 access width
+    let e : Θ.length + 1 + pos.2.toNat = (y :: Γ).length + 1 :=
+      (Nat.succ_add _ _).trans (congrArg Nat.succ bound.2)
+    some ⟨cast (congr (congrArg Closed rfl) e) code,
+      if pos.2 then 3 else (pos.1 + 1) * 3, by
       intro cd s
       obtain ⟨p, t, hp, l, r⟩ := positionSpec w s.2
       change Runs _ cd (s.1 :: words s.2)
-        ((w.partition s.2).1.1 :: s.1 :: words (w.partition s.2).2) _
-      rw [l, r]
+        ((w.split s.2).1.1 :: s.1 :: words (w.split s.2).2) _
       have len := words_length s.2
       rw [l] at len
+      rw [l, r]
       intro _ _ _ st placed
-      refine Runs.changeHeight (f := code) ?_ e st placed
-      exact rotateRuns width access (s.1 :: p) (congrArg Nat.succ hp)
-        (congrArg Nat.succ len)⟩
+      refine Runs.reindex (f := code) ?_ rfl e st placed
+      exact fetchRuns pos.2 access width (p := s.1 :: p)
+        (congrArg Nat.succ hp) (congrArg Nat.succ len)⟩
   else none
+
+/-! ## Restricting a stack to a branch support -/
+
+/-- A projection retains n already selected words on top of the stack.
+The suffix is restricted in order, even for equal-typed occurrences. -/
+structure Trim {S : Type v} {Γ Θ : List S} (n : Nat) (w : Thin Γ Θ) where
+  code : Closed (n + Θ.length) (n + Γ.length)
+  gas : Nat
+  sound : ∀ (cd : CallData) (p : List Nat), p.length = n → ∀ s : All (fun _ => Nat) Θ,
+    Runs code cd (p ++ words s) (p ++ words (w.select s)) gas
+
+private def Trim.keep {x : S} {w : Thin Γ Θ} (q : Trim (n+1) w) :
+    Trim n (w.keep (x := x)) := by
+  have a : n + 1 + Θ.length = n + (x :: Θ).length := Nat.succ_add _ _
+  have b : n + 1 + Γ.length = n + (x :: Γ).length := Nat.succ_add _ _
+  refine ⟨cast (congr (congrArg Closed a) b) q.code, q.gas, ?_⟩
+  intro cd p hp s
+  have len : (p ++ [s.1]).length = n+1 := (lengthJoin _ _).trans (congrArg Nat.succ hp)
+  have run : Runs _ cd _ _ _ := q.sound cd _ len s.2
+  rw [snocAppend, snocAppend] at run
+  intro _ _ _ st placed
+  exact Runs.reindex run a b st placed
+
+/-- Fragment constructors store their indexed heights. Compute them once,
+then decrement only the input height as the projection discards words. -/
+private def discardCode (n : Nat) (width : n ≤ 16) {i o : Nat} (fits : n ≤ i)
+    (tail : Closed i o) : Closed (i+1) o :=
+  match n with
+  | 0 => .before .pop tail
+  | k+1 => .before (rotate k width (Nat.succ_le_succ fits)) (.before .pop tail)
+
+private def Trim.discard {x : S} {w : Thin Γ Θ} (q : Trim n w)
+    (width : n ≤ 16) (i o : Nat) (hi : i = n + Θ.length) (ho : o = n + Γ.length) :
+    Trim n (w.skip (x := x)) := by
+  let tail : Closed i o := cast (congr (congrArg Closed hi.symm) ho.symm) q.code
+  let body := discardCode n width (hi ▸ Nat.le_add_right _ _) tail
+  refine ⟨cast (congr (congrArg Closed (congrArg Nat.succ hi)) ho) body, n*3 + (2 + q.gas), ?_⟩
+  subst i o
+  intro cd p hp s
+  cases n with
+  | zero =>
+    rw [List.length_eq_zero_iff.mp hp, Nat.zero_add (2 + q.gas)]
+    exact Runs.then (Runs.pop (s := words s.2) ((words_length _).trans (Nat.zero_add _).symm))
+      (q.sound cd [] rfl s.2)
+  | succ n =>
+    have access : n + 1 < n + 1 + (x :: Θ).length := Nat.succ_le_succ (Nat.le_add_right _ _)
+    have len : (p ++ words s.2).length = n+1 + Θ.length :=
+      (lengthJoin _ _).trans (congr (congrArg Nat.add hp) (words_length _))
+    intro _ _ _ st placed
+    refine Runs.then (rotateRuns width access p hp ?_) (Runs.then (Runs.pop len) (q.sound cd p hp s.2)) st placed
+    exact (lengthJoin _ _).trans (congr (congrArg Nat.add hp) (words_length s))
+
+private def trimAux : {Γ Θ : List S} → (n : Nat) → (w : Thin Γ Θ) → (i o : Nat) →
+    i = n + Θ.length → o = n + Γ.length → Option (Trim n w)
+  | _, _, _, .nil, _, _, _, _ => some ⟨.skip, 0, by
+      intro cd p hp s code pc stop st placed
+      cases placed.skip
+      exact .refl _⟩
+  | _, _, n, .keep w, i, o, hi, ho =>
+    (trimAux (n+1) w i o (hi.trans (Nat.succ_add _ _).symm)
+      (ho.trans (Nat.succ_add _ _).symm)).map Trim.keep
+  | _, _, n, .skip w, i, o, hi, ho =>
+    if width : n ≤ 16 then
+      let pred := congrArg Nat.pred hi
+      (trimAux n w i.pred o pred ho).map fun q => q.discard width i.pred o pred ho
+    else none
+
+/-- Emit a POP for each skipped slot, rotating it past the kept prefix
+when necessary. Keeping a slot contributes no instructions. -/
+def trim (n : Nat) (w : Thin Γ Θ) : Option (Trim n w) :=
+  trimAux n w (n + Θ.length) (n + Γ.length) rfl rfl
+
+/-- A complete stack projection has no preceding live words. -/
+def Trim.project {w : Thin Γ Θ} (q : Trim 0 w) : Closed Θ.length Γ.length :=
+  cast (congr (congrArg Closed (Nat.zero_add _)) (Nat.zero_add _)) q.code
+
+theorem Trim.run {w : Thin Γ Θ} (q : Trim 0 w) (cd : CallData) (s : All (fun _ => Nat) Θ) :
+    Runs q.project cd (words s) (words (w.select s)) q.gas := by
+  intro _ _ _ st placed
+  exact Runs.reindex (q.sound cd [] rfl s) (Nat.zero_add _) (Nat.zero_add _) st placed
 
 end Sonatina.Typed

@@ -249,7 +249,7 @@ theorem mismatchedBinding (b : Binds [1] [2] [] []) : False :=
 
 /-! ## Routing repeated word occurrences -/
 
-private def deepest : (n : Nat) → Split [0] (List.replicate n 0) (List.replicate (n + 1) 0)
+private def deepest : (n : Nat) → Cover [0] (List.replicate n 0) (List.replicate (n + 1) 0)
   | 0 => .left .nil
   | n + 1 => .right (deepest n)
 
@@ -270,6 +270,18 @@ theorem pickLimit :
       (assemble p.code).map (fun ops => (codeSize ops, p.code.maxStack, p.gas))) =
         some (16, 17, 48) ∧
     pick (y := 0) (deepest 16) = none := ⟨rfl, rfl⟩
+
+private def sharedAt : (n : Nat) →
+    Cover [0] (List.replicate (n + 1) 0) (List.replicate (n + 1) 0)
+  | 0 => .both .nil
+  | n + 1 => .right (sharedAt n)
+
+/-- DUP16 reaches the sixteenth word. Sharing the seventeenth word
+requires a different allocation even though its last use could use SWAP16. -/
+theorem dupLimit :
+    (pick (y := 0) (sharedAt 14)).bind (fun p => assemble p.code) =
+      some [.dup ⟨15, by decide⟩] ∧
+    pick (y := 0) (sharedAt 15) = none := ⟨rfl, rfl⟩
 
 /-- Address four is the second of two destinations at the same height.
 Transport its precise entry invariant to the importing fragment. -/
@@ -292,11 +304,13 @@ private abbrev T : Ty Unit := .base ()
 
 private inductive Op : Ty Unit → Ty Unit → Type where
   | isz : Op T T
+  | flagZero : Op (.sum .one .one) T
 
 private abbrev L : Sig := ⟨Unit, Op, fun _ _ => Empty⟩
 
 private def semantics : PureOp L Lower.V
   | _, _, .isz, x => if wrap256 x = 0 then (1 : Nat) else (0 : Nat)
+  | _, _, .flagZero, x => Sum.elim (fun _ => (1 : Nat)) (fun _ => (0 : Nat)) x
 
 private def testZero (h : Nat) : Lower.Unary (L := L) semantics .isz h :=
   ⟨.iszero, 3, fun _ _ _ hs => Runs.iszero hs⟩
@@ -307,6 +321,9 @@ theorem wordModZero (cd : CallData) (st : Nat → Nat) :
 
 private def compiler : Lower.Compiler (L := L) semantics
   | _, _, .isz, h => some (testZero h)
+  | _, _, .flagZero, _ => some ⟨.iszero, 3, by
+      intro cd v t ht code pc stop st placed
+      cases v <;> exact Runs.iszero ht st placed⟩
 
 /-- A single reference to an adjacent handler needs neither a jump nor
 a destination marker. The unused calldata flag is consumed explicitly. -/
@@ -322,6 +339,60 @@ theorem straightLine :
       (fun p => assemble p.fragment) =
     some [.push w 32, .calldataload, .iszero, .iszero, .push0, .calldataload,
       .swap ⟨0, by decide⟩, .pop, .iszero, .push0, .mstore, .push w 32, .push0, .ret] := rfl
+
+/-- At depth one a shared word takes exactly DUP2, including when the
+two stack entries have the same type and different values. -/
+theorem sharedDepth (cd : CallData) (st : Nat → Nat) (x y : Nat) :
+    let code : List Opcode := [.dup ⟨1, by decide⟩]
+    let ref : Cover [T] [T] [T] := .both .nil
+    (pick (y := T) ref).bind (fun p =>
+      (assemble p.code).map fun ops => (ops, codeSize ops, p.gas)) = some (code, 1, 3) ∧
+    Machine.Reaches cd code ⟨0, [x, y], [], 0, st⟩ 3 ⟨1, [y, x, y], [], 0, st⟩ := by
+  let p := (pick (y := T) (.both .nil : Cover [T] [T] [T])).get rfl
+  refine ⟨rfl, ?_⟩
+  exact p.sound cd (x, y, ⟨⟩) st (assemble_placed (f := p.code) rfl)
+
+/-- The flag is both the discriminant and the right arm's argument.
+Only the left arm needs the word. -/
+private def select : Command L [T] [T, .sum .one .one] :=
+  .cut .var (.right (.both .nil))
+    (.caseSum (.drop (.cut .var (.left .nil) (.covar .here))) (.left (.right .nil))
+      (.drop (.cut (.prim .flagZero .var) (.left .nil) (.covar .here))))
+
+private def generated :=
+  Lower.compile (L := L) (ops := semantics) compiler w select (select.pureOf noEffects)
+
+private def emitted : List Opcode :=
+  [.push w 32, .calldataload, .iszero, .iszero, .push0, .calldataload,
+    .dup ⟨1, by decide⟩, .push w 19, .jumpi,
+    .swap ⟨0, by decide⟩, .pop, .push0, .mstore, .push w 32, .push0, .ret,
+    .jumpdest, .pop, .iszero, .push0, .mstore, .push w 32, .push0, .ret]
+
+/-- The left projection removes the deeper tag with SWAP1 and POP.
+The right projection removes just the word with POP. -/
+theorem asymmetric : (generated.bind fun p => assemble p.fragment) = some emitted := rfl
+
+theorem asymmetricResult (cd : CallData) (st : Nat → Nat) :
+    ∃ g, g ≤ 52 ∧ Machine.Ends cd emitted ⟨0, [], [], 0, st⟩ g
+      (some ([if wrap256 (cd.word 32) = 0 then wrap256 (cd.word 0) else 0], st)) := by
+  have run := Lower.compileWith_sound (L := L) (ops := semantics) compiler w Lower.wordFlag
+    select (select.pureOf noEffects) asymmetric cd st
+  change ∃ g, g ≤ 52 ∧ Machine.Ends cd emitted _ g
+    (some ([ExitVal.get (select.runPure Lower.V semantics _ (Lower.inputs cd))], st)) at run
+  unfold Lower.inputs at run
+  by_cases h : wrap256 (cd.word 32) = 0
+  · rw [if_pos h] at run ⊢
+    exact run
+  · rw [if_neg h] at run ⊢
+    exact run
+
+private def runFlag (x flag : Nat) : Option (Nat × List Nat) := do
+  let (gas, result) ← Machine.run ⟨0, 64, fun i => if i = 0 then x else flag⟩
+    emitted 20 ⟨0, [], [], 0, fun _ => 0⟩
+  return (gas, (← result).1)
+
+theorem asymmetricGas :
+    runFlag 41 0 = some (51, [41]) ∧ runFlag 0 1 = some (52, [0]) := by decide +kernel
 
 end Modular
 
