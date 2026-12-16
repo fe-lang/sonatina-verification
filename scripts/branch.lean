@@ -25,7 +25,7 @@ private def usage : IO UInt32 := do
   IO.eprintln "Use decimal natural numbers. WORD is reduced modulo 2^256 and the literals modulo 256."
   return 2
 
-private def describe {s : Source} (p : Program s) : String :=
+private def describe (p : Program) : String :=
   if constant p then s!"return {result p false}"
   else s!"if flag then return {value p true} else return {value p false}"
 

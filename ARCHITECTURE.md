@@ -14,13 +14,13 @@ In both cases the [context](Sonatina/Sequent.lean#L28) is `[A ⊗ A, A, A]`. The
 
 Formation checks types, binding and linear use. A proof of [satisfaction](docs/architecture/sequents.md#execution-and-verification) \(c \models S\) establishes that the command meets the specification in every admitted environment. The [pure cut rule](docs/architecture/verification.md#verifying-a-pure-cut) composes a producer proof with a consumer obligation at the same split as the term. Deriving such evidence for all formation rules remains open.
 
-A frontend must also explain how source inputs supply the open ports and how to observe the result. For example, the conditional compiler's [`Program s`](SonatinaExamples/Branch/Source.lean#L54) packages a command, a convention for supplying the runtime flag, a caller that reads the result and a proof that the low byte of the caller’s answer agrees with the source expression \(s\) for either runtime flag.
+A frontend must also explain how source inputs supply the open ports and how to observe the result. The conditional compiler’s [`Program`](SonatinaExamples/Branch/Source.lean#L54) packages a command, its input convention and a caller. The frontend [proves source agreement](SonatinaExamples/Branch/Source.lean#L70) for the initial program. The [lowering proof](SonatinaExamples/Branch.lean#L84) composes that evidence with the selected rewrite and the backend’s execution theorem.
 
 ## What does sequentialization have to recover?
 
 Alan C. Lawrence, [*Optimizing compilation with the Value State Dependence Graph*](https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-705.pdf), University of Cambridge Computer Laboratory, UCAM-CL-TR-705 (2007), §§1.7–1.7.1, §5.3.1 n. 9 and ch. 8, describes a tradeoff. Leaving control order open can expose better schedules. Reconstructing a useful sharing decision, such as an existing short circuit, can be expensive. The [thesis study](docs/vsdg-sequentialization.md) follows both effects through examples.
 
-**Sonatina's hypothesis** is that an optimizer can find better code within a fixed search budget by retaining the frontend's IR term and the choices it records about order and sharing. A rewrite can change those choices while keeping the original term available. The [finite selector](Sonatina/Core/Choice.lean#L60) includes the original and proves minimality within the supplied pool. The [planned experiment](ROADMAP.md#3-test-the-sequentialization-hypothesis) measures whether keeping the original factorization improves the candidates the optimizer can find.
+**Sonatina's hypothesis** is that an optimizer can find better code within a fixed search budget by retaining the frontend's IR term and the choices it records about order and sharing. A rewrite can change those choices while keeping the original term available. The [finite selector](Sonatina/Core/Choice.lean#L81) includes the original and proves minimality within the supplied pool. The [planned experiment](ROADMAP.md#3-test-the-sequentialization-hypothesis) measures whether keeping the original factorization improves the candidates the optimizer can find.
 
 ## Contextual equivalence
 

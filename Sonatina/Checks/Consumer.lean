@@ -4,8 +4,8 @@ import Sonatina.Checks.Sequent
 /-!
 # Where a producer admission is chosen
 
-Each admission constrains just one arm to return zero. Forgetting the
-outer tag requires both arms to return zero under the same admission.
+Each admission constrains just one arm to return zero. The cut premise
+chooses one admission. A pure supplier has both proofs at the same answer.
 -/
 
 set_option autoImplicit false
@@ -91,30 +91,62 @@ namespace Sonatina.Checks.Admissions
 open Prelude Sonatina.Sequent Exchange
 open scoped Prelude
 
-/-- A section supplies the postconditions for both admissions at the same answer. -/
-private def both : Container.DepPoly (interaction (.sum Tag Tag) []) where
+universe s p i j a b
+
+/-- Collect all guarantees of a pure supplier at its single answer. -/
+def together {C : Container.{s,p}} (P : Container.DepPoly.{s,p,i,j} C) : Container.DepPoly C where
   Pre _ := Unit
-  Post u _ x := (a : offered.Pre u) → offered.Post u a x
+  Post u _ x := (h : P.Pre u) → P.Post u h x
 
-def toBoth (p : Container.Section (interaction (.sum Tag Tag) []))
-    (h : Container.Evidence offered p) : Container.Evidence both p :=
-  fun u _ => h u
+def regroup {C : Container.{s,p}} (P : Container.DepPoly.{s,p,i,j} C) (f : Container.Section C) :
+    Iso (Container.Evidence P f) (Container.Evidence (together P) f) where
+  to h u _ := h u
+  inv h u := h u ()
+  invTo _ := .refl
+  toInv _ := .refl
 
-def fromBoth (p : Container.Section (interaction (.sum Tag Tag) []))
-    (h : Container.Evidence both p) : Container.Evidence offered p :=
-  fun u => h u ()
+/-- The existing cut consumes the regrouped proof at the term's original split. -/
+def verifyTogether {A R : Ty} {Γ Δ Θ : Ctx} (p : Producer A Γ)
+    (w : Binding.Split Γ Δ Θ) (k : Consumer A (R :: Δ))
+    {P : Container.DepPoly.{_,_,i,j} (interaction A Γ)}
+    {S : Container.DepPoly.{_,_,a,b} (interaction R Θ)}
+    (good : Container.Evidence P p.run) (req : k.Requirements w (together P) S) :
+    Container.Evidence S (Command.cut p w k).run :=
+  p.verifyCut w k (P := together P) (S := S) ((regroup P p.run).to good)
+    (k.toAccepts w (together P) S req)
 
-def sharedBoth : forget.Requirements .nil both zero :=
+def sharedBoth : forget.Requirements .nil (together offered) zero :=
   fun _ _ => ⟨(), fun _ h => h false, fun _ h => h true⟩
 
-/-- Despite `noShared`, every section satisfying `offered` makes the cut return zero. -/
+/-- Despite noShared, every pure supplier satisfying offered yields zero. -/
 def forEverySection (p : Container.Section (interaction (.sum Tag Tag) []))
     (h : Container.Evidence offered p) :
     Container.Evidence zero ((forget.lens .nil).run p) :=
-  fun u a => (forget.toAccepts .nil both zero sharedBoth u a).eval (toBoth p h)
+  fun u a => (forget.toAccepts .nil (together offered) zero sharedBoth u a).eval
+    ((regroup offered p).to h)
 
 def forEveryProducer (p : Producer (.sum Tag Tag) []) (h : Container.Evidence offered p.run) :
     Container.Evidence zero (Command.cut p .nil forget).run :=
-  forEverySection p.run h
+  verifyTogether p .nil forget (P := offered) (S := zero) h sharedBoth
+
+private def leftOnly : Container.DepPoly (interaction (.sum Tag Tag) []) where
+  Pre _ := Unit
+  Post u _ := offered.Post u false
+
+private def rightOne : Producer (.sum Tag Tag) [] := .inr (.inr .unit)
+
+/-- Without the right guarantee, a conforming producer returns one. -/
+def missingRight : Container.Evidence leftOnly rightOne.run ×
+    (forget.Requirements .nil (together leftOnly) zero → Empty) :=
+  ⟨fun _ _ => (), fun req =>
+    let bad := verifyTogether rightOne .nil forget (P := leftOnly) (S := zero)
+      (fun _ _ => ()) req
+    nomatch (bad ⟨⟩ ()).toEq⟩
+
+/-- Regrouping a provider's evidence cannot justify changing a request's permission. -/
+def admitsForbidden :
+    Container.FreeDep (together (Container.DepPoly.noCall Container.identity))
+      (fun _ => Unit) (Container.Free.call (C := Container.identity) ()) :=
+  .request () fun _ _ => .pure ()
 
 end Sonatina.Checks.Admissions

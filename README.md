@@ -16,7 +16,7 @@ A programmer may already have found a good way to short-circuit a test or share 
 2. The **optimizer** proposes rewrites. Each [candidate](Sonatina/Core/Choice.lean#L22) carries a proof that the replacement preserves the [specified observations](ARCHITECTURE.md#contextual-equivalence).
 3. The **backend** estimates the cost of each candidate for its target and lowers the selected term to instructions.
 
-The [selector](Sonatina/Core/Choice.lean#L60) proves that its choice minimizes cost among the original and the supplied alternatives. Whether retaining the frontend’s choices about order and sharing helps us find better code within a fixed search budget is [an open empirical question](ROADMAP.md#3-test-the-sequentialization-hypothesis).
+The [selector](Sonatina/Core/Choice.lean#L81) proves that its choice minimizes cost among the original and the supplied alternatives. Whether retaining the frontend’s choices about order and sharing helps us find better code within a fixed search budget is [an open empirical question](ROADMAP.md#3-test-the-sequentialization-hypothesis).
 
 ## One language for constructing and changing programs
 
@@ -64,7 +64,7 @@ lake env lean --run scripts/branch.lean bytes 0 if word0 then return 42 else ret
 lake env lean --run scripts/branch.lean gas 0 if word0 then return 42 else return 7
 ```
 
-The number after `bytes` or `gas` supplies the first 256-bit calldata word. The [command](SonatinaExamples/Branch/Source.lean#L45) branches on a flag of type \(1 \oplus 1\) and returns a reference to one of two literals. Its [caller](SonatinaExamples/Branch/Source.lean#L35) looks up that reference. The [source contract](SonatinaExamples/Branch/Source.lean#L22) observes only the low byte. Since 263 and 7 have the same low byte, the [optimizer](SonatinaExamples/Branch/Source.lean#L79) can remove the test for every input.
+The number after `bytes` or `gas` supplies the first 256-bit calldata word. The [command](SonatinaExamples/Branch/Source.lean#L45) branches on a flag of type \(1 \oplus 1\) and returns a reference to one of two literals. Its [caller](SonatinaExamples/Branch/Source.lean#L35) looks up that reference. The [source contract](SonatinaExamples/Branch/Source.lean#L22) observes only the low byte. Since 263 and 7 have the same low byte, the [optimizer](SonatinaExamples/Branch/Source.lean#L77) can remove the test for every input.
 
 ```text
 Source     if word0 then return 263 else return 7
@@ -74,7 +74,7 @@ Optimized  return unit, with unit ↦ 7
 EVM        PUSH1 7  PUSH0  MSTORE  PUSH1 32  PUSH0  RETURN
 ```
 
-With 42 and 7, the test matters. Sharing the return instructions saves two bytes. Duplicating them lowers the worst-case gas bound in the [local model](SonatinaExamples/Checks/Branch.lean#L19).
+With 42 and 7, the test matters. Sharing the return instructions saves two bytes. Duplicating them lowers the worst-case gas bound in the [local model](SonatinaExamples/Checks/Branch.lean#L20).
 
 | Literals | Objective | Selected layout | Bytes | Worst-case gas bound |
 | --- | --- | --- | ---: | ---: |
@@ -82,7 +82,7 @@ With 42 and 7, the test matters. Sharing the return instructions saves two bytes
 | 42, 7 | `bytes` | Shared return | 20 | 46 |
 | 42, 7 | `gas` | One return per arm | 22 | 35 |
 
-All three runs return `7`. The [Lean theorem](SonatinaExamples/Branch.lean#L85) covers either objective and arbitrary calldata and storage. Starting at PC zero with empty stack and memory, the local opcode model returns the source result within 16 steps and preserves storage. Parsing and execution of the serialized bytes in EVMLean remain outside the proof.
+All three runs return `7`. The [Lean theorem](SonatinaExamples/Branch.lean#L94) covers either objective and arbitrary calldata and storage. Starting at PC zero with empty stack and memory, the local opcode model returns the source result within 16 steps and preserves storage. Parsing and execution of the serialized bytes in EVMLean remain outside the proof.
 
 ## Development and verification
 

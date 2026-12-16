@@ -16,9 +16,12 @@ private def evenCandidate (n : Nat) : Candidate parity 0 :=
 
 private def rank (count : Nat) : IO Unit := do
   let pool := (List.range count).map evenCandidate
-  let winner := (Candidate.choose id pool).winner.term
-  unless winner == 0 do throw (IO.userError s!"Expected 0, got {winner}")
-  IO.println s!"{count} alternatives, winner {winner}"
+  let first := (Candidate.choose id pool).winner.term
+  unless first == 0 do throw (IO.userError s!"Expected 0, got {first}")
+  let last := (Candidate.choose (fun x => 2 * count - x) pool).winner.term
+  let expected := 2 * (count - 1)
+  unless last == expected do throw (IO.userError s!"Expected {expected}, got {last}")
+  IO.println s!"{count} alternatives, increasing costs chose {first}, decreasing costs chose {last}"
 
 private def headerByte (n : Nat) : IO UInt8 := do
   if n >= 256 then throw (IO.userError s!"Header value {n} exceeds one byte")

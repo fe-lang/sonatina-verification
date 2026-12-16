@@ -21,14 +21,12 @@ inductive Objective where
   | bytes
   | gas
 
-variable {s : Source}
-
 /-- Omitting the flag gives the same environment for either calldata input. -/
-def constant? : (p : Program s) → Option ((b : Bool) → result p false ≡ result p b)
-  | ⟨true, _, _, _, _⟩ => none
-  | ⟨false, _, _, _, _⟩ => some fun _ => .refl
+def constant? : (p : Program) → Option ((b : Bool) → result p false ≡ result p b)
+  | ⟨true, _, _, _⟩ => none
+  | ⟨false, _, _, _⟩ => some fun _ => .refl
 
-def constant (p : Program s) := (constant? p).isSome
+def constant (p : Program) := (constant? p).isSome
 
 def worst (shared : Bool) :=
   max (BranchCode.gas shared false) (BranchCode.gas shared true)
@@ -41,14 +39,14 @@ def price : Objective → Bool → Nat
 
 def share (o : Objective) := decide (price o true < price o false)
 
-def emit (o : Objective) (p : Program s) : List Opcode :=
+def emit (o : Objective) (p : Program) : List Opcode :=
   if constant p then BranchCode.plain (value p false)
   else BranchCode.emit (share o) (value p false) (value p true)
 
-def gas (o : Objective) (p : Program s) (b : Bool) :=
+def gas (o : Objective) (p : Program) (b : Bool) :=
   if constant p then 16 else BranchCode.gas (share o) b
 
-def cost (o : Objective) (p : Program s) : Nat :=
+def cost (o : Objective) (p : Program) : Nat :=
   match o with
   | .bytes => codeSize (emit .bytes p)
   | .gas => max (gas .gas p false) (gas .gas p true)
@@ -64,12 +62,12 @@ def byteCount (o : Objective) (s : Source) :
   unfold bytes compile emit
   cases constant (chosen o s) <;> cases o <;> exact .refl
 
-private def literal (p : Program s) (b : Bool) :
+private def literal (p : Program) (b : Bool) :
     (if b then value p true else value p false) % 256 ≡ result p b := by
   cases b <;> exact .refl
 
-/-- Execution for any admitted IR term, including both forms of lowering. -/
-def run (o : Objective) (p : Program s) (cd : CallData) (st : Nat → Nat) :
+/-- Emission implements the byte observation of the given term. -/
+def run (o : Objective) (p : Program) (cd : CallData) (st : Nat → Nat) :
     Machine.run cd (emit o p) 16 ⟨0, [], [], 0, st⟩ ≡
       some (gas o p (BranchCode.flag cd), some ([result p (BranchCode.flag cd)], st)) := by
   let b := BranchCode.flag cd
@@ -82,12 +80,20 @@ def run (o : Objective) (p : Program s) (cd : CallData) (st : Nat → Nat) :
     exact (BranchCode.run (share o) (value p false) (value p true) cd st).trans
       (Identity.cong (fun v => some (BranchCode.gas (share o) b, some ([v], st))) (literal p b))
 
+/-- Transfer the input certificate through any certified rewrite and its emission. -/
+def runCandidate {s : Source} {p : Program} (o : Objective)
+    (input : (b : Bool) → s.eval b ≡ result p b) (q : Candidate tests p)
+    (cd : CallData) (st : Nat → Nat) :
+    Machine.run cd (emit o q.term) 16 ⟨0, [], [], 0, st⟩ ≡
+      some (gas o q.term (BranchCode.flag cd), some ([s.eval (BranchCode.flag cd)], st)) :=
+  let b := BranchCode.flag cd
+  let same := (input b).trans (q.correct b)
+  (run o q.term cd st).trans
+    (Identity.cong (fun v => some (gas o q.term b, some ([v], st))) same.symm)
+
 def correct (o : Objective) (s : Source) (cd : CallData) (st : Nat → Nat) :
     Machine.run cd (compile o s) 16 ⟨0, [], [], 0, st⟩ ≡
       some (gas o (chosen o s) (BranchCode.flag cd), some ([s.eval (BranchCode.flag cd)], st)) :=
-  let b := BranchCode.flag cd
-  let same := (implements (initial s) b).trans ((select s (cost o)).winner.correct b)
-  (run o (chosen o s) cd st).trans
-    (Identity.cong (fun v => some (gas o (chosen o s) b, some ([v], st))) same.symm)
+  runCandidate o (initialCorrect s) (select s (cost o)).winner cd st
 
 end Sonatina.Examples.BranchCompiler

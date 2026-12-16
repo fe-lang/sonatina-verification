@@ -40,26 +40,47 @@ structure Minimum (cost : Y → Nat) (pool : List (Candidate Δ source)) where
   position : Elem winner pool
   least : (c : Candidate Δ source) → Elem c pool → PLift (cost winner.term ≤ cost c.term)
 
-private def rank (cost : Y → Nat) (a : Candidate Δ source) :
-    (rest : List (Candidate Δ source)) → Minimum cost (a :: rest)
-  | [] => ⟨a, .here, fun _ i => match i.uncons with
+/-- Consume a reversed prefix. The current minimum covers the suffix in its
+original order. Prepending an earlier candidate wins ties and shifts the
+old position by one. Cache the winning cost across comparisons. -/
+private def rank (cost : Y → Nat) :
+    (rev : List (Candidate Δ source)) → {suffix : List (Candidate Δ source)} →
+    (m : Minimum cost suffix) → (price : Nat) → cost m.winner.term = price →
+    Minimum cost (rev.reverseAux suffix)
+  | [], _, m, _, _ => m
+  | a :: rev, suffix, m, price, priced =>
+    let next := cost a.term
+    if h : next ≤ price then
+      let best : Minimum cost (a :: suffix) :=
+        ⟨a, .here, fun c i => match i.uncons with
+          | .inl e => e.toEq.symm ▸ ⟨Nat.le_refl _⟩
+          | .inr j => ⟨Nat.le_trans (priced ▸ h : next ≤ cost m.winner.term) (m.least c j).down⟩⟩
+      rank cost rev best next rfl
+    else
+      let best : Minimum cost (a :: suffix) :=
+        ⟨m.winner, .there m.position, fun c i => match i.uncons with
+          | .inl e => e.toEq.symm ▸ ⟨priced ▸ Nat.le_of_not_le h⟩
+          | .inr j => m.least c j⟩
+      rank cost rev best price priced
+
+/-- Reverse all but the last candidate, which seeds the minimum. Both
+tail calls preserve the original pool index by reduction. -/
+private def collect (cost : Y → Nat) (rev : List (Candidate Δ source))
+    (a : Candidate Δ source) : (rest : List (Candidate Δ source)) →
+    Minimum cost (rev.reverseAux (a :: rest))
+  | b :: bs => collect cost (a :: rev) b bs
+  | [] =>
+    let seed : Minimum cost [a] := ⟨a, .here, fun _ i => match i.uncons with
       | .inl h => h.toEq.symm ▸ ⟨Nat.le_refl _⟩
       | .inr j => nomatch j⟩
-  | b :: bs =>
-    let m := rank cost b bs
-    if h : cost a.term ≤ cost m.winner.term then
-      ⟨a, .here, fun c i => match i.uncons with
-        | .inl e => e.toEq.symm ▸ ⟨Nat.le_refl _⟩
-        | .inr j => ⟨Nat.le_trans h (m.least c j).down⟩⟩
-    else
-      ⟨m.winner, .there m.position, fun c i => match i.uncons with
-        | .inl e => e.toEq.symm ▸ ⟨Nat.le_of_not_le h⟩
-        | .inr j => m.least c j⟩
+    match rev with
+    | [] => seed
+    | b :: bs => rank cost (b :: bs) seed (cost a.term) rfl
 
-/-- Minimize whole-program cost, retaining the source on a tie or an empty list. -/
+/-- Minimize whole-program cost, keeping the first minimum in source-first order. -/
 def choose (cost : Y → Nat) (others : List (Candidate Δ source)) :
     Minimum cost (original Δ source :: others) :=
-  rank cost (original Δ source) others
+  collect cost [] (original Δ source) others
 
 end Candidate
 

@@ -743,4 +743,220 @@ def recoverSpec (f : Impl P.expanded Q) (h : Free.Verified T A (m.subst f)) :
   spec f.toImpl (a := m.toFree) (h.reindex (Free.toFreeSubst f m).symm)
 
 end Extraction
+
+namespace Correlation
+
+/-- Both occurrences have permission even under independent replies. -/
+def admitted : Free.Verified anyReply (fun _ _ => Unit) askTwice :=
+  .request () fun _ _ => .request () fun _ _ => .pure ()
+
+/-- An admitted provider can distinguish the two different commands in caller. -/
+def echo : Container.Section (Container.sigma bits.signature) := fun s =>
+  ⟨.unit, {received := .unit, split := .unit, value := s.2.cmd}⟩
+
+def distinguishes :
+    Container.Evidence (Container.DepPoly.sigma anyReply) echo ×
+    (equal (caller.run echo).1 (caller.run echo).2 → Empty) :=
+  ⟨providerOk echo, fun h => nomatch (show false ≡ true from h).toEq⟩
+
+end Correlation
+
+namespace Retain
+
+universe r c b x y p q v w
+variable {R : Type r} [PRSA R] {P : Poly.{r,c,b} R}
+  {X : R → Type x} {Y : R → Type y} {f : R}
+  {D : (u : R) → X u → Type v} {E : (u : R) → Y u → Type w}
+
+/-- The protected resource must remain inside the retained side of every issue. -/
+def keeps (f : R) (S : Spec.{r,c,b,p,q} P) : P.Spec := fun t =>
+  { Pre := fun s => (S t).Pre s × ((localPart : R) × Sep localPart f s.frame)
+    Post := fun s h d => (S t).Post s h.1 d }
+
+variable {S : Spec.{r,c,b,p,q} P} {t : R} {s : P.Issue t}
+
+/-- At issue, the command's resources combine separately with the protected part. -/
+def apart (h : (keeps f S t).Pre s) : (u : R) × Sep s.sent f u :=
+  let j := assocLeft s.split (comm h.2.2)
+  ⟨_, j.2.1⟩
+
+/-- At each return, the reply split carries the same protected part. -/
+def resume (h : (keeps f S t).Pre s) {u : R} (d : P.Reply s u) :
+    (a : R) × Sep f a u :=
+  let j := assoc (comm h.2.2) d.split
+  ⟨_, j.2.1⟩
+
+/-- Internal bind carries the exact resource through every request. -/
+def under {A : Contract.{r,c,b,p,q} P} :
+    {a t : R} → {m : P.Free X a} → Free.Verified A.framed D m →
+    (σ : Sep f a t) → {k : Wand X (P.Free Y) f} →
+    DWand.At f X (fun j x => D _ x → Free.Verified (keeps f A.framed) E (k j x)) →
+    Free.Verified (keeps f A.framed) E (m.under σ k)
+  | _, _, .pure x, h, σ, _, ok => ok σ x h.result
+  | _, _, .impure _ e next, h, σ, k, ok =>
+    let issue := assoc e (comm σ)
+    .request ⟨h.parts.1, _, issue.2.2⟩ fun d post =>
+      let resume := assoc (comm issue.2.2) d.2.split
+      under (A := A) (m := next resume.2.2 d.2.value) (k := k)
+        (h.parts.2 ⟨_, resume.2.2, d.2.value⟩ post) resume.2.1 ok
+
+universe c' b' p' q'
+variable {Q : Poly.{r,c',b'} R}
+
+/-- At return the frame is retained by the split in the source reply itself. -/
+def extend {A : Contract.{r,c,b,p,q} P} {B : Contract.{r,c',b',p',q'} Q}
+    {g : Impl P Q} (ok : g.Verified A B.framed)
+    (t : R) (s : P.Issue t) (h : (A.framed t).Pre s) :
+    Free.Verified (keeps s.frame B.framed)
+      (fun u d => (A.framed t).Post s h ⟨u, d⟩) (g.extend t s) := by
+  have mOk : Free.Verified B.framed
+      (fun u y => (A s.sent).Post s.cmd h ⟨u, y⟩) (g s.sent s.cmd) := ok ⟨s.sent, s.cmd⟩ h
+  unfold Impl.extend
+  generalize g s.sent s.cmd = m at mOk ⊢
+  cases m with
+  | pure x => exact .pure mOk.result
+  | impure cmd e next =>
+    let issue := assoc e s.split
+    refine .request ⟨mOk.parts.1, _, issue.2.2⟩ fun d post => ?_
+    let resume := assoc (comm issue.2.2) d.2.split
+    exact under (A := B) (m := next resume.2.2 d.2.value)
+      (D := fun u y => (A s.sent).Post s.cmd h ⟨u, y⟩)
+      (Y := P.Reply s) (E := fun u d => (A.framed t).Post s h ⟨u, d⟩)
+      (k := fun j y => .pure ⟨j, y⟩)
+      (mOk.parts.2 ⟨_, resume.2.2, d.2.value⟩ post) resume.2.1
+      (fun _ _ w => .pure w)
+
+/-- Keeping the whole frame also keeps any of its parts. -/
+def part {a outer : R} (σ : Sep a f outer) (S : Spec.{r,c,b,p,q} P) :
+    (Container.DepPoly.sigma (keeps outer S)).Map (Container.DepPoly.sigma (keeps f S)) :=
+  fun _ h =>
+    let j := assocLeft h.2.2 σ
+    ⟨⟨h.1, _, j.2.2⟩, fun _ post => post⟩
+
+/-- The retained part survives lowering by an extended local implementation. -/
+def lower (f : R) {A : Contract.{r,c,b,p,q} P} {B : Contract.{r,c',b',p',q'} Q}
+    {g : Impl P Q} (ok : g.Verified A B.framed) :
+    g.extend.Verified (keeps f A.framed) (keeps f B.framed) :=
+  fun s h => Container.FreeDep.mapSpec (part h.2.2 B.framed) _
+    (extend ok s.1 s.2 h.1)
+
+end Retain
+
+namespace Reuse
+open Cells
+
+/-- The two increments carry the first slot, at each request and at return. -/
+def retains (z n : Nat) :
+    Free.Verified (Retain.keeps (some z, none, none) increment.framed)
+      (result z n) (program z n) :=
+  Retain.under (A := increment) (D := updated n) (E := result z n)
+    (k := add z) (valid n) (comm (outer z n)) fun j _ post =>
+      .pure ⟨unique (Identity.transport (fun r => Sep (some z, none, none) r _) post.1 j)
+        (comm (outer z _)), Identity.cong (fun x => x + z) post.2.1, post.2.2⟩
+
+def enclosingRetains (z n : Nat) :
+    Free.Verified (Retain.keeps (some z, none, none) plusTwo.framed)
+      (result z n) (enclosing z n) :=
+  .request ⟨(), _, idLeft _⟩ fun d h => .pure (((enclosingOk z n).parts.2 d h).result)
+
+def lowerRetains (z n : Nat) :
+    Free.Verified (Retain.keeps (some z, none, none) increment.framed)
+      (result z n) (lowered z n) :=
+  Free.Verified.subst (Retain.lower _ lowerOk) (enclosingRetains z n)
+
+/-- The stronger precondition leaves both increments' receipts intact. -/
+def retainedReceipts (z n : Nat) (record : Nat → Nat → Nat) :
+    ((lowerRetains z n).run (p := provider)
+      (fun s h => providerOk record s h.1)).2.2 ≡ record (record 0 n) (n + 1) := .refl
+
+end Reuse
+
+namespace FrameAccess
+
+def retainsIdentity :
+    Free.Verified (Retain.keeps (some false) (contract flip).framed)
+      (fun u _ => some false ≡ u) (caller.subst untouched.extend) :=
+  .pure .refl
+
+def noToggle (h : Free.Verified (Retain.keeps (some false) (contract flip).framed)
+    (fun u _ => some false ≡ u) (caller.subst restore)) : Empty :=
+  nomatch (Join.empty h.parts.1.2.2).2.toEq
+
+/-- The response reports exactly the sent cell and returns the same resource. -/
+abbrev peek : Poly Cell where
+  Pre _ := Unit
+  Post a _ b := (seen : Cell) × (seen ≡ a) × (a ≡ b)
+
+def peekSpec : Contract peek := fun _ =>
+  { Pre := fun _ => Unit, Post := fun _ _ _ => Unit }
+
+/-- Observe the caller's cell, discard its value, and reconstruct the original split. -/
+def inspect : Impl (op id).expanded peek := fun t s =>
+  .impure (a := t) (f := none) () (idRight t) fun j y =>
+    .pure { received := s.sent, value := .refl
+            split := Identity.transport (Join s.frame s.sent) (y.2.2.trans j) (comm s.split) }
+
+def inspectOk : inspect.Verified (contract id).framed peekSpec.framed :=
+  fun _ _ => .request () fun _ _ => .pure ()
+
+def unchanged : Free.Verified peekSpec.framed
+    (fun u _ => some false ≡ u) (caller.subst inspect) :=
+  Free.Verified.subst inspectOk preservesFrame
+
+def peekProvider : Container.Section (Container.sigma peek.signature) := fun s =>
+  ⟨s.1, { received := s.2.sent, split := comm s.2.split, value := ⟨s.2.sent, .refl, .refl⟩ }⟩
+
+def peekFinal : some false ≡ ((caller.subst inspect).run peekProvider).1 :=
+  unchanged.run (p := peekProvider) (fun _ _ => ())
+
+def rejectRead (h : Free.Verified (Retain.keeps (some false) peekSpec.framed)
+    (fun u _ => some false ≡ u) (caller.subst inspect)) : Empty :=
+  nomatch (Join.empty h.parts.1.2.2).2.toEq
+
+end FrameAccess
+
+namespace ReplyLocality
+open Cells
+
+universe r c b
+
+/-- The returned resource and answer can be computed from the sent part alone. -/
+def LocalReply {R : Type r} [PRSA R] {P : Poly.{r,c,b} R}
+    (p : Container.Section (Container.sigma P.signature)) :=
+  (answer : Container.Section (Container.sigma P.atIndex)) ×
+    ((t : R) → (s : P.Issue t) →
+      let d := p ⟨t, s⟩
+      (⟨d.2.received, d.2.value⟩ : (u : R) × P.Resp s.cmd u) ≡ answer ⟨s.sent, s.cmd⟩)
+
+def increments : LocalReply (P := Reuse.request) Reuse.provider :=
+  ⟨fun a => ⟨second (a.2.1 + 1), a.2.1 + 1, .refl⟩, fun _ _ => .refl⟩
+
+private def permissive : Contract (call vacant) := fun _ =>
+  { Pre _ := Unit, Post _ _ _ := Unit }
+
+/-- Nothing is sent, yet the answer gives the first retained word. -/
+def peek : Container.Section (Container.sigma (call vacant).signature) := fun a =>
+  ⟨_, comm a.2.split, a.2.frame.1.getD 0, a.2.cmd.2⟩
+
+def accepted : Container.Evidence (Container.DepPoly.sigma permissive.framed) peek :=
+  fun _ _ => ()
+
+private def ask (z : Nat) : (call vacant).Issue (some z, none, none) :=
+  { sent := vacant, frame := (some z, none, none), cmd := ⟨0, .refl⟩,
+    split := (.refl, .refl, .refl) }
+
+def retained (z : Nat) :
+    Free.Verified (Retain.keeps (some z, none, none) permissive.framed)
+      (fun _ _ => Unit) (Free.call (ask z)) :=
+  .request ⟨(), vacant, .refl, .refl, .refl⟩ fun _ _ => .pure ()
+
+def reveals (z : Nat) : ((Free.call (ask z)).run peek).2.value.1 ≡ z := .refl
+
+def notLocal (h : LocalReply (P := call vacant) peek) : Empty :=
+  let same := (h.2 _ (ask 0)).trans (h.2 _ (ask 1)).symm
+  let bad : 0 ≡ (1 : Nat) := Identity.cong (fun d => d.2.1) same
+  nomatch bad.toEq
+
+end ReplyLocality
+
 end PreludeTests.ResourceLens

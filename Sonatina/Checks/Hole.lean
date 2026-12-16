@@ -196,4 +196,30 @@ def onlyLeft (p : Producer Tag [Tag])
     nomatch (demandNecessary p (fun _ => Unit) ok
       ⟨t, Sum.inl (), Sum.inr (), ⟨⟩⟩ () (e ▸ .refl)).toEq
 
+/-! Both direct sends remove the tensor elimination and preserve the sum. -/
+
+private def straight : Candidate (tests (A := Tag) sum) (program (first Tag) (first Tag)) :=
+  ⟨send (first Tag), fun _ => .refl⟩
+
+private def reversed : Candidate (tests (A := Tag) sum) (program (first Tag) (first Tag)) :=
+  ⟨send (second Tag), swapped.correct⟩
+
+private def consumerCost {T : Ty} {Γ : Ctx} : Consumer T Γ → Nat
+  | .covar => 0
+  | .muTilde _ | .dropUnit _ | .caseSum _ _ | .split _ => 1
+
+private def cost {Γ : Ctx} : Command Γ → Nat
+  | .cut _ _ c => consumerCost c
+
+def cheaperTie :
+    let m := Candidate.choose cost [reversed, straight]
+    (m.winner.term ≡ send (second Tag)) × (m.position ≡ .there .here) :=
+  ⟨.refl, .refl⟩
+
+def uniqueLast :
+    let m := Candidate.choose cost [swapped, straight]
+    (m.winner.term ≡ send (first Tag)) × (m.position ≡ .there (.there .here)) ×
+      PLift (cost m.winner.term ≤ cost swapped.term) :=
+  ⟨.refl, .refl, (Candidate.choose cost [swapped, straight]).least swapped (.there .here)⟩
+
 end Sonatina.Checks.Hole

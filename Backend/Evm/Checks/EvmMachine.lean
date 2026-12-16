@@ -205,7 +205,7 @@ theorem check_ends_complete_det (cd : CallData) (code : List Opcode) (m : Machin
   ⟨h₁.complete, h₁.det h₂⟩
 
 theorem check_symbolic_add_step (cd : CallData) (a b : Nat) (t mem : List Nat) (aw : Nat)
-    (st : Nat → Nat) (hlen : t.length + 1 ≤ 1024) :
+    (st : Nat → Nat) (hlen : t.length + 2 ≤ 1024) :
     Machine.step cd [.add]
       { pc := 0, stack := a :: b :: t, memory := mem, activeWords := aw, storage := st } =
       some (.next
@@ -213,12 +213,30 @@ theorem check_symbolic_add_step (cd : CallData) (a b : Nat) (t mem : List Nat) (
           storage := st }) := by
   simp only [Machine.step, nth?, Option.bind_some, Machine.exec, Machine.binary, Machine.advance,
     Machine.bounded, List.length_cons]
-  rw [if_pos hlen]
+  rw [if_pos hlen, if_pos (Nat.le_of_succ_le hlen)]
 
-/-- `STOP` has no next stack, so the model misses an oversized entry stack. -/
+/-! ### Entry and successor stack bounds -/
+
 theorem run_stop_oversized_entry (cd : CallData) (st : Nat → Nat) :
-    Machine.run cd [.stop] 1 ⟨0, List.replicate 1025 0, [], 0, st⟩ =
-      some (0, some ([], st)) := rfl
+    Machine.run cd [.stop] 1 ⟨0, List.replicate 1025 0, [], 0, st⟩ = none :=
+  Machine.run_oversized_entry _ (by simp only [List.length_replicate]; decide)
+
+/-- A reducing opcode would bring the stack back within bounds if allowed to run. -/
+theorem run_pop_oversized_entry (cd : CallData) (st : Nat → Nat) :
+    Machine.run cd [.pop, .stop] 2 ⟨0, List.replicate 1025 0, [], 0, st⟩ = none :=
+  Machine.run_oversized_entry _ (by simp only [List.length_replicate]; decide)
+
+theorem run_stop_full_stack (cd : CallData) (st : Nat → Nat) :
+    Machine.run cd [.stop] 1 ⟨0, List.replicate 1024 0, [], 0, st⟩ =
+      some (0, some ([], st)) := by
+  simp only [Machine.run, Machine.step, List.length_replicate, if_pos (Nat.le_refl _)]
+  rfl
+
+theorem step_push0_full_stack (cd : CallData) (st : Nat → Nat) :
+    Machine.step cd [.push0] ⟨0, List.replicate 1024 0, [], 0, st⟩ = none := by
+  simp only [Machine.step, nth?, Option.bind_some, Machine.exec, Machine.advance,
+    Machine.bounded, List.length_cons, List.length_replicate, if_pos (Nat.le_refl _)]
+  rfl
 
 /-! ### Axiom audit -/
 

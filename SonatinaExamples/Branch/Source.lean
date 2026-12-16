@@ -50,41 +50,35 @@ def nonzeroRef : Producer bit [] := .inr .unit
 
 def direct : Command [.one] := .cut .unit .nil .covar
 
-/-- Both flag values use the same literal table. -/
-structure Program (s : Source) where
+/-- An open command with its input convention and caller. -/
+structure Program where
   usesFlag : Bool
   output : Ty
   term : Command (output :: inputs usesFlag)
   caller : Val output → Nat
-  verified : (b : Bool) → s.eval b ≡ caller (term.run (bindInputs b usesFlag)) % 256
 
-def initial (s : Source) : Program s :=
-  ⟨true, bit, branch zeroRef nonzeroRef, lookup s,
-    fun b => by cases b <;> exact .refl⟩
+def initial (s : Source) : Program :=
+  ⟨true, bit, branch zeroRef nonzeroRef, lookup s⟩
 
-variable {s : Source}
+def returnLiteral (n : Nat) : Program := ⟨false, .one, direct, fun _ => n⟩
 
-def value (p : Program s) (b : Bool) : Nat :=
+def value (p : Program) (b : Bool) : Nat :=
   p.caller (p.term.run (bindInputs b p.usesFlag))
 
-def result (p : Program s) (b : Bool) := value p b % 256
+def result (p : Program) (b : Bool) := value p b % 256
 
-def implements (p : Program s) (b : Bool) : s.eval b ≡ result p b :=
-  p.verified b
+def initialCorrect (s : Source) (b : Bool) : s.eval b ≡ result (initial s) b := by
+  cases b <;> exact .refl
 
-def tests (s : Source) : Contextual.Tests (Program s) Nat := ⟨Bool, fun b p => result p b⟩
+def tests : Contextual.Tests Program Nat := ⟨Bool, fun b p => result p b⟩
 
 /-- A single entry needs only a unit reference. Folding requires agreement
 on the observable byte for both flag values. -/
-def fold (p : Program s) (same : result p false ≡ result p true) : Candidate (tests s) p :=
+def fold (p : Program) (same : result p false ≡ result p true) : Candidate tests p :=
   let agree : (b : Bool) → result p b ≡ result p false
     | false => .refl
     | true => same.symm
-  let literal := value p false
-  let d : Program s :=
-    ⟨false, .one, direct, fun _ => literal,
-      fun b => (implements p b).trans (agree b)⟩
-  ⟨d, fun b => agree b⟩
+  ⟨returnLiteral (value p false), agree⟩
 
 /-- Decide whether the zero arm can replace every arm under this observation. -/
 def decideFold (lo hi : Producer bit []) (obs : Val bit → Nat) :
@@ -97,12 +91,12 @@ def decideFold (lo hi : Producer bit []) (obs : Val bit → Nat) :
     else .no fun e => (h e.toEq).elim
   check.map (k.atInput ⟨⟩ Q) (k.ofInputs ⟨⟩ Q)
 
-def alternatives (s : Source) : List (Candidate (tests s) (initial s)) :=
+def alternatives (s : Source) : List (Candidate tests (initial s)) :=
   match decideFold zeroRef nonzeroRef (fun r => lookup s r % 256) with
   | .yes agree => [fold (initial s) (agree (.inr ()))]
   | .no _ => []
 
-def select (s : Source) (cost : Program s → Nat) :=
+def select (s : Source) (cost : Program → Nat) :=
   Candidate.choose cost (alternatives s)
 
 end Sonatina.Examples.Branch

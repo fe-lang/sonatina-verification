@@ -240,9 +240,12 @@ def bounded : Step → Option Step
   | .returned data storage => some (.returned data storage)
   | .reverted => some .reverted
 
-/-- One step of the run of a program. -/
+/-- Check the entry stack before dispatch, including instructions that halt
+or reduce the stack height. `bounded` checks the successor. -/
 def step (cd : CallData) (code : List Opcode) (m : Machine) : Option Step :=
-  (nth? code m.pc).bind fun o => (m.exec cd code o).bind bounded
+  if m.stack.length ≤ 1024 then
+    (nth? code m.pc).bind fun o => (m.exec cd code o).bind bounded
+  else none
 
 /-- A bound of the gas of the next opcode. -/
 def gasBound (code : List Opcode) (m : Machine) : Nat :=
@@ -298,6 +301,12 @@ def run (cd : CallData) (code : List Opcode) :
       | some .reverted => some (m.gasBound code, none)
       | none => none
 
+theorem run_oversized_entry {cd : CallData} {code : List Opcode} {m : Machine}
+    (fuel : Nat) (over : 1024 < m.stack.length) : run cd code fuel m = none := by
+  cases fuel with
+  | zero => rfl
+  | succ n => rw [run, step, if_neg (Nat.not_le_of_lt over)]
+
 theorem run_sound {cd : CallData} {code : List Opcode} :
     ∀ (n : Nat) (m : Machine) (g : Nat) (r : Option (List Nat × (Nat → Nat))),
       run cd code n m = some (g, r) → Ends cd code m g r
@@ -323,6 +332,8 @@ theorem step_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : St
     (h : m.step cd code = some st) :
     ∃ o st', nth? code m.pc = some o ∧ m.exec cd code o = some st' ∧ bounded st' = some st := by
   unfold step at h
+  split at h
+  case isFalse => cases h
   cases ho : nth? code m.pc with
   | none => rw [ho] at h; cases h
   | some o =>

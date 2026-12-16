@@ -1,4 +1,5 @@
 import SonatinaExamples.Branch
+import SonatinaExamples.Checks.Source
 
 /-! # Whole pipeline checks for conditional byte returns -/
 
@@ -62,17 +63,18 @@ def onNonzero (st : Nat → Nat) :
       some (35, some ([42], st)) := by
   with_unfolding_all exact BranchCompiler.correct .gas program (call 1) st
 
-/-- The source certificates alone imply equivalence under the byte observer. -/
-def sameSourceEquivalence {s : Source} (p q : Program s) : Contextual.Equivalent (tests s) p q :=
-  fun b => (implements p b).symm.trans (implements q b)
+/-- The backend can emit the constant even when it disagrees with the source. -/
+def wrongOnNonzero (o : Objective) (st : Nat → Nat) :
+    (Machine.run (call 1) (emit o (returnLiteral 7)) 16 ⟨0, [], [], 0, st⟩ ≡
+      some (16, some ([7], st))) ×
+    Refute (program.eval (BranchCode.flag (call 1)) ≡ 7) :=
+  ⟨BranchCompiler.run o (returnLiteral 7) (call 1) st, fun h => Checks.Source.different h.symm⟩
 
-/-- The machine result follows for any program, independently of the optimizer's proof. -/
-def emitWithoutSelection {s : Source} (o : Objective) (p : Program s) (cd : CallData)
-    (st : Nat → Nat) :
-    Machine.run cd (emit o p) 16 ⟨0, [], [], 0, st⟩ ≡
-      some (gas o p (BranchCode.flag cd), some ([s.eval (BranchCode.flag cd)], st)) :=
-  let b := BranchCode.flag cd
-  (BranchCompiler.run o p cd st).trans
-    (Identity.cong (fun v => some (gas o p b, some ([v], st))) (implements p b).symm)
+/-- Pricing and emission depend only on the term of a candidate. -/
+def certificateIndependent {p : Program} (o : Objective) (q : Candidate tests p)
+    (other : Contextual.Equivalent tests p q.term) :
+    let r := {q with correct := other}
+    (cost o r.term ≡ cost o q.term) × (encode (emit o r.term) ≡ encode (emit o q.term)) :=
+  ⟨.refl, .refl⟩
 
 end Sonatina.Examples.Checks.CompiledBranch

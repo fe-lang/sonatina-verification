@@ -10,7 +10,7 @@ open scoped Prelude
 
 def initialInputs (s : Source) : inputs (initial s).usesFlag ≡ [bit] := .refl
 
-def foldedInputs {s : Source} (p : Program s) (h : result p false ≡ result p true) :
+def foldedInputs (p : Program) (h : result p false ≡ result p true) :
     inputs (fold p h).term.usesFlag ≡ [] := .refl
 
 /-- The caller retrieves full literals before applying the byte observer. -/
@@ -45,5 +45,12 @@ def noFold : alternatives ⟨7, 42⟩ ≡ [] := .refl
 /-- Both arms name the same entry even though the two table entries differ. -/
 def sameReference :
     (decideFold nonzeroRef nonzeroRef (lookup ⟨7, 42⟩)).isYes ≡ true := .refl
+
+/-- The very same closed command is well typed for both comparisons. -/
+def acceptsSeven : Contextual.Equivalent tests (initial ⟨7, 263⟩) (returnLiteral 7) :=
+  sameByte
+
+def rejectsSeven : Refute (Contextual.Equivalent tests (initial ⟨7, 42⟩) (returnLiteral 7)) :=
+  fun agree => different (agree true).symm
 
 end Sonatina.Examples.Checks.Source
