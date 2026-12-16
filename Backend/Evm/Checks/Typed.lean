@@ -1,5 +1,4 @@
-import Backend.Evm.Typed
-import Backend.Evm.EvmMachine
+import Backend.Evm.Steps
 
 /-!
 # Label binding and checked EVM layout
@@ -247,5 +246,29 @@ theorem mismatch : Comp ⟨[], [2]⟩ ⟨[1], []⟩ ⟨[], []⟩ → False := by
 
 theorem mismatchedBinding (b : Binds [1] [2] [] []) : False :=
   mismatch (.ordered .pass b .nil .nil)
+
+/-! ## Routing repeated word occurrences -/
+
+private def deepest : (n : Nat) → Split [0] (List.replicate n 0) (List.replicate (n + 1) 0)
+  | 0 => .left .nil
+  | n + 1 => .right (deepest n)
+
+/-- SWAP2 alone would leave the other two words reversed. The generated
+rotation preserves their order, for every assignment of the three slots. -/
+theorem pickThird (cd : CallData) (st : Nat → Nat) (a b c : Nat) :
+    let ops : List Opcode := [.swap ⟨0, by decide⟩, .swap ⟨1, by decide⟩]
+    (pick (y := 0) (deepest 1)).bind (fun p => assemble p.code) = some ops ∧
+    Machine.Reaches cd ops ⟨0, [a, b, c], [], 0, st⟩ 6 ⟨2, [c, a, b], [], 0, st⟩ := by
+  let p := (pick (y := 0) (deepest 1)).get rfl
+  refine ⟨rfl, ?_⟩
+  exact p.sound cd (a, b, c, ⟨⟩) st (assemble_placed (f := p.code) rfl)
+
+/-- SWAP16 can reach the seventeenth word. One position deeper requires
+a different allocation. -/
+theorem pickLimit :
+    (pick (y := 0) (deepest 15)).bind (fun p =>
+      (assemble p.code).map (fun ops => (codeSize ops, p.code.maxStack, p.gas))) =
+        some (16, 17, 48) ∧
+    pick (y := 0) (deepest 16) = none := ⟨rfl, rfl⟩
 
 end Sonatina.Checks.Typed

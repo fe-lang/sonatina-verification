@@ -260,7 +260,7 @@ return f(v)
 2. [`Command.factorJoin`](../../Sonatina/Sequent.lean) factors that common continuation out of the case.
 3. [`Command.cutCase`](../../Sonatina/Sequent.lean) moves h before the case. In the other direction, [`Consumer.sinkPure`](../../Sonatina/Sequent.lean) places h in each arm.
 
-[`Regions.arithmetic`](../../Sonatina/Checks/Sequent.lean) instantiates the two paths with different arithmetic. Both forms execute h and f once on a given path. Sharing changes how many times those operations appear in the program. The proof supplies a legal alternative. The [sequentialization experiment](../../ROADMAP.md#3-test-the-sequentialization-hypothesis) must determine when it is cheaper.
+[`Regions.arithmetic`](../../Sonatina/Checks/Sequent.lean) instantiates the two paths with different arithmetic. Both forms execute h and f once on a given path. Sharing changes how many times those operations appear in the program. The [EVM lowering](verification.md#lowering-pure-sequents-to-typed-bytecode) compiles the four combinations under one calling convention. Their [different costs](../../ROADMAP.md#4-lower-control-transfers-to-typed-bytecode) make the choice of objective observable in the selected code. Discovering such alternatives under a bounded search remains a [separate experiment](../../ROADMAP.md#3-test-the-sequentialization-hypothesis).
 
 Three other laws let a pass change the boundaries of a computation.
 

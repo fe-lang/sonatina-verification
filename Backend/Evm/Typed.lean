@@ -61,7 +61,8 @@ def Fragment.next (x : Fragment pre (some h) K) (y : Fragment h post ⟨[], []�
 def Fragment.before (x : Fragment pre (some h) ⟨[], []⟩) (y : Fragment h post K) :
     Fragment pre post K := .seq x .emptyLeft y
 
-private abbrev Addresses := All (fun _ : Nat => Nat)
+/-- One absolute byte offset per label occurrence, indexed by entry height. -/
+abbrev Addresses := All (fun _ : Nat => Nat)
 
 private structure Plan (K : LabelIntf Nat) where
   size : Nat
@@ -459,6 +460,15 @@ theorem assemble_jumpTargets (h : assemble f = some code) (j : Nat)
 private def pushed (m : Machine) (a : Nat) : Machine :=
   {m with pc := m.pc + 1, stack := a :: m.stack}
 
+/-- A checked PUSH immediate reaches the stack without truncation. -/
+theorem immediate_exact {w : Fin 32} {a : Nat} (fits : a < 256 ^ (w.val + 1)) :
+    a % 256 ^ (w.val + 1) = a := by
+  cases a with
+  | zero => rfl
+  | succ n =>
+    change (if 256 ^ (w.val + 1) ≤ n + 1 then Nat.modCore (n + 1) _ else n + 1) = n + 1
+    exact if_neg (Nat.not_le_of_lt fits)
+
 private theorem pushTarget (h : assemble f = some code) (cd : CallData) (m : Machine)
     (room : m.stack.length < 1024)
     (j : nth? code (m.pc + 1) = some .jump ∨ nth? code (m.pc + 1) = some .jumpi) :
@@ -467,12 +477,7 @@ private theorem pushTarget (h : assemble f = some code) (cd : CallData) (m : Mac
       Machine.Reaches cd code m 3 (pushed m (offset code k)) := by
   obtain ⟨i, w, a, k, hi, hp, fits, target, ha, _⟩ := assemble_jumpTargets h _ j
   rw [← Nat.succ.inj hi] at hp
-  have exactWord : a % 256 ^ (w.val + 1) = a := by
-    cases a with
-    | zero => rfl
-    | succ n =>
-      change (if 256 ^ (w.val + 1) ≤ n + 1 then Nat.modCore (n + 1) _ else n + 1) = n + 1
-      exact if_neg (Nat.not_le_of_lt fits)
+  have exactWord := immediate_exact fits
   refine ⟨w, k, ha.symm ▸ hp, ha.symm ▸ target, ?_⟩
   have step : m.step cd code = some (.next (pushed m a)) := by
     rw [Machine.step, if_pos (Nat.le_of_lt room), hp]
@@ -533,5 +538,329 @@ theorem assemble_jumpi (h : assemble f = some code) (cd : CallData) (m : Machine
   have path := Machine.Reaches.step step (.refl _)
   rw [Machine.gasBound, op] at path
   exact ⟨w, k, immediate, target, push.trans path⟩
+
+/-! ## Placement inside a running program -/
+
+variable {pc stop a : Nat} {w : Fin 32}
+
+/-- A fragment occupies the half-open range of opcode indices `[pc, stop)`
+in the actual program. Imports and exports are absolute byte offsets. The
+emitter receives the actual code suffix and the peak includes transient pushes. -/
+def Placed (f : Fragment pre post K) (code : List Opcode) (pc stop : Nat)
+    (i : Addresses K.imp) : Prop :=
+  let p := layout f (offset code pc)
+  p.peak ≤ 1024 ∧ ∃ before out tail, code = before ++ out ∧ pc = before.length ∧
+    stop + tail.length = code.length ∧ p.emit i tail = some out
+
+/-- Successful placement bounds the live entry stack in the enclosing program. -/
+theorem Placed.entry {x : Fragment pre post K} {i : Addresses K.imp}
+    (p : Placed x code pc stop i) : pre ≤ 1024 := by
+  have peak := p.1
+  rw [(relocate x _ 0).2] at peak
+  exact Nat.le_trans x.entry_le_maxStack peak
+
+/-- Runtime entry points published by a fragment at opcode index `pc`. -/
+def Fragment.exportsAt (f : Fragment pre post K) (code : List Opcode) (pc : Nat) :
+    Addresses K.exp := (layout f (offset code pc)).exports
+
+theorem assemble_placed (h : assemble f = some code) :
+    Placed f code 0 code.length ⟨⟩ := by
+  unfold Placed
+  rw [offset_zero]
+  change (if (layout f 0).peak ≤ 1024 then (layout f 0).emit ⟨⟩ [] else none) =
+    some code at h
+  split at h
+  · exact ⟨by assumption, [], code, [], rfl, rfl, rfl, h⟩
+  · cases h
+
+private theorem appendedLength (xs ys : List Opcode) :
+    (xs ++ ys).length = xs.length + ys.length := by
+  induction xs with
+  | nil => exact (Nat.zero_add _).symm
+  | cons x xs ih => rw [List.cons_append, List.length_cons, ih, List.length_cons, Nat.succ_add]
+
+private theorem suffixLength {l r : Nat} (n : Nat) (e : l + n = r + n) : l = r := by
+  induction n with
+  | zero => exact e
+  | succ _ ih => exact ih (Nat.succ.inj e)
+
+private theorem Placed.localCode {x : Fragment pre post K} {i : Addresses K.imp}
+    (p : Placed x code pc stop i) (ops : List Opcode)
+    (op : ∀ tail, (layout x (offset code pc)).emit i tail = some (ops ++ tail)) :
+    (∀ j o, nth? ops j = some o → nth? code (pc + j) = some o) ∧
+    stop = pc + ops.length := by
+  obtain ⟨_, before, out, tail, eq, start, endPc, em⟩ := p
+  rw [op] at em
+  cases em
+  constructor
+  · intro j o found
+    rw [eq, start, (later before _ j).1, (earlier ops tail j (inBounds found)).1, found]
+  · apply suffixLength tail.length
+    rw [endPc, eq, start, appendedLength, appendedLength, Nat.add_assoc]
+
+/-- A single ordinary instruction with the given peak, at every base address. -/
+def Single (x : Fragment pre post ⟨[], []⟩) (o : Opcode) (peak : Nat) : Prop :=
+  layout x = fun _ => plain peak o
+
+theorem Placed.op {x : Fragment pre post ⟨[], []⟩} {o : Opcode} {peak : Nat}
+    (p : Placed x code pc stop ⟨⟩) (h : Single x o peak) :
+    nth? code pc = some o ∧ stop = pc + 1 ∧ peak ≤ 1024 := by
+  unfold Single at h
+  have q := p.localCode [o] (fun _ => by rw [h]; rfl)
+  have r := p.1
+  rw [h] at r
+  exact ⟨q.1 0 _ rfl, q.2, r⟩
+
+private theorem Placed.branchOp {x : Fragment pre post ⟨[], [h]⟩}
+    (p : Placed x code pc stop (a, ⟨⟩)) (o : Opcode) (peak : Nat)
+    (b : layout x = fun _ => branch h peak w o) :
+    nth? code pc = some (.push w a) ∧ nth? code (pc + 1) = some o ∧
+    a < 256 ^ (w.val + 1) ∧ peak ≤ 1024 ∧ stop = pc + 2 := by
+  have bound := p.1
+  rw [b] at bound
+  have fits : a < 256 ^ (w.val + 1) := by
+    obtain ⟨_, _, out, tail, _, _, _, em⟩ := p
+    rw [b] at em
+    change (if a < 256 ^ (w.val + 1) then some (.push w a :: o :: tail) else none) =
+      some out at em
+    split at em
+    · assumption
+    · cases em
+  have q := p.localCode [.push w a, o] (fun _ => by rw [b]; exact if_pos fits)
+  exact ⟨q.1 0 _ rfl, q.1 1 _ rfl, fits, bound, q.2⟩
+
+theorem Placed.jump (p : Placed (.jump (h := h) w) code pc stop (a, ⟨⟩)) :
+    nth? code pc = some (.push w a) ∧ nth? code (pc + 1) = some .jump ∧
+    a < 256 ^ (w.val + 1) ∧ h + 1 ≤ 1024 ∧ stop = pc + 2 :=
+  p.branchOp _ _ rfl
+
+theorem Placed.jumpi (p : Placed (.jumpi (h := h) w) code pc stop (a, ⟨⟩)) :
+    nth? code pc = some (.push w a) ∧ nth? code (pc + 1) = some .jumpi ∧
+    a < 256 ^ (w.val + 1) ∧ h + 2 ≤ 1024 ∧ stop = pc + 2 :=
+  p.branchOp _ _ rfl
+
+private theorem boundary (xs ys : List Opcode) :
+    offset (xs ++ ys) xs.length = codeSize xs := by
+  have h := (later xs ys 0).2
+  rw [offset_zero] at h
+  exact h
+
+private theorem maxRight (a b : Nat) : b ≤ Nat.max a b := by
+  change b ≤ if a ≤ b then b else a
+  split
+  · exact Nat.le_refl _
+  · exact Nat.le_of_not_le (by assumption)
+
+variable {i : Addresses K.imp}
+
+/-- Split the actual emission at the opcode index corresponding to its byte
+boundary. Leaving the postcondition of the left child unconstrained also
+covers a terminating instruction followed by a labeled entry point. -/
+private theorem Placed.divide {z : Fragment pre post K} {q : Option Nat}
+    (p : Placed z code pc stop i) (x : Fragment pre q X) (b : Comp X Y K)
+    (y : Fragment h post Y)
+    (shape : let pos := offset code pc
+             let l := layout x pos
+             layout z pos = combine l b (layout y (pos + l.size))) :
+    ∃ mid,
+      let inputs := b.imports (x.exportsAt code pc) (y.exportsAt code mid) i
+      z.exportsAt code pc = b.exports (x.exportsAt code pc) (y.exportsAt code mid) ∧
+      Placed x code pc mid inputs.1 ∧ Placed y code mid stop inputs.2 := by
+  let pos := offset code pc
+  let l := layout x pos
+  let r := layout y (pos + l.size)
+  let inputs := b.imports l.exports r.exports i
+  obtain ⟨bound, before, out, tail, eq, start, endPc, em⟩ := p
+  rw [shape] at bound em
+  change Nat.max l.peak r.peak ≤ 1024 at bound
+  change (r.emit inputs.2 tail).bind (l.emit inputs.1) = some out at em
+  cases he : r.emit inputs.2 tail with
+  | none => rw [he] at em; cases em
+  | some middle =>
+    rw [he] at em
+    obtain ⟨xs, ex, sx, _⟩ := layout_valid x pos inputs.1 middle out em
+    have cut : code = (before ++ xs) ++ middle := by rw [appendAssoc, ← ex, ← eq]
+    have shifted : offset code (before ++ xs).length = pos + l.size := by
+      unfold pos
+      rw [start, cut, boundary, appendAssoc, boundary, sizeAppend, sx]
+    have length : (before ++ xs).length + middle.length = code.length := by
+      rw [cut, appendedLength (before ++ xs) middle]
+    refine ⟨(before ++ xs).length, ?_⟩
+    dsimp only [Placed, Fragment.exportsAt]
+    rw [shifted]
+    refine ⟨?_, ?_⟩
+    · rw [shape]; rfl
+    exact ⟨⟨Nat.le_trans (leMax _ _) bound, before, out, middle, eq, start, length, em⟩,
+           ⟨Nat.le_trans (maxRight _ _) bound, before ++ xs, middle, tail,
+             cut, rfl, endPc, he⟩⟩
+
+/-- Expose the placement of both children at the addresses determined by
+their actual sibling exports and the composition witness. -/
+theorem Placed.seq {x : Fragment pre (some h) X} {b : Comp X Y K} {y : Fragment h post Y}
+    (p : Placed (x.seq b y) code pc stop i) :
+    ∃ mid,
+      let inputs := b.imports (x.exportsAt code pc) (y.exportsAt code mid) i
+      (x.seq b y).exportsAt code pc = b.exports (x.exportsAt code pc) (y.exportsAt code mid) ∧
+      Placed x code pc mid inputs.1 ∧ Placed y code mid stop inputs.2 :=
+  p.divide x b y rfl
+
+variable {I J R T : List Nat}
+
+private theorem orderedMerge (s : Split R J T) (r : Addresses R) (j : Addresses J) :
+    BagSplit.merge (.ordered s) r j = s.merge r j := by
+  dsimp only [Bag.ordered, BagSplit.merge]
+  rw [Perm.inv_refl, Perm.inv_refl, Perm.apply_refl, Perm.apply_refl, Perm.apply_refl]
+
+private theorem orderedSplit (c : Cover R J T) (t : Addresses T) :
+    BagCover.split (.ordered c) t = c.split t := by
+  dsimp only [Bag.ordered, BagCover.split]
+  rw [Perm.inv_refl, Perm.apply_refl, Perm.apply_refl, Perm.apply_refl]
+
+/-- Closing the empty side of an ordered split preserves the caller's addresses. -/
+theorem passMerge : {I : List Nat} → (i : Addresses I) →
+    (Split.allRight I).flip.merge i ⟨⟩ = i
+  | [], _ => rfl
+  | _ :: _, i => congrArg (i.1, ·) (passMerge i.2)
+
+/-- A child with no references leaves every address available to its sibling. -/
+theorem passSplit : {I : List Nat} → (i : Addresses I) →
+    (Cover.allRight I).split i = (⟨⟩, i)
+  | [], _ => rfl
+  | _ :: _, i => congrArg (fun p : _ × _ => (p.1, i.1, p.2)) (passSplit i.2)
+
+private theorem parallelImports {X Y K : LabelIntf Nat} (s : Split X.exp Y.exp K.exp)
+    (c : Cover X.imp Y.imp K.imp) (l : Addresses X.exp) (r : Addresses Y.exp)
+    (i : Addresses K.imp) :
+    (Comp.parallel (A := X) (B := Y) (C := K) s c).imports l r i = c.split i := by
+  dsimp only [Comp.parallel, Comp.ordered, Binds.pass, Binds.ordered, Comp.imports, Comp.route]
+  rw [orderedMerge, orderedMerge, orderedSplit c]
+  exact Prod.ext (passMerge _) (passMerge _)
+
+theorem Placed.before {x : Fragment pre (some h) ⟨[], []⟩} {y : Fragment h post K}
+    (p : Placed (x.before y) code pc stop i) :
+    ∃ mid, Placed x code pc mid ⟨⟩ ∧ Placed y code mid stop i := by
+  obtain ⟨mid, _, q⟩ := Placed.seq p
+  unfold Comp.emptyLeft at q
+  rw [parallelImports, passSplit] at q
+  exact ⟨mid, q⟩
+
+theorem Placed.next {x : Fragment pre (some h) K} {y : Fragment h post ⟨[], []⟩}
+    (p : Placed (x.next y) code pc stop i) :
+    ∃ mid, Placed x code pc mid i ∧ Placed y code mid stop ⟨⟩ := by
+  obtain ⟨mid, _, q⟩ := Placed.seq p
+  unfold Comp.emptyRight Comp.emptyLeft at q
+  rw [Comp.importsFlip, parallelImports, passSplit] at q
+  exact ⟨mid, q⟩
+
+/-- Two fall-through pieces with no exports route their imports through the cover. -/
+theorem Placed.parallel {x : Fragment pre (some h) ⟨[], I⟩} {y : Fragment h post ⟨[], J⟩}
+    {c : Cover I J T} {i : Addresses T}
+    (p : Placed (x.seq (K := ⟨[], T⟩) (.parallel .nil c) y) code pc stop i) :
+    ∃ mid, Placed x code pc mid (c.split i).1 ∧ Placed y code mid stop (c.split i).2 := by
+  obtain ⟨mid, _, q⟩ := Placed.seq p
+  rw [parallelImports] at q
+  exact ⟨mid, q⟩
+
+private theorem labelExports (ys : Addresses I) :
+    (Comp.label (h := h) (A := ⟨I, J⟩)).exports (a, ⟨⟩) ys = (a, ys) := by
+  dsimp only [Comp.label, Comp.parallel, Comp.ordered, Binds.pass, Binds.ordered,
+    Comp.exports, Comp.route]
+  rw [orderedMerge, orderedSplit, orderedSplit, Cover.splitFlip, passSplit,
+    Cover.splitFlip, passSplit]
+  exact congrArg (a, ·) ((Split.mergeFlip (Split.allRight I) ⟨⟩ ys).symm.trans (passMerge ys))
+
+private theorem Placed.dest {mid : Nat}
+    (p : Placed (.jumpdest (h := h)) code pc mid ⟨⟩) :
+    jumpTarget code (offset code pc) = some pc ∧ nth? code pc = some .jumpdest ∧
+    mid = pc + 1 ∧ offset code (pc + 1) = offset code pc + 1 := by
+  have q := p.localCode [.jumpdest] (fun _ => rfl)
+  have d : nth? code pc = some .jumpdest := q.1 0 _ rfl
+  refine ⟨?_, d, q.2, ?_⟩
+  · rw [jumpTarget, indexAt_offset code pc .jumpdest d]
+    exact if_pos d
+  · obtain ⟨_, before, out, tail, eq, start, _, em⟩ := p
+    have e : .jumpdest :: tail = out := Option.some.inj em
+    rw [eq, start, ← e, (later before _ 1).2, boundary, offset, offset_zero]
+    rfl
+
+/-- The exact opcode index at which the right block is entered, the valid
+byte address denoting it, and both placements under the resolved imports. -/
+theorem Placed.block {x : Fragment pre none X} {y : Fragment h post Y}
+    {b : Comp X ⟨h :: Y.exp, Y.imp⟩ K} (p : Placed (x.block b y) code pc stop i) :
+    ∃ mid,
+      let addr := offset code mid
+      let inputs := b.imports (x.exportsAt code pc) (addr, y.exportsAt code (mid + 1)) i
+      jumpTarget code addr = some mid ∧ nth? code mid = some .jumpdest ∧
+      (x.block b y).exportsAt code pc =
+        b.exports (x.exportsAt code pc) (addr, y.exportsAt code (mid + 1)) ∧
+      Placed x code pc mid inputs.1 ∧ Placed y code (mid + 1) stop inputs.2 := by
+  let entry : Fragment h post ⟨h :: Y.exp, Y.imp⟩ := .seq .jumpdest .label y
+  obtain ⟨mid, exports, px, pq⟩ := p.divide x b entry rfl
+  obtain ⟨body, _, q⟩ := Placed.seq pq
+  unfold Comp.label at q
+  rw [parallelImports, passSplit] at q
+  obtain ⟨pd, py⟩ := q
+  obtain ⟨addr, dest, rfl, off⟩ := pd.dest
+  have e : entry.exportsAt code mid = (offset code mid, y.exportsAt code (mid + 1)) := by
+    unfold Fragment.exportsAt
+    rw [off]
+    exact labelExports (a := offset code mid) (J := Y.imp) (h := h) _
+  rw [e] at exports px py
+  exact ⟨mid, addr, dest, exports, px, py⟩
+
+private theorem linkImports {s : Split R [h] I} {c : Cover R J T}
+    (i : Addresses T) :
+    (Comp.link (E := []) s c).imports ⟨⟩ (a, ⟨⟩) i =
+      (s.merge (c.split i).1 (a, ⟨⟩), (c.split i).2) := by
+  dsimp only [Comp.link, Comp.ordered, Binds.pass, Binds.ordered, Comp.imports, Comp.route]
+  rw [orderedMerge, orderedMerge, orderedSplit c]
+  exact Prod.ext rfl (passMerge _)
+
+/-- Bind the selected reference to the inserted JUMPDEST. The residual
+imports are exactly those assigned by the caller's cover. -/
+theorem Placed.link {x : Fragment pre none ⟨[], I⟩} {y : Fragment h post ⟨[], J⟩}
+    {s : Split R [h] I} {c : Cover R J T} {i : Addresses T}
+    (p : Placed (x.block (.link s c) y) code pc stop i) :
+    ∃ mid a, jumpTarget code a = some mid ∧ nth? code mid = some .jumpdest ∧
+      Placed x code pc mid (s.merge (c.split i).1 (a, ⟨⟩)) ∧
+      Placed y code (mid + 1) stop (c.split i).2 := by
+  obtain ⟨mid, addr, dest, _, q⟩ := p.block
+  cases ex : x.exportsAt code pc
+  cases ey : y.exportsAt code (mid + 1)
+  rw [ex, ey, linkImports] at q
+  exact ⟨mid, offset code mid, addr, dest, q⟩
+
+/-- Link the sole jump reference and pass all caller imports to the handler. -/
+theorem Placed.forward {x : Fragment pre none ⟨[], [h]⟩}
+    {y : Fragment h post ⟨[], I⟩} {i : Addresses I}
+    (p : Placed (x.block .forward y) code pc stop i) :
+    ∃ mid a, jumpTarget code a = some mid ∧ nth? code mid = some .jumpdest ∧
+      Placed x code pc mid (a, ⟨⟩) ∧ Placed y code (mid + 1) stop i := by
+  obtain ⟨mid, addr, target, d, px, py⟩ := Placed.link p
+  rw [passSplit] at px py
+  exact ⟨mid, addr, target, d, px, py⟩
+
+/-- A byte address resolves to an entry whose machine states satisfy `Inv`
+at exactly the height carried by the label. The invariant may describe a
+continuation's behavior in the ambient program. -/
+def Entry (code : List Opcode) (Inv : Machine → Prop) (height addr : Nat) : Prop :=
+  ∃ k, jumpTarget code addr = some k ∧ height ≤ 1024 ∧
+    ∀ m : Machine, m.pc = k → m.stack.length = height → Inv m
+
+/-- Use the export equality from `Placed.seq` or `Placed.block`. Supplying
+the same entry contract at the children and caller proves it at every
+public export and at the exact import vectors used by the child placements.
+The contract can depend on the program counter, so it may distinguish two
+blocks expecting the same stack height. -/
+theorem Entry.route {b : Comp X Y K} {l : Addresses X.exp} {r : Addresses Y.exp}
+    {e : Addresses K.exp} {i : Addresses K.imp} {Inv : Machine → Prop}
+    (exports : e = b.exports l r)
+    (left : AllHolds (Entry code Inv) l) (right : AllHolds (Entry code Inv) r)
+    (caller : AllHolds (Entry code Inv) i) :
+    AllHolds (Entry code Inv) e ∧
+    AllHolds (Entry code Inv) (b.imports l r i).1 ∧
+    AllHolds (Entry code Inv) (b.imports l r i).2 := by
+  rw [exports]
+  exact ⟨b.exports_ok _ l r left right, b.imports_ok _ l r i left right caller⟩
 
 end Sonatina.Typed

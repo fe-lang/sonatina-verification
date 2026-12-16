@@ -1,0 +1,74 @@
+import SonatinaExamples.Sharing
+
+/-!
+# Occurrences, explicit use and failed assembly
+
+These programs enter through the same sequent compiler and calldata
+convention as the sharing benchmark. The machine sees only the emitted
+instructions.
+-/
+
+set_option autoImplicit false
+set_option genInjectivity false
+
+namespace Sonatina.Examples.Checks.Lower
+
+open Prelude Sonatina.Sequent Sonatina.Binding Sonatina.Typed Sonatina.Examples.Sharing
+
+private def applyAt {D : Ctx Unit} (op : Ops T T) : Consumer L T (T :: D) [] :=
+  .muTilde (.cut (.prim op .var) (.left .nil) (.covar .here))
+
+private def jumpTo (i : Elem T [T, T, T]) : Consumer L .one [T, T, T] [T] :=
+  .drop (.cut .var (.left .nil) (.covar i))
+
+/-- On the right, bypass the inner addition and jump straight to the
+outer multiplication. Both handlers have an entry height of one. -/
+def nested : Term :=
+  let body : Command L [T, T, T] [T, Flag] :=
+    .cut .var (.right (.left .nil)) (.caseSum (jumpTo .here) (jumpTo (.there .here)))
+  .join (.join body (.left (.left .nil)) (applyAt .g)) (.left (.left .nil)) (applyAt .g')
+
+private def result (d : Term) (flag : Nat) : Option (List Nat) := do
+  let code ← emit d
+  let cd : CallData := ⟨0, 64, fun i => if i = 0 then 2 else flag⟩
+  let (_, result) ← Machine.run cd code 80 ⟨0, [], [], 0, fun _ => 0⟩
+  return (← result).1
+
+theorem bypass : result nested 0 = some [77] ∧ result nested 1 = some [14] := ⟨rfl, rfl⟩
+
+private def useCopy (op : Ops T T) : Consumer L .one [T] [T, T] :=
+  .drop (.cut .var (.left (.right .nil)) (.drop (.cut (.prim op .var) (.left .nil) (.covar .here))))
+
+/-- Replace the runtime tag by an injected unit. The generated DUP and
+POPs come from explicit contraction and disposal of data occurrences. -/
+def inject (tag : Producer L Flag []) : Term :=
+  .cut .var (.right (.left .nil)) (.drop
+    (.cut .var (.left .nil) (.dup
+      (.cut tag (.right (.right .nil)) (.caseSum (useCopy .g) (useCopy .g'))))))
+
+theorem injected :
+    result (inject (.inl .unit)) 1 = some [11] ∧
+    result (inject (.inr .unit)) 0 = some [14] := ⟨rfl, rfl⟩
+
+private def chain : Nat → Producer L T [T]
+  | 0 => .var
+  | n+1 => .prim .f (chain n)
+
+/-- The first arm alone contains 260 bytes of arithmetic. -/
+def far : Term :=
+  let first : Consumer L .one [T] [T] :=
+    .drop (.cut (chain 20) (.left .nil) (.covar .here))
+  .cut .var (.right (.left .nil)) (.caseSum first (.drop (.cut .var (.left .nil) (.covar .here))))
+
+private def wider (d : Term) := do
+  let p ← Typed.Lower.compile (L := L) (ops := ops) compilePure ⟨1, by decide⟩ d (d.pureOf noEff)
+  assemble p.fragment
+
+theorem fitsStack : (lower far).isSome = true ∧ peak far = 3 := ⟨rfl, rfl⟩
+theorem widthFailure : emit far = none := rfl
+theorem wideEnough : (wider far).isSome = true := rfl
+
+theorem overflowExcluded (cost : Term → Nat) : (select cost).winner.term ≠ far :=
+  failedUnselectable cost far widthFailure
+
+end Sonatina.Examples.Checks.Lower

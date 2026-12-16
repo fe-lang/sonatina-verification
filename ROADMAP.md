@@ -1,6 +1,6 @@
 # Sonatina v2 roadmap
 
-The [core design brief](CHARTER.md#core-design-brief) governs the IR. The [formation rules](docs/architecture/sequents.md#judgments-and-rules) are its current definition. The [runnable path](README.md#run-the-proof-of-concept) compiles a conditional through that syntax to EVM opcodes. The [prototype audit](docs/notes/prototype-audit.md) identifies the limits of these results. The [effectful sequent work](#2-establish-the-scope-of-the-logic) connects the IR to heap execution. The next control-flow milestone is [typed bytecode](#4-lower-control-transfers-to-typed-bytecode).
+The [core design brief](CHARTER.md#core-design-brief) governs the IR. The [formation rules](docs/architecture/sequents.md#judgments-and-rules) are its current definition. The [runnable path](README.md#run-the-proof-of-concept) compiles a conditional through that syntax to EVM opcodes. The [prototype audit](docs/notes/prototype-audit.md) identifies the limits of these results. The [effectful sequent work](#2-establish-the-scope-of-the-logic) connects the IR to heap execution. The [typed bytecode milestone](#4-lower-control-transfers-to-typed-bytecode) connects pure sequent rewrites to selected EVM programs.
 
 ## Planned compiler milestones
 
@@ -96,16 +96,27 @@ The [audit](docs/notes/prototype-audit.md) records the counterexamples and repla
 ### 3. Test the sequentialization hypothesis
 
 - **Checked sharing law.** [`Sharing56.figure56`](Sonatina/Checks/Sequent.lean) moves the common input computation before a case and shares a single return suffix. [`Command.caseComm`](Sonatina/Sequent.lean) changes the order of independent tests. [`Command.performComm`](Sonatina/Sequent.lean) requires additional evidence at the actual operands. The region model permits distinct cells ([`Regions.schedule`](Sonatina/Checks/Sequent.lean)) and distinguishes conflicting writes ([`Regions.alias`](Sonatina/Checks/Sequent.lean)).
-- **Search over two sites.** Start with a client whose best sharing decision depends on a downstream layout. Retain the source term. Compare joint enumeration using a two-hole factorization (`Factor₂`) with region-based dynamic programming. Compose only certificates that agree on the shared interface, preconditions and observations. Keep separate costs for boundaries the parent can distinguish. Test pruning against exhaustive selection on small instances before adding a shared pool API.
+- **Search over two sites.** The [four supplied sharing choices](#4-lower-control-transfers-to-typed-bytecode) give an exhaustive reference for one fixed arithmetic profile. Test discovery on a client whose best sharing decision depends on downstream layout. Retain the source term. Compare joint enumeration using a two-hole factorization (`Factor₂`) with region-based dynamic programming. Compose only certificates that agree on the shared interface, preconditions and observations. Keep separate costs for boundaries the parent can distinguish. Test pruning against exhaustive selection on small instances before adding a shared pool API.
 - Encode a short-circuit example with shared work from [Lawrence's study](docs/vsdg-sequentialization.md#two-examples). Supply a source term and certified alternatives that change placement or sharing.
 - Compare several ways of grouping the same uses, including a change of the data passed to a shared continuation. Retain the induced specifications with their factorizations. Measure the cost of passing the payload and the cost of retaining binding witnesses and verification evidence.
 - Compare searches with and without the source factorization, holding the legal transformations, inputs, cost criteria and budgets fixed. Measure compilation time, peak space, validation cost and the best feasible result. On small finite instances, enumerate the comparison set to measure missed opportunities. Count an advantage only when retaining the factorization recovers a better certified schedule within the same budget. Record ties and regressions. Distinguish failure to discover a schedule from failure to certify one.
 
 ### 4. Lower control transfers to typed bytecode
 
-- Adapt [Rouvoet's co-contextual bytecode](ARCHITECTURE.md#intrinsically-typed-co-contextual-bytecode) to an EVM subset. Index fragments by stack layouts and typed label imports and exports. Prove the composition laws for label interfaces.
-- Compile a branch with a shared suffix and a version with duplicated suffixes. Check that the chosen binding witnesses resolve to the intended targets. Include a loop back edge, a mismatched stack and a dangling import.
-- Validate layout and address resolution against the opcode model. Test a destination whose byte offset exceeds the chosen immediate width. Separately check that redirecting a jump to a behaviorally different block with the same stack type fails semantic validation.
+[Typed fragments](ARCHITECTURE.md#intrinsically-typed-co-contextual-bytecode) track heights and open labels. Assembly checks stack peaks and jump widths. Regressions cover a back edge ([`Typed.twoIterations`](Backend/Evm/Checks/Typed.lean)), conflicting heights ([`Typed.mismatch`](Backend/Evm/Checks/Typed.lean)), dangling imports ([`Typed.dangling`](Backend/Evm/Checks/Typed.lean)) and an incorrect destination at the right height ([`Typed.notEquivalent`](Backend/Evm/Checks/Typed.lean)).
+
+**Checked two-site comparison.** The [lowering theorem](docs/architecture/verification.md#lowering-pure-sequents-to-typed-bytecode) applies to all four certified choices in [Lawrence’s Figure 5.6](docs/architecture/sequents.md#recovering-shared-computations). The example uses a wrapping square, addition and bias for h, addition or multiplication for the two arms, and a multiply-add with an eight-byte multiplier for f. Zero selects the addition. Each row gives the encoded length, structural peak including temporary jump addresses, and local machine charges at input 41 and flags 0 and 1. The last column is the proved upper bound for arbitrary calldata. The nonzero witness attains it.
+
+| Sharing | Bytes | Peak words | Gas at 0 | Gas at 1 | Gas bound |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [`unsharedCosts`](SonatinaExamples/Checks/Sharing.lean) | 70 | 3 | 86 | 89 | 89 |
+| [`reuseCosts`](SonatinaExamples/Checks/Sharing.lean) | 63 | 4 | 86 | 89 | 89 |
+| [`tailCosts`](SonatinaExamples/Checks/Sharing.lean) | 58 | 3 | 98 | 101 | 101 |
+| [`sharedCosts`](SonatinaExamples/Checks/Sharing.lean) | 51 | 4 | 98 | 101 | 101 |
+
+Hoisting h saves seven bytes and keeps the flag live during the calculation. Sharing f saves twelve bytes and adds a jump and destination charge of twelve on either path. Minimizing bytes ([`byteChoice`](SonatinaExamples/Checks/Sharing.lean)) selects both. The source wins ties on [`gasChoice`](SonatinaExamples/Checks/Sharing.lean) and [`peakChoice`](SonatinaExamples/Checks/Sharing.lean). The synthetic objectives bytes + 2 × gas bound ([`sizeGasChoice`](SonatinaExamples/Checks/Sharing.lean)) and bytes + 8 × peak words ([`sizeStackChoice`](SonatinaExamples/Checks/Sharing.lean)) select reuse only and tail only respectively. [`Sharing.runSelected`](SonatinaExamples/Sharing.lean) covers arbitrary costs, calldata and storage.
+
+**Open boundaries.** Measure the cost of constructing and normalizing permutations. Extend stack placement to register allocation and spilling, general payloads and captured handler inputs. Defer self-loops through `Fragment.block` until a loop client needs them. Effectful EVM lowering and refinement of encoded bytes against EVMLean remain open.
 
 ### 5. Validate target behavior and portability
 
