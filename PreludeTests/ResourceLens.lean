@@ -12,16 +12,17 @@ open scoped Prelude
 
 namespace Ordinary
 
-universe r c b c' b' x
+universe r c b c' b' x p q p' q'
 variable {C : Container.{c,b}} {D : Container.{c',b'}}
 
 abbrev trivial (C : Container) : Poly PUnit.{r+1} where
-  Cmd _ := C.Shape
-  Resp c _ := C.Pos c
+  Pre _ := C.Shape
+  Post _ c _ := C.Pos c
 
-def adapter (f : Container.Hom C D) : Local (trivial.{r} C) (trivial.{r} D) where
-  issue c := { left := .unit, right := .unit, px := f.shape c, sep := .unit
-               qx := fun _ d => f.position c d }
+def adapter (f : Container.Hom C D) : Local (trivial.{r} C) (trivial.{r} D) :=
+  Local.mk fun c =>
+    { left := .unit, right := .unit, px := f.shape c, sep := .unit
+      qx := fun _ d => f.position c d }
 
 def pack {X : Type x} (a : C.Ext X) : (trivial.{r} C).Step (fun _ => X) .unit :=
   { left := .unit, right := .unit, px := a.1, sep := .unit, qx := fun _ => a.2 }
@@ -29,6 +30,21 @@ def pack {X : Type x} (a : C.Ext X) : (trivial.{r} C).Step (fun _ => X) .unit :=
 /-- With trivial resources an ordinary lens acts exactly as before. -/
 def agrees {X : Type x} (f : Container.Hom C D) (a : C.Ext X) :
     (adapter.{r} f).extend.apply (pack a) ≡ pack (f.apply a) := .refl
+
+def contract (A : Container.DepPoly.{_,_,p,q} C) : Contract (trivial.{r} C) :=
+  fun _ => { Pre := A.Pre, Post := fun c h d => A.Post c h d.2 }
+
+/-- With a unique resource and split, the ordinary and local verifications
+recover each other's admission and evidence for every reply. -/
+def liftIso (f : Container.Hom C D) (A : Container.DepPoly.{_,_,p,q} C)
+    (B : Container.DepPoly.{_,_,p',q'} D) :
+    Iso (f.Lift A B) ((adapter.{r} f).Verified (contract A) (contract B)) where
+  to w _ c h := ⟨(w c h).admit, fun d => (w c h).decode d.2.value⟩
+  inv w c h :=
+    let step := w .unit c h
+    ⟨step.admit, fun d => step.decode ⟨.unit, {received := .unit, split := .unit, value := d}⟩⟩
+  invTo _ := .refl
+  toInv _ := .refl
 
 end Ordinary
 
@@ -44,12 +60,12 @@ abbrev vacant : Store := (none, none, none)
 /-- A request carries a word and ownership of exactly the indicated slots.
 The response must return the same slots. -/
 abbrev call (own : Store) : Poly Store where
-  Cmd r := Nat × (r ≡ own)
-  Resp _ r := Nat × (r ≡ own)
+  Pre r := Nat × (r ≡ own)
+  Post _ _ r := Nat × (r ≡ own)
 
-def spec (own : Store) (op : Nat → Nat) : Contract (call own) where
-  Pre c := (n : Nat) × (c.1 ≡ n)
-  Post _ h _ reply := reply.1 ≡ op h.1
+def spec (own : Store) (op : Nat → Nat) : Contract (call own) := fun _ =>
+  { Pre := fun c => (n : Nat) × (c.1 ≡ n)
+    Post := fun _ h d => d.2.1 ≡ op h.1 }
 
 def unique {a b c d : Store} (e : Sep a b c) (j : Sep a b d) : c ≡ d :=
   Identity.cong₂ Prod.mk (Join.det e.1 j.1)
@@ -59,16 +75,16 @@ variable {req held all : Store}
 
 /-- Keep held while invoking the callee on req. Recover ownership of all
 from the actual split supplied on return. -/
-def wrap (e : Sep req held all) (k : Nat → Nat) : Local (call all) (call req) where
-  issue c :=
+def wrap (e : Sep req held all) (k : Nat → Nat) : Local (call all) (call req) :=
+  Local.mk fun c =>
     { px := ⟨c.1, .refl⟩
       sep := Identity.transport (Sep req held) c.2.symm e
       qx := fun {_ u} j y =>
         ⟨k y.1, unique (Identity.transport (fun r => Sep held r u) y.2 j) (comm e)⟩ }
 
 def wrapOk (e : Sep req held all) (k op : Nat → Nat) :
-    (wrap e k).Verified (spec all (k ∘ op)) (spec req op) where
-  check _ h := ⟨h, fun _ post => Identity.cong k post⟩
+    (wrap e k).Verified (spec all (k ∘ op)) (spec req op) :=
+  fun _ _ h => ⟨h, fun _ post => Identity.cong k post⟩
 
 def outer (a b : Nat) : Sep (second b) (some a, none, none) (both a b) :=
   (.refl, .refl, .refl)
@@ -145,18 +161,19 @@ instance : PRSA Point where
   resp _ _ _ e := e
 
 abbrev one : Poly Point where
-  Cmd _ := Unit
-  Resp _ _ := Unit
-
-def pass : Local one one where
-  issue _ := { left := .here, right := .here, px := (), sep := (false, false), qx := fun _ _ => () }
-
-def spec : Contract one where
   Pre _ := Unit
-  Post c _ _ reply := reply ≡ c
+  Post _ _ _ := Unit
 
-def valid : pass.Verified spec spec where
-  check _ _ := ⟨(), fun _ _ => .refl⟩
+def pass : Local one one :=
+  Local.mk fun _ =>
+    { left := .here, right := .here, px := (), sep := (false, false), qx := fun _ _ => () }
+
+def spec : Contract one := fun _ =>
+  { Pre := fun _ => Unit
+    Post := fun c _ d => d.2 ≡ c }
+
+def valid : pass.Verified spec spec :=
+  fun _ _ _ => ⟨(), fun _ _ => .refl⟩
 
 def observe : one.Step (fun _ => Bool) .here :=
   { left := .here, right := .here, px := (), sep := (false, false), qx := fun split _ => split.2 }
@@ -190,9 +207,8 @@ def noAgreement (h : Container.Hom.Agreement (staged.hom .here) (fused.hom .here
 
 open Lens
 
-def change : Lens one one where
-  send s := { s with split := flip s.split }
-  back _ d := { d with split := flip d.split }
+def change : Lens one one :=
+  fun _ s => ⟨{ s with split := flip s.split }, fun _ d => { d with split := flip d.split }⟩
 
 def twice : (change.trans change).Agrees (Lens.id one) :=
   fun t s => by
@@ -339,4 +355,21 @@ def noDuplicate {b : Nat} {t : Store} (e : Sep (second b) (second b) t) : Empty 
   Join.exclusive e.2.1
 
 end Reuse
+
+section Strength
+
+universe r c b x v p q i j
+
+/-- Tensorial strength carries a captured value and its evidence through
+one call. The two result predicates have independent universe levels. -/
+def retain {R : Type r} [PRSA R] {P : Poly.{r,c,b} R} {a f t : R}
+    {X : R → Type x} {F : R → Type v} (A : Contract.{r,c,b,p,q} P)
+    (D : (u : R) → X u → Type i) (E : (u : R) → F u → Type j)
+    (m : P.Step X a) (σ : Sep a f t) (y : F f)
+    (w : Verify A.framed D m) (e : E f y) :
+    Verify A.framed (fun _ z => E z.left z.px × D z.right z.qx)
+      (m.under (Y := Star F X) σ (fun j x => ⟨y, j, x⟩)) :=
+  Verify.under (A := A) (D := D) w σ (fun _ _ post => ⟨e, post⟩)
+
+end Strength
 end PreludeTests.ResourceLens

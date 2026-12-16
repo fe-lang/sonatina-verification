@@ -123,7 +123,7 @@ def Above.run {e : l.Agrees m} {f : l.Lift A B} {g : m.Lift A B}
     ⟨(Poly.run (m.apply z) p).1, (Poly.run (m.apply z) p).2, (g.check c).run ok⟩ :=
   let a := (P.expose X t).to z
   Identity.cong (fun y : (d : (P.signature t).Pos a.1) × (A t).Post a.1 c.1 d =>
-    (⟨y.1.1, a.2 y.1, c.2 y.1 y.2⟩ : (u : R) × (r : X u) × F u r))
+    (⟨y.1.1, a.2 y.1.1 y.1.2, c.2 y.1 y.2⟩ : (u : R) × (r : X u) × F u r))
     (h.answer ok a.1 c.1)
 
 end Lift

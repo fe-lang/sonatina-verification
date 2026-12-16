@@ -4,13 +4,13 @@ The [core design brief](CHARTER.md#core-design-brief) sets the direction. **Sona
 
 ## From an IR term to a verified implementation
 
-An IR program is a [command](Sonatina/Sequent.lean#L54) indexed by a list of input types and one result type. Consider two commands that return a pair, with κ marking the output.
+An IR program is a [command](Sonatina/Sequent.lean#L56) indexed by one list of types. The head gives the result type and the tail lists the free inputs. Consider two commands that return a pair, with κ marking the output.
 
 ```text
 ⟨(x,y) | κ⟩             ⟨(y,x) | κ⟩
 ```
 
-In both cases the [context](Sonatina/Sequent.lean#L28) is `[A, A]` and the result type is `A ⊗ A`. The [split at the pair](docs/architecture/sequents.md#how-a-split-routes-occurrences) determines which occurrence supplies each field. The interpreter follows the split to distribute the environment. Substitution follows it to distribute replacements. These decisions are available to an optimizer directly from the syntax.
+In both cases the [context](Sonatina/Sequent.lean#L28) is `[A ⊗ A, A, A]`. The environment supplies the two inputs of type A. The [split at the pair](docs/architecture/sequents.md#how-a-split-routes-occurrences) determines which occurrence supplies each field. The interpreter follows the split to distribute the environment. Substitution follows it to distribute replacements. These decisions are available to an optimizer directly from the syntax.
 
 Formation checks types, binding and linear use. A proof of [satisfaction](docs/architecture/sequents.md#execution-and-verification) \(c \models S\) establishes that the command meets the specification in every admitted environment. The [pure cut rule](docs/architecture/verification.md#verifying-a-pure-cut) composes a producer proof with a consumer obligation at the same split as the term. Deriving such evidence for all formation rules remains open.
 
@@ -74,7 +74,7 @@ The consumer and the split determine [exactly what the producer must guarantee](
 
 **Proposed semantics.** Grigory Kondyrev and David I. Spivak, [*The compact double category Int(Poly★) models control flow and data transformations*](https://arxiv.org/pdf/2509.05462v2#page=19), arXiv:2509.05462v2 (2026), §§3.2–3.3, describe wiring diagrams, nesting and an algebra of partial functions. The goal is to derive the diagram of a sequent from its formation.
 
-At a cut the [occurrence injections](Sonatina/Binding.lean#L30) identify each child's free occurrences in the parent. [Reassociation preserves these injections](Sonatina/Binding.lean#L131). A graphical semantics must also account for the principal connection, the output made available by `mu` and the inputs bound by `muTilde` and `split`. For `caseSum` it must explain how alternative routes use the same inputs on different executions. It must explain how substitution corresponds to nesting and why interpreting the resulting diagram agrees with [execution](Sonatina/Sequent.lean#L175).
+At a cut the [occurrence injections](Sonatina/Binding.lean#L30) identify each child's free occurrences in the parent. [Reassociation preserves these injections](Sonatina/Binding.lean#L131). A graphical semantics must also account for the principal connection, the output made available by `mu` and the inputs bound by `muTilde` and `split`. For `caseSum` it must explain how alternative routes use the same inputs on different executions. It must explain how substitution corresponds to nesting and why interpreting the resulting diagram agrees with [execution](Sonatina/Sequent.lean#L189).
 
 For a hole of interface \(P\), surrounding boxes \(R\) and outer interface \(Q\), compact closure gives
 \(\mathcal C(R+P,Q)\cong\mathcal C(R,P^\vee+Q)\)

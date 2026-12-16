@@ -84,6 +84,21 @@ def changeBoundary {R : Type r} [PRSA R]
     m.Lift A' B' :=
   a.reindex b s f
 
+/-- Carry the caller through the local call directly. Lifting the map first
+must give the same result and the same postcondition witness. -/
+def adaptCallerDirect {R : Type r} [PRSA R]
+    {P : PRSA.Poly.{r,cmd,resp} R} {Q : PRSA.Poly.{r,cmd',resp'} R}
+    {A : Contract.{r,cmd,resp,pre,post} P} {B : Contract.{r,cmd',resp',pre',post'} Q}
+    {f : Local P Q} (ok : f.Verified A B)
+    {X : R → Type result} {D : (u : R) → X u → Type proof}
+    {i : R} {m : P.Step X i} (w : Verify A.framed D m) :
+    let H := fun u y => (A m.left).Post m.px w.1 ⟨u, y⟩
+    let inner := (verifyIso B.framed H (f.issue m.px)).inv (ok m.left m.px w.1)
+    let direct := Verify.under (A := B) (E := D) (k := m.qx) inner m.sep w.2
+    ((f.issue m.px).under m.sep m.qx ≡ f.extend.apply m) ×
+      (direct ≡ adaptCaller ok w) :=
+  ⟨.refl, .refl⟩
+
 end ResourceLenses
 
 section
@@ -91,7 +106,7 @@ open Sonatina.Sequent
 
 /-- Apply any observer to a command composed with a receiving consumer. -/
 def observeCut {A R : Ty} {Γ Δ Θ : Ctx} {O : Type y}
-    (d : Command A Γ) (w : Binding.Split Γ Δ Θ) (k : Consumer A R Δ)
+    (d : Command (A :: Γ)) (w : Binding.Split Γ Δ Θ) (k : Consumer A (R :: Δ))
     (ρ : Env Θ) (observe : Val R → O) :
     let r := w.partition ρ
     observe ((Command.cut (.mu d) w k).run ρ) ≡ observe (k.run r.2 (d.run r.1)) :=
@@ -99,14 +114,14 @@ def observeCut {A R : Ty} {Γ Δ Θ : Ctx} {O : Type y}
 
 /-- The result of a reduction satisfies the postcondition at the original admission. -/
 def reducePost {R : Ty} {Γ : Ctx}
-    (d : Command R Γ) {S : Container.DepPoly.{_, _, a, b} (interaction R Γ)}
+    (d : Command (R :: Γ)) {S : Container.DepPoly.{_, _, a, b} (interaction R Γ)}
     (good : Container.Evidence S d.run) (ρ : Env Γ) (admit : S.Pre ρ) :
     S.Post ρ admit (d.reduce.run ρ) :=
   d.reduceVerified good ρ admit
 
 /-- Uncurry verification on the formation witness at independent contract levels. -/
 def cutPost {A R : Ty} {Θ : Ctx}
-    (s : PRSA.Star (Producer A) (Consumer A R) Θ)
+    (s : PRSA.Star (Producer A) (fun Δ => Consumer A (R :: Δ)) Θ)
     {P : Container.DepPoly.{_, _, u, w} (interaction A s.left)}
     {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)}
     (good : Container.Evidence P s.px.run) (accept : s.qx.Accepts s.sep P S)
@@ -117,7 +132,7 @@ def cutPost {A R : Ty} {Θ : Ctx}
 /-- Sending a consumer proof through the structural obligations recovers
 the same dependent postcondition witness for the actual producer. -/
 def recoverPost {A R : Ty} {Γ Δ Θ : Ctx}
-    (p : Producer A Γ) (split : Binding.Split Γ Δ Θ) (k : Consumer A R Δ)
+    (p : Producer A Γ) (split : Binding.Split Γ Δ Θ) (k : Consumer A (R :: Δ))
     {P : Container.DepPoly.{_, _, u, w} (interaction A Γ)}
     {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)}
     (good : Container.Evidence P p.run) (accept : k.Accepts split P S)
@@ -134,7 +149,7 @@ def recoverPost {A R : Ty} {Γ Δ Θ : Ctx}
 /-- Linking a verified producer through a specification map or as a
 one-call implementation gives exactly the evidence of the separating rule. -/
 def cutEvidence {A R : Ty} {Γ Δ Θ : Ctx}
-    (p : Producer A Γ) (witness : Binding.Split Γ Δ Θ) (k : Consumer A R Δ)
+    (p : Producer A Γ) (witness : Binding.Split Γ Δ Θ) (k : Consumer A (R :: Δ))
     {P : Container.DepPoly.{_, _, u, w} (interaction A Γ)}
     {S : Container.DepPoly.{_, _, a, b} (interaction R Θ)}
     (good : Container.Evidence P p.run) (accept : k.Accepts witness P S) :
@@ -143,6 +158,16 @@ def cutEvidence {A R : Ty} {Γ Δ Θ : Ctx}
     (l.ofDemand (Container.Evidence.map (l.demandMap accept) good) ≡ proof) ×
     ((l.toImplDep accept).run good ≡ proof) :=
   ⟨.refl, .refl⟩
+
+/-- The consumer's premise specializes the dependent action at exactly
+the producer inputs chosen by the split. -/
+def cutAction {A R : Ty} {Γ Δ Θ : Ctx}
+    (k : Consumer A (R :: Δ)) (s : Binding.Split Γ Δ Θ)
+    (P : Container.DepPoly.{_, _, u, w} (interaction A Γ))
+    (S : Container.DepPoly.{_, _, a, b} (interaction R Θ)) :
+    k.Accepts s P S ≡ ((ρ : Env Θ) → (h : S.Pre ρ) →
+      P.act (s.partition ρ).1 (fun x => S.Post ρ h (k.run (s.partition ρ).2 x))) :=
+  .refl
 
 end
 

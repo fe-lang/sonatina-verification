@@ -76,13 +76,36 @@ namespace DepPoly
 variable {P : DepPoly.{s, p, w, z} C} {Q : DepPoly.{s, p, w', z'} C}
   {T : DepPoly.{s, p, w'', z''} C}
 
+/-- Aberlé's dependent action with the continuation substituted into the goal
+`K`. Choose one admission before seeing the reply. See C. B. Aberlé,
+*Compositional Program Verification with Polynomial Functors in Dependent
+Type Theory*, arXiv:2604.01303v1 (2026), p. 25, `⊙Dep`. -/
+abbrev act (S : DepPoly.{s, p, w, z} C) (a : C.Shape) (K : C.Pos a → Type v) :=
+  (h : S.Pre a) × ((d : C.Pos a) → S.Post a h d → K d)
+
+/-- The reply map carries each response and its proof back to the first goal. -/
+def act.comp {D : Container.{s', p'}} {B : DepPoly.{s', p', w', z'} D}
+    {a : C.Shape} {d : D.Shape} {K : C.Pos a → Type v}
+    (f : P.act a K) (back : D.Pos d → C.Pos a)
+    (g : B.act d (fun i => P.Post a f.1 (back i))) :
+    B.act d (fun i => K (back i)) :=
+  ⟨g.1, fun i h => f.2 _ (g.2 i h)⟩
+
+/-- At a fixed input index, each reply retains its output index. -/
+abbrev atIndex (S : DepPoly.{s, p, w, z} C) (a : C.Shape) : Container :=
+  ⟨S.Pre a, fun h => (d : C.Pos a) × S.Post a h d⟩
+
 /-- A map over one interface takes an admission forward and evidence for each response
 back to the postcondition of the supplied admission. It sends a witness of `P.Pre a` to a
 witness of `Q.Pre a`. At each response, it takes evidence of `Q.Post` over the new witness back
 to evidence of `P.Post` over the first witness. -/
 abbrev Map (P : DepPoly.{s, p, w, z} C) (Q : DepPoly.{s, p, w', z'} C) :=
-  (a : C.Shape) → (pre : P.Pre a) →
-    (q : Q.Pre a) × ((o : C.Pos a) → Q.Post a q o → P.Post a pre o)
+  (a : C.Shape) → (h : P.Pre a) → Q.act a (P.Post a h)
+
+/-- The induced morphism maps replies at the same output index. -/
+def Map.hom (f : Map P Q) (a : C.Shape) : Hom (P.atIndex a) (Q.atIndex a) where
+  shape h := (f a h).1
+  position h d := ⟨d.1, (f a h).2 d.1 d.2⟩
 
 /-- The identity map of a specification. -/
 def Map.id (P : DepPoly.{s, p, w, z} C) : Map P P :=
@@ -90,10 +113,9 @@ def Map.id (P : DepPoly.{s, p, w, z} C) : Map P P :=
 
 /-- Composition in traversal order: first `f`, then `g`. -/
 def Map.trans (f : Map P Q) (g : Map Q T) : Map P T :=
-  fun a pre =>
-    let ⟨q, back⟩ := f a pre
-    let ⟨t, back'⟩ := g a q
-    ⟨t, fun o post => back o (back' o post)⟩
+  fun a h =>
+    let step := f a h
+    step.comp (fun i => i) (g a step.1)
 
 /-- A cartesian map identifies the two fibres of response evidence at the mapped admission: it
 has an isomorphism of the two types of response evidence at each response. -/

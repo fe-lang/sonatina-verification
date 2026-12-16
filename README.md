@@ -20,13 +20,20 @@ The [selector](Sonatina/Core/Choice.lean#L60) proves that its choice minimizes c
 
 ## One language for constructing and changing programs
 
-Sonatina’s intermediate language is an **intrinsically typed sequent calculus expressed in dependent separation logic**. Its [formation rules](Sonatina/Sequent.lean#L38) follow a pattern inspired by [Schuster et al.](docs/architecture/sequents.md#sources). A producer offers a value. A consumer says what to do with it. A cut connects them to form a command.
+Sonatina’s intermediate language is an **intrinsically typed sequent calculus expressed in dependent separation logic**. Its [formation rules](Sonatina/Sequent.lean#L39) follow a pattern inspired by [Schuster et al.](docs/architecture/sequents.md#sources). A producer offers a value. A consumer says what to do with it. A cut connects them to form a command.
 
 ```text
-cut : (Producer A ∗ Consumer A R) Γ → Command R Γ
+Ctx      = List Ty
+Producer : Ty → Pred Ctx
+Consumer : Ty → Pred Ctx
+Command  : Pred Ctx
+
+cut : (Producer A ∗ (fun Δ => Consumer A (R :: Δ))) Γ → Command (R :: Γ)
 ```
 
-Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over a context. **The context Γ lists the input types and R is the result type.** The [type grammar](Sonatina/Sequent.lean#L23) consists of unit, tensor and sum. In a pair or cut, the separating conjunction `∗` assigns each input to one side. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), both arms require the same inputs and only the selected arm runs. The [interpreter](Sonatina/Sequent.lean#L175) and [substitution algorithm](Sonatina/Sequent.lean#L107) use those same assignments.
+Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over one list of [types](Sonatina/Sequent.lean#L23). A producer uses its list for inputs. A consumer or command has the result type at the head and the inputs in the tail. For example, `var : Producer A [A]` reads one input, while `covar : Consumer A [A]` forwards its argument to the result.
+
+At a cut, the separating conjunction `∗` divides the inputs between the two sides. The result stays with the consumer. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), both arms require the same inputs and only the selected arm runs. The [interpreter](Sonatina/Sequent.lean#L189) and [substitution algorithm](Sonatina/Sequent.lean#L119) use those same assignments.
 
 For example, let x and y name two inputs of the same type. Changing only the [split at the pair](Sonatina/Checks/Sequent.lean#L28) changes the pair returned at κ.
 
@@ -42,7 +49,7 @@ Both commands are well typed. Whether the optimizer may exchange the fields depe
 | Return the first field, any inputs | [No, the two tags distinguish the orders](Sonatina/Checks/Hole.lean#L54) |
 | Any continuation, inputs known equal | [Yes, both orders give the same pair](Sonatina/Checks/Hole.lean#L77) |
 
-[Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. Given a verified command and a hole in it, the [refill rule](Sonatina/Sequent.lean#L189) transfers verification to a replacement if the two complete commands give the same answer in every admitted environment.
+[Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. Given a verified command and a hole in it, the [refill rule](Sonatina/Sequent.lean#L204) transfers verification to a replacement if the two complete commands give the same answer in every admitted environment.
 
 The compiler [derives proof obligations from the consumer](docs/architecture/verification.md#deriving-obligations-from-a-consumer). A case requires a proof for each arm. A tensor elimination exposes the two fields, so the exchange above requires exactly the symmetry of the observer. Deriving obligations through nested command bodies remains open, as does interpreting the rules as [wiring diagrams](ARCHITECTURE.md#open-diagrams-and-their-interpretation) in Kondyrev and Spivak’s \(\mathrm{Int}(\mathrm{Poly}_\star)\).
 

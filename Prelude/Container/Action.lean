@@ -21,16 +21,20 @@ variable {C : Container.{a,b}} {D : Container.{c,d}} {E : Container.{e,f}}
   {s : C.Shape} {w : A.Pre s} {y z u v : D.Ext (C.Pos s)}
 
 /-- Evidence over the component `y` at input `s` and admission `w`. -/
-structure Action (A : DepPoly C) (B : DepPoly D) (s : C.Shape) (w : A.Pre s)
-    (y : D.Ext (C.Pos s)) where
-  admit : B.Pre y.1
-  decode : (d : D.Pos y.1) → B.Post y.1 admit d → A.Post s w (y.2 d)
+abbrev Action (A : DepPoly C) (B : DepPoly D) (s : C.Shape) (w : A.Pre s)
+    (y : D.Ext (C.Pos s)) :=
+  B.act y.1 (fun d => A.Post s w (y.2 d))
 
 /-- Verification of a morphism is one action at each admitted input. -/
 abbrev Hom.Lift (l : Hom C D) (A : DepPoly.{a,b,p,q} C) (B : DepPoly.{c,d,i,j} D) :=
   (s : C.Shape) → (h : A.Pre s) → Action A B s h (l.component s)
 
 namespace Action
+
+abbrev admit (g : Action A B s w y) : B.Pre y.1 := g.1
+
+abbrev decode (g : Action A B s w y) (d : D.Pos y.1) :
+    B.Post y.1 g.admit d → A.Post s w (y.2 d) := g.2 d
 
 /-- Eliminate the issue identity first. Each postcondition then travels
 along the very reply path supplied by the polynomial comparison. -/
@@ -117,7 +121,7 @@ def Same.moveAlong (e : Ext.Agreement D u v) {g h : Action A B s w u} (k : Same 
 /-- Compose two components at an admitted issue. -/
 def seq (g : Action A B s w u) {o : E.Ext (D.Pos u.1)} (h : Action B F u.1 g.admit o) :
     Action A F s w (E.map u.2 o) :=
-  ⟨h.admit, fun d z => g.decode _ (h.decode d z)⟩
+  DepPoly.act.comp g o.2 h
 
 private def decodePath (g : Action A B s w u) {d d' : D.Pos u.1}
     (p : d ≡ d') (z : B.Post u.1 g.admit d) :
@@ -165,6 +169,17 @@ end Action
 
 namespace Hom
 
+/-- A map over an unchanged interface lifts the identity morphism. -/
+def Lift.id (A : DepPoly C) : (Hom.id C).Lift A A :=
+  DepPoly.Map.id A
+
+/-- The second action uses exactly the admission chosen by the first. -/
+def Lift.trans {l : Hom C D} {m : Hom D E} (g : l.Lift A B) (h : m.Lift B F) :
+    (l.trans m).Lift A F :=
+  fun s w =>
+    let step := g s w
+    step.seq (h _ step.admit)
+
 variable (l : Hom C D)
 
 /-- The exact contract on a provider called through `l`. The original input
@@ -195,12 +210,10 @@ def toOfDemand {g : Section D} (ok : Evidence (l.demand A) g)
 def demandMap (act : l.Lift A B) : (l.demand A).Map B :=
   fun _ ⟨s, h, e⟩ => by
     cases e
-    exact ⟨(act s h).admit, (act s h).decode⟩
+    exact act s h
 
 def ofDemandMap (m : (l.demand A).Map B) : l.Lift A B :=
-  fun s h =>
-    let step := m _ ⟨s, h, .refl⟩
-    ⟨step.1, step.2⟩
+  fun s h => m _ ⟨s, h, .refl⟩
 
 /-- A nested call can expose the requirement directly or one interface at a time. -/
 def demandTrans (m : Hom D E) (A : DepPoly.{a,b,p,q} C) :
@@ -214,5 +227,26 @@ def demandTransInv (m : Hom D E) (A : DepPoly.{a,b,p,q} C) :
     exact ⟨⟨s, h, t⟩, fun _ post => post⟩
 
 end Hom
+
+namespace DepPoly.Map
+
+variable {S T U : DepPoly C}
+
+/-- A verification of the induced morphism at every input index. -/
+abbrev Lift (f : S.Map T) (P : (a : C.Shape) → DepPoly (S.atIndex a))
+    (Q : (a : C.Shape) → DepPoly (T.atIndex a)) :=
+  (a : C.Shape) → (f.hom a).Lift (P a) (Q a)
+
+def Lift.id (P : (a : C.Shape) → DepPoly (S.atIndex a)) : (Map.id S).Lift P P :=
+  fun a => Hom.Lift.id (P a)
+
+def Lift.trans {f : S.Map T} {g : T.Map U}
+    {P : (a : C.Shape) → DepPoly (S.atIndex a)}
+    {Q : (a : C.Shape) → DepPoly (T.atIndex a)}
+    {R : (a : C.Shape) → DepPoly (U.atIndex a)}
+    (h : f.Lift P Q) (k : g.Lift Q R) : (f.trans g).Lift P R :=
+  fun a => Hom.Lift.trans (h a) (k a)
+
+end DepPoly.Map
 
 end Prelude.Container

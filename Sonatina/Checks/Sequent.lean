@@ -25,11 +25,11 @@ def second (A : Ty) : Order A := .right (.left .nil)
 
 def connect (A : Ty) : Split [A, A] [] [A, A] := .left (.left .nil)
 
-def send (s : Order A) : Command (.tensor A A) [A, A] :=
+def send (s : Order A) : Command [.tensor A A, A, A] :=
   .cut (.pair .var s .var) (connect A) .covar
 
 /-- The first split orders the inputs, the second orders the bound fields. -/
-def program (w s : Order A) : Command (.tensor A A) [A, A] :=
+def program (w s : Order A) : Command [.tensor A A, A, A] :=
   .cut (.pair .var w .var) (connect A) (.split (send s))
 
 local infixr:65 " ∗ " => PRSA.Star
@@ -88,10 +88,10 @@ def wrongOrder (h : (program (first Tag) (second Tag)).reduce.run sample ≡
 
 end Exchange
 
-private def forward (A : Ty) : Command A [A] := .cut .var (.left .nil) .covar
+private def forward (A : Ty) : Command [A, A] := .cut .var (.left .nil) .covar
 
 /-- Activate both sides of a cut, passing the input through μ and μ̃. -/
-def activated (A : Ty) : Command A [A] :=
+def activated (A : Ty) : Command [A, A] :=
   .cut (.mu (forward A)) (.left .nil) (.muTilde (forward A))
 
 def activatedRun (x : Val A) : (activated A).run ⟨x, ⟨⟩⟩ ≡ x := .refl
@@ -107,18 +107,18 @@ private def route (A : Ty) : Split [A, A] [A] [A, A, A] := .left (.left (.right 
 
 /-- Split the outer pair into u and v, retaining z. Substitution passes
 v under μ and u under μ̃ and a second split. -/
-private def receive (A : Ty) : Consumer (.tensor A A) (Triple A) [A] :=
+private def receive (A : Ty) : Consumer (.tensor A A) [Triple A, A] :=
   let pairOfVars : Producer (.tensor A A) [A, A] := .pair .var (Exchange.first A) .var
   -- Return (a,(b,u)) in the context a,b,u.
-  let finish : Command (Triple A) [A, A, A] :=
+  let finish : Command [Triple A, A, A, A] :=
     .cut (.pair .var (.left (.right (.right .nil))) pairOfVars)
       (.left (.left (.left .nil))) .covar
   -- ⟨(t,z) | split (a,b). finish⟩ in the context t,u,z.
-  let body : Command (Triple A) [A, A, A] :=
+  let body : Command [Triple A, A, A, A] :=
     .cut pairOfVars (.left (.right (.left .nil))) (.split finish)
   .split (.cut (.mu (forward A)) (.right (.left (.right .nil))) (.muTilde body))
 
-def program (A : Ty) : Command (Triple A) [A, A, A] :=
+def program (A : Ty) : Command [Triple A, A, A, A] :=
   .cut (sourcePair A) (route A) (receive A)
 
 def run (x y z : Val A) : (program A).run ⟨x, y, z, ⟨⟩⟩ ≡ (y, z, x) := .refl
@@ -172,14 +172,27 @@ end Nested
 
 /-- The chosen consumer receives the entire payload under the original split. -/
 def selectArms {B R : Ty} {Γ Δ Θ : Ctx} (p : Producer A Γ) (q : Producer B Γ)
-    (w : Split Γ Δ Θ) (l : Consumer A R Δ) (r : Consumer B R Δ) :
+    (w : Split Γ Δ Θ) (l : Consumer A (R :: Δ)) (r : Consumer B (R :: Δ)) :
     ((Command.cut (.inl p) w (.caseSum l r)).reduce ≡ .cut p w l) ×
     ((Command.cut (.inr q) w (.caseSum l r)).reduce ≡ .cut q w r) :=
   ⟨.refl, .refl⟩
 
 /-- Discharging unit leaves both inputs of the surviving command in place. -/
-def dropUnit {B R : Ty} (d : Command R [A, B]) :
+def dropUnit {B R : Ty} (d : Command [R, A, B]) :
     (Command.cut .unit (.right (.right .nil)) (.dropUnit d)).reduce ≡ d :=
+  .refl
+
+/-- An unrestricted split of [A, A] can assign the result to the variable.
+No cut can induce that routing. Its split acts on the inputs alone. -/
+private def misplaced (A : Ty) : PRSA.Star (Producer A) (Consumer A) [A, A] :=
+  ⟨.var, .left (.right .nil), .covar⟩
+
+def misplacedCannotBeCut (A : Ty) (w : Split [A] [] [A])
+    (h : (misplaced A).sep ≡ Split.right (x := A) w) : Empty :=
+  nomatch h.toEq
+
+def retainedHead {Γ Δ Θ : Ctx} (R : Ty) (w : Split Γ Δ Θ) :
+    (Split.right (x := R) w).fromRight .here ≡ .here :=
   .refl
 
 end Sonatina.Checks

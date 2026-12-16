@@ -62,7 +62,7 @@ def result {x : Free C α} (h : FreeDep r Q x) : ResultAt Q x :=
 def PartsAt (r : DepPoly.{s, p, w, z} C) (Q : α → Type v) :
     Free C α → Type (max s p u v w z)
   | .pure _ => PUnit
-  | .request a k => (pre : r.Pre a) × ((i : C.Pos a) → r.Post a pre i → FreeDep r Q (k i))
+  | .request a k => r.act a (fun i => FreeDep r Q (k i))
 
 /-- The witness of the precondition of a call, and the evidence of its continuation. -/
 def parts {x : Free C α} (h : FreeDep r Q x) : PartsAt r Q x :=
@@ -240,14 +240,12 @@ end OneCall
 has the mapped witness, and the response has the evidence that the map takes back. -/
 def DepPoly.Map.toImplDep {C : Container.{s, p}} {P : DepPoly.{s, p, w, z} C}
     {Q : DepPoly.{s, p, w', z'} C} (f : P.Map Q) : ImplDep P Q (Impl.id C) :=
-  (Hom.id C).toImplDep fun a pre => ⟨(f a pre).1, (f a pre).2⟩
+  (Hom.id C).toImplDep f
 
 /-- The admission and response map of a verified identity implementation. -/
 def ImplDep.toMap {C : Container.{s, p}} {P : DepPoly.{s, p, w, z} C}
     {Q : DepPoly.{s, p, w', z'} C} (f : ImplDep P Q (Impl.id C)) : P.Map Q :=
-  fun a pre =>
-    let step := ImplDep.action (l := Hom.id C) f a pre
-    ⟨step.admit, step.decode⟩
+  ImplDep.action (l := Hom.id C) f
 
 namespace FreeDep
 

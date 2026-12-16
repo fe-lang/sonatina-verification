@@ -21,31 +21,24 @@ variable {R : Type r} [PRSA R] {P : Poly.{r,c,b} R} {Q : Poly.{r,c',b'} R}
   {T : Poly.{r,c'',b''} R} {U : Poly.{r,c''',b'''} R}
   {X : R → Type x} {Y : R → Type y} {t : R}
 
-/-- A map of issues at each input index with a contravariant map of replies
-at each resumption index. Both indices are preserved by construction. -/
-structure Lens (P : Poly.{r,c,b} R) (Q : Poly.{r,c',b'} R) where
-  send : {t : R} → P.Issue t → Q.Issue t
-  back : {t u : R} → (s : P.Issue t) → Q.Reply (send s) u → P.Reply s u
+/-- At each caller index, send an issue forward and route a reply back
+at exactly the same resumption index. -/
+abbrev Lens (P : Poly.{r,c,b} R) (Q : Poly.{r,c',b'} R) :=
+  P.expanded.Map Q.expanded
 
 namespace Lens
 
-def id (P : Poly R) : Lens P P where
-  send s := s
-  back _ d := d
+abbrev id (P : Poly R) : Lens P P := Container.DepPoly.Map.id P.expanded
 
-def trans (l : Lens P Q) (m : Lens Q T) : Lens P T where
-  send s := m.send (l.send s)
-  back s d := l.back s (m.back (l.send s) d)
+abbrev trans (l : Lens P Q) (m : Lens Q T) : Lens P T :=
+  Container.DepPoly.Map.trans l m
+
+abbrev send (l : Lens P Q) {t : R} (s : P.Issue t) : Q.Issue t := (l t s).1
 
 def idTrans (l : Lens P Q) : (id P).trans l ≡ l := .refl
 def transId (l : Lens P Q) : l.trans (id Q) ≡ l := .refl
 def transAssoc (l : Lens P Q) (m : Lens Q T) (n : Lens T U) :
     (l.trans m).trans n ≡ l.trans (m.trans n) := .refl
-
-/-- Forget the indexing constraint on the backward map. -/
-def hom (l : Lens P Q) (t : R) : Container.Hom (P.signature t) (Q.signature t) where
-  shape := l.send
-  position s d := ⟨d.1, l.back s d.2⟩
 
 def homTrans (l : Lens P Q) (m : Lens Q T) (t : R) :
     (l.trans m).hom t ≡ (l.hom t).trans (m.hom t) := .refl
@@ -53,7 +46,7 @@ def homTrans (l : Lens P Q) (m : Lens Q T) (t : R) :
 /-- Keep the caller's continuation. Supply the reply chosen by the backward map. -/
 def apply (l : Lens P Q) (a : P.Step X t) : Q.Step X t :=
   let z := (P.expose X t).to a
-  (Q.expose X t).inv ⟨l.send z.1, fun d => z.2 ((l.hom t).position z.1 d)⟩
+  (Q.expose X t).inv (z.comp (fun u => u) (l t z.1))
 
 def applyId (a : P.Step X t) : (id P).apply a ≡ a := .refl
 
@@ -81,28 +74,25 @@ def natural (l : Lens P Q) (g : (u : R) → X u → Y u) (a : P.Step X t) :
 
 /-- A verified morphism at each input index. The underlying lens preserves
 the resumption index of each reply. -/
-def Lift (l : Lens P Q) (A : P.Spec) (B : Q.Spec) :=
-  (t : R) → (l.hom t).Lift (A t) (B t)
+abbrev Lift (l : Lens P Q) (A : P.Spec) (B : Q.Spec) :=
+  Container.DepPoly.Map.Lift l A B
 
 namespace Lift
 
 variable {l : Lens P Q} {m : Lens Q T}
   {A : P.Spec} {B : Q.Spec} {C : T.Spec}
 
-def id (A : P.Spec) : (Lens.id P).Lift A A :=
-  fun _ _ h => ⟨h, fun _ post => post⟩
+abbrev id (A : P.Spec) : (Lens.id P).Lift A A :=
+  Container.DepPoly.Map.Lift.id (S := P.expanded) A
 
-def trans (f : l.Lift A B) (g : m.Lift B C) : (l.trans m).Lift A C :=
-  fun t s h =>
-    let step := f t s h
-    step.seq (g t (l.send s) step.admit)
+abbrev trans (f : l.Lift A B) (g : m.Lift B C) : (l.trans m).Lift A C :=
+  Container.DepPoly.Map.Lift.trans f g
 
 /-- Translate the evidence for this caller with the same reply as the term. -/
 def check (f : l.Lift A B) {D : (u : R) → X u → Type v} {a : P.Step X t}
     (w : Check A D a) : Check B D (l.apply a) :=
   let s := ((P.expose X t).to a).1
-  let step := f t s w.1
-  ⟨step.admit, fun d post => w.2 _ (step.decode d post)⟩
+  w.comp ((l.hom t).position s) (f t s w.1)
 
 def checkTrans (f : l.Lift A B) (g : m.Lift B C)
     {D : (u : R) → X u → Type v} {a : P.Step X t} (w : Check A D a) :
@@ -122,67 +112,50 @@ def runCheck (f : l.Lift A B) {D : (u : R) → X u → Type v} {a : P.Step X t}
 end Lift
 end Lens
 
-/-- A local contract can mention the command and the resources of its reply.
-The caller's split is outside its scope. -/
-structure Contract (P : Poly.{r,c,b} R) where
-  Pre : {a : R} → P.Cmd a → Type p
-  Post : {a : R} → (c : P.Cmd a) → Pre c → (u : R) → P.Resp c u → Type q
-
-/-- Use the same local contract in any compatible frame. A direction still
-has to provide its resumption split. -/
-def Contract.framed (A : Contract P) : P.Spec := fun _ =>
-  { Pre := fun s => A.Pre s.cmd
-    Post := fun s h d => A.Post s.cmd h _ d.2.value }
-
-/-- A translation that only sees the source command and its resource. Each
-result consists of a target command separated from a response decoder. -/
-structure Local (P : Poly.{r,c,b} R) (Q : Poly.{r,c',b'} R) where
-  issue : {a : R} → (c : P.Cmd a) → Q.Step (P.Resp c) a
+/-- A local adapter receives the command alone. Its result is one step of
+the target interface, with the source response as continuation result. -/
+abbrev Local (P : Poly.{r,c,b} R) (Q : Poly.{r,c',b'} R) := P.Map Q.expanded
 
 namespace Local
 
-/-- Reassociate a local split with the caller's split. On return, give the
-decoder its retained part and the reply before resuming the original caller. -/
-def extend (f : Local P Q) : Lens P Q where
-  send s :=
-    let z := f.issue s.cmd
-    ⟨z.px, (assoc z.sep s.split).2.1⟩
-  back s d :=
-    let z := f.issue s.cmd
-    let held := (assoc z.sep s.split).2.2
-    let w := assoc (comm held) d.split
-    ⟨w.2.1, z.qx w.2.2 d.value⟩
+def mk (issue : {a : R} → (c : P.Cmd a) → Q.Step (P.Resp c) a) : Local P Q :=
+  fun a c => (Q.expose (P.Resp c) a).to (issue c)
 
-/-- Fuse two adapters locally. Comparing its extension with the two staged
-extensions requires coherence of the chosen resource compositions. -/
-def fuse (f : Local P Q) (g : Local Q T) : Local P T where
-  issue c := g.extend.apply (f.issue c)
+def issue (f : Local P Q) {a : R} (c : P.Cmd a) : Q.Step (P.Resp c) a :=
+  (Q.expose (P.Resp c) a).inv (f a c)
 
-/-- Verify the decoder once on the resources of the command alone. -/
-structure Verified (f : Local P Q) (A : Contract P) (B : Contract Q) where
-  check : {a : R} → (c : P.Cmd a) → (h : A.Pre c) →
-    Check B.framed (A.Post c h) (f.issue c)
+/-- The caller retains its own frame. Package the outer return split
+together with the response decoded by the local adapter. -/
+def extend (f : Local P Q) : Lens P Q :=
+  fun t s => (Q.expose (P.Reply s) t).to
+    ((f.issue s.cmd).under s.split (fun j y => ⟨j, y⟩))
+
+/-- The second adapter runs under the first one's continuation. Equating
+the result under a caller with staged translation requires coherence. -/
+def fuse (f : Local P Q) (g : Local Q T) : Local P T :=
+  Container.DepPoly.Map.trans f g.extend
+
+abbrev Verified (f : Local P Q) (A : Contract P) (B : Contract Q) :=
+  Container.DepPoly.Map.Lift f A B.framed
 
 namespace Verified
 
 variable {f : Local P Q} {g : Local Q T}
   {A : Contract P} {B : Contract Q} {C : Contract T}
 
-/-- The outer caller gets its own resumption split. The local proof consumes
-only the inner one, exactly as the decoder does. -/
+/-- Lift the local proof along the same extension as its implementation. -/
 def extend (ok : f.Verified A B) : f.extend.Lift A.framed B.framed :=
-  fun _ s h =>
-    let localProof := ok.check s.cmd h
-    ⟨localProof.1, fun d w =>
-      let held := (assoc (f.issue s.cmd).sep s.split).2.2
-      let inner := (assoc (comm held) d.2.split).2.2
-      localProof.2 ⟨_, inner, d.2.value⟩ w⟩
+  fun t s h =>
+    let D := fun u y => (A s.sent).Post s.cmd h ⟨u, y⟩
+    let E := fun u d => (A.framed t).Post s h ⟨u, d⟩
+    let k : Wand (P.Resp s.cmd) (P.Reply s) s.frame := fun j y => ⟨j, y⟩
+    let w := (verifyIso B.framed D (f.issue s.cmd)).inv (ok s.sent s.cmd h)
+    (verifyIso B.framed E _).to
+      (Verify.under (A := B) (D := D) (E := E) (k := k) w s.split (fun _ _ post => post))
 
-/-- A fused adapter satisfies the local contract. This alone does not give
-agreement on the witnesses a caller receives. -/
 def fuse (ok : f.Verified A B) (ok' : g.Verified B C) :
-    (f.fuse g).Verified A C where
-  check c h := ok'.extend.check (ok.check c h)
+    (f.fuse g).Verified A C :=
+  Container.DepPoly.Map.Lift.trans ok ok'.extend
 
 end Verified
 end Local

@@ -26,7 +26,7 @@ private def zero : Container.DepPoly (interaction Tag []) where
   Pre _ := Unit
   Post _ _ x := x ≡ Sum.inl ()
 
-private def forget : Consumer (.sum Tag Tag) Tag [] := .caseSum .covar .covar
+private def forget : Consumer (.sum Tag Tag) [Tag] := .caseSum .covar .covar
 private def leftZero : Producer (.sum Tag Tag) [] := .inl (.inl .unit)
 
 /-- The actual producer meets both admissions and the cut returns zero. -/
@@ -65,7 +65,7 @@ open scoped Prelude
 -- route splits the payload and exchanges the fields.
 private abbrev PairTy := Ty.tensor Tag Tag
 private abbrev Input := Ty.sum PairTy (.sum PairTy PairTy)
-private def choose : Consumer Input PairTy [] :=
+private def choose : Consumer Input [PairTy] :=
   .caseSum .covar (.caseSum (.muTilde (.cut .var (.left .nil) .covar))
     (.split (send (second Tag))))
 

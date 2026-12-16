@@ -20,56 +20,60 @@ open scoped Prelude
 
 /-- A case requires both arms. A tensor exposes the two fields separately.
 Unit discharges the input quantifier, leaving just the goal for the body. -/
-def Obligation : {A R : Ty} → {Γ : Ctx} → Consumer A R Γ → Env Γ →
-    (Val A → Val R → Type u) → Type u
-  | A, _, _, .covar, _, Q => (x : Val A) → Q x x
-  | A, _, _, .muTilde d, ρ, Q => (x : Val A) → Q x (d.run ⟨x, ρ⟩)
-  | _, _, _, .dropUnit d, ρ, Q => Q () (d.run ρ)
-  | _, _, _, .caseSum l r, ρ, Q =>
+def Obligation : {A : Ty} → {Ω : Ctx} → (k : Consumer A Ω) →
+    Ctx.withResult k (fun R Γ _ => Env Γ →
+      (Val A → Val R → Type u) → Type u)
+  | A, _, .covar => fun _ Q => (x : Val A) → Q x x
+  | A, _, .muTilde d => fun ρ Q => (x : Val A) → Q x (d.run ⟨x, ρ⟩)
+  | _, _, .dropUnit d => fun ρ Q => Q () (d.run ρ)
+  | _, _, .caseSum l r => fun ρ Q =>
     l.Obligation ρ (fun x => Q (.inl x)) × r.Obligation ρ (fun y => Q (.inr y))
-  | .tensor A B, _, _, .split d, ρ, Q =>
+  | .tensor A B, _, .split d => fun ρ Q =>
     (x : Val A) → (y : Val B) → Q (x, y) (d.run ⟨x, y, ρ⟩)
 
 /-- Use the generated evidence on the execution selected by the input. -/
-def atInput : {A R : Ty} → {Γ : Ctx} → (k : Consumer A R Γ) → (ρ : Env Γ) →
-    (Q : Val A → Val R → Type u) → k.Obligation ρ Q →
-    (x : Val A) → Q x (k.run ρ x)
-  | _, _, _, .covar, _, _, h, x => h x
-  | _, _, _, .muTilde _, _, _, h, x => h x
-  | _, _, _, .dropUnit _, _, _, h, () => h
-  | _, _, _, .caseSum l r, ρ, Q, h, x =>
+def atInput : {A : Ty} → {Ω : Ctx} → (k : Consumer A Ω) →
+    Ctx.withResult k (fun R Γ k => (ρ : Env Γ) →
+      (Q : Val A → Val R → Type u) → k.Obligation ρ Q →
+      (x : Val A) → Q x (k.run ρ x))
+  | _, _, .covar => fun _ _ h x => h x
+  | _, _, .muTilde _ => fun _ _ h x => h x
+  | _, _, .dropUnit _ => fun _ _ h () => h
+  | _, _, .caseSum l r => fun ρ Q h x =>
     match x with
     | .inl a => l.atInput ρ (fun y => Q (.inl y)) h.1 a
     | .inr b => r.atInput ρ (fun y => Q (.inr y)) h.2 b
-  | _, _, _, .split _, _, _, h, x => h x.1 x.2
+  | _, _, .split _ => fun _ _ h x => h x.1 x.2
 
 /-- Any proof for all executions supplies every generated obligation. -/
-def ofInputs : {A R : Ty} → {Γ : Ctx} → (k : Consumer A R Γ) → (ρ : Env Γ) →
-    (Q : Val A → Val R → Type u) → ((x : Val A) → Q x (k.run ρ x)) →
-    k.Obligation ρ Q
-  | _, _, _, .covar, _, _, h => h
-  | _, _, _, .muTilde _, _, _, h => h
-  | _, _, _, .dropUnit _, _, _, h => h ()
-  | _, _, _, .caseSum l r, ρ, Q, h =>
+def ofInputs : {A : Ty} → {Ω : Ctx} → (k : Consumer A Ω) →
+    Ctx.withResult k (fun R Γ k => (ρ : Env Γ) →
+      (Q : Val A → Val R → Type u) → ((x : Val A) → Q x (k.run ρ x)) →
+      k.Obligation ρ Q)
+  | _, _, .covar => fun _ _ h => h
+  | _, _, .muTilde _ => fun _ _ h => h
+  | _, _, .dropUnit _ => fun _ _ h => h ()
+  | _, _, .caseSum l r => fun ρ Q h =>
     ⟨l.ofInputs ρ (fun x => Q (.inl x)) (fun x => h (.inl x)),
       r.ofInputs ρ (fun y => Q (.inr y)) (fun y => h (.inr y))⟩
-  | _, _, _, .split _, _, _, h => fun x y => h (x, y)
+  | _, _, .split _ => fun _ _ h x y => h (x, y)
 
 /-- Compiling a pointwise proof into obligations and selecting an input
 recovers the original evidence at that input. -/
-def atInput_ofInputs : {A R : Ty} → {Γ : Ctx} → (k : Consumer A R Γ) → (ρ : Env Γ) →
-    (Q : Val A → Val R → Type u) → (h : (x : Val A) → Q x (k.run ρ x)) →
-    (x : Val A) → k.atInput ρ Q (k.ofInputs ρ Q h) x ≡ h x
-  | _, _, _, .covar, _, _, _, _ => .refl
-  | _, _, _, .muTilde _, _, _, _, _ => .refl
-  | _, _, _, .dropUnit _, _, _, _, () => .refl
-  | _, _, _, .caseSum l r, ρ, Q, h, x =>
+def atInput_ofInputs : {A : Ty} → {Ω : Ctx} → (k : Consumer A Ω) →
+    Ctx.withResult k (fun R Γ k => (ρ : Env Γ) →
+      (Q : Val A → Val R → Type u) → (h : (x : Val A) → Q x (k.run ρ x)) →
+      (x : Val A) → k.atInput ρ Q (k.ofInputs ρ Q h) x ≡ h x)
+  | _, _, .covar => fun _ _ _ _ => .refl
+  | _, _, .muTilde _ => fun _ _ _ _ => .refl
+  | _, _, .dropUnit _ => fun _ _ _ () => .refl
+  | _, _, .caseSum l r => fun ρ Q h x =>
     match x with
     | .inl a => l.atInput_ofInputs ρ (fun y => Q (.inl y)) (fun y => h (.inl y)) a
     | .inr b => r.atInput_ofInputs ρ (fun y => Q (.inr y)) (fun y => h (.inr y)) b
-  | _, _, _, .split _, _, _, _, _ => .refl
+  | _, _, .split _ => fun _ _ _ _ => .refl
 
-variable {A R : Ty} {Γ Δ Θ : Ctx} (k : Consumer A R Δ) (w : Split Γ Δ Θ)
+variable {A R : Ty} {Γ Δ Θ : Ctx} (k : Consumer A (R :: Δ)) (w : Split Γ Δ Θ)
     (P : Container.DepPoly.{_, _, i, j} (interaction A Γ))
     (S : Container.DepPoly.{_, _, a, b} (interaction R Θ))
 
@@ -111,17 +115,18 @@ private def allValues : (A : Ty) → (P : Val A → Type u) →
 /-- Decide a generated obligation using a pointwise test. Cases short-circuit.
 Only use this when the offered type is small. Unresolved field quantifiers
 can require testing every combination of their values. -/
-def decideFinite : {A R : Ty} → {Γ : Ctx} → (k : Consumer A R Γ) → (ρ : Env Γ) →
-    (Q : Val A → Val R → Type u) → ((x : Val A) → (y : Val R) → Dec (Q x y)) →
-    Dec (k.Obligation ρ Q)
-  | A, _, _, .covar, _, Q, test => allValues A (fun x => Q x x) (fun x => test x x)
-  | A, _, _, .muTilde d, ρ, Q, test =>
+def decideFinite : {A : Ty} → {Ω : Ctx} → (k : Consumer A Ω) →
+    Ctx.withResult k (fun R Γ k => (ρ : Env Γ) →
+      (Q : Val A → Val R → Type u) → ((x : Val A) → (y : Val R) → Dec (Q x y)) →
+      Dec (k.Obligation ρ Q))
+  | A, _, .covar => fun _ Q test => allValues A (fun x => Q x x) (fun x => test x x)
+  | A, _, .muTilde d => fun ρ Q test =>
     allValues A (fun x => Q x (d.run ⟨x, ρ⟩)) (fun x => test x (d.run ⟨x, ρ⟩))
-  | _, _, _, .dropUnit d, ρ, _, test => test () (d.run ρ)
-  | _, _, _, .caseSum l r, ρ, Q, test =>
+  | _, _, .dropUnit d => fun ρ _ test => test () (d.run ρ)
+  | _, _, .caseSum l r => fun ρ Q test =>
     (l.decideFinite ρ (fun x => Q (.inl x)) (fun x => test (.inl x))).andThen fun _ =>
       r.decideFinite ρ (fun y => Q (.inr y)) (fun y => test (.inr y))
-  | .tensor A B, _, _, .split d, ρ, Q, test =>
+  | .tensor A B, _, .split d => fun ρ Q test =>
     allValues A (fun x => (y : Val B) → Q (x, y) (d.run ⟨x, y, ρ⟩)) fun x =>
       allValues B (fun y => Q (x, y) (d.run ⟨x, y, ρ⟩)) fun y => test (x, y) (d.run ⟨x, y, ρ⟩)
 

@@ -37,24 +37,24 @@ def lookup (s : Source) : Val bit → Nat
   | Sum.inr _ => s.onNonzero
 
 /-- Each arm consumes the unit payload and returns its own reference. -/
-def arms (onZero onNonzero : Producer bit []) : Consumer bit bit [] :=
+def arms (onZero onNonzero : Producer bit []) : Consumer bit [bit] :=
   .caseSum
     (.dropUnit (.cut onZero .nil .covar))
     (.dropUnit (.cut onNonzero .nil .covar))
 
-def branch (lo hi : Producer bit []) : Command bit [bit] :=
+def branch (lo hi : Producer bit []) : Command [bit, bit] :=
   .cut .var (.left .nil) (arms lo hi)
 
 def zeroRef : Producer bit [] := .inl .unit
 def nonzeroRef : Producer bit [] := .inr .unit
 
-def direct : Command .one [] := .cut .unit .nil .covar
+def direct : Command [.one] := .cut .unit .nil .covar
 
 /-- Both flag values use the same literal table. -/
 structure Program (s : Source) where
   usesFlag : Bool
   output : Ty
-  term : Command output (inputs usesFlag)
+  term : Command (output :: inputs usesFlag)
   caller : Val output → Nat
   verified : (b : Bool) → s.eval b ≡ caller (term.run (bindInputs b usesFlag)) % 256
 
