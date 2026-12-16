@@ -145,14 +145,14 @@ def flip (e : Bool × Bool) := (e.1, if e.1 then !e.2 else e.2)
 /-- Rotation sends (inner, outer) to (flip outer, inner). The inverse rotation
 recovers both pairs. No coherence axiom relates longer sequences of rotations. -/
 instance : PRSA Point where
-  Eqv _ _ := True
-  eqvRefl _ := trivial
-  eqvSymm _ := trivial
-  eqvTrans _ _ := trivial
+  Eqv _ _ := PUnit.{1}
+  eqvRefl _ := .unit
+  eqvSymm _ := .unit
+  eqvTrans _ _ := .unit
   Sep _ _ _ := Bool × Bool
   unit := .here
   idLeft _ := (false, false)
-  idLeftInv _ := trivial
+  idLeftInv _ := .unit
   comm e := e
   assocMid _ _ := .here
   assocOuter _ outer := flip (outer ())

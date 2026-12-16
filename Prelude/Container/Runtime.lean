@@ -191,7 +191,7 @@ def PreservesInv.run {m : Machine C R E} {Inv : R → Type v'} (preserves : m.Pr
         (preserves a inv)
 
 /-- An invariant-guarded congruence on a machine up to a caller-supplied outcome equivalence
-`Sim` (for example `PRSA.Eqv` on final runtimes). -/
+`Sim` (for example pointwise equality of the final heaps). -/
 def congruenceOn (m : Machine C R E) (Inv : R → Type v') (preserves : m.PreservesInv Inv)
     (Sim : E ⊕ (α × R) → E ⊕ (α × R) → Prop)
     (simRefl : ∀ out, Sim out out)

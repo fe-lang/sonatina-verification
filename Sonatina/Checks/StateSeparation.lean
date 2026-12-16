@@ -66,9 +66,9 @@ def checkLoadUnder {F : Heap Nat Nat → Type f} (k w : Nat) {p : Heap Nat Nat}
 
 example (w : Nat) :
     (Heap.loadUnder (k := 5) (w := w) (F := PRSA.Emp)
-      { px := ⟨fun _ => rfl⟩
+      { px := PRSA.eqvRefl _
         sep := PRSA.idRight (PMap.single (A := fun _ : Nat => Nat) 5 w)
-        qx := ⟨fun _ => rfl⟩ } id).1 = ⟨rfl⟩ :=
+        qx := PRSA.eqvRefl _ } id).1 = ⟨rfl⟩ :=
   rfl
 
 def checkStoreUnder {F : Heap Nat Nat → Type f} (k w v : Nat) {p : Heap Nat Nat}
@@ -152,15 +152,15 @@ def threeHeap : Heap Nat Nat :=
   (((PMap.single (A := fun _ : Nat => Nat) 30 31).set 20 21).set 10 11)
 
 def threeStars : Stars (fun k => Heap.PointsTo k (k + 1)) [10, 20, 30] threeHeap :=
-  { px := ⟨fun _ => rfl⟩
+  { px := PRSA.eqvRefl _
     sep := PMap.singleSep 10 11 ((PMap.single 30 31).set 20 21) rfl
     qx :=
-      { px := ⟨fun _ => rfl⟩
+      { px := PRSA.eqvRefl _
         sep := PMap.singleSep 20 21 (PMap.single 30 31) rfl
         qx :=
-          { px := ⟨fun _ => rfl⟩
+          { px := PRSA.eqvRefl _
             sep := PRSA.idRight (PMap.single 30 31)
-            qx := ⟨⟨PRSA.eqvRefl (fun _ => none)⟩⟩ } } }
+            qx := ⟨PRSA.eqvRefl (fun _ => none)⟩ } } }
 
 theorem checkUnfocusThereAllCells :
     let rt :=

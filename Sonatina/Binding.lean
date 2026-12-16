@@ -62,9 +62,11 @@ def partition {F : S → Type v} :
     let r := partition w ρ.2
     ⟨r.1, ⟨ρ.1, r.2⟩⟩
 
-private theorem emptyLeftInv : {A B : List S} → Split [] A B → A = B
+theorem emptyLeftInv : {A B : List S} → Split [] A B → A = B
   | _, _, .nil => rfl
   | x :: _, _, .right w => congrArg (x :: ·) (emptyLeftInv w)
+
+theorem emptyRightInv (w : Split A [] B) : A = B := w.flip.emptyLeftInv
 
 /-- Each outer occurrence belongs to exactly one of the three subcontexts.
 Rebracket the choices in one traversal, preserving the order inside each. -/
@@ -83,20 +85,20 @@ private def regroup : {AB C Z : List S} → Split AB C Z → {A B : List S} → 
 
 /-- Disjoint ordered contexts. A repeated type still has distinct occurrences. -/
 @[reducible] def disjoint {S : Type u} : PRSA (List S) where
-  Eqv a b := a = b
-  eqvRefl _ := rfl
-  eqvSymm h := h.symm
-  eqvTrans h k := h.trans k
+  Eqv a b := ULift.{u} (PLift (a = b))
+  eqvRefl _ := ⟨⟨rfl⟩⟩
+  eqvSymm h := ⟨⟨h.down.down.symm⟩⟩
+  eqvTrans h k := ⟨⟨h.down.down.trans k.down.down⟩⟩
   Sep := Split
   unit := []
   idLeft := allRight
-  idLeftInv := emptyLeftInv
+  idLeftInv w := ⟨⟨emptyLeftInv w⟩⟩
   comm := flip
   assocMid w t := (regroup (t ()) (w ())).1
   assocOuter w t := (regroup (t ()) (w ())).2.1
   assocInner w t := (regroup (t ()) (w ())).2.2
   assoc w t := regroup t w
-  resp a b c w := by cases a; cases b; cases c; exact w
+  resp a b c w := a.down.down ▸ b.down.down ▸ c.down.down ▸ w
 
 private theorem first : {AB C Z : List S} → (t : Split AB C Z) → {A B : List S} →
     (w : Split A B AB) → {x : S} → (i : Elem x A) →
@@ -155,16 +157,16 @@ theorem partitionFlip : {A B C : List S} → (w : Split A B C) → (ρ : All F C
 
 /-- A cut with a closed producer leaves the entire environment to the consumer. -/
 theorem partitionEmptyLeft : {A Z : List S} → (w : Split [] A Z) → (ρ : All F Z) →
-    Eq.rec (motive := fun L _ => All F L) (w.partition ρ).2 (disjoint.idLeftInv w) = ρ
+    Eq.rec (motive := fun L _ => All F L) (w.partition ρ).2 (emptyLeftInv w) = ρ
   | _, _, .nil, _ => rfl
   | _, _, .right w, ρ =>
-    (transportCons (disjoint.idLeftInv w) ρ.1 (w.partition ρ.2).2).trans
+    (transportCons (emptyLeftInv w) ρ.1 (w.partition ρ.2).2).trans
       (congrArg (ρ.1, ·) (partitionEmptyLeft w ρ.2))
 
 /-- Eliminating an empty right support leaves the entire environment on the left. -/
 theorem partitionEmptyRight (w : Split A [] B) (ρ : All F B) :
-    Eq.rec (motive := fun L _ => All F L) (w.partition ρ).1 (disjoint.idRightInv w) = ρ :=
-  (congrArg (fun r : _ × _ => Eq.rec (motive := fun L _ => All F L) r.2 (disjoint.idRightInv w))
+    Eq.rec (motive := fun L _ => All F L) (w.partition ρ).1 (emptyRightInv w) = ρ :=
+  (congrArg (fun r : _ × _ => Eq.rec (motive := fun L _ => All F L) r.2 (emptyRightInv w))
     (partitionFlip w ρ).symm).trans (partitionEmptyLeft w.flip ρ)
 
 /-- Reassociating the witnesses preserves the environment at each of the three children. -/

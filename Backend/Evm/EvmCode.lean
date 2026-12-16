@@ -222,7 +222,7 @@ theorem length_beBytesAux : ∀ (w v : Nat) (acc : List UInt8),
   | w + 1, v, acc => by
       rw [beBytesAux, length_beBytesAux w (v / 256) (UInt8.ofNat (v % 256) :: acc),
         List.length_cons]
-      omega
+      exact (Nat.succ_add _ _).symm
 
 theorem length_beBytes (w v : Nat) : (beBytes w v).length = w := by
   rw [beBytes, length_beBytesAux, List.length_nil, Nat.add_zero]
@@ -233,7 +233,12 @@ theorem Opcode.length_bytes (o : Opcode) : o.bytes.length = o.size := by
 theorem length_encode : ∀ code : List Opcode, (encode code).length = codeSize code
   | [] => rfl
   | o :: code => by
-      rw [encode, List.length_append, o.length_bytes, length_encode code, codeSize]
+      have length (xs : List UInt8) :
+          (xs ++ encode code).length = xs.length + (encode code).length := by
+        induction xs with
+        | nil => exact (Nat.zero_add _).symm
+        | cons x xs ih => rw [List.cons_append, List.length_cons, ih, List.length_cons, Nat.succ_add]
+      rw [encode, length, o.length_bytes, length_encode code, codeSize]
 
 /-- The bytes of a program from the position of opcode `k` are the bytes of this opcode and the
 bytes of the opcodes after it. -/
@@ -282,6 +287,11 @@ theorem nth?_of_le : ∀ (code : List Opcode) (k j : Nat) (o : Opcode),
   | o' :: _, 0, _, _, _, _ => ⟨o', rfl⟩
   | _ :: code, k + 1, j + 1, o, hle, h => nth?_of_le code k j o (Nat.le_of_succ_le_succ hle) h
 
+private theorem cancelSize (sz a : Nat) : sz + a - sz = a := by
+  induction sz with
+  | zero => rw [Nat.zero_add, Nat.sub_zero]
+  | succ n ih => rw [Nat.succ_add, Nat.succ_sub_succ, ih]
+
 /-- The opcode that `indexAt` gives for a position has its first byte at this position. -/
 theorem indexAt_spec : ∀ (code : List Opcode) (a k : Nat), indexAt code a = some k →
     offset code k = a ∧ ∃ o, nth? code k = some o
@@ -290,7 +300,8 @@ theorem indexAt_spec : ∀ (code : List Opcode) (a k : Nat), indexAt code a = so
   | o :: code, a + 1, k, h => by
       rw [indexAt] at h
       split at h
-      · cases hi : indexAt code (a + 1 - o.size) with
+      · rename_i le
+        cases hi : indexAt code (a + 1 - o.size) with
         | none => rw [hi] at h; cases h
         | some k' =>
             rw [hi] at h
@@ -298,7 +309,8 @@ theorem indexAt_spec : ∀ (code : List Opcode) (a k : Nat), indexAt code a = so
             obtain ⟨hoff, o', ho'⟩ := indexAt_spec code _ k' hi
             refine ⟨?_, o', ho'⟩
             show o.size + offset code k' = a + 1
-            omega
+            obtain ⟨n, hn⟩ := Nat.le.dest le
+            rw [hoff, ← hn, cancelSize]
       · cases h
 
 /-- Every instruction has strictly positive byte size. -/
@@ -314,17 +326,10 @@ theorem indexAt_offset : ∀ (code : List Opcode) (k : Nat) (o : Opcode),
   | o' :: code, k + 1, o, h => by
       have hnth : nth? code k = some o := h
       have ih := indexAt_offset code k o hnth
-      have hpos : 0 < o'.size := o'.size_pos
       have hoff : offset (o' :: code) (k + 1) = o'.size + offset code k := rfl
-      rw [hoff]
-      cases hsum : o'.size + offset code k with
-      | zero => omega
-      | succ a' =>
-          unfold indexAt
-          rw [if_pos (by omega)]
-          have hsub : a' + 1 - o'.size = offset code k := by omega
-          rw [hsub, ih]
-          rfl
+      rw [hoff, Opcode.size, Nat.succ_add, indexAt, Nat.add_right_comm o'.width _ 1,
+        Opcode.size, if_pos (Nat.le_add_right _ _), cancelSize, ih]
+      rfl
 
 /-- A valid target of a jump is the position of the first byte of a `JUMPDEST`. -/
 theorem jumpTarget_spec {code : List Opcode} {a k : Nat} (h : jumpTarget code a = some k) :

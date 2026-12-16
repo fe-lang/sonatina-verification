@@ -1,5 +1,6 @@
 import Sonatina.Analysis.Consumer
 import Sonatina.Analysis.Exchange
+import Sonatina.Binding.Label
 import Sonatina.Core.Choice
 import Sonatina.Analysis.Sharing
 import Sonatina.Checks.Store
@@ -418,3 +419,93 @@ def secondExit : Container.Evidence target (fun ρ => step.runPure V ops True.in
     (fun _ _ => ()) (fun ρ _ => ⟨(), fun y _ => by cases y; cases ρ.1; exact ⟨rfl⟩⟩)
 
 end Sonatina.Checks.Universes.LargeSharing
+
+namespace Sonatina.Checks.Universes.Labels
+
+open Prelude Sonatina.Binding
+
+/-- A label is itself a type. The value routed at that position inhabits the
+type, so the address family is one universe smaller than the label alphabet. -/
+private def entry (A : Type) : LabelIntf Type := ⟨[A], []⟩
+
+private def use (A : Type) : LabelIntf Type := ⟨[], [A]⟩
+
+private def contract (A : Type) : Cover [A] [A] [A] := .both .nil
+
+private def share (A : Type) : Comp (use A) (use A) (use A) :=
+  .parallel .nil (contract A)
+
+private def retain (A : Type) : Binds [A] [A] [A] [] :=
+  .ordered (.right .nil) (contract A)
+
+/-- Re-exporting a used destination allows another enclosing use. -/
+theorem sharedEntry (A : Type) (a : A) :
+    let w : Comp (use A) (entry A) (entry A) := .ordered .pass (retain A) (.right .nil) .nil
+    let ρ := (a, PUnit.unit)
+    w = .reexport ∧ w.exports (F := id) ⟨⟩ ρ = ρ ∧
+    w.imports (F := id) ⟨⟩ ρ ⟨⟩ = (ρ, PUnit.unit) ∧
+    (share A).imports (F := id) ⟨⟩ ⟨⟩ ρ = (ρ, ρ) := ⟨rfl, rfl, rfl, rfl⟩
+
+private def refs (A B : Type) : LabelIntf Type := ⟨[], [A, B]⟩
+private def published (A B : Type) : LabelIntf Type := ⟨[B, A], []⟩
+
+/-- Bind first B, then A, while retaining both exports in order [B, A]. -/
+def leftGrouping (A B : Type) :
+    Comp (refs A B) (entry B) ⟨[B], [A]⟩ ×
+    Comp ⟨[B], [A]⟩ (entry A) (published A B) :=
+  ⟨.ordered .pass (.ordered (.left (.right .nil)) (.both .nil)) (.right .nil) (.left .nil),
+   .ordered .pass (retain A) (.left (.right .nil)) .nil⟩
+
+/-- Binding both at once reconciles the opposite public and import orders. -/
+def rightGrouping (A B : Type) :
+    (K : LabelIntf Type) × Comp (refs A B) K (published A B) × Comp (entry B) (entry A) K :=
+  PRSA.assoc (A := LabelIntf Type) (a := refs A B) (b := entry B) (ab := ⟨[B], [A]⟩)
+    (c := entry A) (abc := published A B) (leftGrouping A B).1 (leftGrouping A B).2
+
+private def reroute {A B : Type} {F : Type → Type}
+    (p : (K : LabelIntf Type) × Comp (refs A B) K (published A B) × Comp (entry B) (entry A) K)
+    (a : F A) (b : F B) : All F [B, A] × All F [A, B] :=
+  let ba := p.2.2.exports (F := F) (b, ⟨⟩) (a, ⟨⟩)
+  (p.2.1.exports (F := F) ⟨⟩ ba, (p.2.1.imports (F := F) ⟨⟩ ba ⟨⟩).1)
+
+theorem rightRoutes (A B : Type) (a : A) (b : B) :
+    reroute (F := id) (rightGrouping A B) a b = ((b, a, ⟨⟩), (a, b, ⟨⟩)) := by
+  let w := leftGrouping A B
+  exact Prod.ext (w.1.exportsAssoc (F := id) w.2 ⟨⟩ (b, ⟨⟩) (a, ⟨⟩)).symm
+    (congrArg Prod.fst (w.1.importsAssoc (F := id) w.2 ⟨⟩ (b, ⟨⟩) (a, ⟨⟩) ⟨⟩).symm)
+
+/-- Two callers use the same destinations in opposite orders. Each export
+is supplied once and both imports are fully discharged. -/
+theorem oppositeOrders (A B : Type) (a : A) (b : B) :
+    let both : Comp (refs A B) (refs B A) (refs A B) :=
+      .mk .pass .pass (.ordered .nil) (.mk (.refl _) .swap (.refl _) (.both (.both .nil)))
+    let one : Comp (refs A B) (entry A) (use B) := .link (.right (.left .nil)) (.left .nil)
+    let two : Comp (use B) (entry B) ⟨[], []⟩ := .forward
+    let bs := (two.imports (F := id) ⟨⟩ (b, ⟨⟩) ⟨⟩).1
+    let ab := (one.imports (F := id) ⟨⟩ (a, ⟨⟩) bs).1
+    both.imports (F := id) ⟨⟩ ⟨⟩ ab = ((a, b, ⟨⟩), (b, a, ⟨⟩)) := rfl
+
+/-- Extract the permutation from a composition with the unit. A proof of
+list equality alone could not distinguish these two routings. -/
+private def reorder (T : Type) (π : Perm [T, T] [T, T]) : (refs T T).Eqv (refs T T) :=
+  PRSA.idLeftInv (A := LabelIntf Type) (a := refs T T) (b := refs T T)
+    (show Comp ⟨[], []⟩ (refs T T) (refs T T) from
+      .mk .pass .pass (.ordered .nil) (.mk .nil (.refl _) π (.right (.right .nil))))
+
+private def reorderLeft (T : Type) (π : Perm [T, T] [T, T]) :
+    Comp (refs T T) (entry T) ⟨[T], [T]⟩ :=
+  (leftGrouping T T).1.resp (reorder T π) (.refl _, .refl _) (.refl _, .refl _)
+
+private def routes (T : Type) (π : Perm [T, T] [T, T]) :=
+  (reroute (F := fun _ => Nat) ((reorderLeft T π).assoc (leftGrouping T T).2) 80 37).2
+
+private theorem routing (T : Type) (π : Perm [T, T] [T, T]) :
+    routes T π = π.apply (F := fun _ => Nat) (80, 37, ⟨⟩) :=
+  congrArg Prod.fst ((reorderLeft T π).importsAssoc (F := fun _ => Nat)
+    (leftGrouping T T).2 ⟨⟩ (37, ⟨⟩) (80, ⟨⟩) ⟨⟩).symm
+
+theorem equalTypes (T : Type) :
+    routes T (.refl _) = (80, 37, ⟨⟩) ∧ routes T .swap = (37, 80, ⟨⟩) :=
+  ⟨routing T (.refl _), routing T .swap⟩
+
+end Sonatina.Checks.Universes.Labels

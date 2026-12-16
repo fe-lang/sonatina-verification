@@ -1,0 +1,251 @@
+import Backend.Evm.Typed
+import Backend.Evm.EvmMachine
+
+/-!
+# Label binding and checked EVM layout
+
+The complete programs start with an empty stack and memory. They consume the actual
+assembly result, with an explicit step budget. Bounds are accumulated by
+`Machine.run` along the path taken.
+-/
+
+set_option autoImplicit false
+set_option genInjectivity false
+
+namespace Sonatina.Checks.Typed
+
+open Sonatina.Binding Sonatina.Typed
+
+private abbrev w : Fin 32 := ⟨0, by decide⟩
+private abbrev Closed := Fragment 0 none ⟨[], []⟩
+private abbrev Result := Option (Nat × Option (List Nat × (Nat → Nat)))
+
+def runAt (p : Closed) (cd : CallData) (fuel : Nat) (m : Machine) : Result :=
+  (assemble p).bind fun code => Machine.run cd code fuel m
+
+private def charge (g : Nat) (r : Result) := r.map fun p => (g + p.1, p.2)
+
+private def charges : List Nat → Result → Result
+  | [], r => r
+  | g :: gs, r => charge g (charges gs r)
+
+private def returnWord : Fragment 1 none ⟨[], []⟩ :=
+  .next .push0 (.next .mstore (.next (.push w 32) (.next .push0 .ret)))
+
+private def dispatch : Fragment 0 (some 0) ⟨[], [0]⟩ :=
+  .before .push0 (.before .calldataload (.jumpi w))
+
+/-- Add the second calldata word to the arm's result, then return the sum. -/
+private def suffix : Fragment 1 none ⟨[], []⟩ :=
+  .next (.push w 32) (.next .calldataload (.next .add returnWord))
+
+private def arm (n : Nat) : Fragment 0 none ⟨[], [1]⟩ :=
+  .before (.push w n) (.jump w)
+
+/-- The test imports the other arm. Both arms import a height-one continuation. -/
+def shared : Closed :=
+  let first : Fragment 0 none ⟨[], [0, 1]⟩ :=
+    .seq dispatch (.parallel .nil (.left (.right .nil))) (arm 1)
+  let arms : Fragment 0 none ⟨[], [1]⟩ :=
+    .block first (.link (.right (.left .nil)) (.both .nil)) (arm 2)
+  .block arms .forward suffix
+
+def duplicated : Closed :=
+  .block (.next dispatch (.next (.push w 1) suffix)) .forward (.next (.push w 2) suffix)
+
+theorem sizes : (assemble shared).map codeSize = some 27 ∧
+    (assemble duplicated).map codeSize = some 30 := ⟨rfl, rfl⟩
+
+/-- Byte 10 starts the second arm. Byte 16 starts the single shared continuation. -/
+theorem targets : (assemble shared).map (fun code =>
+    (nth? code 2, nth? code 5, nth? code 9, jumpTarget code 10, jumpTarget code 16)) =
+      some (some (.push w 10), some (.push w 16), some (.push w 16), some 7, some 11) := rfl
+
+private def layout (share : Bool) := if share then shared else duplicated
+
+def outcome (cd : CallData) (st : Nat → Nat) (n : Nat) :=
+  some ([wrap256 (wrap256 (cd.word 32) + n)], st)
+
+private def tailPC (share nz : Bool) := if share then 12 else if nz then 15 else 5
+
+private theorem runTail (share nz : Bool) (cd : CallData) (st : Nat → Nat) (fuel : Nat) :
+    runAt (layout share) cd (fuel + 8) ⟨tailPC share nz, [if nz then 2 else 1], [], 0, st⟩ =
+      some (22, outcome cd st (if nz then 2 else 1)) := by
+  cases share <;> cases nz <;> with_unfolding_all rfl
+
+def gas (flag : Nat) := if flag = 0 then 43 else 44
+
+private theorem fromFlag (share : Bool) (cd : CallData) (st : Nat → Nat) (flag : Nat) :
+    charges [2, 3] (runAt (layout share) cd 15 ⟨2, [flag], [], 0, st⟩) =
+      some (gas flag + (if share then 12 else 0), outcome cd st (if flag = 0 then 1 else 2)) := by
+  with_unfolding_all
+    cases share <;> cases flag
+    · exact congrArg (charges [2, 3, 3, 10, 3]) (runTail false false cd st 4)
+    · exact congrArg (charges [2, 3, 3, 10, 1, 3]) (runTail false true cd st 3)
+    · exact congrArg (charges [2, 3, 3, 10, 3, 3, 8, 1]) (runTail true false cd st 1)
+    · exact congrArg (charges [2, 3, 3, 10, 1, 3, 3, 8, 1]) (runTail true true cd st 0)
+
+/-- Both layouts return the same 256-bit sum and preserve storage. Sharing
+saves three bytes and adds twelve units of gas on either path. -/
+theorem sameResult (cd : CallData) (st : Nat → Nat) :
+    let flag := wrap256 (cd.word 0)
+    let answer := outcome cd st (if flag = 0 then 1 else 2)
+    runAt shared cd 17 ⟨0, [], [], 0, st⟩ = some (gas flag + 12, answer) ∧
+    runAt duplicated cd 17 ⟨0, [], [], 0, st⟩ = some (gas flag, answer) := by
+  with_unfolding_all
+    exact ⟨fromFlag true cd st (wrap256 (cd.word 0)), fromFlag false cd st (wrap256 (cd.word 0))⟩
+
+/-! ## Re-entering a block -/
+
+private def decrement : Fragment 1 (some 1) ⟨[], [1]⟩ :=
+  .before (.push w 1) (.before (.swap ⟨0, by decide⟩ (by decide))
+    (.before .sub (.before (.dup ⟨0, by decide⟩ (by decide)) (.jumpi w))))
+
+def countdown : Closed :=
+  .next (.push w 2) (.next (.seq .jumpdest .backward decrement) returnWord)
+
+theorem backEdge : (assemble countdown).map (fun code =>
+    (nth? code 6, jumpTarget code 2)) = some (some (.push w 2), some 1) := rfl
+
+private theorem finish (cd : CallData) (st : Nat → Nat) :
+    runAt countdown cd 5 ⟨8, [0], [], 0, st⟩ = some (13, some ([0], st)) := by
+  with_unfolding_all rfl
+
+private theorem lastIteration (cd : CallData) (st : Nat → Nat) :
+    runAt countdown cd 12 ⟨1, [1], [], 0, st⟩ = some (39, some ([0], st)) := by
+  with_unfolding_all exact congrArg (charges [1, 3, 3, 3, 3, 3, 10]) (finish cd st)
+
+/-- The first JUMPI takes the backward edge with one word. The second falls through. -/
+theorem twoIterations (cd : CallData) (st : Nat → Nat) :
+    runAt countdown cd 20 ⟨0, [], [], 0, st⟩ = some (68, some ([0], st)) := by
+  with_unfolding_all exact congrArg (charges [3, 1, 3, 3, 3, 3, 3, 10]) (lastIteration cd st)
+
+/-! ## Byte and stack boundaries -/
+
+private def pad : Nat → Fragment 0 (some 0) ⟨[], []⟩
+  | 0 => .next (.push ⟨12, by decide⟩ 0) .pop
+  | n + 1 => .next (.push ⟨31, by decide⟩ 0) (.next .pop (pad n))
+
+private def edge (height : Nat) (width : Fin 32) : Fragment height none ⟨[], []⟩ :=
+  .block (.jump width) .forward .stop
+
+private def far (width : Fin 32) : Closed := .next (pad 7) (edge 0 width)
+
+/-- Seven PUSH32/POP pairs plus PUSH13/POP occupy 253 bytes. PUSH1/JUMP then
+places its own destination exactly at the first unrepresentable address. -/
+theorem tooFar : (pad 7).byteSize = 253 ∧ (far w).byteSize = 258 ∧
+    assemble (far w) = none := ⟨rfl, rfl, rfl⟩
+
+theorem widened : (assemble (far ⟨1, by decide⟩)).map (fun code =>
+    (nth? code 16, jumpTarget code 257)) =
+      some (some (.push ⟨1, by decide⟩ 257), some 18) := rfl
+
+theorem transientHeight :
+    (edge 1023 w).maxStack = 1024 ∧
+    assemble (edge 1023 w) = some [.push w 3, .jump, .jumpdest, .stop] ∧
+    (edge 1024 w).maxStack = 1025 ∧ assemble (edge 1024 w) = none :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- This machine requires word alignment for MLOAD. The stack height alone
+cannot establish progress, even with arbitrary additional fuel. -/
+theorem unalignedLoad (cd : CallData) (st : Nat → Nat) (fuel : Nat) :
+    let p : Closed := .next (.push w 1) (.next .mload .stop)
+    assemble p = some [.push w 1, .mload, .stop] ∧
+    runAt p cd (fuel + 3) ⟨0, [], [], 0, st⟩ = none := by
+  constructor <;> with_unfolding_all rfl
+
+/-! ## Equal label types and unequal behavior -/
+
+/-- Only the binding changes. The test and the unconditional jump request
+distinct height-zero entries, and both bodies return a single word. -/
+private def route (s : Split [0] [0] [0, 0]) : Closed :=
+  let test : Fragment 0 none ⟨[], [0, 0]⟩ :=
+    .seq dispatch (.parallel .nil (.left (.right .nil))) (.jump w)
+  let first : Fragment 0 none ⟨[], [0]⟩ :=
+    .block test (.link s (.left .nil)) (.next (.push w 7) returnWord)
+  .block first .forward (.next (.push w 42) returnWord)
+
+def intended := route (.left (.right .nil))
+def redirected := route (.right (.left .nil))
+
+theorem bothAssemble :
+    (assemble intended).map (fun code => (nth? code 2, nth? code 4)) =
+      some (some (.push w 17), some (.push w 8)) ∧
+    (assemble redirected).map (fun code => (nth? code 2, nth? code 4)) =
+      some (some (.push w 8), some (.push w 17)) := ⟨rfl, rfl⟩
+
+private def zeroCall : CallData := ⟨0, 32, fun _ => 0⟩
+
+private theorem runReturns (st : Nat → Nat) :
+    runAt intended zeroCall 5 ⟨8, [7], [], 0, st⟩ = some (13, some ([7], st)) ∧
+    runAt redirected zeroCall 5 ⟨15, [42], [], 0, st⟩ = some (13, some ([42], st)) := by
+  constructor <;> with_unfolding_all rfl
+
+theorem differentWords (st : Nat → Nat) :
+    runAt intended zeroCall 13 ⟨0, [], [], 0, st⟩ = some (46, some ([7], st)) ∧
+    runAt redirected zeroCall 13 ⟨0, [], [], 0, st⟩ = some (46, some ([42], st)) := by
+  let prefixGas := charges [2, 3, 3, 10, 3, 8, 1, 3]
+  with_unfolding_all exact ⟨congrArg prefixGas (runReturns st).1, congrArg prefixGas (runReturns st).2⟩
+
+theorem notEquivalent :
+    ¬ ∀ cd st, (runAt intended cd 13 ⟨0, [], [], 0, st⟩).map Prod.snd =
+        (runAt redirected cd 13 ⟨0, [], [], 0, st⟩).map Prod.snd := by
+  intro same
+  let st := fun _ : Nat => 0
+  have h := same zeroCall st
+  rw [(differentWords st).1, (differentWords st).2] at h
+  have impossible : (7 : Nat) = 42 :=
+    congrArg (fun r => ((r.bind id).map (fun p => nthD p.1 0 0)).getD 0) h
+  exact absurd impossible (by decide)
+
+/-! ## Two references to different destinations of height zero -/
+
+private def gates : Fragment 0 (some 0) ⟨[], [0, 0]⟩ :=
+  .seq dispatch (.parallel .nil (.left (.right .nil))) (.before (.push w 1) (.jumpi w))
+
+private def writeSeven : Fragment 0 (some 0) ⟨[0], []⟩ :=
+  .next .jumpdest (.next (.push w 7) (.next .push0 .mstore))
+
+private def readWord : Fragment 0 none ⟨[0], []⟩ :=
+  .next .jumpdest (.next (.push w 32) (.next .push0 .ret))
+
+/-- The first conditional skips the store, the second enters it. The order
+of their references is the reverse of the two entry points in the layout. -/
+theorem reassociatedTargets :
+    let link : Comp ⟨[], [0, 0]⟩ ⟨[0], []⟩ ⟨[], [0]⟩ :=
+      .link (.left (.right .nil)) (.left .nil)
+    let expected : List Opcode :=
+      [.push0, .calldataload, .push w 15, .jumpi, .push w 1, .push w 10, .jumpi,
+       .jumpdest, .push w 7, .push0, .mstore, .jumpdest, .push w 32, .push0, .ret]
+    assemble ((gates.seq link writeSeven).seq .forward readWord) = some expected ∧
+    assemble (gates.seqAssoc link writeSeven .forward readWord) = some expected ∧
+    jumpTarget expected 15 = some 11 ∧ jumpTarget expected 10 = some 7 := by
+  dsimp only
+  rw [← assemble_seqAssoc]
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-! ## Open and mismatched interfaces -/
+
+private def unbound : Fragment 2 none ⟨[], [2]⟩ := .jump w
+
+#guard_msgs (drop info) in
+#check_failure assemble unbound
+
+theorem dangling : ¬ ∃ p : Fragment 2 none ⟨[], []⟩,
+    (⟨⟨[], [2]⟩, unbound⟩ : (K : LabelIntf Nat) × Fragment 2 none K) = ⟨⟨[], []⟩, p⟩ := by
+  rintro ⟨_, h⟩
+  have impossible := congrArg (fun x => x.fst.imp.length) h
+  cases impossible
+
+/-- Every import would have to receive an address of height one. -/
+theorem mismatch : Comp ⟨[], [2]⟩ ⟨[1], []⟩ ⟨[], []⟩ → False := by
+  intro c
+  have h := c.imports_ok (F := fun _ => Unit) (fun n _ => n = 1)
+    ⟨⟩ ((), ⟨⟩) ⟨⟩ True.intro ⟨rfl, True.intro⟩ True.intro
+  have impossible : (2 : Nat) = 1 := h.1.1
+  exact absurd impossible (by decide)
+
+theorem mismatchedBinding (b : Binds [1] [2] [] []) : False :=
+  mismatch (.ordered .pass b .nil .nil)
+
+end Sonatina.Checks.Typed

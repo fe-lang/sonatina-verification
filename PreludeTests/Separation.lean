@@ -62,20 +62,20 @@ namespace Dependent
 
 abbrev Cells := Option Nat × Option Nat
 
-def First (r : Cells) := { n : Nat // PRSA.Eqv r (some n, none) }
+def First (r : Cells) := (n : Nat) × PRSA.Eqv r (some n, none)
 
 def Next {r : Cells} (p : First r) (s : Cells) :=
-  ULift.{1} (PLift (PRSA.Eqv s (none, some (p.1 + 1))))
+  ULift.{1} (PRSA.Eqv s (none, some (p.1 + 1)))
 
 def consecutive (n : Nat) : PRSA.Conj First Next (some n, some (n + 1)) :=
   { left := (some n, none), right := (none, some (n + 1)),
-    px := ⟨n, rfl, rfl⟩, sep := (⟨⟨rfl⟩⟩, ⟨⟨rfl⟩⟩), qx := ⟨⟨rfl, rfl⟩⟩ }
+    px := ⟨n, PRSA.eqvRefl _⟩, sep := (⟨⟨rfl⟩⟩, ⟨⟨rfl⟩⟩), qx := ⟨PRSA.eqvRefl _⟩ }
 
 def output (c : Cells) (z : PRSA.Conj First Next c) :=
   PLift (c = (some z.px.1, some (z.px.1 + 1)))
 
 def recombine (c : Cells) (z : PRSA.Conj First Next c) : output c z :=
-  let σ := PRSA.resp z.px.2 z.qx.down.down (PRSA.eqvRefl c) z.sep
+  let σ := PRSA.resp z.px.2 z.qx.down (PRSA.eqvRefl c) z.sep
   ⟨congr (congrArg Prod.mk (Join.det σ.1 ⟨⟨rfl⟩⟩)) (Join.det σ.2 ⟨⟨rfl⟩⟩)⟩
 
 theorem curryCells (n : Nat) :
@@ -98,7 +98,8 @@ theorem currySplit {c : A} (s : Star P Q c) :
 end Dependent
 
 theorem empUnitLaw (v : Nat) {c : Option Nat} (h : PLift (c = some v)) :
-    Star.elimEmpLeft (fun {a b : Option Nat} (e : a = b) (p : PLift (a = some v)) => ⟨e.symm.trans p.down⟩)
+    Star.elimEmpLeft (fun {a b : Option Nat} (e : PRSA.Eqv a b) (p : PLift (a = some v)) =>
+      ⟨e.down.down.symm.trans p.down⟩)
       (Star.introEmpLeft h) = h :=
   rfl
 
@@ -133,18 +134,18 @@ def putCell (v : Nat) (x : Option Nat) : Bool → Bool → Option Nat
 
 def write (p : Cells) (b : Bool) (v : Nat) : Cells := fun c => putCell v (p c) b c
 
-theorem writeEqv {p q : Cells} (e : PRSA.Eqv p q) (b : Bool) (v : Nat) :
+def writeEqv {p q : Cells} (e : PRSA.Eqv p q) (b : Bool) (v : Nat) :
     PRSA.Eqv (write p b v) (write q b v) :=
   fun c => match b, c with
-    | true, true => rfl
-    | false, false => rfl
+    | true, true => ⟨⟨rfl⟩⟩
+    | false, false => ⟨⟨rfl⟩⟩
     | true, false => e false
     | false, true => e true
 
-theorem writeCommute (s : Cells) (v₁ v₂ : Nat) :
+def writeCommute (s : Cells) (v₁ v₂ : Nat) :
     PRSA.Eqv (write (write s true v₁) false v₂) (write (write s false v₂) true v₁)
-  | true => rfl
-  | false => rfl
+  | true => ⟨⟨rfl⟩⟩
+  | false => ⟨⟨rfl⟩⟩
 
 def getOut (c : Option Nat) (p : Cells) : Unit ⊕ (Nat × Cells) :=
   match c with
@@ -176,8 +177,8 @@ def storeOwnsEmpElim : (storeOwns.frame (PRSA.Emp (A := Cells))).Map storeOwns :
   storeOwns.frameEmpElim
     (fun op {_ _} e pre =>
       match op with
-      | .get b => ⟨pre.1, (e b).symm.trans pre.2⟩
-      | .put b _ => ⟨pre.1, (e b).symm.trans pre.2⟩)
+      | .get b => ⟨pre.1, (e b).down.down.symm.trans pre.2⟩
+      | .put b _ => ⟨pre.1, (e b).down.down.symm.trans pre.2⟩)
     (fun op {_ _} _ {_ res} post =>
       match op, res with
       | .get _, .inl _ => post
@@ -188,8 +189,8 @@ def storeOwnsEmpElim : (storeOwns.frame (PRSA.Emp (A := Cells))).Map storeOwns :
 def storeOwnsEmpIntro : storeOwns.Map (storeOwns.frame (PRSA.Emp (A := Cells))) :=
   storeOwns.frameEmpIntro fun op =>
     match op with
-    | .get b => fun _ _ _ {_ _} e post => (post.1, ⟨(e b).symm.trans post.2.down⟩)
-    | .put b _ => fun _ _ _ {_ _} e post => ⟨(e b).symm.trans post.down⟩
+    | .get b => fun _ _ _ {_ _} e post => (post.1, ⟨(e b).down.down.symm.trans post.2.down⟩)
+    | .put b _ => fun _ _ _ {_ _} e post => ⟨(e b).down.down.symm.trans post.down⟩
 
 def storeOwnsAssoc (F₁ : Cells → Type 1) (F₂ : Cells → Type) :
     ((storeOwns.frame F₁).frame F₂).Map (storeOwns.frame (Star F₁ F₂)) :=
@@ -197,27 +198,27 @@ def storeOwnsAssoc (F₁ : Cells → Type 1) (F₂ : Cells → Type) :
 
 def storeOwnsAssocInv (F₁ : Cells → Type 1) (F₂ : Cells → Type) :
     (storeOwns.frame (Star F₁ F₂)).Map ((storeOwns.frame F₁).frame F₂) :=
-  DepPoly.frameAssocInv storeOwns F₁ F₂ fun σ₁ σ₂ b => Join.det (σ₁ b) (σ₂ b)
+  DepPoly.frameAssocInv storeOwns F₁ F₂ fun σ₁ σ₂ b => ⟨⟨Join.det (σ₁ b) (σ₂ b)⟩⟩
 
 def OutcomeEqv {α : Type} : Unit ⊕ (α × Cells) → Unit ⊕ (α × Cells) → Prop
   | .inl e₁, .inl e₂ => e₁ = e₂
-  | .inr y₁, .inr y₂ => y₁.1 = y₂.1 ∧ PRSA.Eqv y₁.2 y₂.2
+  | .inr y₁, .inr y₂ => y₁.1 = y₂.1 ∧ ∀ b, y₁.2 b = y₂.2 b
   | .inl _, .inr _ => False
   | .inr _, .inl _ => False
 
 theorem outcomeEqvRefl {α : Type} : (o : Unit ⊕ (α × Cells)) → OutcomeEqv o o
   | .inl _ => rfl
-  | .inr y => ⟨rfl, PRSA.eqvRefl y.2⟩
+  | .inr _ => ⟨rfl, fun _ => rfl⟩
 
 theorem outcomeEqvSymm {α : Type} :
     {o₁ o₂ : Unit ⊕ (α × Cells)} → OutcomeEqv o₁ o₂ → OutcomeEqv o₂ o₁
   | .inl _, .inl _, e => e.symm
-  | .inr _, .inr _, ⟨e₁, e₂⟩ => ⟨e₁.symm, PRSA.eqvSymm e₂⟩
+  | .inr _, .inr _, ⟨e₁, e₂⟩ => ⟨e₁.symm, fun b => (e₂ b).symm⟩
 
 theorem outcomeEqvTrans {α : Type} :
     {o₁ o₂ o₃ : Unit ⊕ (α × Cells)} → OutcomeEqv o₁ o₂ → OutcomeEqv o₂ o₃ → OutcomeEqv o₁ o₃
   | .inl _, .inl _, .inl _, e₁, e₂ => e₁.trans e₂
-  | .inr _, .inr _, .inr _, ⟨a₁, b₁⟩, ⟨a₂, b₂⟩ => ⟨a₁.trans a₂, PRSA.eqvTrans b₁ b₂⟩
+  | .inr _, .inr _, .inr _, ⟨a₁, b₁⟩, ⟨a₂, b₂⟩ => ⟨a₁.trans a₂, fun b => (b₁ b).trans (b₂ b)⟩
 
 def getPreservesTrue (s : Cells) (inv : { w : Nat // s true = some w }) : (c : Option Nat) →
     Sum.casesOn (motive := fun _ => Type) (getOut c s) (fun _ => PUnit)
@@ -265,11 +266,11 @@ theorem runPutEqv {α : Type} (k : PUnit.{1} → Free Store α) (b : Bool) (v : 
 
 theorem runEqv {α : Type} : (x : Free Store α) → {s₁ s₂ : Cells} → PRSA.Eqv s₁ s₂ →
     OutcomeEqv (store.run x s₁) (store.run x s₂)
-  | .pure _, _, _, e => ⟨rfl, e⟩
+  | .pure _, _, _, e => ⟨rfl, fun b => (e b).down.down⟩
   | .request (.get b) k, s₁, s₂, e =>
-      runGetEqv k b s₁ s₂ (fun v => runEqv (k v) e) (s₁ b) rfl (e b).symm
+      runGetEqv k b s₁ s₂ (fun v => runEqv (k v) e) (s₁ b) rfl (e b).down.down.symm
   | .request (.put b v) k, s₁, s₂, e =>
-      runPutEqv k b v s₁ s₂ (runEqv (k ⟨⟩) (writeEqv e b v)) (s₁ b) rfl (e b).symm
+      runPutEqv k b v s₁ s₂ (runEqv (k ⟨⟩) (writeEqv e b v)) (s₁ b) rfl (e b).down.down.symm
 
 abbrev afterPut {α : Type} (k : PUnit.{1} → Free Store α) (c : Option Nat) (p' : Cells) :
     Unit ⊕ (α × Cells) :=
@@ -404,7 +405,7 @@ def framedWithMap {F : Cells → Type} (F' : Cells → Type 1) (mf : {s : Cells}
     (ImplDep.threadTrans (ImplDep.frame F incTwiceDep) (ImplDep.frame F incFirstDep))
 
 def bumpEmpIntro : bumpSpec.Map (bumpSpec.frame (PRSA.Emp (A := Cells))) :=
-  bumpSpec.frameEmpIntro fun _ _ _ _ {_ _} e post => (post.1, ⟨(e true).symm.trans post.2.down⟩)
+  bumpSpec.frameEmpIntro fun _ _ _ _ {_ _} e post => (post.1, ⟨(e true).down.down.symm.trans post.2.down⟩)
 
 def incFirstRoundTrip : ImplDep bumpSpec storeOwns incFirst.thread :=
   ImplDep.preMap bumpEmpIntro (ImplDep.postMap storeOwnsEmpElim (ImplDep.frame PRSA.Emp incFirstDep))
@@ -687,9 +688,9 @@ theorem highErrFramedMissingRefutes (w : Nat) :
   nomatch pre.px.2.symm.trans s₁Empty
 
 def mixedBody : Rel.{0, 1, 1} (Nat × Cells) ((HighErr × Cells) ⊕ (Nat × Cells))
-  | (0, s), .inl (b, s') => ULift.{1} (PLift (b = (.up () : HighErr) ∧ PRSA.Eqv s s'))
+  | (0, s), .inl (b, s') => ULift.{1} (PLift (b = (.up () : HighErr)) × PRSA.Eqv s s')
   | (_ + 1, _), .inl _ => PEmpty.{2}
-  | (n + 1, s), .inr (n', s') => ULift.{1} (PLift (n = n' ∧ PRSA.Eqv s s'))
+  | (n + 1, s), .inr (n', s') => ULift.{1} (PLift (n = n') × PRSA.Eqv s s')
   | (0, _), .inr _ => PEmpty.{2}
 
 def mixedRoundLocal {s₂ : Cells} : {s₁ s : Cells} → Sep s₁ s₂ s → (n : Nat) →
@@ -697,21 +698,21 @@ def mixedRoundLocal {s₂ : Cells} : {s₁ s : Cells} → Sep s₁ s₂ s → (n
     (out : (HighErr × Cells) ⊕ (Nat × Cells)) ×
       mixedBody (n, s) out × RoundFramed (A := Nat) (B := HighErr) s₂ out₁ out
   | _, _, σ, 0, .inl (_, _), h =>
-      ⟨.inl (.up (), _), ⟨⟨rfl, PRSA.eqvRefl _⟩⟩,
-        ⟨h.down.down.1, PRSA.resp h.down.down.2 (PRSA.eqvRefl _) (PRSA.eqvRefl _) σ⟩⟩
+      ⟨.inl (.up (), _), ⟨⟨rfl⟩, PRSA.eqvRefl _⟩,
+        ⟨h.down.1.down, PRSA.resp h.down.2 (PRSA.eqvRefl _) (PRSA.eqvRefl _) σ⟩⟩
   | _, _, _, _ + 1, .inl _, h => h.elim
   | _, _, _, 0, .inr _, h => h.elim
   | _, s, σ, _ + 1, .inr (n', _), h =>
-      ⟨.inr (n', s), ⟨⟨h.down.down.1, PRSA.eqvRefl s⟩⟩,
-        ⟨rfl, PRSA.resp h.down.down.2 (PRSA.eqvRefl _) (PRSA.eqvRefl _) σ⟩⟩
+      ⟨.inr (n', s), ⟨h.down.1, PRSA.eqvRefl s⟩,
+        ⟨rfl, PRSA.resp h.down.2 (PRSA.eqvRefl _) (PRSA.eqvRefl _) σ⟩⟩
 
 def mixedLoopFramed (v w : Nat) :
     Loop.Framed mixedBody (fun c => if c then none else some w)
       (1, fun c => if c then some v else none) (.up (), fun c => if c then some v else none) :=
   let run : Loop mixedBody (1, fun c => if c then some v else none)
       (.up (), fun c => if c then some v else none) :=
-    .next (a' := (0, fun c => if c then some v else none)) ⟨⟨rfl, PRSA.eqvRefl _⟩⟩
-      (.exit ⟨⟨rfl, PRSA.eqvRefl _⟩⟩)
+    .next (a' := (0, fun c => if c then some v else none)) ⟨⟨rfl⟩, PRSA.eqvRefl _⟩
+      (.exit ⟨⟨rfl⟩, PRSA.eqvRefl _⟩)
   Loop.frame (A := Nat) (B := HighErr) (fun σ => mixedRoundLocal σ) run
 
 def ifSep (v w : Nat) :

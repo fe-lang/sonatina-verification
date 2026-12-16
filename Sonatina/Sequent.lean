@@ -84,7 +84,7 @@ def Sub.lift (A : Ty L.Base) (s : Sub L Γ Δ) : Sub L (A :: Γ) (A :: Δ) :=
   ⟨.var, Split.left (Split.allRight Δ), s⟩
 
 def Sub.identity : (Γ : Ctx L.Base) → Sub L Γ Γ
-  | [] => ⟨⟨rfl⟩⟩
+  | [] => ⟨⟨⟨rfl⟩⟩⟩
   | x :: Γ => lift x (identity Γ)
 
 /-- Distribute a simultaneous substitution using exactly the split at this node. -/
@@ -97,7 +97,8 @@ def Sub.divide : {Γ Δ Θ : Ctx L.Base} → Split Γ Δ Θ →
     (PRSA.Star.assocLeft (PRSA.Star.map (fun t => t) (fun r => (divide w r).comm) s)).comm
 
 def Sub.single {x : Ty L.Base} (s : Sub L [x] Γ) : Producer L x Γ :=
-  PRSA.Star.elimEmpRight (fun h t => Eq.rec (motive := fun Λ _ => Producer L x Λ) t h)
+  PRSA.Star.elimEmpRight (A := Ctx L.Base)
+    (fun h t => Eq.rec (motive := fun Λ _ => Producer L x Λ) t h.down.down)
     ⟨s.px, s.sep, s.qx.down⟩
 
 def Producer.const (op : L.Pure .one A) : Producer L A [] := .prim op .unit
@@ -130,7 +131,7 @@ def Sub.swapTop (A B : Ty L.Base) (Γ : Ctx L.Base) : Sub L (A :: B :: Γ) (B ::
 def Producer.subst : {A : Ty L.Base} → {Γ Δ : Ctx L.Base} → Producer L A Γ → Sub L Γ Δ → Producer L A Δ
   | _, _, _, .var, s => s.single
   | _, _, _, .prim op p, s => .prim op (p.subst s)
-  | _, _, _, .unit, ⟨⟨rfl⟩⟩ => .unit
+  | _, _, _, .unit, ⟨⟨⟨rfl⟩⟩⟩ => .unit
   | _, _, _, .inl p, s => .inl (p.subst s)
   | _, _, _, .inr q, s => .inr (q.subst s)
   | _, _, _, .pair p w q, s =>
@@ -140,7 +141,7 @@ def Producer.subst : {A : Ty L.Base} → {Γ Δ : Ctx L.Base} → Producer L A �
 mutual
   def Consumer.subst : {A : Ty L.Base} → {D Γ Δ : Ctx L.Base} →
       Consumer L A D Γ → Sub L Γ Δ → Consumer L A D Δ
-    | _, _, _, _, .covar i, ⟨⟨rfl⟩⟩ => .covar i
+    | _, _, _, _, .covar i, ⟨⟨⟨rfl⟩⟩⟩ => .covar i
     | _, _, _, _, .muTilde body, s => .muTilde (body.subst (s.lift _))
     | _, _, _, _, .dup d, s => .dup (d.subst ((s.lift _).lift _))
     | _, _, _, _, .drop d, s => .drop (d.subst s)
@@ -513,11 +514,11 @@ private theorem envSingle (M : Model L) {x : Ty L.Base} (s : Sub L [x] Γ) (ρ :
     s.single.eval M ρ = (env M s ρ).1 := by
   cases s with
   | @mk a b t w e =>
-    obtain ⟨⟨e⟩⟩ := e
+    obtain ⟨⟨⟨e⟩⟩⟩ := e
     change b = [] at e
     cases e
     exact (congrArg (Producer.eval M (Eq.rec (motive := fun Λ _ => Producer L x Λ) t
-      (Split.disjoint.idRightInv w))) (Split.partitionEmptyRight w ρ).symm).trans
+      (Split.emptyRightInv w))) (Split.partitionEmptyRight w ρ).symm).trans
       (runTransport M (x := x) t _ _)
 
 private def both (M : Model L) (r : (Sub L Γ ∗ Sub L Δ) Ω) (ρ : Env M.ValBase Ω) : Env M.ValBase Γ × Env M.ValBase Δ :=
@@ -584,7 +585,7 @@ theorem Producer.substSound (M : Model L) : {A : Ty L.Base} → {Γ Δ : Ctx L.B
     (s : Sub L Γ Δ) → (ρ : Env M.ValBase Δ) → p.eval M (s.env M ρ) = (p.subst s).eval M ρ
   | _, _, _, .var, s, ρ => (Sub.envSingle M s ρ).symm
   | _, _, _, .prim op p, s, ρ => congrArg (M.pureOp op) (p.substSound M s ρ)
-  | _, _, _, .unit, ⟨⟨rfl⟩⟩, _ => rfl
+  | _, _, _, .unit, ⟨⟨⟨rfl⟩⟩⟩, _ => rfl
   | _, _, _, .inl p, s, ρ => congrArg Sum.inl (p.substSound M s ρ)
   | _, _, _, .inr q, s, ρ => congrArg Sum.inr (q.substSound M s ρ)
   | _, _, _, .pair p w q, s, ρ =>
@@ -597,7 +598,7 @@ mutual
   theorem Consumer.evalSubst (M : LawfulModel L) : {A : Ty L.Base} → {D Γ Δ : Ctx L.Base} →
       (c : Consumer L A D Γ) → (s : Sub L Γ Δ) → (ρ : Env M.ValBase Δ) → (x : Val M.ValBase A) →
       M.Rel (c.eval M.toModel (s.env M.toModel ρ) x) ((c.subst s).eval M.toModel ρ x)
-    | _, _, _, _, .covar _, ⟨⟨rfl⟩⟩, _, _ => M.refl _
+    | _, _, _, _, .covar _, ⟨⟨⟨rfl⟩⟩⟩, _, _ => M.refl _
     | A, _, _, _, .muTilde body, s, ρ, x => by
       change M.Rel (body.eval M.toModel ⟨x, s.env M.toModel ρ⟩) _
       rw [← Sub.envLift]
@@ -664,12 +665,12 @@ def Sub.primCount : {Γ Δ : Ctx L.Base} → Sub L Γ Δ → Nat
 private theorem Sub.countSingle (s : Sub L [A] Γ) : s.single.primCount = s.primCount := by
   cases s with
   | @mk a b t w e =>
-    obtain ⟨⟨e⟩⟩ := e
+    obtain ⟨⟨⟨e⟩⟩⟩ := e
     change b = [] at e
     cases e
-    change (Eq.rec (motive := fun Λ _ => Producer L A Λ) t (Split.disjoint.idRightInv w)).primCount =
+    change (Eq.rec (motive := fun Λ _ => Producer L A Λ) t (Split.emptyRightInv w)).primCount =
       t.primCount + 0
-    generalize Split.disjoint.idRightInv w = h
+    generalize Split.emptyRightInv w = h
     cases h
     rfl
 
@@ -692,7 +693,7 @@ theorem Producer.primCountSubst : {A : Ty L.Base} → {Γ Δ : Ctx L.Base} →
     (p : Producer L A Γ) → (s : Sub L Γ Δ) →
     (p.subst s).primCount = p.primCount + s.primCount
   | _, _, _, .var, s => s.countSingle.trans (Nat.zero_add _).symm
-  | _, _, _, .unit, ⟨⟨rfl⟩⟩ => rfl
+  | _, _, _, .unit, ⟨⟨⟨rfl⟩⟩⟩ => rfl
   | _, _, _, .inl p, s | _, _, _, .inr p, s => p.primCountSubst s
   | _, _, _, .prim _ p, s =>
     (congrArg (· + 1) (p.primCountSubst s)).trans (Nat.add_right_comm _ _ _)
@@ -740,7 +741,7 @@ def Command.reduce (d : Command L D Γ) : Command L D Γ :=
       | .covar _ => d
       | .muTilde d => letCut .unit w d
       | .dup _ => d
-      | .drop d => Eq.rec (motive := fun Γ _ => Command L D Γ) d (Split.disjoint.idLeftInv w)
+      | .drop d => Eq.rec (motive := fun Γ _ => Command L D Γ) d (Split.emptyLeftInv w)
     | .inl p =>
       match k with
       | .covar _ => d
@@ -1015,13 +1016,13 @@ variable {Ξ : Ctx L.Base}
 /-- Remove a cut's empty consumer support from the following split. -/
 def splice {Base : Type s} {X Y Z W : Ctx Base} (w : Split X [] Y) (z : Split Y Z W) :
     Split X Z W :=
-  Eq.rec (motive := fun Γ _ => Split Γ Z W) z (Split.disjoint.idRightInv w).symm
+  Eq.rec (motive := fun Γ _ => Split Γ Z W) z (Split.emptyRightInv w).symm
 
 private theorem splicePartition (M : LawfulModel L) (w : Split Γ [] Θ) (z : Split Θ Δ Ω) (ρ : Env M.ValBase Ω) :
     ((w.partition (z.partition ρ).1).1, (z.partition ρ).2) = (splice w z).partition ρ := by
   have h := Split.partitionEmptyRight w (z.partition ρ).1
   unfold splice
-  generalize Split.disjoint.idRightInv w = e at *
+  generalize Split.emptyRightInv w = e at *
   cases e
   exact congrArg (fun v => (v, (z.partition ρ).2)) h
 

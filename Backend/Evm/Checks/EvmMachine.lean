@@ -258,7 +258,7 @@ theorem step_push0_full_stack (cd : CallData) (st : Nat → Nat) :
 #guard_msgs in
 #print axioms Sonatina.Opcode.size_pos
 
-/-- info: 'Sonatina.indexAt_offset' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Sonatina.indexAt_offset' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.indexAt_offset
 

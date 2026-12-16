@@ -159,7 +159,7 @@ def DepPoly.frameEmpElim (t : DepPoly.{max s rr, max p rr e, w, z} (C.runtime R 
     match pre with
     | { left := s₁, right := s₂, px := px, sep := σ, qx := qx } =>
         let eq : PRSA.Eqv s₁ a.2 :=
-          PRSA.idLeftInv (PRSA.resp qx.down (PRSA.eqvRefl _) (PRSA.eqvRefl _) (PRSA.comm σ))
+          PRSA.idLeftInv (PRSA.resp qx (PRSA.eqvRefl _) (PRSA.eqvRefl _) (PRSA.comm σ))
         ⟨respPre a.1 eq px,
           fun res =>
             Sum.casesOn
@@ -170,7 +170,7 @@ def DepPoly.frameEmpElim (t : DepPoly.{max s rr, max p rr e, w, z} (C.runtime R 
               (fun _ post => ⟨respPost a.1 eq post⟩)
               (fun y post =>
                 ⟨y.2,
-                  PRSA.resp (PRSA.eqvRefl _) (PRSA.eqvSymm qx.down) (PRSA.eqvRefl _)
+                  PRSA.resp (PRSA.eqvRefl _) (PRSA.eqvSymm qx) (PRSA.eqvRefl _)
                     (PRSA.idRight y.2),
                   respPost a.1 eq post⟩)⟩
 
@@ -181,7 +181,7 @@ def DepPoly.frameEmpIntro (t : DepPoly.{max s rr, max p rr e, w, z} (C.runtime R
       PRSA.RespectsEqv (fun r => t.Post (c, s) pre (.inr (v, r)))) :
     t.Map (t.frame (PRSA.Emp (A := R))) :=
   fun a pre =>
-    ⟨{ px := pre, sep := PRSA.idRight a.2, qx := ⟨PRSA.eqvRefl PRSA.unit⟩ },
+    ⟨{ px := pre, sep := PRSA.idRight a.2, qx := PRSA.eqvRefl PRSA.unit },
       fun res =>
         Sum.casesOn
           (motive := fun res =>

@@ -114,25 +114,25 @@ section Spec
 variable [DecidableEq K]
 
 /-- `k ↦ v`: the heap owns the key `k` only, with the value `v`. -/
-def PointsTo (k : K) (v : V) : Heap K V → Type :=
-  fun p => PLift (PRSA.Eqv p (PMap.single k v))
+def PointsTo (k : K) (v : V) : Heap K V → Type (max u v) :=
+  fun p => PRSA.Eqv p (PMap.single k v)
 
 /-- The singleton heap `PMap.single k v` satisfies `k ↦ v`. -/
 def PointsTo.single (k : K) (v : V) : PointsTo k v (PMap.single k v) :=
-  ⟨PRSA.eqvRefl _⟩
+  PRSA.eqvRefl _
 
 /-- `PointsTo k v` respects carrier equivalence `PRSA.Eqv`. -/
 def PointsTo.resp {k : K} {v : V} : PRSA.RespectsEqv (PointsTo k v) :=
-  fun e h => ⟨fun j => PRSA.eqvTrans (PRSA.eqvSymm (e j)) (h.down j)⟩
+  fun e h => PRSA.eqvTrans (PRSA.eqvSymm e) h
 
 /-- The condition at the response of a read. -/
-def LoadPost (k : K) (v : V) : Unit ⊕ (V × Heap K V) → Type
-  | .inl _ => PEmpty.{1}
+def LoadPost (k : K) (v : V) : Unit ⊕ (V × Heap K V) → Type (max u v)
+  | .inl _ => PEmpty.{max u v + 1}
   | .inr y => PLift (y.1 = v) × PointsTo k v y.2
 
 /-- The condition at the response of a write. -/
-def StorePost (k : K) (v : V) : Unit ⊕ (PUnit.{v + 1} × Heap K V) → Type
-  | .inl _ => PEmpty.{1}
+def StorePost (k : K) (v : V) : Unit ⊕ (PUnit.{v + 1} × Heap K V) → Type (max u v)
+  | .inl _ => PEmpty.{max u v + 1}
   | .inr y => PointsTo k v y.2
 
 /-- The specification of the heap with one owned key at each call. -/
@@ -147,11 +147,11 @@ def spec : DepPoly ((container K V).runtime (Heap K V) Unit) where
 /-- A heap with one key has no cell at another key. -/
 theorem PointsTo.free {k x : K} {v : V} {r : Heap K V} (h : PointsTo x v r)
     (differ : k ≠ x) : r k = none :=
-  (h.down k).trans (PMap.single_other (A := fun _ : K => V) differ v)
+  (h k).down.down.trans (PMap.single_other (A := fun _ : K => V) differ v)
 
 /-- The cell of the key of a heap with one key. -/
 theorem PointsTo.cell {k : K} {v : V} {r : Heap K V} (h : PointsTo k v r) : r k = some v :=
-  (h.down k).trans (PMap.single_same (A := fun _ : K => V) k v)
+  (h k).down.down.trans (PMap.single_same (A := fun _ : K => V) k v)
 
 omit [DecidableEq K] in
 /-- A cell after a write at the key of a heap with one key, from the decision. -/
@@ -163,7 +163,7 @@ theorem setSingleCell {j k : K} (w v : V) {c : Option V} :
 /-- A write at the key of a heap with one key gives the heap with the new value. -/
 def PointsTo.set {p : Heap K V} {k : K} {w : V} (h : PointsTo k w p) (v : V) :
     PointsTo k v (PMap.set p k v) :=
-  ⟨fun j => setSingleCell w v _ (h.down j)⟩
+  fun j => ⟨⟨setSingleCell w v _ (h j).down.down⟩⟩
 
 /-- The machine has the evidence of the specification. -/
 def evidence : Evidence (spec (K := K) (V := V)) machine

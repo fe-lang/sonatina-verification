@@ -8,9 +8,9 @@ whose composition is a ternary relation `Sep : A → A → A → Type u`. An ele
 one way to compose `a` and `b` into `c`. The relation is not functional: `a` and `b` can compose
 into different elements, and `Sep a b c` can have different elements.
 
-The carrier equivalence `Eqv : A → A → Prop` is propositional, while `Sep` stays proof-relevant in
-`Type u`. General instances cover `PUnit`, products `A × B`, single-owner `Option` cells
-(`PRSA.Join`), and dependent function spaces (`PRSA.pi`).
+The carrier equivalence `Eqv : A → A → Type u` may carry data, such as a permutation
+that determines how `resp` reroutes occurrences. General instances cover `PUnit`, products `A × B`,
+single-owner `Option` cells (`PRSA.Join`), and dependent function spaces (`PRSA.pi`).
 
 ## References
 
@@ -27,11 +27,11 @@ universe u v w z v' w'
 
 namespace Prelude
 
-/-- A proof-relevant separation algebra on `A`, with propositional carrier equivalence `Eqv`
-and proof-relevant composition `Sep`. -/
+/-- A proof-relevant separation algebra on `A`, with proof-relevant carrier equivalence `Eqv`
+and composition `Sep`. -/
 class PRSA (A : Type u) where
   /-- The equivalence of the carrier. -/
-  Eqv : A → A → Prop
+  Eqv : A → A → Type u
   /-- Each element is equivalent to itself. -/
   eqvRefl : ∀ a : A, Eqv a a
   /-- The inverse of an equivalence. -/
@@ -79,7 +79,7 @@ def idRight (a : A) : Sep a unit a :=
   comm (idLeft a)
 
 /-- A composite of an element and the unit is equivalent to that element. -/
-theorem idRightInv {a b : A} (σ : Sep a unit b) : Eqv a b :=
+def idRightInv {a b : A} (σ : Sep a unit b) : Eqv a b :=
   idLeftInv (comm σ)
 
 /-- Associativity in the other direction. -/
@@ -105,8 +105,8 @@ def assocLeftInner {a b c bc abc : A} (σ₁ : Unit → Sep a bc abc) (σ₂ : U
 /-! ### Predicates -/
 
 /-- The predicate of the unit: the elements equivalent to the unit. -/
-def Emp : A → Type :=
-  fun a => PLift (Eqv a unit)
+def Emp : A → Type u :=
+  fun a => Eqv a unit
 
 /-- A predicate respects the carrier equivalence `Eqv`. -/
 abbrev RespectsEqv (P : A → Type v) : Type (max u v) :=
@@ -207,15 +207,15 @@ def map {P' : A → Type v'} {Q' : A → Type w'} (f : {b : A} → P b → P' b)
 
 /-- Introduce `Emp` on the left of a predicate. -/
 def introEmpLeft (p : P a) : Star (Emp (A := A)) P a :=
-  { px := ⟨eqvRefl unit⟩, sep := idLeft a, qx := p }
+  { px := eqvRefl unit, sep := idLeft a, qx := p }
 
 /-- Introduce `Emp` on the right of a predicate. -/
 def introEmpRight (p : P a) : Star P (Emp (A := A)) a :=
-  { px := p, sep := idRight a, qx := ⟨eqvRefl unit⟩ }
+  { px := p, sep := idRight a, qx := eqvRefl unit }
 
 /-- Eliminate `Emp` on the left when `P` respects `Eqv`. -/
 def elimEmpLeft (respP : RespectsEqv P) (s : Star (Emp (A := A)) P a) : P a :=
-  respP (idLeftInv (PRSA.resp s.px.down (eqvRefl s.right) (eqvRefl a) s.sep)) s.qx
+  respP (idLeftInv (PRSA.resp s.px (eqvRefl s.right) (eqvRefl a) s.sep)) s.qx
 
 /-- Eliminate `Emp` on the right when `P` respects `Eqv`. -/
 def elimEmpRight (respP : RespectsEqv P) (s : Star P (Emp (A := A)) a) : P a :=
@@ -257,14 +257,14 @@ end Wand
 
 /-- The trivial algebra on `PUnit`: one element, one equivalence witness, one composition witness. -/
 instance punit : PRSA PUnit.{u + 1} where
-  Eqv _ _ := True
-  eqvRefl _ := trivial
-  eqvSymm _ := trivial
-  eqvTrans _ _ := trivial
+  Eqv _ _ := PUnit.{u + 1}
+  eqvRefl _ := .unit
+  eqvSymm _ := .unit
+  eqvTrans _ _ := .unit
   Sep _ _ _ := PUnit.{u + 1}
   unit := .unit
   idLeft _ := .unit
-  idLeftInv _ := trivial
+  idLeftInv _ := .unit
   comm _ := .unit
   assocMid _ _ := .unit
   assocOuter _ _ := .unit
@@ -276,7 +276,7 @@ instance punit : PRSA PUnit.{u + 1} where
 
 /-- The product of two algebras, with componentwise equivalence, composition, and unit. -/
 instance prod {A : Type u} {B : Type v} [PRSA A] [PRSA B] : PRSA (A × B) where
-  Eqv a b := Eqv a.1 b.1 ∧ Eqv a.2 b.2
+  Eqv a b := Eqv a.1 b.1 × Eqv a.2 b.2
   eqvRefl a := ⟨eqvRefl a.1, eqvRefl a.2⟩
   eqvSymm h := ⟨eqvSymm h.1, eqvSymm h.2⟩
   eqvTrans h k := ⟨eqvTrans h.1 k.1, eqvTrans h.2 k.2⟩
@@ -390,27 +390,27 @@ end Join
 /-- The algebra of a cell with at most one owner. Its equivalence is equality, and its unit
 is the cell with no owner. -/
 instance cell {α : Type u} : PRSA (Option α) where
-  Eqv a b := a = b
-  eqvRefl _ := rfl
-  eqvSymm h := h.symm
-  eqvTrans h k := h.trans k
+  Eqv a b := ULift.{u} (PLift (a = b))
+  eqvRefl _ := ⟨⟨rfl⟩⟩
+  eqvSymm h := ⟨⟨h.down.down.symm⟩⟩
+  eqvTrans h k := ⟨⟨h.down.down.trans k.down.down⟩⟩
   Sep := Join
   unit := none
   idLeft _ := ⟨⟨rfl⟩⟩
-  idLeftInv σ := σ.down.down
+  idLeftInv σ := σ
   comm := Join.comm
   assoc := Join.assoc
   assocMid := Join.assocMid
   assocOuter := Join.assocOuter
   assocInner := Join.assocInner
-  resp := Join.resp
+  resp ea eb ec := Join.resp ea.down.down eb.down.down ec.down.down
 
 /-! ### Dependent functions -/
 
 /-- The algebra of the dependent functions to a family of algebras, with the equivalence, the
 composition, and the unit at each index. -/
 instance pi {ι : Type u} {B : ι → Type v} [(i : ι) → PRSA (B i)] : PRSA ((i : ι) → B i) where
-  Eqv p q := ∀ i, Eqv (p i) (q i)
+  Eqv p q := (i : ι) → Eqv (p i) (q i)
   eqvRefl p i := eqvRefl (p i)
   eqvSymm h i := eqvSymm (h i)
   eqvTrans h k i := eqvTrans (h i) (k i)
