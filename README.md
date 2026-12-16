@@ -2,9 +2,9 @@
 
 Sonatina is a **verified optimizing compiler under development in Lean 4**. Our goal is production infrastructure that language and backend authors can share. The first application is compiling smart contracts to the Ethereum Virtual Machine (EVM).
 
-The prototype compiles arithmetic, branches and [storage requests](docs/architecture/verification.md#from-storage-requests-to-evm-execution) to typed EVM fragments. It can remove an overwritten store and verify the selected program’s return value, storage update and access permissions. It can compare four ways to share arithmetic across two branches and prove that the selected opcode program returns the source result in a local machine model. A separate [conditional compiler](SonatinaExamples/Branch.lean) accepts a small source language on the command line.
+The compiler lowers [sequent terms](docs/architecture/sequents.md) to [typed EVM fragments](Backend/Evm/Typed.lean). Two runnable examples exercise the [same lowering pass](Backend/Evm/Lower.lean). [Sharing](#sharing-across-a-branch) compares the costs of four ways to arrange a computation. [Storage](#eliminating-an-overwritten-store) removes a write and checks which slots the selected program may touch. Both examples prove the selected program’s behavior in a local EVM model.
 
-[Design brief](CHARTER.md#core-design-brief) · [Architecture](ARCHITECTURE.md) · [Sequent language](docs/architecture/sequents.md) · [Roadmap](ROADMAP.md) · [Run the example](#run-the-proof-of-concept)
+[Design brief](CHARTER.md#core-design-brief) · [Architecture](ARCHITECTURE.md) · [Sequent language](docs/architecture/sequents.md) · [Roadmap](ROADMAP.md) · [Run the examples](#run-the-proof-of-concept)
 
 ## Why pursue a successor to the VSDG?
 
@@ -35,7 +35,7 @@ The [signature](docs/architecture/sequents.md#judgments-and-rules) L names base 
 
 At a cut, the separating conjunction `∗` routes each input to the producer, the consumer or both. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), each arm records exactly which inputs it needs. Only the selected arm runs. The interpreter ([`Command.eval`](Sonatina/Sequent.lean)) and substitution algorithm ([`Command.subst`](Sonatina/Sequent.lean)) use those same assignments. A `join` binds a local exit to a handler. The other exits bypass it.
 
-The [heap signature](Sonatina/Sequent/Heap.lean) supports loads and stores at runtime addresses and publication of values. A [`Cover.both`](Sonatina/Binding.lean) supplies a computed value to both children from a single occurrence. The [private-write pass](docs/architecture/verification.md#private-writes) removes an overwritten store and preserves the caller’s frame at every access. This path runs on a heap model. The EVM example below uses the pure fragment.
+A [cover](Sonatina/Binding.lean) records which subterms use a value. [`Cover.both`](Sonatina/Binding.lean) lets both children use the same occurrence. Two different occurrences can also name the same storage address. The [private-write analysis](docs/architecture/verification.md#private-writes) checks what the continuation can observe when those addresses alias.
 
 For example, let x and y name two inputs of the same type. Changing only the cover at the pair ([`Exchange.send`](Sonatina/Checks/Sequent.lean)) changes the pair returned at κ.
 
@@ -61,9 +61,9 @@ From the repository root with [Lean 4.29.0](lean-toolchain), run `lake build`.
 
 ### Sharing across a branch
 
-In `if p then f(g(h(x))) else f(g′(h(x)))`, moving `h` before the branch and sharing `f` after it are independent choices. The [four sequent terms](SonatinaExamples/Sharing.lean) pass through [`Lower.compileWith`](Backend/Evm/Lower.lean). It uses the input occurrences and exit bindings to construct [typed EVM fragments](Backend/Evm/Typed.lean). [`assemble`](Backend/Evm/Typed.lean) resolves the jumps and checks immediate widths and stack bounds.
+In `if p then f(g(h(x))) else f(g′(h(x)))`, moving `h` before the branch and sharing `f` after it are independent choices. For each of the [four sequent terms](SonatinaExamples/Sharing.lean), [`Lower.compile`](Backend/Evm/Lower.lean) uses input occurrences and exit bindings to construct [typed EVM fragments](Backend/Evm/Typed.lean). [`assemble`](Backend/Evm/Typed.lean) resolves the jumps and checks immediate widths and stack bounds.
 
-Print the winning program’s encoded bytes, peak stack height and gas bound for each of three objectives.
+Print the winning program’s byte count, peak stack height and gas bound for each of three objectives.
 
 ```sh
 lake env lean --stdin <<'EOF'
@@ -75,57 +75,35 @@ open Sonatina.Examples.Sharing
 EOF
 ```
 
-The [comparison table](ROADMAP.md#4-lower-control-transfers-to-typed-bytecode) includes both paths and two composite objectives. [`Sharing.runSelected`](SonatinaExamples/Sharing.lean) covers every ranking of the assembled pool, arbitrary calldata and storage.
+The [comparison table](ROADMAP.md#4-lower-control-transfers-to-typed-bytecode) includes both paths and two composite objectives. [`Sharing.runSelected`](SonatinaExamples/Sharing.lean) covers every ranking of the assembled pool, arbitrary calldata and storage. The byte objective selects the shared program at 48 bytes. Worst-case gas and peak stack both select the original at 70 bytes, three stack words and a gas bound of 89.
 
-### Runtime word returns
+### Eliminating an overwritten store
 
-The [runtime conditional](docs/architecture/verification.md#conditional-returns-from-runtime-operands) returns a full calldata word.
+The [storage program](SonatinaExamples/Storage/Source.lean) writes 1 to slot `i`, reads slot `j`, writes 0 to slot `k` and returns the read value. When `i = k` and `i ≠ j`, the first write can disappear. [`Storage.compileFor`](SonatinaExamples/Storage.lean) checks these address conditions on the host. The caller must also own both slots.
 
-```sh
-lake env lean --run scripts/branch.lean bytes 1 7 263 if word0 then return word2 else return word1
-lake env lean --run scripts/branch.lean gas 0 7 263 if word0 then return word2 else return word1
-lake env lean --run scripts/branch.lean gas 1 7 263 if word0 then return word2 else return word2
-```
-
-The three numbers supply the flag, `word1` and `word2` at byte offsets 0, 32 and 64. The compiler routes the input occurrences to loads before the runner supplies calldata. The runs return 263, 7 and 263 respectively. The third program can skip the flag because both arms select the same occurrence.
-
-| Runtime layout | Bytes | Gas bound on zero | Gas bound on nonzero |
-| --- | ---: | ---: | ---: |
-| Shared return, selected by `bytes` | 22 | 49 | 39 |
-| Duplicated return, selected by `gas` | 24 | 37 | 38 |
-| One load, either objective | 9 | 19 | 19 |
-
-Lean checks the [selected program](docs/architecture/verification.md#conditional-returns-from-runtime-operands) in the local opcode model for arbitrary input words. Run `python3 scripts/check_branch_bytes.py` to exercise the emitted bytes independently.
-
-### Literal byte returns
-
-The [literal conditional](docs/architecture/verification.md#conditional-return-example) observes a single byte. Its only runtime input is the flag.
+Run the selected code with `i = k = 0` and `j = 1`, then try a read from slot 0. The caller retains slot 2.
 
 ```sh
-lake env lean --run scripts/branch.lean bytes 1 if word0 then return 263 else return 7
-lake env lean --run scripts/branch.lean bytes 0 if word0 then return 42 else return 7
-lake env lean --run scripts/branch.lean gas 0 if word0 then return 42 else return 7
+lake env lean --stdin <<'EOF'
+import SonatinaExamples.Storage
+open Sonatina Sonatina.Examples.Storage
+
+def demo (readKey : Nat) : Option (Nat × Nat × List Nat × Nat × Nat) := do
+  let cd : CallData := ⟨0, 96, fun offset => if offset = 32 then readKey else 0⟩
+  let initial := fun slot : Nat => if slot = 0 then 13 else if slot = 1 then 37 else 19
+  let code ← compileFor (admit deletion).toList Artifact.gas cd
+  let (gas, result) ← Machine.run cd code code.length (entry initial)
+  let (words, final) ← result
+  return ((encode code).length, gas, words, final 0, final 2)
+
+#eval demo 1
+#eval demo 0
+EOF
 ```
 
-The number after `bytes` or `gas` supplies the first 256-bit calldata word. The command ([`branch`](SonatinaExamples/Branch/Source.lean)) branches on a flag of type \(1 \oplus 1\) and returns a reference to one of two literals. Its caller ([`lookup`](SonatinaExamples/Branch/Source.lean)) looks up that reference. The source contract ([`Source.eval`](SonatinaExamples/Branch/Source.lean)) observes only the low byte. Since 263 and 7 have the same low byte, the optimizer ([`fold`](SonatinaExamples/Branch/Source.lean)) can remove the test for every input.
+The first run gives `some (17, 24233, [37], 0, 19)`. The program returns 37, clears slot 0 and leaves slot 2 at 19. It saves six bytes and 22,111 model gas ([`Storage.savings`](SonatinaExamples/Checks/Storage.lean)). The second call gives `none` because the read would observe the first write.
 
-```text
-Source     if word0 then return 263 else return 7
-IR         case flag of left → left () | right → right ()
-Caller     left ↦ 7, right ↦ 263
-Optimized  return unit, with unit ↦ 7
-EVM        PUSH1 7  PUSH0  MSTORE  PUSH1 32  PUSH0  RETURN
-```
-
-With 42 and 7, the test matters. Sharing the return instructions saves two bytes. Duplicating them lowers the worst-case gas bound in the local model ([`CompiledBranch.sizes`](SonatinaExamples/Checks/Branch.lean)).
-
-| Literals | Objective | Selected layout | Bytes | Worst-case gas bound |
-| --- | --- | --- | ---: | ---: |
-| 263, 7 | `bytes` | Unconditional return | 8 | 16 |
-| 42, 7 | `bytes` | Shared return | 20 | 46 |
-| 42, 7 | `gas` | One return per arm | 22 | 35 |
-
-All three runs return `7`. The Lean theorem ([`BranchCompiler.correct`](SonatinaExamples/Branch.lean)) covers either objective and arbitrary calldata and storage. Starting at PC zero with empty stack and memory, the local opcode model returns the source result within 16 steps and preserves storage. Parsing and execution of the serialized bytes in EVMLean remain outside the proof.
+[`Storage.runSelected`](SonatinaExamples/Storage.lean) connects [Aberlé’s dependent specifications](docs/architecture/verification.md#how-is-a-request-verified) to the winning program’s execution. For admitted inputs and compatible storage, it preserves the caller’s receipt and excludes accesses to the retained frame at every step. The [bytecode sweeps](scripts/check_evm_bytes.py) independently exercise both examples with `python3 scripts/check_evm_bytes.py`. Refinement of serialized bytes against EVMLean remains open.
 
 ## Development and verification
 

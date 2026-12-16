@@ -14,11 +14,12 @@ Both have judgment `Command L [A ⊗ A] [A, A]` for signature L. The environment
 
 Formation checks types, binding and exact input supports. A proof of [satisfaction](docs/architecture/sequents.md#execution-and-verification) \(c \models S\) establishes that the command meets the specification in every admitted environment. The [pure cut rule](docs/architecture/verification.md#verifying-a-pure-cut) composes a producer proof with a consumer obligation at the same cover as the term. Deriving such evidence for all formation rules remains open.
 
-A frontend must also explain how source inputs supply the open ports and how to observe the result. The conditional compiler’s [`Program`](SonatinaExamples/Branch/Source.lean) packages a command, its input convention and a caller. The frontend proves source agreement ([`initialCorrect`](SonatinaExamples/Branch/Source.lean)) for the initial program. The lowering proof ([`runCandidate`](SonatinaExamples/Branch.lean)) composes that evidence with the selected rewrite and the backend’s execution theorem.
-
 A producer contains only data operations. A command can also issue an effect or bind a local exit. The [execution rules](docs/architecture/sequents.md#execution-and-verification) use a right-nested sum for the selected exit and its payload. A proof of [`Command.isPure`](Sonatina/Sequent.lean) permits direct evaluation in a mixed signature. For arbitrary commands, [`Command.evalFold`](Sonatina/Sequent.lean) relates direct execution to folding the free request tree under the same interpretation of data. The model's relation determines what that agreement preserves.
 
-The [structural signature](Sonatina/Sequent.lean) suffices for the conditional compiler. The [heap signature](Sonatina/Sequent/Heap.lean) gives a load one address operand and a store an address and a value. A cover can route two distinct address occurrences to different operations even when they denote the same cell. The [alias criterion](docs/architecture/verification.md#private-writes) shows how a continuation and its observer determine whether that alias matters.
+The [runnable examples](README.md#run-the-proof-of-concept) start from sequent terms. Both use [`Lower.compileState`](Backend/Evm/Lower.lean), [`assemble`](Backend/Evm/Typed.lean) and [`Candidate.choose`](Sonatina/Core/Choice.lean). Only candidates with a semantic certificate and a successful assembly enter the cost comparison.
+
+- **Arithmetic sharing.** [`Sharing.runSelected`](SonatinaExamples/Sharing.lean) covers four placements of shared arithmetic. For every cost function and calldata input, the winner returns the original command’s word within its own gas bound and leaves storage unchanged.
+- **Private storage.** [`Storage.runSelected`](SonatinaExamples/Storage.lean) covers arbitrary certified pools under an [admission contract](docs/architecture/verification.md#when-may-the-evm-compiler-delete-the-first-store) and initial storage matching the caller’s heap. The compiler can eliminate a write when both stores target the same slot and an intervening read uses a different one. The proof connects the selected code to the returned word, updated storage, permissible accesses and the caller’s receipt.
 
 ## What does sequentialization have to recover?
 
@@ -45,7 +46,7 @@ An optimizer [`Candidate`](Sonatina/Core/Choice.lean) pairs a proposed replaceme
 
 With every input pair admitted, the two commands agree ([`exchange`](Sonatina/Checks/Hole.lean)) for a fixed observer \(f\) exactly when \(f(x,y)=f(y,x)\) for all \(x,y\). Addition permits the swap ([`swapped`](Sonatina/Checks/Hole.lean)). First projection distinguishes it ([`firstDistinguishes`](Sonatina/Checks/Hole.lean)) on the two distinct tags of `1 ⊕ 1`. If admission requires equal fields ([`equalInputs`](Sonatina/Checks/Hole.lean)), even that projection permits it. The test family must come from the program's contract, independently of which transformation the compiler wants to apply.
 
-For effectful languages the observation policy must account for visible state, public interactions, failure and divergence. An operation may have a required order relative to another without having a fixed instruction position. The two-exit model ([`haltDistinguishes`](Sonatina/Checks/Contextual.lean)) shows how an early halt can expose a write that a later operation would otherwise erase. The [private-write pass](docs/architecture/verification.md#private-writes) checks this distinction in effectful sequents. A halt returns through a second exit with the current heap. Unowned access traps without returning a heap.
+For effectful languages the observation policy must account for visible state, public interactions, failure and divergence. An operation may have a required order relative to another without having a fixed instruction position. In the [heap checks](docs/architecture/verification.md#private-writes), an early exit ([`Branch.bypass`](Sonatina/Checks/PrivateWrite.lean)) skips the handler that would overwrite a cell. That exit returns the current heap and exposes the first write. Unowned access traps without returning a heap.
 
 ## Factoring an IR term
 
@@ -74,7 +75,7 @@ Currying ([`DWand.curry`](Prelude/Separation.lean)) fixes \(k\) and leaves a fun
 
 The ordinary conjunction ([`Star`](Prelude/Separation.lean)) applies when the filler predicate is independent of \(k\). The ordinary implication ([`Wand`](Prelude/Separation.lean)) applies when the required result type depends only on \(t\). These conditions are independent. At a [pure cut](docs/architecture/verification.md#verifying-a-pure-cut) the consumer judgment is fixed by the types, yet verification mentions the particular producer, cover and consumer.
 
-The consumer and the cover determine [exactly what the producer must guarantee](docs/architecture/verification.md#what-must-a-replacement-producer-prove). Extending this construction to arbitrary holes requires following the enclosing rules through binders. The [one-interaction calculation](docs/notes/resource-polynomials.md) studies how a postcondition indexed by admission evidence can enter this implication. A cover of syntactic occurrences alone cannot establish ownership of runtime memory.
+The consumer and the cover determine [exactly what the producer must guarantee](docs/architecture/verification.md#what-must-a-replacement-producer-prove). Extending this construction to arbitrary holes requires following the enclosing rules through binders. For storage requests, a cover routes address values. The caller supplies a separate [split of the heap](docs/architecture/verification.md#what-does-a-caller-recover) to establish which cells the command may access.
 
 ## Open diagrams and their interpretation
 
@@ -90,7 +91,7 @@ in \(\mathcal C=\mathrm{Int}(\mathrm{Poly}_\star)\) ([§2.2, eq. 15](https://arx
 
 A frontend must give source semantics, a representation of inputs and exits, and an initial IR term with evidence of source agreement. An optimizer must justify each replacement under the admitted observations. A backend must map the selected term to target locations, control transfers and instructions, then establish the promised behavior under explicit target assumptions.
 
-The [runtime conditional](docs/architecture/verification.md#conditional-returns-from-runtime-operands) gives each operand an open occurrence. The backend follows the selected term's covers to calldata loads and proves execution for arbitrary words. The [literal conditional](docs/architecture/verification.md#conditional-return-example) uses a different convention. Its caller looks up a reference and observes one byte. Both theorems cover the local opcode machine. The [production clients](CHARTER.md#first-application) require richer source and target interfaces.
+The [`Lower.Input`](Backend/Evm/Lower.lean) contract connects calldata to the command’s free inputs. [`Lower.wordFlag`](Backend/Evm/Lower.lean) supplies one word and one Boolean to the sharing example. [`Storage.loader_read`](SonatinaExamples/Storage/Compiler.lean) proves that loading only the address occurrences retained after a rewrite agrees with projecting the full input environment. Both examples target the local opcode machine. The [production clients](CHARTER.md#first-application) still need source translation and refinement of encoded bytes against EVMLean.
 
 ### Intrinsically typed co-contextual bytecode
 

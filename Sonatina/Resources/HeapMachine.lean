@@ -457,17 +457,18 @@ def avoids : (x : Free (container K V) A) → {p f w : Heap K V} → PRSA.Sep p 
             (fun d _ => FreeDep (outside f) (fun _ => Unit) (rest d))
             (avoids (next r.1) ext.sep succ) d (ext.eq.symm.trans reply.down)) rfl
 
-/-- A protected part of the retained heap is also outside every primitive access. -/
-def protects {P : PRSA.Poly (Heap K V)} {t f : Heap K V} (s : P.Issue t)
-    (keep : (r : Heap K V) × PRSA.Sep r f s.frame)
+/-- Given a split of the whole heap into `sent` and `frame`, a successful
+run on `sent` avoids every key of the protected part `f` of `frame`. -/
+def protects {sent frame t f : Heap K V} (σ : PRSA.Sep sent frame t)
+    (keep : (r : Heap K V) × PRSA.Sep r f frame)
     (x : Free (container K V) A)
-    {out : A × Heap K V} (ok : machine.run x s.sent = .inr out) :
+    {out : A × Heap K V} (ok : machine.run x sent = .inr out) :
     FreeDep (outside f) (fun _ => Unit) (x.thread t) :=
-  let restrict : (outside s.frame).Map (outside f) := fun q h =>
+  let restrict : (outside frame).Map (outside f) := fun q h =>
     let i := key q.1
     let j := Eq.rec (motive := fun c _ => PRSA.Join (keep.1 i) (f i) c) (keep.2 i) h.down
     ⟨⟨(PRSA.Join.empty j).2⟩, fun _ same => same⟩
-  FreeDep.mapSpec restrict _ (avoids x s.split ok)
+  FreeDep.mapSpec restrict _ (avoids x σ ok)
 
 end Access
 

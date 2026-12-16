@@ -16,15 +16,15 @@ roots = ["Sonatina.Core", "Sonatina.Binding", "Sonatina.Sequent", "Sonatina.Anal
 
 [[lean_lib]]
 name = "Backend"
-roots = ["Backend.Evm", "Backend.Evm.Checks.EvmMachine", "Backend.Evm.Checks.Alternatives", "Backend.Evm.Checks.Typed"]
+roots = ["Backend.Evm", "Backend.Evm.Checks.EvmMachine", "Backend.Evm.Checks.Typed"]
 
 [[lean_lib]]
 name = "SonatinaExamples"
-roots = ["SonatinaExamples.Branch", "SonatinaExamples.Checks.Source", "SonatinaExamples.Checks.Branch", "SonatinaExamples.Sharing", "SonatinaExamples.Checks.Sharing", "SonatinaExamples.Checks.Lower", "SonatinaExamples.Storage", "SonatinaExamples.Checks.Storage"]
+roots = ["SonatinaExamples.Sharing", "SonatinaExamples.Checks.Sharing", "SonatinaExamples.Checks.Lower", "SonatinaExamples.Storage", "SonatinaExamples.Checks.Storage"]
 
 [[lean_lib]]
 name = "PreludeTests"
-roots = ["PreludeTests.Prelude", "PreludeTests.Relation", "PreludeTests.Container", "PreludeTests.Runtime", "PreludeTests.Frame", "PreludeTests.Separation", "PreludeTests.ResourceLens", "PreludeTests.Axiom"]
+roots = ["PreludeTests.Prelude", "PreludeTests.Relation", "PreludeTests.Container", "PreludeTests.Runtime", "PreludeTests.Frame", "PreludeTests.Separation", "PreludeTests.Axiom"]
 
 [[require]]
 name = "evmlean"

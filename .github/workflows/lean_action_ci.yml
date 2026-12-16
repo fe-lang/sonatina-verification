@@ -37,5 +37,6 @@ jobs:
           lake env lean -DwarningAsError=true --run scripts/prototype_audit.lean rank 1000
           lake env lean -DwarningAsError=true --run scripts/prototype_audit.lean rank 10000
           lake env lean -DwarningAsError=true --run scripts/prototype_audit.lean lower 9000
-      - name: Check encoded branch programs
-        run: python3 scripts/check_branch_bytes.py
+          lake env lean -DwarningAsError=true --run scripts/prototype_audit.lean lower 15000
+      - name: Execute encoded Sharing and Storage programs
+        run: python3 scripts/check_evm_bytes.py

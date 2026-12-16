@@ -62,9 +62,10 @@ Use existing checks or isolated probes with up-to-date imports via
 
 - **Contexts and control.** For substitution, check that each outer test maps
   to one inner test preserving observations for every occupant of the hole.
-  Compare [`eraseAcrossExits`](../../../Sonatina/Checks/Contextual.lean) with
-  [`tagDistinguishes`](../../../Sonatina/Checks/Contextual.lean) and
-  [`cannotExpose`](../../../Sonatina/Checks/Contextual.lean). For feedback,
+  Compare [`Hole.swapped`](../../../Sonatina/Checks/Hole.lean) with
+  [`Hole.firstDistinguishes`](../../../Sonatina/Checks/Hole.lean). Check
+  whether an early exit exposes a write before its overwrite
+  ([`Branch.earlyExit`](../../../Sonatina/Checks/PrivateWrite.lean)). For feedback,
   check re-entry invariants, public events and silent divergence.
 - **Frames.** Follow the precondition's split through each exit and across
   intermediate calls. Test a nonempty frame and verify both recomposition with

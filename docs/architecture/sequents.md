@@ -23,7 +23,7 @@ Eff  A B   a request taking an A with a continuation for replies of type B
 Ty Base    ::= base a | 1 | A ⊗ B | A ⊕ B
 ```
 
-The signature leaves the choice of values to the interpreter. A [model](#execution-and-verification) interprets a base name a by a type \(V(a)\), unit by a singleton, a tensor by a pair and a sum by a tagged alternative. The signature [`Structural`](../../Sonatina/Sequent.lean) has no base names or operation symbols. Its sums and tensors suffice to encode bits and words for the [conditional compiler](verification.md#which-occurrence-supplies-the-load).
+The signature leaves the choice of values to the interpreter. A [model](#execution-and-verification) interprets a base name a by a type \(V(a)\), unit by a singleton, a tensor by a pair and a sum by a tagged alternative. The signature [`Structural`](../../Sonatina/Sequent.lean) has no base names or operation symbols. Its sums and tensors suffice for the [conditional exchange](verification.md#what-does-a-case-require-of-both-arms). The [EVM sharing example](../../SonatinaExamples/Sharing.lean) uses a base type for words and \(1 \oplus 1\) for a flag.
 
 For a fixed signature L each judgment is a predicate ([`Pred`](../../Sonatina/Sequent.lean)) on an input context Γ. Its inhabitants are terms. Both Γ and the exit interface Δ have type [`Ctx`](../../Sonatina/Sequent.lean) `L.Base`, a list of types.
 
@@ -65,7 +65,7 @@ A constant [`Producer.const`](../../Sonatina/Sequent.lean) is `prim c unit` for 
 - **Exact supports.** The singleton support of `var` implements [Rouvoet’s](#sources) `Own [A]`. Each pair, cut, join, request and case records whether each input occurs on the left, on the right or on both sides. A term’s support includes all syntactic uses across alternative paths.
 - **Sharing.** [`Cover.both`](../../Sonatina/Binding.lean) supplies one occurrence to both children. [`sharedComputed`](../../Sonatina/Checks/Sequent.lean) substitutes a producer whose result is published and returned. Sharing a key grants no extra authority over its cell.
 - **Alternative uses.** In `caseSum l c r`, c covers the two arm supports. Both arms have the same exits Δ. Only the selected arm receives its payload and its projection of the environment. [`Cover.diag`](../../Sonatina/Binding.lean) recovers the common input context of [Schuster et al.’s Data-L rule](#sources) when the arms use the same occurrences.
-- **Binding.** `muTilde` keeps the offered value as a fresh input. The body of `split` gains both fields in order. [`Consumer.drop`](../../Sonatina/Sequent.lean) ignores the offered value and continues with Γ. Discarding a reply still issues the request. A discarded read ([`HeapUpdate.hiddenRead`](../../Sonatina/Checks/HeapUpdate.lean)) can violate ownership even if the final answer agrees.
+- **Binding.** `muTilde` keeps the offered value as a fresh input. The body of `split` gains both fields in order. [`Consumer.drop`](../../Sonatina/Sequent.lean) ignores the offered value and continues with Γ. Discarding a reply still issues the request. A discarded read ([`PrivateWrite.retained`](../../Sonatina/Checks/PrivateWrite.lean)) can violate ownership even if the final answer agrees.
 
 ### How does a join bind an exit?
 
@@ -79,7 +79,7 @@ The rule `covar i` needs no free inputs. Its [`Elem`](../../Prelude/Indexed.lean
 
 For example, [`Join.program`](../../Sonatina/Checks/Sequent.lean) shares a runtime key between the body and handler. Given an owned key, the body stores and publishes unit. On the local exit ([`Join.handles`](../../Sonatina/Checks/Sequent.lean)), the handler overwrites the cell with x and publishes another input y. On the second outer exit ([`Join.bypasses`](../../Sonatina/Checks/Sequent.lean)), the caller receives x, the cell still contains unit and the log has only the first publication. The [private-write pass](verification.md#private-writes) must account for both possibilities.
 
-A [`Route`](../../Sonatina/Sequent.lean) assigns each exit occurrence a new destination and a pure producer adapting its payload. [`Command.route`](../../Sonatina/Sequent.lean) and [`Consumer.route`](../../Sonatina/Sequent.lean) propagate it to covariables. [`Route.lift`](../../Sonatina/Sequent.lean) keeps local exits fixed under joins. [`Route.head`](../../Sonatina/Sequent.lean) embeds `[A]` into `A :: Δ` so a single-exit command can serve as a join body. The [owned update](verification.md#lowering-an-owned-update) uses this to run a branching command before storing its result.
+A [`Route`](../../Sonatina/Sequent.lean) assigns each exit occurrence a new destination and a pure producer adapting its payload. [`Command.route`](../../Sonatina/Sequent.lean) and [`Consumer.route`](../../Sonatina/Sequent.lean) propagate it to covariables. [`Route.lift`](../../Sonatina/Sequent.lean) keeps local exits fixed under joins. [`Route.head`](../../Sonatina/Sequent.lean) embeds `[A]` into `A :: Δ` so a single-exit command can serve as a join body.
 
 ## How a split routes occurrences
 
@@ -101,7 +101,7 @@ In the opening example the outer cut sends both inputs to the producer. Its pair
 | `left (right nil)` | left field | right field | (x,y) |
 | `right (left nil)` | right field | left field | (y,x) |
 
-The consumer binds the fields in the order delivered. Its body reverses them, so the two swaps in the second example cancel. With just one input x, `both nil` supplies the pair (x,x). The [conditional compiler](verification.md#which-occurrence-supplies-the-load) follows the same witnesses over calldata offsets.
+The consumer binds the fields in the order delivered. Its body reverses them, so the two swaps in the second example cancel. With just one input x, `both nil` supplies the pair (x,x). In [`Storage.sharedKeyValue`](../../SonatinaExamples/Checks/Storage.lean) the [EVM compiler](verification.md#what-must-an-instruction-implement) loads x once and duplicates it for the store’s key and value while retaining it for the return.
 
 A [`Thin`](../../Sonatina/Binding.lean) selects an ordered subsequence by keeping or skipping each occurrence. A [`Thinned`](../../Sonatina/Binding.lean) term packages its support, the embedding into an ambient context and the term on that support. [`Thin.select`](../../Sonatina/Binding.lean) projects an ambient environment. [`Thin.coprod`](../../Sonatina/Binding.lean) takes two such embeddings and computes their union, its embedding and a cover. When a child shrinks, [`Cover.thinL`](../../Sonatina/Binding.lean) or [`Cover.thinR`](../../Sonatina/Binding.lean) recomputes the parent support, retaining every occurrence still used by the sibling.
 
@@ -130,9 +130,6 @@ Command L Δ Γ      → Env V Γ → M.Comp (ExitVal V Δ)
 | --- | --- | --- |
 | [`LawfulModel.pure`](../../Sonatina/Sequent.lean) | A result, given proof that the signature has no effect symbols | Equality |
 | [`LawfulModel.free`](../../Sonatina/Sequent.lean) | A tree with a [`Request`](../../Sonatina/Sequent.lean) at each internal node | [`Free.Agreement`](../../Prelude/Container/Free.lean) matches requests in order, recurses at every possible reply and compares leaves by equality. |
-| [`LawfulModel.ofPRSA`](../../Sonatina/Sequent.lean) | A [`PRSA.Poly.Free`](../../Prelude/Separation/Free.lean) computation for each input resource index | At every index, compare the trees under [`Free.toFree`](../../Prelude/Separation/Free.lean), including the resource index at return. |
-
-The resource model requires a handler supplying a resource-indexed implementation for every operation, argument and starting index. Its splits say which resources each call uses and where the continuation resumes. A split of input occurrences alone cannot supply those facts.
 
 **The free interpretation determines execution.** [`Model.fold`](../../Sonatina/Sequent.lean) interprets returns with `ret` and requests with `effOp`. With `F = Model.free L M.ValBase M.pureOp`, the fold equation for commands ([`Command.evalFold`](../../Sonatina/Sequent.lean)) gives
 
@@ -141,6 +138,8 @@ M.Rel (M.fold (d.eval F ρ)) (d.eval M.toModel ρ)
 ```
 
 This holds for any lawful M and environment ρ. [`Consumer.evalFold`](../../Sonatina/Sequent.lean) also quantifies over the value offered to the consumer. The free tree retains even the requests whose replies the receiver discards.
+
+To check storage accesses, [`Storage.eval`](../../SonatinaExamples/Storage/Source.lean) builds this tree on the command’s actual calldata inputs. [`Storage.impl`](../../SonatinaExamples/Storage/Source.lean) implements each request as one heap access with a normalized key. [`Storage.translatedRun`](../../SonatinaExamples/Storage/Source.lean) relates running the translated tree on the heap to running the original tree on the storage machine. The [verification rule](verification.md#how-is-a-request-verified) checks the caller’s permissions on the executed path.
 
 The signature [`HeapSig`](../../Sonatina/Sequent/Heap.lean) uses a base type [`Key`](../../Sonatina/Sequent/Heap.lean) interpreted as a natural number. An address may come from a symbol ([`Producer.key`](../../Sonatina/Sequent/Heap.lean)), a free occurrence or a bound value.
 
@@ -159,7 +158,7 @@ example (A : Ty HeapSig.Base) : Command HeapSig [.sum A .one] [Key] :=
 
 ### What does a pure caller verify?
 
-Purity is a property of a term. [`Consumer.isPure`](../../Sonatina/Sequent.lean) and [`Command.isPure`](../../Sonatina/Sequent.lean) require every subtree to be free of `perform`, including both arms of a case. A command can satisfy this criterion in a signature containing effects. [`Command.decidePure`](../../Sonatina/Sequent.lean) checks the syntax without interpreting any symbol. [`Regions.pressure`](../../Sonatina/Checks/Sequent.lean) distinguishes purity from being a structural value. For a signature with none, [`Command.pureOf`](../../Sonatina/Sequent.lean) provides the proof for every command.
+Purity is a property of a term. [`Consumer.isPure`](../../Sonatina/Sequent.lean) and [`Command.isPure`](../../Sonatina/Sequent.lean) require every subtree to be free of `perform`, including both arms of a case. A command can satisfy this criterion in a signature containing effects. [`Command.decidePure`](../../Sonatina/Sequent.lean) checks the syntax without interpreting any symbol. [`Regions.pressure`](../../Sonatina/Checks/Sequent.lean) distinguishes purity from being a structural value. For a signature without effect symbols, [`Command.pureOf`](../../Sonatina/Sequent.lean) provides the proof for every command.
 
 Given `h : d.isPure`, [`Command.runPure`](../../Sonatina/Sequent.lean) computes the full exit sum from V and the pure functions. [`Command.evalRunPure`](../../Sonatina/Sequent.lean) relates evaluation in M to returning this sum with `M.ret`. [`ExitVal.get`](../../Sonatina/Sequent.lean) extracts the payload for a single exit.
 

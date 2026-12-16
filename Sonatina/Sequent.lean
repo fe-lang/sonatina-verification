@@ -1187,47 +1187,6 @@ theorem Command.joinAssoc (M : LawfulModel L) (d : Command L (A :: B :: D) Γ) (
   rw [Cover.splitAssoc w z ρ]
   exact cascadeRun M k a.2.2 h b.2 (d.eval M.toModel b.1) (d.evalRoute M Route.pack b.1)
 
-
-/-! ## Resource-indexed implementations of effects -/
-
-section Resources
-universe r₀ c₀ b₀
-variable {R₀ : Type r₀} [PRSA R₀] (P : PRSA.Poly.{r₀,c₀,b₀} R₀)
-
-private theorem resourceBind {X Y : Type v} {t : R₀}
-    {m n : P.Free (fun _ => X) t}
-    {k l : (u : R₀) → X → P.Free (fun _ => Y) u}
-    (h : Container.Free.Agreement m.toFree n.toFree)
-    (g : ∀ u a, Container.Free.Agreement (k u a).toFree (l u a).toFree) :
-    Container.Free.Agreement (m.bind k).toFree (n.bind l).toFree :=
-  (PRSA.Poly.Free.toFreeBind k m).symm.trans
-    ((h.bind (fun z => g z.1 z.2)).trans (PRSA.Poly.Free.toFreeBind l n))
-
-/-- A handler supplies the resource splits, including the index at which
-each continuation resumes. Compare every initial index and every reply. -/
-def LawfulModel.ofPRSA (L : Sig) (V : L.Base → Type v) (ops : PureOp L V)
-    (issue : {A B : Ty L.Base} → L.Eff A B → Val V A →
-      (t : R₀) → P.Free (fun _ => Val V B) t) : LawfulModel L where
-  ValBase := V
-  pureOp := ops
-  Comp X := (t : R₀) → P.Free (fun _ => X) t
-  ret x _ := .pure x
-  bind m k t := (m t).bind fun u a => k a u
-  effOp op a k t := (issue op a t).bind fun u b => k b u
-  Rel m n := ∀ t, Container.Free.Agreement (m t).toFree (n t).toFree
-  refl _ _ := .refl _
-  symm h t := (h t).symm
-  trans h g t := (h t).trans (g t)
-  bindCongr h g t := resourceBind P (h t) fun u a => g a u
-  retBind _ _ _ := .refl _
-  bindRet m t := PRSA.Poly.Free.bindPure (m t)
-  bindAssoc m k l t := PRSA.Poly.Free.bindAssoc (fun u x => k x u) (fun u y => l y u) (m t)
-  effOpCongr := fun op a => fun h t =>
-    resourceBind P (.refl (issue op a t).toFree) fun u b => h b u
-  effOpBind op a k l t :=
-    PRSA.Poly.Free.bindAssoc (fun u x => k x u) (fun u y => l y u) (issue op a t)
-end Resources
-
 /-! ## Moving and sharing pure computations -/
 
 section Rewrites
