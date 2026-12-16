@@ -190,9 +190,9 @@ private theorem unitCoverApply (s : BagCover [] X Y) (y : All F Y) :
   | mk p q r w =>
     cases p.empty rfl
     cases w.emptyLeftInv
-    have e : (w.split (r.inv.apply y)).2 = r.inv.apply y := unitCover w _
-    change r.apply (q.inv.apply (q.apply (w.split (r.inv.apply y)).2)) = _
-    rw [Perm.apply_inv_left, e, Perm.apply_inv_right]
+    have e : (w.split (r.applyInv y)).2 = r.applyInv y := unitCover w _
+    change (q.inv.trans r).apply (q.apply (w.split (r.applyInv y)).2) = _
+    rw [Perm.apply_trans, Perm.apply_inv_left, e, Perm.applyInv_right]
 
 private theorem unitSplitApply (s : BagSplit [] X Y) (y : All F Y) :
     s.emptyLeftInv.apply (s.partition y).2 = y := by
@@ -200,9 +200,9 @@ private theorem unitSplitApply (s : BagSplit [] X Y) (y : All F Y) :
   | mk p q r w =>
     cases p.empty rfl
     cases Split.emptyLeftInv w
-    have e : (w.partition (r.inv.apply y)).2 = r.inv.apply y := Split.partitionEmptyLeft w _
-    change r.apply (q.inv.apply (q.apply (w.partition (r.inv.apply y)).2)) = _
-    rw [Perm.apply_inv_left, e, Perm.apply_inv_right]
+    have e : (w.partition (r.applyInv y)).2 = r.applyInv y := Split.partitionEmptyLeft w _
+    change (q.inv.trans r).apply (q.apply (w.partition (r.applyInv y)).2) = _
+    rw [Perm.apply_trans, Perm.apply_inv_left, e, Perm.applyInv_right]
 
 private theorem unitMerge (s : BagSplit [] X Y) (x : All F X) :
     s.emptyLeftInv.apply x = s.merge ⟨⟩ x := by
@@ -224,13 +224,14 @@ theorem emptyLeftRoutes (w : Comp ⟨[], []⟩ A B) (a : All F A.exp) (b : All F
     constructor
     · have h := unitCoverApply y.flip a
       rw [BagCover.splitFlip] at h
-      change e.emptyLeftInv.apply (y.flip.emptyLeftInv.inv.apply a) =
+      change (y.flip.emptyLeftInv.inv.trans e.emptyLeftInv).apply a =
         e.merge ⟨⟩ (y.split a).1
+      rw [Perm.apply_trans]
       have r := congrArg y.flip.emptyLeftInv.inv.apply h
       rw [Perm.apply_inv_left] at r
       rw [← r, unitMerge]
-    · change i.emptyLeftInv.apply (t.flip.emptyLeftInv.inv.apply
-        (t.merge (i.split b).2 ⟨⟩)) = b
+    · change (t.flip.emptyLeftInv.inv.trans i.emptyLeftInv).apply (t.merge (i.split b).2 ⟨⟩) = b
+      rw [Perm.apply_trans]
       have h := unitMerge t.flip (i.split b).2
       rw [BagSplit.mergeFlip] at h
       rw [← h, Perm.apply_inv_left, unitCoverApply]

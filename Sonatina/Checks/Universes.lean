@@ -500,9 +500,17 @@ private def routes (T : Type) (π : Perm [T, T] [T, T]) :=
   (reroute (F := fun _ => Nat) ((reorderLeft T π).assoc (leftGrouping T T).2) 80 37).2
 
 private theorem routing (T : Type) (π : Perm [T, T] [T, T]) :
-    routes T π = π.apply (F := fun _ => Nat) (80, 37, ⟨⟩) :=
-  congrArg Prod.fst ((reorderLeft T π).importsAssoc (F := fun _ => Nat)
-    (leftGrouping T T).2 ⟨⟩ (37, ⟨⟩) (80, ⟨⟩) ⟨⟩).symm
+    routes T π = π.apply (F := fun _ => Nat) (80, 37, ⟨⟩) := by
+  let w := leftGrouping T T
+  refine (congrArg Prod.fst ((reorderLeft T π).importsAssoc (F := fun _ => Nat)
+    w.2 ⟨⟩ (37, ⟨⟩) (80, ⟨⟩) ⟨⟩).symm).trans ?_
+  refine (congrArg Prod.fst (w.1.importsResp (F := fun _ => Nat)
+    (reorder T π) ((.refl _, .refl _) : (entry T).Eqv (entry T))
+    ((.refl _, .refl _) : LabelIntf.Eqv ⟨[T], [T]⟩ ⟨[T], [T]⟩)
+    ⟨⟩ (37, ⟨⟩) (80, ⟨⟩))).trans ?_
+  change ((Perm.refl [T, T]).trans ((Perm.refl [T, T]).trans π)).apply
+    (F := fun _ => Nat) (80, 37, ⟨⟩) = _
+  rw [Perm.apply_trans, Perm.apply_trans, Perm.apply_refl, Perm.apply_refl]
 
 theorem equalTypes (T : Type) :
     routes T (.refl _) = (80, 37, ⟨⟩) ∧ routes T .swap = (37, 80, ⟨⟩) :=

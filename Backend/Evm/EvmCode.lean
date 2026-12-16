@@ -183,31 +183,100 @@ def size (o : Opcode) : Nat := o.width + 1
 
 end Opcode
 
-/-- The bytes of a program. -/
-def encode : List Opcode → List UInt8
-  | [] => []
-  | o :: code => o.bytes ++ encode code
+/-- Prepend an opcode, filling immediate bytes from the least significant end. -/
+private def encodeOp (acc : List UInt8) (o : Opcode) : List UInt8 :=
+  o.byte :: beBytesAux o.width o.value acc
+
+/-- Traverse the reversed opcodes to prepend each byte exactly once. -/
+def encode (code : List Opcode) : List UInt8 :=
+  code.reverse.foldl encodeOp []
+
+private theorem encodeAux (code rest : List Opcode) :
+    (code.reverseAux rest).foldl encodeOp [] = rest.foldl encodeOp (encode code) := by
+  induction code generalizing rest with
+  | nil => rfl
+  | cons o code ih =>
+    change (code.reverseAux (o :: rest)).foldl encodeOp [] =
+      rest.foldl encodeOp ((code.reverseAux [o]).foldl encodeOp [])
+    rw [ih, ih]
+    rfl
+
+theorem encode_cons (o : Opcode) (code : List Opcode) :
+    encode (o :: code) = o.bytes ++ encode code := by
+  have extend (w v : Nat) (acc : List UInt8) :
+      beBytesAux w v (acc ++ encode code) = beBytesAux w v acc ++ encode code := by
+    induction w generalizing v acc with
+    | zero => rfl
+    | succ w ih => exact ih _ (_ :: acc)
+  exact (encodeAux code [o]).trans (congrArg (List.cons o.byte) (extend o.width o.value []))
 
 /-- The bytes of a program as a byte array: the code of an account of the EVM. -/
 def codeBytes (code : List Opcode) : ByteArray := ⟨(encode code).toArray⟩
 
 /-- The number of the bytes of a program. -/
-def codeSize : List Opcode → Nat
-  | [] => 0
-  | o :: code => o.size + codeSize code
+def codeSize (code : List Opcode) : Nat :=
+  code.foldl (fun n o => n + o.size) 0
+
+theorem codeSize_cons (o : Opcode) (code : List Opcode) :
+    codeSize (o :: code) = o.size + codeSize code := by
+  have shift (a b : Nat) :
+      code.foldl (fun n op => n + op.size) (a + b) =
+        a + code.foldl (fun n op => n + op.size) b := by
+    induction code generalizing b with
+    | nil => rfl
+    | cons op ops ih => rw [List.foldl_cons, Nat.add_assoc, ih]; rfl
+  unfold codeSize
+  rw [List.foldl_cons, Nat.zero_add]
+  exact shift o.size 0
+
+private def offsetAux : List Opcode → Nat → Nat → Nat
+  | [], _, a => a
+  | _ :: _, 0, a => a
+  | o :: code, k + 1, a => offsetAux code k (a + o.size)
 
 /-- The position of the first byte of opcode `k` of a program. -/
-def offset : List Opcode → Nat → Nat
-  | [], _ => 0
-  | _ :: _, 0 => 0
-  | o :: code, k + 1 => o.size + offset code k
+def offset (code : List Opcode) (k : Nat) : Nat := offsetAux code k 0
+
+theorem offset_cons_succ (o : Opcode) (code : List Opcode) (k : Nat) :
+    offset (o :: code) (k + 1) = o.size + offset code k := by
+  have shift (a b : Nat) :
+      offsetAux code k (a + b) = a + offsetAux code k b := by
+    induction code generalizing k b with
+    | nil => rfl
+    | cons op ops ih =>
+      cases k with
+      | zero => rfl
+      | succ k => rw [offsetAux, Nat.add_assoc, ih]; rfl
+  unfold offset
+  rw [offsetAux, Nat.zero_add]
+  exact shift o.size 0
+
+private def indexAtAux : List Opcode → Nat → Nat → Option Nat
+  | [], _, _ => none
+  | _ :: _, 0, k => some k
+  | o :: code, a + 1, k =>
+      if o.size ≤ a + 1 then indexAtAux code (a + 1 - o.size) (k + 1) else none
 
 /-- The opcode of a program whose first byte is at the position `a`. -/
-def indexAt : List Opcode → Nat → Option Nat
-  | [], _ => none
-  | _ :: _, 0 => some 0
-  | o :: code, a + 1 =>
-      if o.size ≤ a + 1 then (indexAt code (a + 1 - o.size)).map (· + 1) else none
+def indexAt (code : List Opcode) (a : Nat) : Option Nat := indexAtAux code a 0
+
+theorem indexAt_cons_succ (o : Opcode) (code : List Opcode) (a : Nat) :
+    indexAt (o :: code) (a + 1) =
+      if o.size ≤ a + 1 then (indexAt code (a + 1 - o.size)).map (· + 1) else none := by
+  have shift (n k : Nat) :
+      indexAtAux code n (k + 1) = (indexAtAux code n k).map (· + 1) := by
+    induction code generalizing n k with
+    | nil => rfl
+    | cons op ops ih =>
+      cases n with
+      | zero => rfl
+      | succ n =>
+        rw [indexAtAux, indexAtAux]
+        split
+        · exact ih _ _
+        · rfl
+  unfold indexAt
+  rw [indexAtAux, shift]
 
 /-- The opcode at a valid target of a jump to the position `a`: the opcode at this position is
 a `JUMPDEST`. -/
@@ -238,7 +307,7 @@ theorem length_encode : ∀ code : List Opcode, (encode code).length = codeSize 
         induction xs with
         | nil => exact (Nat.zero_add _).symm
         | cons x xs ih => rw [List.cons_append, List.length_cons, ih, List.length_cons, Nat.succ_add]
-      rw [encode, length, o.length_bytes, length_encode code, codeSize]
+      rw [encode_cons, length, o.length_bytes, length_encode code, codeSize_cons]
 
 /-- The bytes of a program from the position of opcode `k` are the bytes of this opcode and the
 bytes of the opcodes after it. -/
@@ -246,11 +315,16 @@ theorem drop_offset_encode : ∀ (code : List Opcode) (k : Nat) (o : Opcode),
     nth? code k = some o →
     (encode code).drop (offset code k) = o.bytes ++ encode (code.drop (k + 1))
   | [], _, _, h => by cases h
-  | _ :: _, 0, _, h => by cases h; rfl
+  | _ :: _, 0, _, h => by cases h; rw [encode_cons]; rfl
   | o' :: code, k + 1, o, h => by
       have ih := drop_offset_encode code k o h
-      show ((o'.bytes ++ encode code).drop (o'.size + offset code k)) = _
-      rw [← o'.length_bytes, List.drop_length_add_append]
+      have skip (bs : List UInt8) :
+          (bs ++ encode code).drop (bs.length + offset code k) =
+            (encode code).drop (offset code k) := by
+        induction bs with
+        | nil => rw [List.length_nil, Nat.zero_add]; rfl
+        | cons b bs ih => rw [List.length_cons, Nat.succ_add]; exact ih
+      rw [encode_cons, offset_cons_succ, ← o'.length_bytes, skip]
       exact ih
 
 theorem offset_add_size_le : ∀ (code : List Opcode) (k : Nat) (o : Opcode),
@@ -258,12 +332,12 @@ theorem offset_add_size_le : ∀ (code : List Opcode) (k : Nat) (o : Opcode),
   | [], _, _, h => by cases h
   | o' :: code, 0, _, h => by
       cases h
-      show 0 + o'.size ≤ o'.size + codeSize code
-      omega
+      rw [codeSize_cons]
+      exact (Nat.zero_add o'.size).symm ▸ Nat.le_add_right _ _
   | o' :: code, k + 1, o, h => by
       have ih := offset_add_size_le code k o h
-      show o'.size + offset code k + o.size ≤ o'.size + codeSize code
-      omega
+      rw [offset_cons_succ, codeSize_cons, Nat.add_assoc]
+      exact Nat.add_le_add_left ih _
 
 theorem offset_zero (code : List Opcode) : offset code 0 = 0 := by cases code <;> rfl
 
@@ -272,13 +346,10 @@ theorem offset_succ : ∀ (code : List Opcode) (k : Nat) (o : Opcode), nth? code
   | [], _, _, h => by cases h
   | o' :: code, 0, _, h => by
       cases h
-      cases code with
-      | nil => show o'.size + 0 = 0 + o'.size; omega
-      | cons _ _ => show o'.size + 0 = 0 + o'.size; omega
+      rw [offset_cons_succ, offset_zero, offset_zero, Nat.zero_add, Nat.add_zero]
   | o' :: code, k + 1, o, h => by
       have ih := offset_succ code k o h
-      show o'.size + offset code (k + 1) = o'.size + offset code k + o.size
-      omega
+      rw [offset_cons_succ, offset_cons_succ, ih, Nat.add_assoc]
 
 /-- A program with opcode `j` has each opcode before it. -/
 theorem nth?_of_le : ∀ (code : List Opcode) (k j : Nat) (o : Opcode),
@@ -298,7 +369,7 @@ theorem indexAt_spec : ∀ (code : List Opcode) (a k : Nat), indexAt code a = so
   | [], _, _, h => by cases h
   | o :: _, 0, _, h => by cases h; exact ⟨rfl, o, rfl⟩
   | o :: code, a + 1, k, h => by
-      rw [indexAt] at h
+      rw [indexAt_cons_succ] at h
       split at h
       · rename_i le
         cases hi : indexAt code (a + 1 - o.size) with
@@ -308,7 +379,7 @@ theorem indexAt_spec : ∀ (code : List Opcode) (a k : Nat), indexAt code a = so
             cases h
             obtain ⟨hoff, o', ho'⟩ := indexAt_spec code _ k' hi
             refine ⟨?_, o', ho'⟩
-            show o.size + offset code k' = a + 1
+            rw [offset_cons_succ]
             obtain ⟨n, hn⟩ := Nat.le.dest le
             rw [hoff, ← hn, cancelSize]
       · cases h
@@ -326,8 +397,8 @@ theorem indexAt_offset : ∀ (code : List Opcode) (k : Nat) (o : Opcode),
   | o' :: code, k + 1, o, h => by
       have hnth : nth? code k = some o := h
       have ih := indexAt_offset code k o hnth
-      have hoff : offset (o' :: code) (k + 1) = o'.size + offset code k := rfl
-      rw [hoff, Opcode.size, Nat.succ_add, indexAt, Nat.add_right_comm o'.width _ 1,
+      have hoff : offset (o' :: code) (k + 1) = o'.size + offset code k := offset_cons_succ _ _ _
+      rw [hoff, Opcode.size, Nat.succ_add, indexAt_cons_succ, Nat.add_right_comm o'.width _ 1,
         Opcode.size, if_pos (Nat.le_add_right _ _), cancelSize, ih]
       rfl
 

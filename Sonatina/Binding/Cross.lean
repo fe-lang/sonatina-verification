@@ -168,66 +168,55 @@ private theorem concatCover_cat {u v w : List L} (r : Cover u v w) (y : All F w)
   | _, _, _, .both s, x =>
     congrArg (fun p : _ × _ => ((x.1, p.1), x.1, p.2)) (concatCover_cat r y s x.2)
 
-private def suffixPerm (p : Perm c d) : (a : List L) → Perm (a ++ c) (a ++ d)
-  | [] => p
-  | _ :: a => .skip (suffixPerm p a)
+private def prefixPick {x : L} (c : List L) :
+    {a b : List L} → Pick x a b → Pick x (a ++ c) (b ++ c)
+  | _, _, .here => .here
+  | _, _, .there t => .there (prefixPick c t)
 
-private theorem suffixPerm_cat (p : Perm c d) : {a : List L} →
-    (x : All F a) → (y : All F c) → (suffixPerm p a).apply (cat x y) = cat x (p.apply y)
-  | [], _, _ => rfl
-  | _ :: _, x, y => congrArg (x.1, ·) (suffixPerm_cat p x.2 y)
+private theorem prefixPick_cat {x : L} (y : All F c) :
+    {a b : List L} → (t : Pick x a b) → (w : All F a) →
+    (prefixPick c t).take (cat w y) = ((t.take w).1, cat (t.take w).2 y)
+  | _, _, .here, _ => rfl
+  | _, _, .there t, w =>
+    congrArg (fun p : _ × _ => (p.1, w.1, p.2)) (prefixPick_cat y t w.2)
 
-private def prefixPerm (c : List L) : {a b : List L} → Perm a b → Perm (a ++ c) (b ++ c)
-  | _, _, .nil => .refl c
-  | _, _, .skip p => .skip (prefixPerm c p)
-  | _, _, .swap => .swap
-  | _, _, .trans p q => .trans (prefixPerm c p) (prefixPerm c q)
+private def concatPerm : {a b : List L} → Perm a b → Perm c d → Perm (a ++ c) (b ++ d)
+  | _, _, .nil, q => q
+  | _, _, .cons t p, q => .cons (prefixPick c t) (concatPerm p q)
 
-private theorem prefixPerm_cat (y : All F c) : {a b : List L} →
-    (p : Perm a b) → (x : All F a) → (prefixPerm c p).apply (cat x y) = cat (p.apply x) y
-  | _, _, .nil, _ => Perm.apply_refl y
-  | _, _, .skip p, x => congrArg (x.1, ·) (prefixPerm_cat y p x.2)
-  | _, _, .swap, _ => rfl
-  | _, _, .trans p q, x => by
-    rw [prefixPerm, Perm.apply_trans, prefixPerm_cat y p, prefixPerm_cat y q]; rfl
+private theorem concatPerm_cat : {a b : List L} → (p : Perm a b) → (q : Perm c d) →
+    (x : All F a) → (y : All F c) → (concatPerm p q).apply (cat x y) = cat (p.apply x) (q.apply y)
+  | _, _, .nil, _, _, _ => rfl
+  | _, _, .cons t p, q, x, y =>
+    (congrArg (fun k : _ × _ => (k.1, (concatPerm p q).apply k.2))
+      (prefixPick_cat y t x)).trans (congrArg ((t.take x).1, ·) (concatPerm_cat p q (t.take x).2 y))
 
-private def concatPerm (p : Perm a b) (q : Perm c d) : Perm (a ++ c) (b ++ d) :=
-  .trans (prefixPerm c p) (suffixPerm q b)
+private def afterPrefix (i : L) (b : List L) :
+    (a : List L) → Pick i (a ++ (i :: b)) (a ++ b)
+  | [] => .here
+  | _ :: a => .there (afterPrefix i b a)
 
-private theorem concatPerm_cat (p : Perm a b) (q : Perm c d) (x : All F a) (y : All F c) :
-    (concatPerm p q).apply (cat x y) = cat (p.apply x) (q.apply y) := by
-  rw [concatPerm, Perm.apply_trans, prefixPerm_cat, suffixPerm_cat]
+private theorem afterPrefix_cat {i : L} (v : F i) (y : All F b) :
+    {a : List L} → (x : All F a) →
+    (afterPrefix i b a).take (cat x (All.cons v y)) = (v, cat x y)
+  | [], _ => rfl
+  | _ :: _, x =>
+    congrArg (fun k : _ × _ => (k.1, x.1, k.2)) (afterPrefix_cat v y x.2)
 
-private def move (i : L) (b : List L) :
-    (x : L) → (a : List L) → Perm (x :: (a ++ (i :: b))) (i :: x :: (a ++ b))
-  | _, [] => .swap
-  | _, x :: a => .trans (.skip (move i b x a)) .swap
-
-private theorem move_cat {i : L} (v : F i) (y : All F b) :
-    {x : L} → {a : List L} → (w : F x) → (t : All F a) →
-    (move i b x a).apply (All.cons w (cat t (All.cons v y))) = (v, w, cat t y)
-  | _, [], _, _ => rfl
-  | _, _ :: _, w, t =>
-    congrArg (fun p : _ × _ => (p.1, w, p.2)) (move_cat v y t.1 t.2)
-
-/-- Each right occurrence crosses exactly the left occurrences still pending.
-A right-only tail therefore needs no swaps. -/
+/-- Each right occurrence skips the pending left occurrences. -/
 private def shuffle : {a b c : List L} → Split a b c → Perm (a ++ b) c
   | _, _, _, .nil => .nil
   | _, _, _, .left s => .skip (shuffle s)
-  | [], _, _, .right s => .skip (shuffle s)
-  | x :: a, i :: b, _, .right s => .trans (move i b x a) (.skip (shuffle s))
+  | a, i :: b, _, .right s => .cons (afterPrefix i b a) (shuffle s)
 
 private theorem shuffle_cat : {a b c : List L} → (s : Split a b c) → (z : All F c) →
     (shuffle s).apply (cat (s.partition z).1 (s.partition z).2) = z
   | _, _, _, .nil, _ => rfl
   | _, _, _, .left s, z => congrArg (z.1, ·) (shuffle_cat s z.2)
-  | [], _, _, .right s, z => congrArg (z.1, ·) (shuffle_cat s z.2)
-  | x :: a, i :: b, _, .right s, z => by
+  | _, _, _, .right s, z =>
     let p := s.partition z.2
-    let h := move_cat z.1 p.2 p.1.1 p.1.2
-    exact (congrArg (Perm.skip (x := i) (shuffle s)).apply h).trans
-      (congrArg (z.1, ·) (shuffle_cat s z.2))
+    (congrArg (fun k : _ × _ => (k.1, (shuffle s).apply k.2))
+      (afterPrefix_cat z.1 p.2 p.1)).trans (congrArg (z.1, ·) (shuffle_cat s z.2))
 
 private def row : BagSplit a b c → Perm (a ++ b) c
   | .mk p q r w => .trans (concatPerm p.inv q.inv) (.trans (shuffle w) r)
@@ -240,8 +229,9 @@ private theorem row_cat (s : BagSplit a b c) {x : All F a} {y : All F b} {t : Al
   rw [← hx, ← hy]
   cases s with
   | mk p q r w =>
-    dsimp only [BagSplit.partition, row, Perm.apply_trans]
-    rw [concatPerm_cat, Perm.apply_inv_left, Perm.apply_inv_left, shuffle_cat, Perm.apply_inv_right]
+    dsimp only [BagSplit.partition, row]
+    rw [Perm.apply_trans, Perm.apply_trans]
+    rw [concatPerm_cat, Perm.apply_inv_left, Perm.apply_inv_left, shuffle_cat, Perm.applyInv_right]
 
 /-- Place disjoint columns in sequence, restoring the supplied order of
 both rows via their binding witnesses. -/
@@ -267,7 +257,7 @@ theorem crossSplitInv_matches (g : Grid a b c d)
   rw [BagCover.normalize_matches g.left hl, BagCover.normalize_matches g.right hr] at h
   have u := BagCover.mk_matches ((concatPerm l.px r.px).trans (row g.top))
     ((concatPerm l.py r.py).trans (row g.bottom)) (.refl _) _ h
-  dsimp only [Perm.apply_trans] at u
+  rw [Perm.apply_trans, Perm.apply_trans] at u
   rw [concatPerm_cat, concatPerm_cat, Perm.apply_inv_right, Perm.apply_inv_right,
     Perm.apply_inv_right, Perm.apply_inv_right, row_cat g.top ht, row_cat g.bottom hb,
     Perm.apply_refl] at u

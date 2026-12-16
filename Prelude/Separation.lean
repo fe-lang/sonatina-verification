@@ -85,8 +85,8 @@ def idRightInv {a b : A} (σ : Sep a unit b) : Eqv a b :=
 /-- Associativity in the other direction. -/
 def assocLeft {a b c bc abc : A} (σ₁ : Sep a bc abc) (σ₂ : Sep b c bc) :
     (ab : A) × Sep a b ab × Sep ab c abc :=
-  match assoc (comm σ₂) (comm σ₁) with
-  | ⟨ab, τ₁, τ₂⟩ => ⟨ab, comm τ₂, comm τ₁⟩
+  let r := assoc (comm σ₂) (comm σ₁)
+  ⟨r.1, comm r.2.2, comm r.2.1⟩
 
 /-- Lazy left-associative middle composite. -/
 def assocLeftMid {a b c bc abc : A} (σ₁ : Unit → Sep a bc abc) (σ₂ : Unit → Sep b c bc) : A :=
@@ -172,29 +172,13 @@ def comm (s : Star P Q a) : Star Q P a :=
 
 /-- The separating conjunction is associative (left-to-right). -/
 def assoc {R : A → Type z} (s : Star (Star P Q) R a) : Star P (Star Q R) a :=
-  { left := s.px.left
-    right := PRSA.assocMid (fun _ => s.px.sep) (fun _ => s.sep)
-    px := s.px.px
-    sep := PRSA.assocOuter (fun _ => s.px.sep) (fun _ => s.sep)
-    qx :=
-      { left := s.px.right
-        right := s.right
-        px := s.px.qx
-        sep := PRSA.assocInner (fun _ => s.px.sep) (fun _ => s.sep)
-        qx := s.qx } }
+  let r := PRSA.assoc s.px.sep s.sep
+  ⟨s.px.px, r.2.1, ⟨s.px.qx, r.2.2, s.qx⟩⟩
 
 /-- The separating conjunction is associative (right-to-left). -/
 def assocLeft {R : A → Type z} (s : Star P (Star Q R) a) : Star (Star P Q) R a :=
-  { left := PRSA.assocLeftMid (fun _ => s.sep) (fun _ => s.qx.sep)
-    right := s.qx.right
-    px :=
-      { left := s.left
-        right := s.qx.left
-        px := s.px
-        sep := PRSA.assocLeftOuter (fun _ => s.sep) (fun _ => s.qx.sep)
-        qx := s.qx.px }
-    sep := PRSA.assocLeftInner (fun _ => s.sep) (fun _ => s.qx.sep)
-    qx := s.qx.qx }
+  let r := PRSA.assocLeft s.sep s.qx.sep
+  ⟨⟨s.px, r.2.1, s.qx.px⟩, r.2.2, s.qx.qx⟩
 
 /-- Swap the first two predicates in a three-way separating conjunction. -/
 def swap {R : A → Type z} (s : Star P (Star Q R) a) : Star Q (Star P R) a :=
