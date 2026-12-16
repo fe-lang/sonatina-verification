@@ -25,13 +25,13 @@ Sonatina’s intermediate language is an **intrinsically typed sequent calculus 
 ```text
 Ctx B      = List (Ty B)
 Producer L : Ty L.Base → Pred (Ctx L.Base)
-Consumer L : Mode → Ty L.Base → Ctx L.Base → Pred (Ctx L.Base)
-Command L  : Mode → Ctx L.Base → Pred (Ctx L.Base)
+Consumer L : Ty L.Base → Ctx L.Base → Pred (Ctx L.Base)
+Command L  : Ctx L.Base → Pred (Ctx L.Base)
 
-cut : (Producer L A ∗ Consumer L m A Δ) Γ → Command L m Δ Γ
+cut : (Producer L A ∗ Consumer L A Δ) Γ → Command L Δ Γ
 ```
 
-The [signature](docs/architecture/sequents.md#judgments-and-rules) L supplies base types, values and primitive operations. Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over a list Γ of input types. A producer is pure. A consumer or command can also name alternative exits Δ. For example, `var : Producer L A [A]` reads one input and `covar i : Consumer L m A Δ []` forwards its argument to exit `i`.
+The [signature](docs/architecture/sequents.md#judgments-and-rules) L names base types and separates pure operations from effectful ones. A [`Model`](Sonatina/Sequent.lean) gives these symbols meaning. The same term can run under different interpretations ([`LargeSharing.interpret`](Sonatina/Checks/Universes.lean)). Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over a list Γ of input types. A producer is pure. A consumer or command can also name alternative exits Δ. For example, `var : Producer L A [A]` reads one input and `covar i : Consumer L A Δ []` forwards its argument to exit `i`.
 
 At a cut, the separating conjunction `∗` divides the inputs between the two sides. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), both arms require the same inputs and only the selected arm runs. The interpreter ([`Command.eval`](Sonatina/Sequent.lean)) and substitution algorithm ([`Command.subst`](Sonatina/Sequent.lean)) use those same assignments. A `join` binds a local exit to a handler. The other exits bypass it.
 
@@ -51,7 +51,7 @@ Both commands are well typed. Whether the optimizer may exchange the fields depe
 | Return the first field, any inputs | No, the two tags distinguish the orders ([`firstDistinguishes`](Sonatina/Checks/Hole.lean)) |
 | Any continuation, inputs known equal | Yes, both orders give the same pair ([`equalInputs`](Sonatina/Checks/Hole.lean)) |
 
-[Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. Given a verified command and a hole in it, the refill rule ([`Command.refill`](Sonatina/Sequent.lean)) transfers verification to a replacement if the two complete commands give the same answer in every admitted environment.
+[Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. For a pure command and a context with pure fillings, the refill rule ([`Command.refill`](Sonatina/Sequent.lean)) transfers verification to a replacement if the two complete commands give the same answer in every admitted environment.
 
 The compiler [derives proof obligations from the consumer](docs/architecture/verification.md#deriving-obligations-from-a-consumer). The [exchange pass](docs/architecture/verification.md#eliminating-a-nested-exchange) follows nested right arms and checks symmetry only on pairs that can reach the exchange. It retains the original command alongside a certified alternative for cost comparison. Generalizing the search to other binders and interpreting the rules as [wiring diagrams](ARCHITECTURE.md#open-diagrams-and-their-interpretation) in Kondyrev and Spivak’s \(\mathrm{Int}(\mathrm{Poly}_\star)\) remain open.
 
@@ -108,7 +108,7 @@ All three runs return `7`. The Lean theorem ([`BranchCompiler.correct`](Sonatina
 
 ## Development and verification
 
-Lean checks [semantic substitution and principal cut reduction](docs/architecture/sequents.md#why-substitution-preserves-the-answer) for the pure language. At a cut the compiler can [derive the exact producer contract](docs/architecture/verification.md#what-must-a-replacement-producer-prove) from the consumer, split and enclosing specification. It can also [use a supplied contract](docs/architecture/verification.md#verifying-a-pure-cut) when that contract suffices. For one conditional we know [exactly when first projection permits a rewrite](docs/architecture/verification.md#what-does-a-case-require-of-both-arms).
+Lean checks [semantic substitution and principal cut reduction](docs/architecture/sequents.md#why-substitution-preserves-the-answer) for any [`LawfulModel`](Sonatina/Sequent.lean). At a pure cut the compiler can [derive the exact producer contract](docs/architecture/verification.md#what-must-a-replacement-producer-prove) from the consumer, split and enclosing specification. It can also [use a supplied contract](docs/architecture/verification.md#verifying-a-pure-cut) when that contract suffices. For one conditional we know [exactly when first projection permits a rewrite](docs/architecture/verification.md#what-does-a-case-require-of-both-arms).
 
 The [prototype audit](docs/notes/prototype-audit.md) gives checked counterexamples and replay commands. The [acceptance criteria](ROADMAP.md#audit-acceptance-criteria) cover execution, resource ownership and the proof connecting an optimized command to the source.
 

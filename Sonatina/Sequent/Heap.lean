@@ -18,24 +18,36 @@ open Prelude Prelude.Container
 /-- Addresses are data. A literal and an open occurrence have the same type. -/
 abbrev Key : Ty Unit := .base ()
 
-inductive HeapOp : Ty Unit → Ty Unit → Type where
-  | load (A : Ty Unit) : HeapOp Key (.sum A .one)
-  | store {A} : HeapOp (.tensor Key A) .one
-  | publish {A} : HeapOp A .one
+inductive HeapPure : Ty Unit → Ty Unit → Type where
+  | key (n : Nat) : HeapPure .one Key
 
-abbrev HeapSig : Sig.{0,0,0} := ⟨Unit, fun _ => Nat, HeapOp⟩
-abbrev Cell := Sigma (Val HeapSig)
+inductive HeapEff : Ty Unit → Ty Unit → Type where
+  | load (A : Ty Unit) : HeapEff Key (.sum A .one)
+  | store {A} : HeapEff (.tensor Key A) .one
+  | publish {A} : HeapEff A .one
 
-def Producer.key (i : Nat) : Producer HeapSig Key [] := Producer.lit (L := HeapSig) (a := ()) i
+abbrev HeapSig : Sig.{0,0,0} := ⟨Unit, HeapPure, HeapEff⟩
+
+def Producer.key (n : Nat) : Producer HeapSig Key [] := Producer.const (.key n)
+
+/-- The heap machine interprets addresses as natural numbers. -/
+abbrev HeapVal : Unit → Type := fun _ => Nat
+
+def HeapPure.eval : {A B : Ty Unit} → HeapPure A B → Val HeapVal A → Val HeapVal B
+  | _, _, .key n, _ => n
+
+abbrev HeapModel := LawfulModel.free HeapSig HeapVal HeapPure.eval
+
+abbrev Cell := Sigma (Val HeapVal)
 
 deriving instance DecidableEq for Ty
 
 /-- The right tag reports an owned cell with the wrong payload type. -/
-def Cell.read (A : Ty Unit) (x : Cell) : Val HeapSig (.sum A .one) :=
-  if e : x.1 = A then Sum.inl (Eq.rec (motive := fun B _ => Val HeapSig B) x.2 e)
+def Cell.read (A : Ty Unit) (x : Cell) : Val HeapVal (.sum A .one) :=
+  if e : x.1 = A then Sum.inl (Eq.rec (motive := fun B _ => Val HeapVal B) x.2 e)
   else Sum.inr ()
 
-theorem Cell.read_same {A : Ty Unit} (x : Val HeapSig A) : Cell.read A ⟨A, x⟩ = Sum.inl x := by
+theorem Cell.read_same {A : Ty Unit} (x : Val HeapVal A) : Cell.read A ⟨A, x⟩ = Sum.inl x := by
   unfold Cell.read
   rw [dif_pos (Eq.refl A)]
 
@@ -44,17 +56,39 @@ universe u
 set_option backward.match.sparseCases false in
 /-- Accumulate publications in reverse, without issuing heap operations. -/
 def lowerRequests {X : Type u} :
-    Free (Eff HeapSig) X → List Cell → Free (Heap.container Nat Cell) (X × List Cell)
+    Free (Eff HeapSig HeapVal) X → List Cell → Free (Heap.container Nat Cell) (X × List Cell)
   | .pure x, log => .pure (x, log.reverse)
-  | .request ⟨HeapOp.load A, i⟩ k, log =>
+  | .request ⟨HeapEff.load A, i⟩ k, log =>
     .request (.load i) fun c => lowerRequests (k (Cell.read A c)) log
-  | .request ⟨HeapOp.store (A := A), x⟩ k, log =>
+  | .request ⟨HeapEff.store (A := A), x⟩ k, log =>
     .request (.store x.1 ⟨A, x.2⟩) fun _ => lowerRequests (k ()) log
-  | .request ⟨HeapOp.publish (A := A), v⟩ k, log =>
+  | .request ⟨HeapEff.publish (A := A), v⟩ k, log =>
     lowerRequests (k ()) (⟨A, v⟩ :: log)
 
-def Command.lower {D Γ : Ctx Unit} (d : Command HeapSig .eff D Γ) (ρ : Env HeapSig Γ) :
-    Free (Heap.container Nat Cell) (ExitVal HeapSig D × List Cell) :=
-  lowerRequests (d.eval ρ) []
+def Command.lower {D Γ : Ctx Unit} (d : Command HeapSig D Γ) (ρ : Env HeapVal Γ) :
+    Free (Heap.container Nat Cell) (ExitVal HeapVal D × List Cell) :=
+  lowerRequests (d.eval HeapModel.toModel ρ) []
+
+private theorem lowerCongr {X : Type u} {x y : Free (Eff HeapSig HeapVal) X}
+    (h : Free.Agreement x y) (log : List Cell) :
+    Free.Agreement (lowerRequests x log) (lowerRequests y log) := by
+  induction h generalizing log with
+  | pure e => cases e; exact .pure rfl
+  | request q _ ih =>
+    cases q with
+    | mk op v =>
+      cases op with
+      | load A => exact .request _ fun c => ih (Cell.read A c) log
+      | store => exact .request _ fun _ => ih () log
+      | publish =>
+        rw [lowerRequests, lowerRequests]
+        exact ih () (⟨_, v⟩ :: log)
+
+/-- Agreement in the free model survives lowering, including the order
+of publications on each successful exit. -/
+theorem Command.lowerAgreement {D Γ : Ctx Unit} {d e : Command HeapSig D Γ} {ρ : Env HeapVal Γ}
+    (h : HeapModel.Rel (d.eval HeapModel.toModel ρ) (e.eval HeapModel.toModel ρ)) :
+    Free.Agreement (d.lower ρ) (e.lower ρ) :=
+  lowerCongr h []
 
 end Sonatina.Sequent

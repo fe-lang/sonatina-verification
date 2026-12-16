@@ -103,7 +103,7 @@ theorem oneLoad (o : Objective) :
 /-- Prefer a term without the terminal exchange. Both terms route to
 the same loads, so target-only costs leave the source first. -/
 private def preferFused (p : Program) : Nat :=
-  if (Sequent.Exchange.find p.val).isSome then 1 else 0
+  if (Sequent.Exchange.find (V := Sequent.Structural.valBase) p.val).isSome then 1 else 0
 
 theorem secondWins (s : Source) :
     (select s preferFused).winner.term = (reduced s).term ∧
@@ -147,7 +147,7 @@ theorem intoImmediate :
   exact nomatch ok
 
 theorem unsupported :
-    route (A := word) (.cut (.mu (initial normal).val)
-      (.left (.left (.left .nil))) (.covar .here)) = none := rfl
+    route (A := word) (.join (.cut .unit .nil (.covar .here))
+      (.right (.right (.right .nil))) (.drop (initial normal).val)) = none := rfl
 
 end Sonatina.Examples.Checks.RuntimeBranch

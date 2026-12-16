@@ -24,14 +24,14 @@ theorem different : result (initial ⟨7, 42⟩) false ≠ result (initial ⟨7,
 
 /-- Reversing only the arms breaks the source contract at the zero input. -/
 theorem swapped : ¬ (∀ b : Bool, Source.eval ⟨0, 1⟩ b =
-    lookup ⟨0, 1⟩ ((branch nonzeroRef zeroRef).run (bindInputs b true)) % 256) :=
+    lookup ⟨0, 1⟩ (Structural.run (branch nonzeroRef zeroRef) (bindInputs b true)) % 256) :=
   fun h => Nat.noConfusion (h false)
 
 /-- The selected arm supplies the reference before the caller looks it up. -/
 theorem routing (lo hi : Producer Structural bit []) :
     let c := branch lo hi
-    (c.run (bindInputs false true), c.run (bindInputs true true)) =
-      (lo.run ⟨⟩, hi.run ⟨⟩) := rfl
+    (Structural.run c (bindInputs false true), Structural.run c (bindInputs true true)) =
+      (lo.eval Structural.model.toModel ⟨⟩, hi.eval Structural.model.toModel ⟨⟩) := rfl
 
 /-- The byte observer admits the fold. Observing the whole literal rules it out. -/
 theorem observerMatters :

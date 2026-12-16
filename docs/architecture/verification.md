@@ -4,16 +4,18 @@ A [well-typed term](sequents.md#judgments-and-rules) accounts for every free occ
 
 ## Verifying a pure cut
 
-For a fixed signature L, a cut connects `Producer L A Γ` and `Consumer L .pure A [R] Δ` to form `Command L .pure [R] Θ`. The equations below omit L. Its witness `w : Split Γ Δ Θ` partitions each input environment \(\rho\) into the producer's inputs \(u\) and the inputs \(v\) retained by the consumer \(k\). Write \(I(A,\Gamma)\) for the [interface](sequents.md#execution-and-verification) with input \(\mathrm{Env}(\Gamma)\) and response \(\mathrm{Val}(A)\). The consumer and split ([`Consumer.lens`](../../Sonatina/Sequent.lean)) determine a polynomial morphism ([`Container.Hom`](../../Prelude/Container/Core.lean))
+A cut connects `Producer L A Γ` and `Consumer L A D Δ` to form `Command L D Θ`. Fix an interpretation of the base types and pure symbols. A [purity proof](sequents.md#execution-and-verification) for the consumer gives a result in the right-nested sum \(\mathrm{ExitVal}(D)\). The producer returns a value of type A. Write \(J(D,\Theta)\) for the command interface [`interaction`](../../Sonatina/Sequent.lean) and \(I(A,\Gamma)\) for the producer interface [`valueInteraction`](../../Sonatina/Sequent.lean). Both take environments as inputs.
+
+The witness `w : Split Γ Δ Θ` partitions each environment \(\rho\) into the producer's inputs \(u\) and the inputs \(v\) retained by the consumer \(k\). The consumer and split ([`Consumer.lens`](../../Sonatina/Sequent.lean)) determine a polynomial morphism ([`Container.Hom`](../../Prelude/Container/Core.lean))
 
 $$
-L:I(R,\Theta)\longrightarrow I(A,\Gamma),
+L:J(D,\Theta)\longrightarrow I(A,\Gamma),
 \qquad
 L.\mathrm{shape}(\rho)=u,\quad
 L.\mathrm{position}(\rho,x)=\mathrm{run}(k,v,x).
 $$
 
-The caller sends \(u\) to the producer. On the way back the consumer turns its answer \(x\) into the result of the command. Running the morphism ([`Consumer.runCut`](../../Sonatina/Sequent.lean)) with the producer as provider gives the same function as interpreting the cut. The interpreter partitions the environment once.
+The caller sends \(u\) to the producer. On the way back the consumer turns its answer \(x\) into the selected exit and its payload. [`LargeSharing.secondExit`](../../Sonatina/Checks/Universes.lean) checks a postcondition that rejects the first exit even though both carry the same type. Running the morphism ([`Consumer.runCut`](../../Sonatina/Sequent.lean)) with the producer as provider gives the same function as interpreting the cut. The interpreter partitions the environment once.
 
 Suppose \(P\) specifies the producer and \(S\) specifies the command. The consumer premise ([`Consumer.Accepts`](../../Sonatina/Sequent.lean)) is `L.Lift S P` ([`Hom.Lift`](../../Prelude/Container/Action.lean)). For every input \(\rho\) and admission \(h:S.\mathrm{Pre}(\rho)\), it asks for an [`Action`](../../Prelude/Container/Action.lean) of type
 
@@ -64,7 +66,7 @@ Fix the inputs \(v\) retained by a consumer \(k\). Let \(Q(x,r)\) describe what 
 
 | Consumer | Evidence required |
 | --- | --- |
-| `covar .here` | For each \(x\), prove \(Q(x,x)\). |
+| `covar i` | For each \(x\), prove \(Q(x,\mathrm{inject}(i,x))\) at the chosen occurrence ([`ExitVal.inject`](../../Sonatina/Sequent.lean)). |
 | `muTilde d` | For each \(x\), prove \(Q(x,d[x::v])\). |
 | `dup d` | For each \(x\), prove \(Q(x,d[x::x::v])\). The copies carry the same value ([`Consumer.dupAgrees`](../../Sonatina/Checks/Consumer.lean)). |
 | `drop d` | Prove \(Q(x,d[v])\) for every \(x\), even if the body discards it ([`Consumer.dropRequiresAll`](../../Sonatina/Checks/Consumer.lean)). At unit this is just \(Q((),d[v])\). |
@@ -83,7 +85,7 @@ $$
 
 The scope of \(a\) matters. Suppose one admission guarantees a zero payload on the left and the other guarantees it on the right. Neither admission covers both arms ([`Admissions.noShared`](../../Sonatina/Checks/Consumer.lean)), so `Requirements` fails for that contract. Yet every pure supplier satisfying it ([`Admissions.forEverySection`](../../Sonatina/Checks/Consumer.lean)) yields zero after the consumer discards the tag. Both postconditions hold at the same answer. Regrouping producer evidence ([`Admissions.regroup`](../../Sonatina/Checks/Consumer.lean)) lets the same cut ([`Admissions.verifyTogether`](../../Sonatina/Checks/Consumer.lean)) use both. This relies on a single pure answer. The [counterexample for permissions](../notes/prototype-audit.md#two-admissions-for-one-pure-result) shows why this conversion cannot authorize an effectful request. In general different caller admissions can require different choices ([`Admissions.perAdmission`](../../Sonatina/Checks/Consumer.lean)). The generated obligations characterize the given cut premise. Refuting that premise alone provides no distinguishing execution.
 
-For small offered types in [`Structural`](../../Sonatina/Sequent.lean), [`Consumer.decideFinite`](../../Sonatina/Analysis/Consumer.lean) takes a decision procedure for each \(Q(x,r)\) and returns evidence or a refutation of the generated obligation. It holds \(v\) fixed and stops at the first failed arm. Enumerating all combinations of offered fields and retaining their witnesses can cost exponential time and space.
+For small offered types in [`Structural`](../../Sonatina/Sequent.lean), [`Consumer.decideFinite`](../../Sonatina/Analysis/Consumer.lean) takes a decision procedure for each \(Q(x,r)\) and returns evidence or a refutation of the generated obligation. It holds \(v\) fixed and stops at the first failing input. The two-exit check ([`Consumer.secondExitRejected`](../../Sonatina/Checks/Consumer.lean)) rejects the wrong occurrence even when the payload agrees. Enumerating all combinations of offered fields and retaining their witnesses can cost exponential time and space.
 
 In the checks, a nested case ([`Consumer.choose`](../../Sonatina/Checks/Consumer.lean)) swaps a pair on the last of three routes. The check rejects first projection ([`Consumer.projectionRejected`](../../Sonatina/Checks/Consumer.lean)) and accepts testing field equality ([`Consumer.symmetryAccepted`](../../Sonatina/Checks/Consumer.lean)). The symbolic rules require no enumeration. Both methods use the interpreter at command bodies. The exact demand can retain the whole consumer. Simplifying that contract and finding admissions automatically remain open.
 
@@ -111,15 +113,15 @@ One admission \(a\) must cover both arms. This is sufficient ([`Hole.sufficient`
 
 For a particular flag producer \(p\), the exact condition ([`Hole.flagCondition`](../../Sonatina/Checks/Hole.lean)) simplifies further. At every admitted input, if \(p\) returns the right tag, the retained fields must agree. Lean checks sufficiency ([`Hole.demandSufficient`](../../Sonatina/Checks/Hole.lean)) using the graph of the producer ([`Section.graph`](../../Prelude/Container/Section.lean)) and necessity ([`Hole.demandNecessary`](../../Sonatina/Checks/Hole.lean)) by evaluating the demand. When the producer forwards its input ([`Hole.sameFirst`](../../Sonatina/Checks/Hole.lean)), only right inputs require equality.
 
-If the caller can retain any two tags, the same flag can arrive with unequal fields. Hence the producer must always choose left ([`Hole.onlyLeft`](../../Sonatina/Checks/Hole.lean)). A producer that consumes the flag and returns left ([`Hole.alwaysLeft`](../../Sonatina/Checks/Hole.lean)) meets the unrestricted demand. This preserves first projection. Eliminating the flag input itself is a different transformation.
+If the caller can retain any two tags, the same flag can arrive with unequal fields. Hence the producer must always choose left ([`Hole.onlyLeft`](../../Sonatina/Checks/Hole.lean)). A command that consumes the flag and returns left ([`Hole.alwaysLeft`](../../Sonatina/Checks/Hole.lean)) meets the unrestricted demand. This preserves first projection. Eliminating the flag input itself is a different transformation.
 
 ## Refilling a command
 
-Fix a command \(d:\mathrm{Command}\,\mathrm{pure}\,[R]\,\Gamma\) and a [dependent specification](sequents.md#execution-and-verification) \(S\) on its environments and results. [`Command.refill`](../../Sonatina/Sequent.lean) requires four pieces of data.
+Fix a pure command \(d:\mathrm{Command}\,L\,D\,\Gamma\) and a [dependent specification](sequents.md#execution-and-verification) \(S\) on its environments and results. [`Command.refill`](../../Sonatina/Sequent.lean) requires four pieces of data.
 
-1. A factorization ([`Hole.Factor`](../../Sonatina/Core/Hole.lean)) with a context \(K:X\to\mathrm{Command}\,\mathrm{pure}\,[R]\,\Gamma\), an original filler \(x_0:X\) and evidence \(K(x_0)=d\).
+1. A factorization ([`Hole.Factor`](../../Sonatina/Core/Hole.lean)) with a context \(K:X\to\mathrm{Command}\,L\,D\,\Gamma\), an original filler \(x_0:X\) and evidence \(K(x_0)=d\). The command and every filling in this family must be pure.
 2. A proposed filler \(x:X\).
-3. For every environment \(\rho\) and admission \(h:S.\mathrm{Pre}(\rho)\), evidence that running \(K(x_0)\) and \(K(x)\) in \(\rho\) gives equal results of type R.
+3. For every environment \(\rho\) and admission \(h:S.\mathrm{Pre}(\rho)\), evidence that running \(K(x_0)\) and \(K(x)\) in \(\rho\) selects the same exit with the same payload.
 4. Evidence of \(d \models S\).
 
 The rule [pulls the tests back through the context](../../ARCHITECTURE.md#pulling-observations-back-through-a-context). It uses reconstruction and result equality to transport the original postcondition at the same \(\rho\) and \(h\). The result is evidence of \(K(x) \models S\).
@@ -128,18 +130,19 @@ In the tensor example ([`Hole.factor`](../../Sonatina/Checks/Hole.lean)) the pas
 
 ## Eliminating a nested exchange
 
-[`Exchange.find`](../../Sonatina/Analysis/Exchange.lean) searches a command returning \(A \otimes A\). It follows zero or more cuts whose consumer is a case with a right arm of the form `drop body` at unit. At the final cut it recognizes a consumer that splits the incoming pair and returns the two bound occurrences in reverse order. The split witnesses distinguish the occurrences even when every input has the same type.
+[`Exchange.find`](../../Sonatina/Analysis/Exchange.lean) searches a command returning \(A \otimes A\). It follows cuts and joins whose consumer is a case with a right arm of the form `drop body` at unit. At the final cut it recognizes a consumer that splits the incoming pair and returns the two bound occurrences in reverse order. The split witnesses distinguish the occurrences even when every input has the same type.
 
 The hole is the whole exchanging consumer. [`Site.factor`](../../Sonatina/Analysis/Exchange.lean) reconstructs the input with [`Exchange.swap`](../../Sonatina/Analysis/Exchange.lean) in that hole. Plugging `covar` instead sends the pair straight to the result. This preserves the producer's own ordering ([`Rewrite.keepProducerOrder`](../../Sonatina/Checks/Exchange.lean)). It needs no substitution for bound variables and builds no identity substitution for unrelated inputs.
 
-The same traversal derives a relation \(H(\rho,z)\) describing which pair reaches the hole. At each cut let \((u,v)\) be the partition of \(\rho\) given by its split.
+The same traversal derives a relation \(H(\rho,z)\) describing which pair reaches the hole. At each cut or join let \((u,v)\) be the partition of \(\rho\) given by its split.
 
-| Cut | Condition for reaching the hole with \(z\) |
+| Site | Condition for reaching the hole with \(z\) |
 | --- | --- |
 | Pair supplier \(p\) at the exchange | \(p(u)=z\) |
 | Tag producer \(p\) with a right subtree \(r\) | \(p(u)=\mathrm{inr}(()) \land H_r(v,z)\) |
+| Tag command at a join | It must resume at the bound exit with the right tag, then reach the hole in the right subtree ([`Rewrite.joinedCondition`](../../Sonatina/Checks/Exchange.lean)). An outer exit bypasses the handler. |
 
-For every filler, [`Site.visit`](../../Sonatina/Analysis/Exchange.lean) identifies the whole result with the filler's answer on a reached pair. [`Site.cover`](../../Sonatina/Analysis/Exchange.lean) accounts for every input, including those where every filler gives the source result. Thus the exact obligation ([`Site.Need`](../../Sonatina/Analysis/Exchange.lean)) for admission \(D\) and observer \(f\) is
+Discovery operates on syntax. The exchange proof uses a signature with empty effects ([`NoEff`](../../Sonatina/Sequent.lean)). For every filler, [`Site.visit`](../../Sonatina/Analysis/Exchange.lean) identifies the whole result with the filler's answer on a reached pair. [`Site.cover`](../../Sonatina/Analysis/Exchange.lean) accounts for every input, including those where every filler gives the source result. Thus the exact obligation ([`Site.Need`](../../Sonatina/Analysis/Exchange.lean)) for admission \(D\) and observer \(f\) is
 
 $$
 \forall \rho,\ D(\rho) \to \forall (x,y),\ H(\rho,(x,y)) \to f(y,x)=f(x,y).
@@ -161,7 +164,7 @@ Run `lake build Sonatina.Analysis.Exchange` followed by `python3 scripts/benchma
 | 64 | 128 | 70 | 195 | 196 |
 | 512 | 16 | 518 | 1,539 | 1,540 |
 
-On Lean 4.29, macOS arm64, the five-run median times across these fixtures ranged from 308 to 494 µs per search batch, 239 to 368 µs for reconstruction and 255 to 386 µs for certified reconstruction. Counts include the harness and measure small allocations with `IO.getNumHeartbeats`. Increasing the shared left arm from 1 to 1,024 wrappers left counts unchanged. Pointer checks found the original sibling at every rebuilt level and distinguished fresh controls.
+On Lean 4.29, macOS arm64, the five-run median times across these fixtures ranged from 291 to 432 µs per search batch, 246 to 379 µs for reconstruction and 257 to 398 µs for certified reconstruction. Counts include the harness and measure small allocations with `IO.getNumHeartbeats`. Increasing the shared left arm from 1 to 1,024 wrappers left counts unchanged. Pointer checks found the original sibling at every rebuilt level and distinguished fresh controls.
 
 The runtime retains a plug closure and the syntax data needed to rebuild the path. The reachability predicate, equations and symmetry proof erase. The timings include constructing a certified term given that proof. They exclude Lean elaboration, proof search and the caller's cost function. Both descent and reconstruction use stack space with nesting depth. The largest measured depth is 512.
 
@@ -210,6 +213,14 @@ For `if word0 then return 263 else return 7`, the source ([`Source.eval`](../../
 [`BranchCompiler.correct`](../../SonatinaExamples/Branch.lean) covers both objectives, arbitrary calldata and storage, and an initially empty stack and memory at PC zero. With fuel 16, the local opcode machine returns one word, preserves storage and reports the stated path gas bound. Byte checks ([`CompiledBranch.foldedBytes`](../../SonatinaExamples/Checks/Branch.lean)) cover all three layouts. The theorem starts with a parsed expression and ends at opcode execution. Parsing, arbitrary runtime operands and execution of encoded bytes by EVMLean remain outside its scope.
 
 [`runCandidate`](../../SonatinaExamples/Branch.lean) composes three facts at the flag supplied by calldata. The input certificate ([`initialCorrect`](../../SonatinaExamples/Branch/Source.lean)) relates the source to the initial program. The rewrite witness ([`Candidate.correct`](../../Sonatina/Core/Choice.lean)) relates that program to the chosen term. The emission theorem ([`BranchCompiler.run`](../../SonatinaExamples/Branch.lean)) relates the chosen term to machine execution. The [constant-return test](../notes/prototype-audit.md#what-does-the-branch-compiler-test) distinguishes an invalid rewrite from a backend error.
+
+## Which model justifies a rewrite?
+
+A model-independent equation holds under [`LawfulModel`](../../Sonatina/Sequent.lean) at its specified relation. To turn that equation into a compiler certificate, the chosen relation must preserve the caller’s observations. [`Command.evalFold`](../../Sonatina/Sequent.lean) proves that direct evaluation agrees with folding the free request tree for the same interpretation of data. It compares results in the target relation. It does not equip an arbitrary observer with an invariance proof.
+
+- **Exact requests.** [`LawfulModel.free`](../../Sonatina/Sequent.lean) compares every request and reply by [`Free.Agreement`](../../Prelude/Container/Free.lean). The heap lowering preserves this agreement ([`Command.lowerAgreement`](../../Sonatina/Sequent/Heap.lean)). Access evidence still refers to the whole sequence.
+- **Resource-indexed requests.** [`LawfulModel.ofPRSA`](../../Sonatina/Sequent.lean) requires an implementation at each possible resource index. Its handler must supply the splits. [`IndexedJoin.folds`](../../Sonatina/Checks/Sequent.lean) checks two successive replies that each extend the context. The second call resumes with the index returned by the first. A separate specification is needed to establish ownership.
+- **Effect order.** [`LawfulModel.Commutes`](../../Sonatina/Sequent.lean) quantifies over all result types and continuations at the given operands. In the two-region check ([`Regions.schedule`](../../Sonatina/Checks/Sequent.lean)), pointwise equality of the returned values and final state permits exchanging distinct cells. [`Regions.alias`](../../Sonatina/Checks/Sequent.lean) refutes the premise for conflicting writes. Even distinct cells give different request orders ([`Regions.traceOrder`](../../Sonatina/Checks/Sequent.lean)). State equality alone cannot transport a receipt for every intermediate access.
 
 ## Private writes
 
@@ -262,9 +273,9 @@ Discovery currently stops at other prefixes, including a preceding load or publi
 
 ## Lowering an owned update
 
-A separate client connects a resource-indexed call to the same sequent interpreter. [`OwnedUpdate.update`](../../Sonatina/Analysis/OwnedUpdate.lean) sends a single typed cell and receives the same key back. For a fixed pure producer, [`OwnedUpdate.compile`](../../Sonatina/Analysis/OwnedUpdate.lean) consults a policy on the visible key. Denial emits no program. Equal keys give the same visible action ([`OwnedUpdate.sameCode`](../../Sonatina/Analysis/OwnedUpdate.lean)), independently of the sent value, frame and provider. The executable grant can differ from the admission used to construct the caller’s dependent receipt. [`OwnedUpdate.useDecision`](../../Sonatina/Analysis/OwnedUpdate.lean) applies to one update whose postcondition ignores the grant. The key is visible at link time and supplied as a literal producer. Policies for unknown runtime addresses, multiple calls and postconditions that depend on the grant remain open.
+A separate client connects a resource-indexed call to the same sequent interpreter. [`OwnedUpdate.update`](../../Sonatina/Analysis/OwnedUpdate.lean) sends a single typed cell and receives the same key back. For a fixed pure command ([`OwnedUpdate.Transform`](../../Sonatina/Analysis/OwnedUpdate.lean)), [`OwnedUpdate.compile`](../../Sonatina/Analysis/OwnedUpdate.lean) consults a policy on the visible key. Denial emits no program. Equal keys give the same visible action ([`OwnedUpdate.sameCode`](../../Sonatina/Analysis/OwnedUpdate.lean)), independently of the sent value, frame and provider. The executable grant can differ from the admission used to construct the caller’s dependent receipt. [`OwnedUpdate.useDecision`](../../Sonatina/Analysis/OwnedUpdate.lean) applies to one update whose postcondition ignores the grant. The key is visible at link time and supplied by a pure key constant. Policies for unknown runtime addresses, multiple calls and postconditions that depend on the grant remain open.
 
-The command ([`OwnedUpdate.body`](../../Sonatina/Analysis/OwnedUpdate.lean)) loads once and runs the producer. [`Consumer.dup`](../../Sonatina/Sequent.lean) makes the computed value available to the store and the return. [`HeapUpdate.singleLoad`](../../Sonatina/Checks/HeapUpdate.lean) checks the request tree for every possible reply. A mismatched cell returns the mismatch tag without writing. A missing cell traps. On an admitted typed cell, [`OwnedUpdate.execution`](../../Sonatina/Analysis/OwnedUpdate.lean) identifies the exit, log and final heap with the source reply.
+The command ([`OwnedUpdate.body`](../../Sonatina/Analysis/OwnedUpdate.lean)) loads once. On a type match it embeds the pure command’s exit using [`Route.head`](../../Sonatina/Sequent.lean) and binds it with `join`. The branching update ([`HeapUpdate.negate`](../../Sonatina/Checks/HeapUpdate.lean)) makes its decision in the IR. [`Consumer.dup`](../../Sonatina/Sequent.lean) makes the computed value available to the store and the return. [`HeapUpdate.singleLoad`](../../Sonatina/Checks/HeapUpdate.lean) checks the request tree for every possible reply. A mismatched cell returns the mismatch tag without writing. A missing cell traps. On an admitted typed cell, [`OwnedUpdate.execution`](../../Sonatina/Analysis/OwnedUpdate.lean) identifies the exit, log and final heap with the source reply.
 
 [`OwnedUpdate.lower`](../../Sonatina/Analysis/OwnedUpdate.lean) uses [`Retain.keeps`](../../Prelude/Separation/Free.lean) at the source and [`Heap.protects`](../../Sonatina/Resources/HeapMachine.lean) along the actual primitive requests. [`OwnedUpdate.runLower`](../../Sonatina/Analysis/OwnedUpdate.lean) ties the emitted command and grant to that verification and preserves the original reply-dependent receipt. See the [audit cases](../notes/prototype-audit.md#can-a-verified-call-lower-to-heap-operations) for independent failures of access control and output agreement.
 

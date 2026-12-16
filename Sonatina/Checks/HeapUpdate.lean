@@ -13,29 +13,29 @@ open PRSA.Poly.Retain (keeps)
 open Sonatina.Sequent Sonatina.Sequent.OwnedUpdate
 
 private abbrev bit : Ty Unit := Ty.sum .one .one
-private def tag : Val HeapSig bit → Bool
+private def tag : Val HeapVal bit → Bool
   | .inl _ => false
   | .inr _ => true
 
-private def negate : Producer HeapSig bit [bit] :=
-  .mu (.cut .var (.left .nil) (.caseSum
+private def negate : Transform bit :=
+  ⟨.cut .var (.left .nil) (.caseSum
     (.drop (.cut (.inr .unit) .nil (.covar .here)))
-    (.drop (.cut (.inl .unit) .nil (.covar .here)))))
+    (.drop (.cut (.inl .unit) .nil (.covar .here)))), ⟨trivial, trivial⟩⟩
 
-private def flip : Val HeapSig bit → Val HeapSig bit
+private def flip : Val HeapVal bit → Val HeapVal bit
   | .inl _ => .inr ()
   | .inr _ => .inl ()
 
-private theorem flipped (x : Val HeapSig bit) : negate.run ⟨x, ⟨⟩⟩ = flip x := by
+private theorem flipped (x : Val HeapVal bit) : negate.apply x = flip x := by
   cases x <;> rfl
 
-private def sent (x : Val HeapSig bit) : Heap Nat Cell := PMap.single 0 ⟨bit, x⟩
+private def sent (x : Val HeapVal bit) : Heap Nat Cell := PMap.single 0 ⟨bit, x⟩
 private def kept (b : Cell) : Heap Nat Cell := PMap.single 1 b
-private def whole (x : Val HeapSig bit) (b : Cell) := (kept b).set 0 ⟨bit, x⟩
-private def split (x : Val HeapSig bit) (b : Cell) : Sep (sent x) (kept b) (whole x b) :=
+private def whole (x : Val HeapVal bit) (b : Cell) := (kept b).set 0 ⟨bit, x⟩
+private def split (x : Val HeapVal bit) (b : Cell) : Sep (sent x) (kept b) (whole x b) :=
   PMap.singleSep (A := fun _ : Nat => Cell) 0 ⟨bit, x⟩ (kept b) rfl
 
-private def issue (x : Val HeapSig bit) (b : Cell) : (update bit).Issue (whole x b) :=
+private def issue (x : Val HeapVal bit) (b : Cell) : (update bit).Issue (whole x b) :=
   { cmd := ⟨0, x, Heap.PointsTo.single 0 (⟨bit, x⟩ : Cell)⟩, split := split x b }
 
 private abbrev Grant (_ : Nat) := Bool
@@ -51,13 +51,13 @@ theorem denied : compile (Grant := fun _ => Empty) (fun _ => .no id) negate 0 = 
 
 /-- The proof uses the provider's answer as its admission. -/
 private def anticipates (p : Container.Section (Container.sigma (update bit).signature))
-    (x : Val HeapSig bit) (b : Cell) :
+    (x : Val HeapVal bit) (b : Cell) :
     Container.FreeDep (along (spec Grant negate (kept b)) p) (fun _ => Unit)
       (Free.call (issue x b)).toFree :=
   .request ⟨tag (p ⟨_, issue x b⟩).2.value.1, _, idLeft _⟩ fun _ _ => .pure ()
 
 private theorem beforeLink (p : Container.Section (Container.sigma (update bit).signature))
-    (x : Val HeapSig bit) (b : Cell) :
+    (x : Val HeapVal bit) (b : Cell) :
     (Container.FreeDep.mapSpec (useDecision fixed negate (kept b) p)
       _ (anticipates p x b)).parts.1.1 = false :=
   let yes := atRequest (Grant := Grant) (D := fun _ _ => Unit) fixed negate (anticipates p x b)
@@ -65,14 +65,14 @@ private theorem beforeLink (p : Container.Section (Container.sigma (update bit).
 
 /-- Distinct providers, sent values and frames still give the same visible grant. -/
 theorem ignoreTag (p q : Container.Section (Container.sigma (update bit).signature))
-    (x y : Val HeapSig bit) (b c : Cell) :
+    (x y : Val HeapVal bit) (b c : Cell) :
     (Container.FreeDep.mapSpec (useDecision fixed negate (kept b) p)
       _ (anticipates p x b)).parts.1.1 =
     (Container.FreeDep.mapSpec (useDecision fixed negate (kept c) q)
       _ (anticipates q y c)).parts.1.1 :=
   (beforeLink p x b).trans (beforeLink q y c).symm
 
-theorem vary (x y : Val HeapSig bit) (b c : Cell) :
+theorem vary (x y : Val HeapVal bit) (b c : Cell) :
     (compile fixed negate (issue x b).cmd.1 =
       compile fixed negate (issue y c).cmd.1) ∧
     (Heap.machine.run (emit negate (issue x b).cmd.1) (whole y c) =
@@ -89,7 +89,7 @@ theorem singleLoad (i : Nat) :
       (.request (.load i) fun c =>
         match Cell.read bit c with
         | .inl x => .request (.store i ⟨bit, flip x⟩) fun _ => .pure (returned (flip x))
-        | .inr _ => .pure (⟨.here, Sum.inr ()⟩, [])) := by
+        | .inr _ => .pure (Sum.inl (Sum.inr ()), [])) := by
   refine Container.Free.Agreement.request (C := Heap.container Nat Cell) (.load i) fun c => ?_
   cases h : Cell.read bit c with
   | inl x =>
@@ -100,19 +100,19 @@ theorem singleLoad (i : Nat) :
 theorem mismatch (b : Cell) :
     let t := (kept b).set 0 ⟨.one, ()⟩
     Heap.machine.run (emit negate 0) t =
-      .inr ((⟨.here, Sum.inr ()⟩, []), t) := rfl
+      .inr ((Sum.inl (Sum.inr ()), []), t) := rfl
 
 theorem missingKey (b : Cell) : Heap.machine.run (emit negate 0) (kept b) = .inl () :=
   missing negate rfl
 
-structure Receipt (x : Val HeapSig bit) (b : Cell) (u : Heap Nat Cell)
+structure Receipt (x : Val HeapVal bit) (b : Cell) (u : Heap Nat Cell)
     (d : (update bit).Reply (issue x b) u) where
   valEq : d.value.1 = flip x
   frameEq : u 1 = some b
   ticket : Nat
 
-private def caller (x : Val HeapSig bit) (b : Cell) (old : Bool)
-    (record : Bool → Val HeapSig bit → Nat) :
+private def caller (x : Val HeapVal bit) (b : Cell) (old : Bool)
+    (record : Bool → Val HeapVal bit → Nat) :
     Free.Verified (keeps (kept b) (contract Grant negate).framed)
       (Receipt x b) (Free.call (issue x b)) :=
   .request ⟨old, _, idLeft _⟩ fun d post =>
@@ -122,8 +122,8 @@ private def caller (x : Val HeapSig bit) (b : Cell) (old : Bool)
 
 /-- The emitted grant is always false. The caller's receipt may still
 depend on the original admission as well as the returned tag. -/
-theorem recorded (x : Val HeapSig bit) (b : Cell) (old : Bool)
-    (record : Bool → Val HeapSig bit → Nat) :
+theorem recorded (x : Val HeapVal bit) (b : Cell) (old : Bool)
+    (record : Bool → Val HeapVal bit → Nat) :
     compile fixed negate (issue x b).cmd.1 = some (false, body negate 0) ∧
     ((lower fixed negate (caller x b old record)).run
         (actual (Heap.outside (kept b)) Heap.machine)).evidence.ticket =
@@ -132,12 +132,12 @@ theorem recorded (x : Val HeapSig bit) (b : Cell) (old : Bool)
     (congrArg (fun z => z.evidence.ticket) (runLower fixed negate (caller x b old record)).2).trans
       (congrArg (record old) (flipped x))⟩
 
-private def peek : Command HeapSig .eff [.sum bit .one] [] :=
-  .perform (HeapOp.load .one) (.key 1) .nil (.drop (body negate 0))
+private def peek : Command HeapSig [.sum bit .one] [] :=
+  .perform (HeapEff.load .one) (.key 1) .nil (.drop (body negate 0))
 
 /-- Reading and discarding the protected cell gives the right final result
 on the whole heap but fails on the sent fragment. -/
-theorem hiddenRead (x : Val HeapSig bit) (b : Cell) :
+theorem hiddenRead (x : Val HeapVal bit) (b : Cell) :
     (Heap.machine.run (peek.lower ⟨⟩) (whole x b) =
       Heap.machine.run (emit negate 0) (whole x b)) ∧
     (Heap.machine.run (peek.lower ⟨⟩) (sent x) = .inl ()) ∧
@@ -145,15 +145,16 @@ theorem hiddenRead (x : Val HeapSig bit) (b : Cell) :
       ((peek.lower ⟨⟩).thread (whole x b)) → False) :=
   ⟨rfl, rfl, fun bad => nomatch bad.parts.1.down⟩
 
-private def skipStore : Command HeapSig .eff [.sum bit .one] [] :=
-  .perform (HeapOp.load bit) (.key 0) .nil
+private def skipStore : Command HeapSig [.sum bit .one] [] :=
+  .perform (HeapEff.load bit) (.key 0) .nil
     (.caseSum
-      (.muTilde (.cut (.inl negate) (.left .nil) (.covar .here)))
+      (.muTilde (.join (negate.val.route (Route.head (L := HeapSig) bit _)) (.left .nil)
+        (.muTilde (.cut (.inl .var) (.left .nil) (.covar .here)))))
       (.muTilde (.cut (.inr .var) (.left .nil) (.covar .here))))
 
 /-- A permitted load gives the expected return. Omitting the store
 leaves a stale heap, refuting the output equation. -/
-theorem droppedStore (x : Val HeapSig bit) (b : Cell) :
+theorem droppedStore (x : Val HeapVal bit) (b : Cell) :
     let code := skipStore.lower ⟨⟩
     Heap.machine.run code (whole x b) = .inr (returned (flip x), whole x b) ∧
     Nonempty (Container.FreeDep (Heap.outside (kept b)) (fun _ => Unit) (code.thread (whole x b))) ∧

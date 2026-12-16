@@ -103,99 +103,101 @@ end ResourceLenses
 
 section
 open Sonatina.Sequent
-universe code value op
-variable {L : Sig.{code, value, op}}
+universe code prim op
+variable {L : Sig.{code, prim, op}} (V : L.Base → Type v) (ops : PureOp L V)
 
-/-- Substitution crosses both binders of dup. The literal for the retained
-input lands between the two copies even when all three types coincide. -/
-theorem dupSubst {a : L.Base} (x y : L.ValBase a) :
-    let A := Ty.base a
-    let k : Consumer L .pure A [.tensor A (.tensor A A)] [A] :=
+/-- Substitution crosses both binders of dup. The supplied constant
+lands between the two copies even when all three types coincide. -/
+theorem dupSubst {A : Ty L.Base} (x : Val V A) (y : L.Pure .one A) :
+    let k : Consumer L A [.tensor A (.tensor A A)] [A] :=
       .dup (.cut (.pair .var (.left (.right (.right .nil)))
         (.pair .var (.right (.left .nil)) .var)) (.left (.left (.left .nil))) (.covar .here))
-    let s : Sub L [A] [] := ⟨.lit y, .nil, Sub.identity []⟩
-    (k.subst s).run ⟨⟩ x = (x, y, x) := by
-  intro A k s
-  exact (k.substSound s ⟨⟩ x).symm
+    let s : Sub L [A] [] := ⟨.const y, .nil, Sub.identity []⟩
+    Container.Free.Agreement ((k.subst s).eval (Model.free L V ops) ⟨⟩ x)
+      (.pure (Sum.inl (x, ops y ⟨⟩, x))) := by
+  intro k s
+  exact Container.Free.Agreement.symm (k.evalSubst (LawfulModel.free L V ops) s ⟨⟩ x)
 
-/-- The operation symbol and its base argument live at independent levels.
-The result carries the response itself to the chosen exit. -/
-theorem issueLiteral {a : L.Base} {B : Ty L.Base} (op : L.Op (.base a) B) (x : L.ValBase a) :
-    let d : Command L .eff [B] [] := .perform op (.lit x) .nil (.covar .here)
-    d.eval ⟨⟩ = Container.Free.request (C := Eff L) ⟨op, x⟩ (fun y => .pure ⟨.here, y⟩) :=
+/-- The operation, constant and carrier live at independent levels. -/
+theorem issueLiteral {A B : Ty L.Base} (op : L.Eff A B) (x : L.Pure .one A) :
+    let d : Command L [B] [] := .perform op (.const x) .nil (.covar .here)
+    d.eval (Model.free L V ops) ⟨⟩ =
+      Container.Free.request (C := Eff L V) ⟨op, ops x ⟨⟩⟩ (fun y => .pure (Sum.inl y)) :=
   rfl
 
-/-- Apply any observer to a command composed with a receiving consumer. -/
-theorem observeCut {A R : Ty L.Base} {Γ Δ Θ : Ctx L.Base} {O : Type y}
-    (d : Command L .pure [A] Γ) (w : Binding.Split Γ Δ Θ) (k : Consumer L .pure A [R] Δ)
-    (ρ : Env L Θ) (observe : Val L R → O) :
+/-- Observe a command composed with a receiving consumer. A tail exit
+bypasses that consumer and keeps its occurrence. -/
+theorem observeCut {A : Ty L.Base} {Γ Δ Θ D : Ctx L.Base} {O : Type y}
+    (d : Command L (A :: D) Γ) (w : Binding.Split Γ Δ Θ) (k : Consumer L A D Δ)
+    (hd : d.isPure) (hk : k.isPure) (ρ : Env V Θ) (observe : ExitVal V D → O) :
     let r := w.partition ρ
-    observe ((Command.cut (.mu d) w k).run ρ) = observe (k.run r.2 (d.run r.1)) :=
+    observe ((Command.join d w k).runPure V ops ⟨hd, hk⟩ ρ) =
+      observe (Sum.elim (k.runPure V ops hk r.2) id (d.runPure V ops hd r.1)) :=
   rfl
 
-/-- The result of a reduction satisfies the postcondition at the original admission. -/
-def reducePost {R : Ty L.Base} {Γ : Ctx L.Base}
-    (d : Command L .pure [R] Γ) {S : Container.DepPoly.{_, _, a, b} (interaction L R Γ)}
-    (good : Container.Evidence S d.run) (ρ : Env L Γ) (admit : S.Pre ρ) :
-    S.Post ρ admit (d.reduce.run ρ) :=
-  d.reduceVerified good ρ admit
+def reducePost {D Γ : Ctx L.Base} (d : Command L D Γ) (hd : d.isPure) (hr : d.reduce.isPure)
+    {S : Container.DepPoly.{_, _, a, b} (interaction V D Γ)}
+    (good : Container.Evidence S (d.runPure V ops hd)) (ρ : Env V Γ) (admit : S.Pre ρ) :
+    S.Post ρ admit (d.reduce.runPure V ops hr ρ) :=
+  d.reduceVerified V ops hd hr good ρ admit
 
-/-- A refilled path retains the original admission at independent evidence levels. -/
-def exchangePost {A : Ty L.Base} {Γ : Ctx L.Base}
-    {d : Command L .pure [.tensor A A] Γ} (s : Sequent.Exchange.Site d)
-    {S : Container.DepPoly.{_, _, a, b} (interaction L (.tensor A A) Γ)}
-    (ok : s.Need (fun ρ => Nonempty (S.Pre ρ)) id) (good : Container.Evidence S d.run)
-    (ρ : Env L Γ) (h : S.Pre ρ) : S.Post ρ h ((s.plug (.covar .here)).run ρ) :=
-  s.refill S ok good ρ h
+def exchangePost {A : Ty L.Base} {Γ : Ctx L.Base} (h : NoEff L)
+    {d : Command L [.tensor A A] Γ} (s : Sequent.Exchange.Site V d)
+    {S : Container.DepPoly.{_, _, a, b} (interaction V [.tensor A A] Γ)}
+    (ok : s.Need V ops h (fun ρ => Nonempty (S.Pre ρ)) id)
+    (good : Container.Evidence S (d.runPure V ops (d.pureOf h)))
+    (ρ : Env V Γ) (pre : S.Pre ρ) :
+    S.Post ρ pre ((s.plug (.covar .here)).runPure V ops ((s.plug _).pureOf h) ρ) :=
+  s.refill V ops h S ok good ρ pre
 
 /-- Uncurry verification on the formation witness at independent contract levels. -/
-def cutPost {A R : Ty L.Base} {Θ : Ctx L.Base}
-    (s : PRSA.Star (Producer L A) (Consumer L .pure A [R]) Θ)
-    {P : Container.DepPoly.{_, _, u, w} (interaction L A s.left)}
-    {S : Container.DepPoly.{_, _, a, b} (interaction L R Θ)}
-    (good : Container.Evidence P s.px.run) (accept : s.qx.Accepts s.sep P S)
-    (ρ : Env L Θ) (h : S.Pre ρ) :
-    S.Post ρ h ((cut s).run ρ) :=
-  PRSA.DWand.uncurry (Producer.verifyCut (L := L) (A := A) (R := R)) Θ s good accept ρ h
+def cutPost {A : Ty L.Base} {D : Ctx L.Base} {Θ : Ctx L.Base}
+    (s : PRSA.Star (Producer L A) (Consumer L A D) Θ) (hk : s.qx.isPure)
+    {P : Container.DepPoly.{_, _, u, w} (valueInteraction V A s.left)}
+    {S : Container.DepPoly.{_, _, a, b} (interaction V D Θ)}
+    (good : Container.Evidence P (s.px.evalVal V ops)) (accept : s.qx.Accepts V ops hk s.sep P S)
+    (ρ : Env V Θ) (h : S.Pre ρ) :
+    S.Post ρ h ((cut s).runPure V ops hk ρ) :=
+  PRSA.DWand.uncurry (Producer.verifyCut (L := L) (A := A) (D := D) V ops) Θ s hk good accept ρ h
 
 /-- Sending a consumer proof through the structural obligations recovers
 the same dependent postcondition witness for the actual producer. -/
-theorem recoverPost {A R : Ty L.Base} {Γ Δ Θ : Ctx L.Base}
-    (p : Producer L A Γ) (split : Binding.Split Γ Δ Θ) (k : Consumer L .pure A [R] Δ)
-    {P : Container.DepPoly.{_, _, u, w} (interaction L A Γ)}
-    {S : Container.DepPoly.{_, _, a, b} (interaction L R Θ)}
-    (good : Container.Evidence P p.run) (accept : k.Accepts split P S)
-    (ρ : Env L Θ) (h : S.Pre ρ) :
-    let recovered := k.toAccepts split P S (k.ofAccepts split P S accept)
-    cutPost ⟨p, split, k⟩ (P := P) (S := S) good recovered ρ h =
-      cutPost ⟨p, split, k⟩ (P := P) (S := S) good accept ρ h :=
+theorem recoverPost {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
+    (p : Producer L A Γ) (split : Binding.Split Γ Δ Θ) (k : Consumer L A D Δ) (hk : k.isPure)
+    {P : Container.DepPoly.{_, _, u, w} (valueInteraction V A Γ)}
+    {S : Container.DepPoly.{_, _, a, b} (interaction V D Θ)}
+    (good : Container.Evidence P (p.evalVal V ops)) (accept : k.Accepts V ops hk split P S)
+    (ρ : Env V Θ) (h : S.Pre ρ) :
+    let recovered := k.toAccepts V ops hk split P S (k.ofAccepts V ops hk split P S accept)
+    cutPost V ops ⟨p, split, k⟩ hk (P := P) (S := S) good recovered ρ h =
+      cutPost V ops ⟨p, split, k⟩ hk (P := P) (S := S) good accept ρ h :=
   let r := split.partition ρ
   let step := accept ρ h
   let Q := fun x y => P.Post r.1 step.admit x → S.Post ρ h y
   congrArg (fun f => f (good r.1 step.admit))
-    (k.atInput_ofInputs r.2 Q step.decode (p.run r.1))
+    (k.atInput_ofInputs V ops hk r.2 Q step.decode (p.evalVal V ops r.1))
 
 /-- Linking a verified producer through a specification map or as a
 one-call implementation gives exactly the evidence of the separating rule. -/
-theorem cutEvidence {A R : Ty L.Base} {Γ Δ Θ : Ctx L.Base}
-    (p : Producer L A Γ) (witness : Binding.Split Γ Δ Θ) (k : Consumer L .pure A [R] Δ)
-    {P : Container.DepPoly.{_, _, u, w} (interaction L A Γ)}
-    {S : Container.DepPoly.{_, _, a, b} (interaction L R Θ)}
-    (good : Container.Evidence P p.run) (accept : k.Accepts witness P S) :
-    let l := k.lens witness
-    let proof := p.verifyCut witness k (P := P) (S := S) good accept
+theorem cutEvidence {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
+    (p : Producer L A Γ) (witness : Binding.Split Γ Δ Θ) (k : Consumer L A D Δ) (hk : k.isPure)
+    {P : Container.DepPoly.{_, _, u, w} (valueInteraction V A Γ)}
+    {S : Container.DepPoly.{_, _, a, b} (interaction V D Θ)}
+    (good : Container.Evidence P (p.evalVal V ops)) (accept : k.Accepts V ops hk witness P S) :
+    let l := k.lens V ops hk witness
+    let proof := p.verifyCut V ops witness k hk (P := P) (S := S) good accept
     (l.ofDemand (Container.Evidence.map (l.demandMap accept) good) = proof) ∧
     ((l.toImplDep accept).run good = proof) :=
   ⟨rfl, rfl⟩
 
 /-- The consumer's premise specializes the dependent action at exactly
 the producer inputs chosen by the split. -/
-theorem cutAction {A R : Ty L.Base} {Γ Δ Θ : Ctx L.Base}
-    (k : Consumer L .pure A [R] Δ) (s : Binding.Split Γ Δ Θ)
-    (P : Container.DepPoly.{_, _, u, w} (interaction L A Γ))
-    (S : Container.DepPoly.{_, _, a, b} (interaction L R Θ)) :
-    k.Accepts s P S = ((ρ : Env L Θ) → (h : S.Pre ρ) →
-      P.act (s.partition ρ).1 (fun x => S.Post ρ h (k.run (s.partition ρ).2 x))) :=
+theorem cutAction {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
+    (k : Consumer L A D Δ) (hk : k.isPure) (s : Binding.Split Γ Δ Θ)
+    (P : Container.DepPoly.{_, _, u, w} (valueInteraction V A Γ))
+    (S : Container.DepPoly.{_, _, a, b} (interaction V D Θ)) :
+    k.Accepts V ops hk s P S = ((ρ : Env V Θ) → (h : S.Pre ρ) →
+      P.act (s.partition ρ).1 (fun x => S.Post ρ h (k.runPure V ops hk (s.partition ρ).2 x))) :=
   rfl
 
 end
@@ -308,3 +310,111 @@ theorem recoverBind {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R}
 end Iteration
 
 end Sonatina.Checks.Universes
+
+namespace Sonatina.Checks.Universes.LargeSharing
+open Prelude Sonatina.Binding Sonatina.Sequent
+
+/-- Symbols and contexts live below semantic arguments, answers and computations. -/
+abbrev T : Ty Type := .base Unit
+
+set_option genInjectivity false in
+inductive Symbol : Ty Type → Ty Type → Type 1 where
+  | step : Symbol T T
+
+abbrev L : Sig.{1,1,1} := ⟨Type, Symbol, Symbol⟩
+abbrev V : Type → Type 2 := fun _ => PUnit
+
+def ops : PureOp L V := by
+  intro _ _ op
+  cases op
+  exact id
+
+abbrev model : LawfulModel.{1,1,1,2,2} L := LawfulModel.free L V ops
+
+def request : Command L [T, T] [T] :=
+  .perform Symbol.step .var (.left .nil) (.covar (.there .here))
+
+/-- Instantiate the cutCase, tailPeel and factorJoin chain. -/
+theorem share (ρ : Env V [T, .sum .one .one]) :
+    model.Rel ((Sharing56.unshared (L := L) (T := T) Symbol.step Symbol.step Symbol.step
+      Symbol.step).eval model.toModel ρ)
+      ((Sharing56.shared (L := L) (T := T) Symbol.step Symbol.step Symbol.step
+        Symbol.step).eval model.toModel ρ) :=
+  Sharing56.figure56 Symbol.step Symbol.step Symbol.step Symbol.step model ρ
+
+private def keep : Consumer L T [T, T] [T] := .drop (.cut .var (.left .nil) (.covar .here))
+private def ask : Consumer L T [T, T] [T] := .drop request
+
+theorem order (ρ : Env V [.sum T T, .sum T T]) :
+    model.Rel ((Command.cut .var (.left (.right .nil)) (.caseSum
+      (.muTilde (.cut .var (.right (.left .nil)) (.caseSum ask keep)))
+      (.muTilde (.cut .var (.right (.left .nil)) (.caseSum ask ask))))).eval model.toModel ρ)
+      ((Command.cut .var (.right (.left .nil)) (.caseSum
+        (.muTilde (.cut .var (.right (.left .nil)) (.caseSum ask.turn ask.turn)))
+        (.muTilde (.cut .var (.right (.left .nil)) (.caseSum keep.turn ask.turn))))).eval
+          model.toModel ρ) :=
+  Command.caseComm model .var (.left (.right .nil)) .var (.left .nil) ask keep ask ask ρ
+
+/-- In the free model two identical requests with a unique reply commute.
+This leaves every request and reply in the tree. -/
+private theorem independent (x y : Val V T) : model.Commutes Symbol.step x Symbol.step y := by
+  cases x
+  cases y
+  intro X k
+  refine model.effOpCongr Symbol.step ⟨⟩ fun a =>
+    model.effOpCongr Symbol.step ⟨⟩ fun b => ?_
+  cases a
+  cases b
+  exact model.refl _
+
+private def done : Command L [T, T] [T, T] := .cut .var (.left (.right .nil)) keep
+
+theorem commute (ρ : Env V [T, T]) :
+    model.Rel ((Command.perform Symbol.step .var (.left (.right .nil)) (.muTilde
+      (.perform Symbol.step .var (.right (.left .nil)) (.muTilde done)))).eval model.toModel ρ)
+      ((Command.perform Symbol.step .var (.right (.left .nil)) (.muTilde
+        (.perform Symbol.step .var (.right (.left .nil))
+          (.muTilde (done.subst (Sub.swapTop (L := L) T T [])))))).eval model.toModel ρ) :=
+  Command.performComm model Symbol.step .var (.left (.right .nil))
+    Symbol.step .var (.left .nil) done ρ (independent _ _)
+
+theorem bypass (ρ : Env V [T, T]) :
+    model.Rel ((Command.join (.cut .var (.left .nil) (.covar (.there .here)))
+      (.left (.right .nil)) ask).eval model.toModel ρ)
+      (model.ret (Sum.inl ρ.1 : ExitVal V [T, T])) :=
+  Command.joinBypass model .var .here (.left .nil) (.left (.right .nil)) ask ρ
+
+theorem fold (ρ : Env V [T]) :
+    model.Rel (model.fold (request.eval (Model.free L V ops) ρ)) (request.eval model.toModel ρ) :=
+  request.evalFold model ρ
+
+/-- The same primitive syntax admits both a small arithmetic carrier
+and a larger singleton carrier. -/
+private def step : Command L [T, T] [T] :=
+  .cut (.prim Symbol.step .var) (.left .nil) (.covar (.there .here))
+
+private def increment : PureOp L (fun _ => Nat) := by
+  intro _ _ op
+  cases op
+  exact Nat.succ
+
+theorem interpret (n : Nat) :
+    Command.runPure (L := L) V ops step True.intro (PUnit.unit, PUnit.unit) = .inr (.inl PUnit.unit) ∧
+    Command.runPure (L := L) (fun _ => Nat) increment step True.intro (n, PUnit.unit) = .inr (.inl (n + 1)) :=
+  ⟨rfl, rfl⟩
+
+private def input : Container.DepPoly (valueInteraction V T [T]) where
+  Pre _ := Unit
+  Post _ _ _ := Unit
+
+private def target : Container.DepPoly (interaction V [T, T] [T]) where
+  Pre _ := Unit
+  Post ρ _ z := PLift (z = .inr (.inl ρ.1))
+
+/-- Both exits have the same payload type. The receipt requires the second. -/
+def secondExit : Container.Evidence target (fun ρ => step.runPure V ops True.intro ρ) :=
+  Producer.verifyCut (L := L) (D := [T, T]) V ops (.prim Symbol.step .var)
+    (.left .nil) (.covar (.there .here)) True.intro (P := input) (S := target)
+    (fun _ _ => ()) (fun ρ _ => ⟨(), fun y _ => by cases y; cases ρ.1; exact ⟨rfl⟩⟩)
+
+end Sonatina.Checks.Universes.LargeSharing

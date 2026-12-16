@@ -200,6 +200,38 @@ theorem partitionAssocLeft : {A B C BC Z : List S} → (w : Split A BC Z) → (t
   | _, _, _, _, _, .right w, .right t, ρ =>
     congrArg (fun r => (r.1, r.2.1, ρ.1, r.2.2)) (partitionAssocLeft w t ρ.2)
 
+/-- Exchange two independent inputs of a three-way partition. The residual
+context keeps the original interleaving of the first and third inputs. -/
+def swapOuter : {A B C BC Z : List S} → Split A BC Z → Split B C BC →
+    (AC : List S) × Split B AC Z × Split A C AC
+  | _, _, _, _, _, .nil, .nil => ⟨[], .nil, .nil⟩
+  | _, _, _, _, _, .left w, t =>
+    let r := swapOuter w t
+    ⟨_ :: r.1, .right r.2.1, .left r.2.2⟩
+  | _, _, _, _, _, .right w, .left t =>
+    let r := swapOuter w t
+    ⟨r.1, .left r.2.1, r.2.2⟩
+  | _, _, _, _, _, .right w, .right t =>
+    let r := swapOuter w t
+    ⟨_ :: r.1, .right r.2.1, .right r.2.2⟩
+
+/-- Exchanging the splits delivers each operand and the continuation
+exactly their original occurrence environments. -/
+theorem partitionSwapOuter : {A B C BC Z : List S} → (w : Split A BC Z) →
+    (t : Split B C BC) → (ρ : All F Z) →
+    let r := swapOuter w t
+    let a := w.partition ρ
+    let b := r.2.1.partition ρ
+    (a.1, (t.partition a.2).1, (t.partition a.2).2) =
+      ((r.2.2.partition b.2).1, b.1, (r.2.2.partition b.2).2)
+  | _, _, _, _, _, .nil, .nil, _ => rfl
+  | _, _, _, _, _, .left w, t, ρ =>
+    congrArg (fun r : _ × _ => ((ρ.1, r.1), r.2)) (partitionSwapOuter w t ρ.2)
+  | _, _, _, _, _, .right w, .left t, ρ =>
+    congrArg (fun r => (r.1, (ρ.1, r.2.1), r.2.2)) (partitionSwapOuter w t ρ.2)
+  | _, _, _, _, _, .right w, .right t, ρ =>
+    congrArg (fun r => (r.1, r.2.1, ρ.1, r.2.2)) (partitionSwapOuter w t ρ.2)
+
 end Split
 
 end Sonatina.Binding

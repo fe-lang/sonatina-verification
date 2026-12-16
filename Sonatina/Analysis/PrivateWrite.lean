@@ -19,23 +19,23 @@ open FixedProvider (withResult actual runWithResult)
 
 universe u v o
 abbrev Mem := Heap Nat Cell
-abbrev Out (D : Ctx Unit) := Unit ⊕ ((ExitVal HeapSig D × List Cell) × Mem)
+abbrev Out (D : Ctx Unit) := Unit ⊕ ((ExitVal HeapVal D × List Cell) × Mem)
 
 variable {D Γ Ξ Θ : Ctx Unit} {A : Ty Unit} {O : Type o} {I : Type u}
 
 /-- A family of these inputs can vary the operands and both parts of the heap. -/
 structure Input (Γ : Ctx Unit) where
-  env : Env HeapSig Γ
+  env : Env HeapVal Γ
   sent : Mem
   frame : Mem
   whole : Mem
   split : PRSA.Sep sent frame whole
 
-def Safe (input : I → Input Γ) (d : Command HeapSig .eff D Γ) : Prop :=
+def Safe (input : I → Input Γ) (d : Command HeapSig D Γ) : Prop :=
   ∀ i, Heap.machine.run (d.lower (input i).env) (input i).sent ≠ .inl ()
 
 abbrev Program (D : Ctx Unit) (input : I → Input Γ) :=
-  {d : Command HeapSig .eff D Γ // Safe input d}
+  {d : Command HeapSig D Γ // Safe input d}
 
 def tests (input : I → Input Γ) (observe : Out D → O) :
     Contextual.Tests (Program D input) O where
@@ -47,7 +47,7 @@ def Extensional (observe : Out D → O) : Prop :=
   ∀ v (s t : Mem), (∀ j, s j = t j) → observe (.inr (v, s)) = observe (.inr (v, t))
 
 private theorem congrRun {observe : Out D → O} (ext : Extensional observe)
-    (x : Free (Heap.container Nat Cell) (ExitVal HeapSig D × List Cell)) (s t : Mem)
+    (x : Free (Heap.container Nat Cell) (ExitVal HeapVal D × List Cell)) (s t : Mem)
     (e : ∀ j, s j = t j) :
     observe (Heap.machine.run x s) = observe (Heap.machine.run x t) := by
   induction x generalizing s t with
@@ -77,7 +77,7 @@ private theorem congrRun {observe : Out D → O} (ext : Extensional observe)
 /-- Pull the observer back through the store's actual successor. A missing
 key on the source path must be compared with running the successor directly. -/
 def Need (observe : Out D → O) (key : Nat) (v : Cell)
-    (tail : Free (Heap.container Nat Cell) (ExitVal HeapSig D × List Cell)) (t : Mem) : Prop :=
+    (tail : Free (Heap.container Nat Cell) (ExitVal HeapVal D × List Cell)) (t : Mem) : Prop :=
   observe (Heap.afterStore (fun _ => tail) (t key) (t.set key v)) =
     observe (Heap.machine.run tail t)
 
@@ -85,7 +85,7 @@ def Need (observe : Out D → O) (key : Nat) (v : Cell)
 If the key is absent, both first accesses trap. -/
 theorem overwrite {observe : Out D → O} (ext : Extensional observe)
     (key : Nat) (v v' : Cell)
-    (k : PUnit → Free (Heap.container Nat Cell) (ExitVal HeapSig D × List Cell)) (t : Mem) :
+    (k : PUnit → Free (Heap.container Nat Cell) (ExitVal HeapVal D × List Cell)) (t : Mem) :
     Need observe key v (.request (.store key v') k) t := by
   unfold Need
   cases h : t key with
@@ -106,7 +106,7 @@ theorem overwrite {observe : Out D → O} (ext : Extensional observe)
         ((PMap.set_other t he v).trans (PMap.set_other t he v').symm)
 
 
-abbrev Tail (D : Ctx Unit) := Free (Heap.container Nat Cell) (ExitVal HeapSig D × List Cell)
+abbrev Tail (D : Ctx Unit) := Free (Heap.container Nat Cell) (ExitVal HeapVal D × List Cell)
 
 /-- Follow the relevant reply to each load. Keys may depend on earlier
 replies. An absent load traps on both paths. -/
@@ -163,12 +163,12 @@ private theorem preserveSafe {x y : Out D} (e : x.isLeft = y.isLeft)
 
 set_option backward.match.sparseCases false in
 /-- Draining a unit reply needs no variable when the continuation drops it. -/
-private def unitCut : Consumer HeapSig .eff .one D Γ → Command HeapSig .eff D Γ
+private def unitCut : Consumer HeapSig .one D Γ → Command HeapSig D Γ
   | .drop d => d
   | k => .cut .unit (Split.allRight Γ) k
 
-private theorem unitEval (k : Consumer HeapSig .eff .one D Γ) (ρ : Env HeapSig Γ) :
-    (unitCut k).eval ρ = k.eval ρ () := by
+private theorem unitEval (k : Consumer HeapSig .one D Γ) (ρ : Env HeapVal Γ) :
+    (unitCut k).eval HeapModel.toModel ρ = k.eval HeapModel.toModel ρ () := by
   cases k with
   | drop => rfl
   | covar | muTilde | dup =>
@@ -180,41 +180,41 @@ private theorem unitEval (k : Consumer HeapSig .eff .one D Γ) (ρ : Env HeapSig
 occurrence split and unit continuation. -/
 abbrev StoreRule :=
   {A : Ty Unit} → {Γ Ξ Θ D : Ctx Unit} → Producer HeapSig (.tensor Key A) Γ →
-    Split Γ Ξ Θ → Consumer HeapSig .eff .one D Ξ → Command HeapSig .eff D Θ
+    Split Γ Ξ Θ → Consumer HeapSig .one D Ξ → Command HeapSig D Θ
 
-def write : StoreRule := fun p w k => .perform HeapOp.store p w k
+def write : StoreRule := fun p w k => .perform HeapEff.store p w k
 
 def skip : StoreRule := fun p w k => .cut p w (.drop (unitCut k))
 
 /-- The first store has a runtime payload. Deleting it leaves the exact
 residual request tree, including all enclosing handlers. -/
-structure Site (d : Command HeapSig .eff D Γ) where
-  plug : StoreRule → Command HeapSig .eff D Γ
+structure Site (d : Command HeapSig D Γ) where
+  plug : StoreRule → Command HeapSig D Γ
   rebuild : plug write = d
-  operands : Env HeapSig Γ → Nat × Cell
+  operands : Env HeapVal Γ → Nat × Cell
   starts : ∀ ρ, let x := operands ρ
-    d.eval ρ = Free.request (C := Eff HeapSig)
-      ⟨HeapOp.store (A := x.2.1), (x.1, x.2.2)⟩ (fun _ => (plug skip).eval ρ)
+    d.eval HeapModel.toModel ρ = Free.request (C := Eff HeapSig HeapVal)
+      ⟨HeapEff.store (A := x.2.1), (x.1, x.2.2)⟩ (fun _ => (plug skip).eval HeapModel.toModel ρ)
 
-variable {d : Command HeapSig .eff D Γ}
+variable {d : Command HeapSig D Γ}
 
 def Site.replacement (s : Site d) := s.plug skip
 
 def Site.factor (s : Site d) : Hole.Factor s.plug d := ⟨write, s.rebuild⟩
 
 private def root (p : Producer HeapSig (.tensor Key A) Γ) (w : Split Γ Ξ Θ)
-    (k : Consumer HeapSig .eff .one D Ξ) :
-    Site (.perform HeapOp.store p w k) where
+    (k : Consumer HeapSig .one D Ξ) :
+    Site (.perform HeapEff.store p w k) where
   plug := fun rule => rule p w k
   rebuild := rfl
-  operands ρ := let v := p.run (w.partition ρ).1; (v.1, ⟨A, v.2⟩)
+  operands ρ := let v := p.eval HeapModel.toModel (w.partition ρ).1; (v.1, ⟨A, v.2⟩)
   starts ρ := by
     dsimp only [skip, Command.eval, Consumer.eval]
     rw [unitEval]
     rfl
 
-private def underJoin {body : Command HeapSig .eff (A :: D) Γ}
-    (w : Split Γ Ξ Θ) (k : Consumer HeapSig .eff A D Ξ) (s : Site body) :
+private def underJoin {body : Command HeapSig (A :: D) Γ}
+    (w : Split Γ Ξ Θ) (k : Consumer HeapSig A D Ξ) (s : Site body) :
     Site (.join body w k) where
   plug := fun rule => .join (s.plug rule) w k
   rebuild := congrArg (fun child => Command.join child w k) s.rebuild
@@ -225,39 +225,35 @@ private def underJoin {body : Command HeapSig .eff (A :: D) Γ}
     rfl
 
 /-- A reused address can feed both stores through a single open input. -/
-private def underDup {body : Command HeapSig .eff D (A :: A :: Ξ)}
+private def underDup {body : Command HeapSig D (A :: A :: Ξ)}
     (p : Producer HeapSig A Γ) (w : Split Γ Ξ Θ) (s : Site body) :
     Site (.cut p w (.dup body)) where
   plug := fun rule => .cut p w (.dup (s.plug rule))
   rebuild := congrArg (fun child => Command.cut p w (.dup child)) s.rebuild
   operands ρ :=
     let r := w.partition ρ
-    let v := p.run r.1
+    let v := p.eval HeapModel.toModel r.1
     s.operands ⟨v, v, r.2⟩
   starts ρ :=
     let r := w.partition ρ
-    let v := p.run r.1
+    let v := p.eval HeapModel.toModel r.1
     s.starts ⟨v, v, r.2⟩
 
--- Vary the mode during structural recursion. The equality erases.
 set_option backward.match.sparseCases false in
-private def scan : {m : Mode} → {D Γ : Ctx Unit} → (d : Command HeapSig m D Γ) →
-    (e : m = .eff) → Option (Site (e ▸ d))
-  | _, _, _, .perform HeapOp.store p w k, _ => some (root p w k)
-  | _, _, _, .cut p w (.dup body), rfl => (scan body rfl).map (underDup p w)
-  | _, _, _, .join body w k, rfl => (scan body rfl).map (underJoin w k)
-  | _, _, _, _, _ => none
-
 /-- Follow joins and explicit sharing, retaining handlers for the obligation.
 An initial load or publication ends this search. -/
-def find (d : Command HeapSig .eff D Γ) := scan d rfl
+def find : {D Γ : Ctx Unit} → (d : Command HeapSig D Γ) → Option (Site d)
+  | _, _, .perform HeapEff.store p w k => some (root p w k)
+  | _, _, .cut p w (.dup body) => (find body).map (underDup p w)
+  | _, _, .join body w k => (find body).map (underJoin w k)
+  | _, _, _ => none
 
-theorem Site.lower (s : Site d) (ρ : Env HeapSig Γ) :
+theorem Site.lower (s : Site d) (ρ : Env HeapVal Γ) :
     let x := s.operands ρ
     d.lower ρ = Free.request (C := Heap.container Nat Cell)
       (.store x.1 x.2) (fun _ => s.replacement.lower ρ) := by
   unfold Command.lower
-  rw [s.starts, lowerRequests]
+  rw [s.starts]
   rfl
 
 variable {input : I → Input Γ} {observe : Out D → O} {p : Program D input}
@@ -328,7 +324,7 @@ def alternatives (p : Program D input) :
 
 def select (p : Program D input) (found : Option (Site p.val))
     (check : Option (Decidable (obligation input observe found)))
-    (cost : Command HeapSig .eff D Γ → Nat) :=
+    (cost : Command HeapSig D Γ → Nat) :=
   Candidate.choose (fun c => cost c.val) (alternatives input observe p found check)
 
 end Selection
@@ -355,7 +351,7 @@ is dropped. -/
       (fun _ => Unit) ((p.val.lower (input i).env).thread (input i).whole) :=
   Heap.avoids _ (input i).split (rejoin p i).1.property
 
-variable (cost : Command HeapSig .eff D Γ → Nat) (pool : List (Candidate (tests input observe) p))
+variable (cost : Command HeapSig D Γ → Nat) (pool : List (Candidate (tests input observe) p))
   (i : I) (Q : O → Type v) (receipt : Q ((tests input observe).observe i p))
 
 /-- Install the transported receipt at the end of the winner's own access proof. -/

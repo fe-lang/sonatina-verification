@@ -5,11 +5,12 @@ The symmetry proof is erased. The certified phase times building the candidate t
 
 set_option autoImplicit false
 open Sonatina.Sequent Sonatina.Sequent.Exchange
+open Structural
 
 private abbrev Tag : Ty Structural.Base := .sum .one .one
-private abbrev Term := Command Structural .pure [Pair Tag] [Tag, Tag]
-private abbrev Sibling := Consumer Structural .pure .one [Pair Tag] [Tag, Tag]
-private abbrev Hit := (d : Term) × Site d
+private abbrev Term := Command Structural [Pair Tag] [Tag, Tag]
+private abbrev Sibling := Consumer Structural .one [Pair Tag] [Tag, Tag]
+private abbrev Hit := (d : Term) × Site valBase d
 
 private def terminal : Term :=
   .cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) (swap Tag)
@@ -17,17 +18,19 @@ private def terminal : Term :=
 private def branch (left : Sibling) (right : Term) : Term :=
   .cut (.inr .unit) (.right (.right .nil)) (.caseSum left (.drop right))
 
-private def wrap (x : Term) : Term := .cut (.mu x) (.left (.left .nil)) (.covar .here)
+private def wrap (x : Term) : Term :=
+  .join (.cut .unit .nil (.covar .here)) (.right (.right .nil)) (.drop x)
 
-private def bit : Val Structural Tag → Nat
+private def bit : Val valBase Tag → Nat
   | .inl _ => 0
   | .inr _ => 1
 
-private def observe (xy : Val Structural (Pair Tag)) := bit xy.1 + bit xy.2
-private def admit (_ : Env Structural [Tag, Tag]) := True
+private def observe (xy : Val valBase (Pair Tag)) := bit xy.1 + bit xy.2
+private def admit (_ : Env valBase [Tag, Tag]) := True
 
 private def certified (x : Hit) : Term :=
-  (x.2.certify admit observe (x.2.symmetric admit observe fun _ => Nat.add_comm _ _)).term
+  (x.2.certify valBase pureOp noEff admit observe
+    (x.2.symmetric valBase pureOp noEff admit observe fun _ => Nat.add_comm _ _)).term
 
 /-- Trace pointer misses only. The native runner expects one deliberate miss per fixture. -/
 @[noinline] private def track (label : String) (x y : Sibling) : Bool :=
@@ -65,14 +68,14 @@ private def trial (depth size : Nat) : IO Unit := do
   let rebuilt ← stage s!"{label} plug" (fun x => x.2.plug (.covar .here)) sites
   let terms ← stage s!"{label} certify" certified sites
   let answer := fun x : Term =>
-    let xy := x.run ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩
+    let xy := Structural.run x ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩
     (bit xy.1, bit xy.2)
   unless answer d == (1, 0) do throw (IO.userError "expected exchange")
   -- Exercise selection outside the timed phases, charging for a remaining exchange.
   let found := find d
-  let proof := bySymmetry admit observe (fun _ => Nat.add_comm _ _) found
-  let chosen := select admit observe found (some (.isTrue proof))
-    (fun t => if (find t).isSome then 1 else 0)
+  let proof := bySymmetry valBase pureOp noEff admit observe (fun _ => Nat.add_comm _ _) found
+  let chosen := select valBase pureOp noEff admit observe found (some (.isTrue proof))
+    (fun t => if (find (V := valBase) t).isSome then 1 else 0)
   for t in (rebuilt ++ terms).push chosen.winner.term do
     unless answer t == (0, 1) && checkArms left depth t do
       throw (IO.userError "incorrect replacement")

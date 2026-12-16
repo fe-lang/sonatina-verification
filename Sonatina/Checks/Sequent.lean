@@ -24,11 +24,11 @@ def second (A : Ty Structural.Base) : Order A := .right (.left .nil)
 
 def connect (A : Ty Structural.Base) : Split [A, A] [] [A, A] := .left (.left .nil)
 
-def send (s : Order A) : Command Structural .pure [.tensor A A] [A, A] :=
+def send (s : Order A) : Command Structural [.tensor A A] [A, A] :=
   .cut (.pair .var s .var) (connect A) (.covar .here)
 
 /-- The first split orders the inputs, the second orders the bound fields. -/
-def program (w s : Order A) : Command Structural .pure [.tensor A A] [A, A] :=
+def program (w s : Order A) : Command Structural [.tensor A A] [A, A] :=
   .cut (.pair .var w .var) (connect A) (.split (send s))
 
 local infixr:65 " ∗ " => PRSA.Star
@@ -62,7 +62,7 @@ private theorem composed (s r : Order A) (e : env s = two s)
   let fields := (congrArg (inner s) (one A)).trans pairStep
   let inside := fun d : (Sub Structural [A] ∗ Sub Structural [A]) [A, A] =>
     pair (A := A) (B := A) ⟨Producer.var.subst d.px, d.sep, Producer.var.subst d.qx⟩
-  let k : Consumer Structural .pure (.tensor A A) [.tensor A A] [] := .covar .here
+  let k : Consumer Structural (.tensor A A) [.tensor A A] [] := .covar .here
   let applyCut := fun d : (Sub Structural [A, A] ∗ Sub Structural []) [A, A] =>
     Command.cut ((Producer.pair .var (second A) .var).subst d.px) d.sep (k.subst d.qx)
   (congrArg applyCut whole).trans
@@ -76,95 +76,106 @@ theorem twice : (program (second A) (second A)).reduce = send (first A) :=
 
 abbrev Tag : Ty Structural.Base := .sum .one .one
 
-private def sample : Env Structural [Tag, Tag] := ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩
+private def sample : Env Structural.valBase [Tag, Tag] := ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩
 
-theorem wrongOrder (h : (program (first Tag) (second Tag)).reduce.run sample =
-    (send (first Tag)).run sample) : False :=
+theorem wrongOrder (h : Structural.run (program (first Tag) (second Tag)).reduce sample =
+    Structural.run (send (first Tag)) sample) : False :=
   let d := program (first Tag) (second Tag)
-  let e : (Sum.inr () : Val Structural Tag) = Sum.inl () :=
-    congrArg Prod.fst ((d.reduceSound sample).trans h)
+  let e : (Sum.inr () : Val Structural.valBase Tag) = Sum.inl () :=
+    congrArg Prod.fst ((congrArg ExitVal.get (d.reduceSound Structural.model sample)).trans h)
   nomatch e
 
 end Exchange
 
-private def forward (A : Ty Structural.Base) : Command Structural .pure [A] [A] :=
+private def forward (A : Ty Structural.Base) : Command Structural [A] [A] :=
   .cut .var (.left .nil) (.covar .here)
 
-/-- Activate both sides of a cut, passing the input through μ and μ̃. -/
-def activated (A : Ty Structural.Base) : Command Structural .pure [A] [A] :=
-  .cut (.mu (forward A)) (.left .nil) (.muTilde (forward A))
+/-- Bind the first command’s exit and activate its receiving command. -/
+def activated (A : Ty Structural.Base) : Command Structural [A] [A] :=
+  .join ((forward A).route (Route.head A [A])) (.left .nil) (.muTilde (forward A))
 
-theorem activatedRun (x : Val Structural A) : (activated A).run ⟨x, ⟨⟩⟩ = x := rfl
+theorem activatedRun (x : Val Structural.valBase A) : Structural.run (activated A) ⟨x, ⟨⟩⟩ = x := rfl
 
 namespace Nested
 
 abbrev Triple (A : Ty Structural.Base) := Ty.tensor A (.tensor A A)
 
 private def sourcePair (A : Ty Structural.Base) : Producer Structural (.tensor A A) [A, A] :=
-  .pair (.mu (forward A)) (Exchange.first A) (.mu (forward A))
+  .pair .var (Exchange.first A) .var
 
 private def route (A : Ty Structural.Base) : Split [A, A] [A] [A, A, A] := .left (.left (.right .nil))
 
 /-- Split the outer pair into u and v, retaining z. Substitution passes
-v under μ and u under μ̃ and a second split. -/
-private def receive (A : Ty Structural.Base) : Consumer Structural .pure (.tensor A A) [Triple A] [A] :=
+v through a join and u under μ̃ and a second split. -/
+private def receive (A : Ty Structural.Base) : Consumer Structural (.tensor A A) [Triple A] [A] :=
   let pairOfVars : Producer Structural (.tensor A A) [A, A] := .pair .var (Exchange.first A) .var
   -- Return (a,(b,u)) in the context a,b,u.
-  let finish : Command Structural .pure [Triple A] [A, A, A] :=
+  let finish : Command Structural [Triple A] [A, A, A] :=
     .cut (.pair .var (.left (.right (.right .nil))) pairOfVars)
       (.left (.left (.left .nil))) (.covar .here)
   -- ⟨(t,z) | split (a,b). finish⟩ in the context t,u,z.
-  let body : Command Structural .pure [Triple A] [A, A, A] :=
+  let body : Command Structural [Triple A] [A, A, A] :=
     .cut pairOfVars (.left (.right (.left .nil))) (.split finish)
-  .split (.cut (.mu (forward A)) (.right (.left (.right .nil))) (.muTilde body))
+  .split (.join ((forward A).route (Route.head A [Triple A])) (.right (.left (.right .nil))) (.muTilde body))
 
-def program (A : Ty Structural.Base) : Command Structural .pure [Triple A] [A, A, A] :=
+def program (A : Ty Structural.Base) : Command Structural [Triple A] [A, A, A] :=
   .cut (sourcePair A) (route A) (receive A)
 
-theorem run (x y z : Val Structural A) : (program A).run ⟨x, y, z, ⟨⟩⟩ = (y, z, x) := rfl
+theorem run (x y z : Val Structural.valBase A) : Structural.run (program A) ⟨x, y, z, ⟨⟩⟩ = (y, z, x) := rfl
 
-theorem runReduced (x y z : Val Structural A) : (program A).reduce.run ⟨x, y, z, ⟨⟩⟩ = (y, z, x) :=
-  ((program A).reduceSound _).symm.trans (run x y z)
+theorem runReduced (x y z : Val Structural.valBase A) : Structural.run (program A).reduce ⟨x, y, z, ⟨⟩⟩ = (y, z, x) :=
+  (congrArg ExitVal.get ((program A).reduceSound Structural.model ⟨x, y, z, ⟨⟩⟩)).symm.trans (run x y z)
 
 /-- One admission checks the first field, another the last, at the same input. -/
-def fields (A : Ty Structural.Base) : Container.DepPoly (interaction Structural (Triple A) [A, A, A]) where
+def fields (A : Ty Structural.Base) : Container.DepPoly (interaction Structural.valBase [Triple A] [A, A, A]) where
   Pre _ := Bool
-  Post ρ first out := PLift (if first then out.1 = ρ.2.1 else out.2.2 = ρ.1)
+  Post ρ first out := PLift (if first then out.get.1 = ρ.2.1 else out.get.2.2 = ρ.1)
 
 -- The producer's contract mentions x and y alone. The consumer must handle
 -- every pair satisfying it while retaining z.
-private def ordered (A : Ty Structural.Base) : Container.DepPoly (interaction Structural (.tensor A A) [A, A]) where
+private def ordered (A : Ty Structural.Base) : Container.DepPoly (valueInteraction Structural.valBase (.tensor A A) [A, A]) where
   Pre _ := Unit
   Post ρ _ xy := PLift (xy = (ρ.1, ρ.2.1))
 
-private def accepts (A : Ty Structural.Base) : (receive A).Accepts (route A) (ordered A) (fields A) :=
+private def accepts (A : Ty Structural.Base) :
+    (receive A).Accepts Structural.valBase Structural.pureOp ((receive A).pureOf Structural.noEff)
+      (route A) (ordered A) (fields A) :=
   fun _ first => ⟨(), fun _ same => by cases same.down; cases first <;> exact ⟨rfl⟩⟩
 
-def verified (A : Ty Structural.Base) : Container.Evidence (fields A) (program A).run :=
-  (sourcePair A).verifyCut (route A) (receive A)
+def verified (A : Ty Structural.Base) : Container.Evidence (fields A)
+    (fun ρ => Command.runPure (L := Structural) Structural.valBase Structural.pureOp
+      (program A) ((program A).pureOf Structural.noEff) ρ) :=
+  Producer.verifyCut (L := Structural) (D := [Triple A]) Structural.valBase Structural.pureOp
+    (sourcePair A) (route A) (receive A)
+    ((receive A).pureOf Structural.noEff)
     (P := ordered A) (S := fields A) (fun _ _ => ⟨rfl⟩) (accepts A)
 
 open Exchange (Tag)
 
-private def eitherOrder : Container.DepPoly (interaction Structural (.tensor Tag Tag) [Tag, Tag]) where
+private def eitherOrder : Container.DepPoly (valueInteraction Structural.valBase (.tensor Tag Tag) [Tag, Tag]) where
   Pre _ := Unit
   Post ρ _ xy := Sum (PLift (xy = (ρ.1, ρ.2.1))) (PLift (xy = (ρ.2.1, ρ.1)))
 
 /-- The producer also meets this weaker contract. It lets the consumer
 receive the tags in reverse order and deliver the wrong first field. -/
-def tooWeak : Container.Evidence eitherOrder (sourcePair Tag).run ×
-    PLift ((receive Tag).Accepts (route Tag) eitherOrder (fields Tag) → False) :=
+def tooWeak : Container.Evidence eitherOrder ((sourcePair Tag).evalVal Structural.valBase Structural.pureOp) ×
+    PLift ((receive Tag).Accepts Structural.valBase Structural.pureOp
+      ((receive Tag).pureOf Structural.noEff) (route Tag) eitherOrder (fields Tag) → False) :=
   ⟨fun _ _ => .inl ⟨rfl⟩, ⟨fun accept =>
-    let ρ : Env Structural [Tag, Tag, Tag] := ⟨Sum.inl (), Sum.inr (), Sum.inl (), ⟨⟩⟩
-    let e : (Sum.inl () : Val Structural Tag) = Sum.inr () :=
+    let ρ : Env Structural.valBase [Tag, Tag, Tag] := ⟨Sum.inl (), Sum.inr (), Sum.inl (), ⟨⟩⟩
+    let e : (Sum.inl () : Val Structural.valBase Tag) = Sum.inr () :=
       ((accept ρ true).decode (Sum.inr (), Sum.inl ()) (.inr ⟨rfl⟩)).down
     nomatch e⟩⟩
 
-def reduced (A : Ty Structural.Base) : Container.Evidence (fields A) (program A).reduce.run :=
-  (program A).reduceVerified (verified A)
+def reduced (A : Ty Structural.Base) : Container.Evidence (fields A)
+    (fun ρ => Command.runPure (L := Structural) Structural.valBase Structural.pureOp
+      (program A).reduce ((program A).reduce.pureOf Structural.noEff) ρ) :=
+  Command.reduceVerified (L := Structural) (S := fields A) Structural.valBase Structural.pureOp
+    (program A) ((program A).pureOf Structural.noEff)
+    ((program A).reduce.pureOf Structural.noEff) (verified A)
 
-theorem checked (x y z : Val Structural A) :
-    let out := (program A).reduce.run ⟨x, y, z, ⟨⟩⟩
+theorem checked (x y z : Val Structural.valBase A) :
+    let out := Structural.run (program A).reduce ⟨x, y, z, ⟨⟩⟩
     (out.1 = y) ∧ (out.2.2 = x) :=
   ⟨(reduced A ⟨x, y, z, ⟨⟩⟩ true).down, (reduced A ⟨x, y, z, ⟨⟩⟩ false).down⟩
 
@@ -173,35 +184,35 @@ end Nested
 /-- The chosen consumer receives the entire payload under the original split. -/
 theorem selectArms {B R : Ty Structural.Base} {Γ Δ Θ : Ctx Structural.Base}
     (p : Producer Structural A Γ) (q : Producer Structural B Γ) (w : Split Γ Δ Θ)
-    (l : Consumer Structural .pure A [R] Δ) (r : Consumer Structural .pure B [R] Δ) :
+    (l : Consumer Structural A [R] Δ) (r : Consumer Structural B [R] Δ) :
     ((Command.cut (.inl p) w (.caseSum l r)).reduce = .cut p w l) ∧
     ((Command.cut (.inr q) w (.caseSum l r)).reduce = .cut q w r) :=
   ⟨rfl, rfl⟩
 
 /-- Discharging unit leaves both inputs of the surviving command in place. -/
-theorem dropUnit {B R : Ty Structural.Base} (d : Command Structural .pure [R] [A, B]) :
+theorem dropUnit {B R : Ty Structural.Base} (d : Command Structural [R] [A, B]) :
     (Command.cut .unit (.right (.right .nil)) (.drop d)).reduce = d :=
   rfl
 
 /-- Even when the payload type occurs several times, the cut delivers
 to the exact occurrence selected by the covariable. -/
-theorem cutRetainsExit {D : Ctx Structural.Base} (i : Elem A D) (x : Val Structural A) :
-    (Command.cut .var (.left .nil) (.covar i) : Command Structural .pure D [A]).eval ⟨x, ⟨⟩⟩ =
-      (⟨i, x⟩ : ExitVal Structural D) := rfl
+theorem cutRetainsExit {D : Ctx Structural.Base} (i : Elem A D) (x : Val Structural.valBase A) :
+    (Command.cut .var (.left .nil) (.covar i) : Command Structural D [A]).eval Structural.model.toModel ⟨x, ⟨⟩⟩ =
+      ExitVal.inject i x := rfl
 
 /-- After substituting an arbitrary computation, publish one copy and
 return the other. The request tree contains exactly one publication. -/
-theorem dupComputed {X Y : Ty Unit} (p : Producer HeapSig Y [X]) (ρ : Env HeapSig [X]) :
-    let d : Command HeapSig .eff [Y] [Y] :=
+theorem dupComputed {X Y : Ty Unit} (p : Producer HeapSig Y [X]) (ρ : Env HeapVal [X]) :
+    let d : Command HeapSig [Y] [Y] :=
       .cut .var (.left .nil) (.dup
-        (.perform HeapOp.publish .var (.left (.right .nil))
+        (.perform HeapEff.publish .var (.left (.right .nil))
           (.drop (.cut .var (.left .nil) (.covar .here)))))
     let s : Sub HeapSig [Y] [X] := ⟨p, .left .nil, Sub.identity []⟩
-    let v := p.run ρ
-    Container.Free.Agreement ((d.subst s).eval ρ)
-      (.request ⟨HeapOp.publish (A := Y), v⟩ (fun _ => .pure ⟨.here, v⟩)) := by
+    let v := p.eval HeapModel.toModel ρ
+    Container.Free.Agreement ((d.subst s).eval HeapModel.toModel ρ)
+      (.request ⟨HeapEff.publish (A := Y), v⟩ (fun _ => .pure (Sum.inl v))) := by
   intro d s v
-  exact Container.Free.Agreement.symm (d.evalSubst s ρ)
+  exact Container.Free.Agreement.symm (d.evalSubst HeapModel s ρ)
 
 namespace Join
 
@@ -209,29 +220,29 @@ private abbrev Tag : Ty HeapSig.Base := .sum .one .one
 
 /-- Both arms forward the same payload. The right arm targets the second
 outer exit, skipping the local handler and the first outer exit. -/
-private def body : Command HeapSig .eff [Tag, Tag, Tag] [Key, Tag, Tag] :=
-  .perform HeapOp.store (.pair .var (.left .nil) .unit) (.left (.right (.right .nil))) (.drop
-    (.perform HeapOp.publish .unit (.right (.right .nil)) (.drop
+private def body : Command HeapSig [Tag, Tag, Tag] [Key, Tag, Tag] :=
+  .perform HeapEff.store (.pair .var (.left .nil) .unit) (.left (.right (.right .nil))) (.drop
+    (.perform HeapEff.publish .unit (.right (.right .nil)) (.drop
       (.cut .var (.left (.right .nil)) (.caseSum
         (.drop (.cut .var (.left .nil) (.covar .here)))
         (.drop (.cut .var (.left .nil) (.covar (.there (.there .here))))))))))
 
 /-- Store the received payload and publish the input retained by the join. -/
-private def handler : Command HeapSig .eff [Tag, Tag] [Tag, Key, Tag] :=
-  .perform HeapOp.store (.pair .var (.right (.left .nil)) .var) (.left (.left (.right .nil))) (.drop
-    (.perform HeapOp.publish .var (.left .nil) (.drop (.cut (.inl .unit) .nil (.covar .here)))))
+private def handler : Command HeapSig [Tag, Tag] [Tag, Key, Tag] :=
+  .perform HeapEff.store (.pair .var (.right (.left .nil)) .var) (.left (.left (.right .nil))) (.drop
+    (.perform HeapEff.publish .var (.left .nil) (.drop (.cut (.inl .unit) .nil (.covar .here)))))
 
 /-- Both stores use the same runtime key. The join retains one copy for the handler. -/
-def program : Command HeapSig .eff [Tag, Tag] [Key, Tag, Tag, Tag] :=
+def program : Command HeapSig [Tag, Tag] [Key, Tag, Tag, Tag] :=
   .cut .var (.left (.right (.right (.right .nil)))) (.dup
     (.join body (.left (.right (.left (.left (.right .nil))))) (.muTilde handler)))
 
 theorem handles {h : Heap Nat Cell} {k : Nat} {c : Cell} (owns : h k = some c)
-    (x y : Val HeapSig Tag) :
+    (x y : Val HeapVal Tag) :
     Heap.machine.run (program.lower ⟨k, Sum.inl (), x, y, ⟨⟩⟩) h =
-      .inr ((⟨.here, Sum.inl ()⟩, [⟨.one, ()⟩, ⟨Tag, y⟩]), (h.set k ⟨.one, ()⟩).set k ⟨Tag, x⟩) := by
-  let out : ExitVal HeapSig [Tag, Tag] × List Cell :=
-    (⟨.here, Sum.inl ()⟩, [⟨.one, ()⟩, ⟨Tag, y⟩])
+      .inr ((Sum.inl (Sum.inl ()), [⟨.one, ()⟩, ⟨Tag, y⟩]), (h.set k ⟨.one, ()⟩).set k ⟨Tag, x⟩) := by
+  let out : ExitVal HeapVal [Tag, Tag] × List Cell :=
+    (Sum.inl (Sum.inl ()), [⟨.one, ()⟩, ⟨Tag, y⟩])
   let next := h.set k ⟨.one, ()⟩
   change Heap.afterStore (fun _ => .request (.store k ⟨Tag, x⟩) fun _ => .pure out) (h k) next = _
   rw [owns]
@@ -240,51 +251,329 @@ theorem handles {h : Heap Nat Cell} {k : Nat} {c : Cell} (owns : h k = some c)
   rfl
 
 theorem bypasses {h : Heap Nat Cell} {k : Nat} {c : Cell} (owns : h k = some c)
-    (x y : Val HeapSig Tag) :
+    (x y : Val HeapVal Tag) :
     Heap.machine.run (program.lower ⟨k, Sum.inr (), x, y, ⟨⟩⟩) h =
-      .inr ((⟨.there .here, x⟩, [⟨.one, ()⟩]), h.set k ⟨.one, ()⟩) := by
-  let out : ExitVal HeapSig [Tag, Tag] × List Cell := (⟨.there .here, x⟩, [⟨.one, ()⟩])
+      .inr ((Sum.inr (Sum.inl x), [⟨.one, ()⟩]), h.set k ⟨.one, ()⟩) := by
+  let out : ExitVal HeapVal [Tag, Tag] × List Cell := (Sum.inr (Sum.inl x), [⟨.one, ()⟩])
   change Heap.afterStore (fun _ => .pure out) (h k) (h.set k ⟨.one, ()⟩) = _
   rw [owns]
   rfl
 
 /-- Publish once and jump straight to the second handler. -/
-private def jump : Command HeapSig .eff [Tag, Tag, Tag] [Tag] :=
-  .perform HeapOp.publish .unit (.right .nil)
+private def jump : Command HeapSig [Tag, Tag, Tag] [Tag] :=
+  .perform HeapEff.publish .unit (.right .nil)
     (.drop (.cut .var (.left .nil) (.covar (.there .here))))
 
-private def save : Consumer HeapSig .eff Tag [Tag] [Key] :=
-  .muTilde (.perform HeapOp.store (.pair .var (.right (.left .nil)) .var) (.left (.left .nil))
+private def save : Consumer HeapSig Tag [Tag] [Key] :=
+  .muTilde (.perform HeapEff.store (.pair .var (.right (.left .nil)) .var) (.left (.left .nil))
     (.drop (.cut (.inr .unit) .nil (.covar .here))))
 
-def nested : Command HeapSig .eff [Tag] [Key, Tag, Key, Tag] :=
+def nested : Command HeapSig [Tag] [Key, Tag, Key, Tag] :=
   .join (.join jump (.right (.left (.right .nil))) (.muTilde handler))
     (.left (.left (.right (.left .nil)))) save
 
 /-- The first and last inputs belong to the skipped handler. The second
 handler must receive the middle key even though both keys have type Key. -/
-def packed : Command HeapSig .eff [Tag] [Key, Tag, Key, Tag] :=
+def packed : Command HeapSig [Tag] [Key, Tag, Key, Tag] :=
   .join (jump.route Route.pack) (.right (.left (.right (.right .nil))))
     ((Consumer.muTilde handler).cascade (.left (.right (.left .nil))) save)
 
-theorem reassociate (ρ : Env HeapSig [Key, Tag, Key, Tag]) :
-    Agree HeapSig .eff (nested.eval ρ) (packed.eval ρ) :=
-  jump.joinAssoc (.right (.left (.right .nil))) (.muTilde handler)
+theorem reassociate (ρ : Env HeapVal [Key, Tag, Key, Tag]) :
+    HeapModel.Rel (nested.eval HeapModel.toModel ρ) (packed.eval HeapModel.toModel ρ) :=
+  jump.joinAssoc HeapModel (.right (.left (.right .nil))) (.muTilde handler)
     (.left (.left (.right (.left .nil)))) save ρ
 
 /-- Only the live key needs to exist. Executing the skipped handler would
 trap on an absent key or append its retained tag to the publication log. -/
 theorem directJump {h : Heap Nat Cell} {k : Nat} {c : Cell} (owns : h k = some c)
-    (unused : Nat) (x y : Val HeapSig Tag) :
-    let ρ : Env HeapSig [Key, Tag, Key, Tag] := ⟨unused, x, k, y, ⟨⟩⟩
-    let out : ExitVal HeapSig [Tag] × List Cell := (⟨.here, Sum.inr ()⟩, [⟨.one, ()⟩])
+    (unused : Nat) (x y : Val HeapVal Tag) :
+    let ρ : Env HeapVal [Key, Tag, Key, Tag] := ⟨unused, x, k, y, ⟨⟩⟩
+    let out : ExitVal HeapVal [Tag] × List Cell := (Sum.inl (Sum.inr ()), [⟨.one, ()⟩])
     Heap.machine.run (nested.lower ρ) h = .inr (out, h.set k ⟨Tag, x⟩) ∧
       Heap.machine.run (packed.lower ρ) h = .inr (out, h.set k ⟨Tag, x⟩) := by
   intro ρ out
   have run : Heap.afterStore (fun _ => .pure out) (h k) (h.set k ⟨Tag, x⟩) =
       .inr (out, h.set k ⟨Tag, x⟩) := by rw [owns]; rfl
-  exact ⟨run, run⟩
+  have same : Heap.machine.run (nested.lower ρ) h = Heap.machine.run (packed.lower ρ) h :=
+    Container.Machine.runCongr (Command.lowerAgreement (reassociate ρ)) (fun _ => rfl) h
+  exact ⟨run, same.symm.trans run⟩
 
 end Join
 
 end Sonatina.Checks
+
+namespace Sonatina.Checks
+open Prelude Sonatina.Binding Sonatina.Sequent
+
+namespace Sharing56
+
+/- Alan C. Lawrence, Optimizing Compilation with the Value State Dependence Graph
+(UCAM-CL-TR-705, 2007), Fig. 5.6. The symbols need no algebraic laws. -/
+variable {L : Sig} {T : Ty L.Base} (f g g' h : L.Pure T T)
+
+private abbrev Flag (L : Sig) : Ty L.Base := .sum .one .one
+
+private def full : Consumer L .one [T] [T] :=
+  .drop (.cut (.prim f (.prim g (.prim h .var))) (.left .nil) (.covar .here))
+
+def unshared : Command L [T] [T, Flag L] :=
+  .cut .var (.right (.left .nil)) (.caseSum (full f g h) (full f g' h))
+
+private def arm : Consumer L .one [T, T] [T] :=
+  .drop (.cut (.prim g .var) (.left .nil) (.covar .here))
+
+private def finish : Consumer L T [T] [] :=
+  .muTilde (.cut (.prim f .var) (.left .nil) (.covar .here))
+
+/-- One evaluation of h feeds the case. Both arms resume at the same f. -/
+def shared : Command L [T] [T, Flag L] :=
+  .join (.cut (.prim h .var) (.left (.right .nil))
+    (.muTilde (.cut .var (.right (.left .nil)) (.caseSum (arm g) (arm g')))))
+    (.left (.left .nil)) (finish f)
+
+private def middle : Consumer L .one [T, T] [T] :=
+  (arm g).sinkPure (.prim h .var) (.left .nil)
+
+theorem figure56 (M : LawfulModel L) (ρ : Env M.ValBase [T, Flag L]) :
+    M.Rel ((unshared f g g' h).eval M.toModel ρ) ((shared f g g' h).eval M.toModel ρ) := by
+  have tail := Command.factorJoin M (.var (A := Flag L)) (.right (.left .nil))
+    (middle g h) (middle g' h) (.left .nil) (finish f) ρ
+  refine M.trans ?_ (M.trans tail ?_)
+  · rcases ρ with ⟨x, (flag | flag), _⟩
+    · exact Command.tailPeel M f (.prim g (.prim h .var)) (.left .nil)
+        (.covar (.here (xs := []))) ⟨x, ⟨⟩⟩
+    · exact Command.tailPeel M f (.prim g' (.prim h .var)) (.left .nil)
+        (.covar (.here (xs := []))) ⟨x, ⟨⟩⟩
+  · exact M.bindCongr (M.symm (Command.cutCase M (.prim h .var) (.left (.right .nil))
+      .var (.left .nil) (arm g) (arm g') ρ)) (fun _ => M.refl _)
+
+end Sharing56
+
+namespace Regions
+
+private abbrev Word : Ty Unit := .base ()
+
+private inductive Exchange : Ty Unit → Ty Unit → Type where
+  | left : Exchange Word Word
+  | right : Exchange Word Word
+
+private inductive Arithmetic : Ty Unit → Ty Unit → Type where
+  | succ : Arithmetic Word Word
+  | twice : Arithmetic Word Word
+
+private abbrev L : Sig := ⟨Unit, Arithmetic, Exchange⟩
+private abbrev State := Nat × Nat
+private abbrev V : Unit → Type := fun _ => Nat
+
+private def exchange {A B : Ty Unit} {X : Type} (op : Exchange A B) :
+    Val V A → (Val V B → State → X × State) → State → X × State :=
+  match op with
+  | .left => fun x k s => k s.1 (x, s.2)
+  | .right => fun x k s => k s.2 (s.1, x)
+
+private def M : LawfulModel L where
+  ValBase := V
+  pureOp op := by
+    cases op
+    · exact Nat.succ
+    · exact fun n : Nat => n + n
+  Comp X := State → X × State
+  ret x s := (x, s)
+  bind x k s := k (x s).1 (x s).2
+  effOp := exchange
+  Rel x y := ∀ s, x s = y s
+  refl _ _ := rfl
+  symm h s := (h s).symm
+  trans h i s := (h s).trans (i s)
+  bindCongr h i s := by dsimp only; rw [h s]; exact i _ _
+  retBind _ _ _ := rfl
+  bindRet _ _ := rfl
+  bindAssoc _ _ _ _ := rfl
+  effOpCongr op _ _ _ h s := by cases op <;> exact h _ _
+  effOpBind op _ _ _ _ := by cases op <;> rfl
+
+/-- The two paths compute different answers on positive inputs. -/
+theorem arithmetic (x : Nat) (s : State) :
+    let d := Sharing56.shared (L := L) (T := Word)
+      Arithmetic.succ Arithmetic.succ Arithmetic.twice Arithmetic.succ
+    d.eval M.toModel ⟨x, .inl ⟨⟩, ⟨⟩⟩ s = (.inl (x + 3), s) ∧
+    d.eval M.toModel ⟨x, .inr ⟨⟩, ⟨⟩⟩ s = (.inl ((x + 1) + (x + 1) + 1), s) :=
+  let h := Sharing56.figure56 (L := L) (T := Word)
+    Arithmetic.succ Arithmetic.succ Arithmetic.twice Arithmetic.succ M
+  ⟨(h ⟨x, .inl ⟨⟩, ⟨⟩⟩ s).symm, (h ⟨x, .inr ⟨⟩, ⟨⟩⟩ s).symm⟩
+
+private theorem disjoint (x y : Nat) : M.Commutes Exchange.left x Exchange.right y :=
+  fun _ _ => rfl
+
+/-- Two writes to the same location are distinguishable even if both
+returned values are ignored. -/
+theorem alias : ¬ M.Commutes Exchange.left (0 : Nat) Exchange.left (1 : Nat) := by
+  intro h
+  have bad := h (fun _ _ => M.ret ()) ((0, 0) : State)
+  exact Nat.noConfusion (congrArg (fun z => z.2.1) bad)
+
+/-- Swapping disjoint cells still changes the first request in the free model. -/
+theorem traceOrder (x y : Nat) :
+    ¬ (LawfulModel.free L V M.pureOp).Commutes Exchange.left x Exchange.right y := by
+  intro comm
+  let tag : Request L V → Bool
+    | ⟨Exchange.left, _⟩ => false
+    | ⟨Exchange.right, _⟩ => true
+  have h := comm (X := Unit) (fun _ _ => .pure ())
+  have same := Container.Free.Agreement.reqShape (C := Eff L V) h
+  exact Bool.noConfusion (congrArg tag same)
+
+private abbrev Pair := Word.tensor Word
+private abbrev Tag := Word.sum Word
+private abbrev Exits := [Pair, Pair, Pair, Pair]
+
+private def fields (i : Elem Pair Exits) : Consumer L Word Exits [Word] :=
+  .muTilde (.cut (.pair .var (.right (.left .nil)) .var) (.left (.left .nil)) (.covar i))
+
+private def byRow : Command L Exits [Tag, Tag] :=
+  .cut .var (.left (.right .nil)) (.caseSum
+    (.muTilde (.cut .var (.right (.left .nil)) (.caseSum
+      (fields .here) (fields (.there .here)))))
+    (.muTilde (.cut .var (.right (.left .nil)) (.caseSum
+      (fields (.there (.there .here))) (fields (.there (.there (.there .here))))))))
+
+private def byColumn : Command L Exits [Tag, Tag] :=
+  .cut .var (.right (.left .nil)) (.caseSum
+    (.muTilde (.cut .var (.right (.left .nil)) (.caseSum
+      (fields .here).turn (fields (.there (.there .here))).turn)))
+    (.muTilde (.cut .var (.right (.left .nil)) (.caseSum
+      (fields (.there .here)).turn (fields (.there (.there (.there .here)))).turn))))
+
+/-- Four distinct exits distinguish both decisions. Each returns the row
+payload first, including when the column is tested first. -/
+theorem gamma (x y : Nat ⊕ Nat) (s : State) :
+    byRow.eval M.toModel ⟨x, y, ⟨⟩⟩ s = byColumn.eval M.toModel ⟨x, y, ⟨⟩⟩ s :=
+  Command.caseComm M .var (.left (.right .nil)) .var (.left .nil)
+    (fields .here) (fields (.there .here)) (fields (.there (.there .here)))
+    (fields (.there (.there (.there .here)))) ⟨x, y, ⟨⟩⟩ s
+
+private def keep : Command L [Word] [Word] := .cut .var (.left .nil) (.covar .here)
+
+private def changeLeft : Command L [Word] [Word] :=
+  .perform Exchange.left .var (.left .nil) (.covar .here)
+
+private def incr : Producer L Word [Word] := .prim Arithmetic.succ .var
+
+theorem discard (x y : Nat) (s : State) :
+    (Command.cut incr (.left (.right .nil)) (.drop keep)).eval M.toModel ⟨x, y, ⟨⟩⟩ s =
+      (.inl y, s) :=
+  Command.cutDrop M incr (.left (.right .nil)) keep ⟨x, y, ⟨⟩⟩ s
+
+/-- Entering the handler would overwrite the left region. -/
+theorem bypass (x y : Nat) (s : State) :
+    (Command.join (.cut .var (.left .nil) (.covar (.there .here))) (.left (.right .nil))
+      (.drop (A := Word) changeLeft)).eval M.toModel ⟨x, y, ⟨⟩⟩ s = (.inl x, s) :=
+  Command.joinBypass M .var .here (.left .nil) (.left (.right .nil))
+    (.drop (A := Word) changeLeft) ⟨x, y, ⟨⟩⟩ s
+
+theorem peel (x : Nat) (s : State) :
+    (changeLeft.subst ⟨incr, .left .nil, Sub.identity (L := L) []⟩).eval M.toModel ⟨x, ⟨⟩⟩ s =
+      (.inl s.1, x + 1, s.2) :=
+  Command.anfPeel M incr (.left .nil) changeLeft ⟨x, ⟨⟩⟩ s
+
+private def results : Command L [Pair] [Word, Word] :=
+  .cut (.pair .var (.right (.left .nil)) .var) (.left (.left .nil)) (.covar .here)
+
+private def reordered : Command L [Pair] [Word, Word] :=
+  .perform Exchange.right .var (.right (.left .nil)) (.muTilde
+    (.perform Exchange.left .var (.right (.left .nil))
+      (.muTilde (results.subst (Sub.swapTop (L := L) Word Word [])))))
+
+/-- Issue the right exchange first, return the two old values left to
+right, and install both new values in the correct regions. -/
+theorem schedule (x y : Nat) (s : State) :
+    reordered.eval M.toModel ⟨x, y, ⟨⟩⟩ s = (.inl s, x, y) :=
+  Eq.symm (Command.performComm M Exchange.left .var (.left (.right .nil))
+    Exchange.right .var (.left .nil) results ⟨x, y, ⟨⟩⟩ (disjoint x y) s)
+
+private def bindLeft (p : Producer L Word [Word]) : Command L [Word, Word] [Word] :=
+  .cut p (.left .nil) (.muTilde (.perform Exchange.left .var (.left .nil)
+    (.covar (.there .here))))
+
+private def unpack (p : Producer L Word [Word]) : Command L [Pair] [Word, Word] :=
+  .cut (.pair p (.left (.right .nil)) .var) (.left (.left .nil)) (.split results)
+
+/-- The principal strategy retains primitive trees at both binders. -/
+theorem guarded :
+    (bindLeft incr).reduce = bindLeft incr ∧ (unpack incr).reduce = unpack incr ∧
+    (bindLeft .var).reduce = .perform Exchange.left .var (.left .nil) (.covar (.there .here)) ∧
+    (unpack .var).reduce = results := ⟨rfl, rfl, rfl, rfl⟩
+
+/-- A computed expression can be pure without being a structural value.
+Pairing two such expressions increases pressure by one abstract slot. -/
+theorem pressure :
+    let p := Producer.pair incr (.left (.right .nil)) incr
+    p.stackDepth = 2 ∧ p.primCount = 2 ∧ p.isVal = false ∧
+    @decide _ (unpack incr).decidePure = true ∧ @decide _ (bindLeft incr).decidePure = false :=
+  ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- One primitive feeds both an exchange and the second exit. -/
+private def storeAndReturn : Command L [Word, Word] [Word] :=
+  .cut .var (.left .nil) (.dup
+    (.perform Exchange.left .var (.left (.right .nil))
+      (.drop (.cut .var (.left .nil) (.covar (.there .here))))))
+
+theorem substitutePrimitive (x : Nat) (s : State) :
+    let sub : Sub L [Word] [Word] := ⟨incr, .left .nil, Sub.identity []⟩
+    let d := storeAndReturn.subst sub
+    d.eval M.toModel ⟨x, ⟨⟩⟩ s = (.inr (.inl (x + 1)), x + 1, s.2) := by
+  intro sub _
+  exact (storeAndReturn.evalSubst M sub ⟨x, ⟨⟩⟩ s).symm
+
+theorem reduceEffect (x : Nat) (s : State) :
+    (bindLeft .var).reduce.eval M.toModel ⟨x, ⟨⟩⟩ s = (.inr (.inl s.1), x, s.2) :=
+  ((bindLeft .var).reduceSound M ⟨x, ⟨⟩⟩ s).symm
+
+/-- Fold the unquotiented request tree into state passing. -/
+theorem fold (x y : Nat) (s : State) :
+    M.fold (reordered.eval (Model.free L V M.pureOp) ⟨x, y, ⟨⟩⟩) s = (.inl s, x, y) :=
+  (reordered.evalFold M ⟨x, y, ⟨⟩⟩ s).trans (schedule x y s)
+
+end Regions
+
+end Sonatina.Checks
+
+namespace Sonatina.Checks.IndexedJoin
+open Sonatina.Sequent Sonatina.Binding Prelude
+
+/- Each reply adds a fresh occurrence to the retained context. The
+second issue must use the index reached by the first reply. -/
+private abbrev K : Ty Unit := .base ()
+private inductive Tick : Ty Unit → Ty Unit → Type where
+  | tick : Tick K K
+private abbrev L : Sig := ⟨Unit, fun _ _ => Empty, Tick⟩
+private abbrev V : Unit → Type := fun _ => Nat
+private abbrev R := Ctx Unit
+
+private def P : PRSA.Poly R where
+  Pre _ := Nat
+  Post _ _ _ := Nat
+
+private def issue : {A B : Ty Unit} → Tick A B → Val V A → (t : R) → P.Free (fun _ => Val V B) t
+  | _, _, .tick, x, t => .impure x (PRSA.idLeft t) (fun _ y => .pure y)
+
+private def provider : Container.Section (Container.sigma P.signature) :=
+  fun ⟨_, s⟩ =>
+    ⟨Ty.one :: s.frame, { received := [Ty.one], split := Split.right (Split.allRight s.frame).flip,
+                          value := Nat.succ s.cmd }⟩
+
+private def m := LawfulModel.ofPRSA P L V (fun op => nomatch op) issue
+
+private def d : Command L [K] [K] :=
+  .join (.perform Tick.tick .var (.left .nil) (.covar .here)) (.left .nil)
+    (.muTilde (.perform Tick.tick .var (.left .nil) (.covar .here)))
+
+theorem actual (x : Nat) (t : R) :
+    (d.eval m.toModel ⟨x, ⟨⟩⟩ t).run provider = ⟨.one :: .one :: t, Sum.inl (x + 2)⟩ := rfl
+
+theorem folds (x : Nat) (t : R) :
+    (m.fold (d.eval (Model.free L V m.pureOp) ⟨x, ⟨⟩⟩) t).run provider =
+    ⟨.one :: .one :: t, Sum.inl (x + 2)⟩ :=
+  ((d.evalFold m ⟨x, ⟨⟩⟩ t).run (Homotopy.refl provider)).trans (actual x t)
+
+end Sonatina.Checks.IndexedJoin
