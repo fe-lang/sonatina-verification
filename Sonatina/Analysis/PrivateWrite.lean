@@ -17,7 +17,7 @@ namespace Sonatina.Sequent.PrivateWrite
 open Prelude Prelude.Container Sonatina.Binding
 open FixedProvider (withResult actual runWithResult)
 
-universe u v o
+universe u v o α β base pure eff
 abbrev Mem := Heap Nat Cell
 abbrev Out (D : Ctx Unit) := Unit ⊕ ((ExitVal HeapVal D × List Cell) × Mem)
 
@@ -44,12 +44,16 @@ def tests (input : I → Input Γ) (observe : Out D → O) :
   Test := I
   observe i p := observe (Heap.machine.run (p.val.lower (input i).env) (input i).whole)
 
-/-- Observations may inspect every exit, publication and heap lookup. -/
-def Extensional (observe : Out D → O) : Prop :=
-  ∀ v (s t : Mem), (∀ j, s j = t j) → observe (.inr (v, s)) = observe (.inr (v, t))
+section HeapRule
 
-private theorem congrRun {observe : Out D → O} (ext : Extensional observe)
-    (x : Free (Heap.container Nat Cell) (ExitVal HeapVal D × List Cell)) (s t : Mem)
+variable {V : Type α} {X : Type β}
+
+/-- Observations may inspect every exit, publication and heap lookup. -/
+def Extensional (observe : Unit ⊕ (X × Heap Nat V) → O) : Prop :=
+  ∀ v (s t : Heap Nat V), (∀ j, s j = t j) → observe (.inr (v, s)) = observe (.inr (v, t))
+
+private theorem congrRun {observe : Unit ⊕ (X × Heap Nat V) → O} (ext : Extensional observe)
+    (x : Free (Heap.container Nat V) X) (s t : Heap Nat V)
     (e : ∀ j, s j = t j) :
     observe (Heap.machine.run x s) = observe (Heap.machine.run x t) := by
   induction x generalizing s t with
@@ -78,16 +82,16 @@ private theorem congrRun {observe : Out D → O} (ext : Extensional observe)
 
 /-- Pull the observer back through the store's actual successor. A missing
 key on the source path must be compared with running the successor directly. -/
-def Need (observe : Out D → O) (key : Nat) (v : Cell)
-    (tail : Free (Heap.container Nat Cell) (ExitVal HeapVal D × List Cell)) (t : Mem) : Prop :=
+def Need (observe : Unit ⊕ (X × Heap Nat V) → O) (key : Nat) (v : V)
+    (tail : Free (Heap.container Nat V) X) (t : Heap Nat V) : Prop :=
   observe (Heap.afterStore (fun _ => tail) (t key) (t.set key v)) =
     observe (Heap.machine.run tail t)
 
 /-- The second write supplies the same heap, pointwise, to any continuation.
 If the key is absent, both first accesses trap. -/
-theorem overwrite {observe : Out D → O} (ext : Extensional observe)
-    (key : Nat) (v v' : Cell)
-    (k : PUnit → Free (Heap.container Nat Cell) (ExitVal HeapVal D × List Cell)) (t : Mem) :
+theorem overwrite {observe : Unit ⊕ (X × Heap Nat V) → O} (ext : Extensional observe)
+    (key : Nat) (v v' : V)
+    (k : PUnit.{α + 1} → Free (Heap.container Nat V) X) (t : Heap Nat V) :
     Need observe key v (.request (.store key v') k) t := by
   unfold Need
   cases h : t key with
@@ -107,19 +111,16 @@ theorem overwrite {observe : Out D → O} (ext : Extensional observe)
     · exact (PMap.set_other (t.set key v) he v').trans
         ((PMap.set_other t he v).trans (PMap.set_other t he v').symm)
 
-
-abbrev Tail (D : Ctx Unit) := Free (Heap.container Nat Cell) (ExitVal HeapVal D × List Cell)
-
 /-- Follow the relevant reply to each load. Keys may depend on earlier
 replies. An absent load traps on both paths. -/
-def Overwrites (key : Nat) : Tail D → Mem → Prop
+def Overwrites (key : Nat) : Free (Heap.container Nat V) X → Heap Nat V → Prop
   | .pure _, _ => False
   | .request (.store j _) _, _ => key = j
   | .request (.load j) k, t =>
     key ≠ j ∧ ∀ x, t j = some x → Overwrites key (k x) t
 
-theorem throughLoads {observe : Out D → O} (ext : Extensional observe)
-    (key : Nat) (v : Cell) (tail : Tail D) (t : Mem) (h : Overwrites key tail t) :
+theorem throughLoads {observe : Unit ⊕ (X × Heap Nat V) → O} (ext : Extensional observe)
+    (key : Nat) (v : V) (tail : Free (Heap.container Nat V) X) (t : Heap Nat V) (h : Overwrites key tail t) :
     Need observe key v tail t := by
   induction tail with
   | pure => exact False.elim h
@@ -155,6 +156,8 @@ theorem throughLoads {observe : Out D → O} (ext : Extensional observe)
           rw [a] at next
           exact next
 
+end HeapRule
+
 private theorem preserveSafe {x y : Out D} (e : x.isLeft = y.isLeft)
     (ok : x ≠ .inl ()) : y ≠ .inl () := by
   intro bad
@@ -163,20 +166,49 @@ private theorem preserveSafe {x y : Out D} (e : x.isLeft = y.isLeft)
   | inl => exact ok rfl
   | inr => cases e
 
+section Residual
+
+variable {L : Sig.{base,pure,eff}} {Δ Φ Ω D' : Ctx L.Base}
+
 set_option backward.match.sparseCases false in
 /-- Draining a unit reply needs no variable when the continuation drops it. -/
-private def unitCut : Consumer HeapSig .one D Γ → Command HeapSig D Γ
+private def unitCut : Consumer L .one D' Φ → Command L D' Φ
   | .drop d => d
-  | k => .cut .unit (Cover.allRight Γ) k
+  | k => .cut .unit (Cover.allRight Φ) k
 
-private theorem unitEval (k : Consumer HeapSig .one D Γ) (ρ : Env HeapVal Γ) :
-    (unitCut k).eval HeapModel.toModel ρ = k.eval HeapModel.toModel ρ () := by
+/-- Retain exactly the uses of the continuation, including those shared
+with the operands of the eliminated operation. -/
+def residual (w : Cover Δ Φ Ω) (k : Consumer L .one D' Φ) :
+    Thinned (Command L D') Ω :=
+  ⟨_, w.thinRight, unitCut k⟩
+
+private theorem evalResidual (M : Model L) (w : Cover Δ Φ Ω) (k : Consumer L .one D' Φ)
+    (ρ : Env M.ValBase Ω) :
+    (residual w k).term.eval M ((residual w k).thin.select ρ) = k.eval M (w.split ρ).2 ⟨⟩ := by
+  dsimp only [residual]
+  rw [w.selectRight]
   cases k with
   | drop => rfl
   | covar | muTilde =>
     dsimp only [unitCut, Command.eval]
     rw [Cover.splitAllRight]
     rfl
+
+/-- Factor an actual leading unit-returning operation in the free model.
+Both the observed request and the candidate continuation use the original
+cover. Whether the operation may be removed still depends on the observer. -/
+theorem peel {B : Ty L.Base} (V : L.Base → Type v) (ops : PureOp L V)
+    (op : L.Eff B .one) (p : Producer L B Δ) (w : Cover Δ Φ Ω)
+    (k : Consumer L .one D' Φ) (ρ : Env V Ω) :
+    let rest := residual w k
+    (Command.perform op p w k).eval (Model.free L V ops) ρ =
+      Free.request (C := Eff L V) ⟨op, p.evalVal V ops (w.split ρ).1⟩
+        (fun _ => rest.term.eval (Model.free L V ops) (rest.thin.select ρ)) :=
+  congrArg (fun t => Free.request (C := Eff L V)
+    ⟨op, p.evalVal V ops (w.split ρ).1⟩ (fun _ => t))
+    (evalResidual (Model.free L V ops) w k ρ).symm
+
+end Residual
 
 /-- A store rule receives the actual operands, their cover and the unit
 continuation. Its result can use a smaller support than the source. -/
@@ -187,7 +219,7 @@ abbrev StoreRule :=
 def write : StoreRule := fun p w k => .full (.perform HeapEff.store p w k)
 
 /-- Select just the continuation's inputs, including each shared occurrence. -/
-def skip : StoreRule := fun _ w k => ⟨_, w.thinRight, unitCut k⟩
+def skip : StoreRule := fun _ w k => residual w k
 
 /-- The first store has a runtime payload. Deleting it leaves the exact
 residual request tree, including all enclosing handlers. -/
@@ -213,9 +245,9 @@ private def root (p : Producer HeapSig (.tensor Key A) Γ) (w : Cover Γ Ξ Θ)
   rebuild := rfl
   operands ρ := let v := p.eval HeapModel.toModel (w.split ρ).1; (v.1, ⟨A, v.2⟩)
   starts ρ := by
-    dsimp only [Thinned.full, skip, Command.eval]
-    rw [Thin.selectId, w.selectRight, unitEval]
-    rfl
+    dsimp only [Thinned.full]
+    rw [Thin.selectId]
+    exact peel HeapVal HeapPure.eval HeapEff.store p w k ρ
 
 /-- Propagate support loss only along the path to the focused store. An
 input still used by the enclosing handler remains live. -/

@@ -17,6 +17,8 @@ jump to a position that is not a `JUMPDEST`, or a use of the memory outside the 
 - `RETURN` ends the run with the word-aligned slice `[a / 32 .. a / 32 + b / 32)` of memory
   (zero-padded past `memory.length`). `STOP` ends the run with no words.
 - `REVERT` ends the run with no data: its length is `0`.
+- Both storage operations address the low 256 bits of the key. A load returns the low
+  256 bits of the stored word. A store normalizes only the value at the addressed slot.
 
 `Machine.gasBound` is a bound of the gas of the next opcode. It is the gas of the opcode, with
 the exception of `SLOAD` and `SSTORE`: their gas depends on the history of the accesses of the
@@ -154,6 +156,20 @@ def binary (m : Machine) (f : Nat → Nat → Nat) : Option Step :=
 def jumpTo (m : Machine) (code : List Opcode) (a : Nat) (t : List Nat) : Option Step :=
   (jumpTarget code a).map fun k => .next { m with pc := k, stack := t }
 
+/-- Update the addressed word and keep every other entry of the backing map verbatim. -/
+def store (st : Nat → Nat) (k v : Nat) : Nat → Nat :=
+  let key := wrap256 k
+  let value := wrap256 v
+  fun j => if j = key then value else st j
+
+theorem store_same (st : Nat → Nat) (k v : Nat) :
+    store st k v (wrap256 k) = wrap256 v :=
+  if_pos rfl
+
+theorem store_other (st : Nat → Nat) {k j : Nat} (ne : j ≠ wrap256 k) (v : Nat) :
+    store st k v j = st j :=
+  if_neg ne
+
 /-- The step of an opcode. -/
 def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option Step
   | .stop => some (.returned [] m.storage)
@@ -194,12 +210,12 @@ def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option 
           else none
       | [_] => none
       | [] => none
-  | .sload => m.unary fun k => wrap256 (m.storage k)
+  | .sload => m.unary fun k => wrap256 (m.storage (wrap256 k))
   | .sstore =>
       match m.stack with
       | k :: v :: t =>
           some (.next { m with
-            pc := m.pc + 1, stack := t, storage := fun j => if j = k then v else m.storage j })
+            pc := m.pc + 1, stack := t, storage := store m.storage k v })
       | [_] => none
       | [] => none
   | .jump =>
@@ -326,6 +342,163 @@ theorem run_sound {cd : CallData} {code : List Opcode} :
           | returned data storage => simp only [run, hs] at h; cases h; exact .returned hs
           | reverted => simp only [run, hs] at h; cases h; exact .reverted hs
 
+/-! ## Intermediate storage accesses -/
+
+set_option backward.match.sparseCases false in
+/-- Only SLOAD and SSTORE use the head word as a storage address. -/
+def storageKey (o : Opcode) (s : List Nat) : Option Nat :=
+  match o with
+  | .sload | .sstore => s.head?.map wrap256
+  | _ => none
+
+/-- The normalized storage address at the current instruction and stack. -/
+def access (code : List Opcode) (m : Machine) : Option Nat :=
+  (nth? code m.pc).bind fun o => storageKey o m.stack
+
+/-- Termination within the step budget with every storage access allowed.
+On straight-line code this reduces to one conjunct per load or store.
+In particular a discarded read or restored write still requires permission. -/
+def Confined (cd : CallData) (code : List Opcode) (allowed : Nat → Prop) :
+    Nat → Machine → Prop
+  | 0, _ => False
+  | fuel + 1, m =>
+    let tail := match m.step cd code with
+      | some (.next n) => Confined cd code allowed fuel n
+      | some (.returned _ _) | some .reverted => True
+      | none => False
+    match m.access code with
+    | some k => allowed k ∧ tail
+    | none => tail
+
+/-- Every actual prefix, even one ending before a temporary change is
+undone, has permission for the next accessed address. -/
+theorem Confined.atReach {cd : CallData} {code : List Opcode} {allowed : Nat → Prop}
+    {fuel g k : Nat} {m n : Machine} (safe : Confined cd code allowed fuel m)
+    (path : Reaches cd code m g n) (next : n.access code = some k) : allowed k := by
+  induction path generalizing fuel with
+  | refl m =>
+    cases fuel with
+    | zero => exact False.elim safe
+    | succ fuel =>
+      rw [Confined, next] at safe
+      exact safe.1
+  | @step a b _ _ hs _ ih =>
+    cases fuel with
+    | zero => exact False.elim safe
+    | succ fuel =>
+      rw [Confined, hs] at safe
+      apply ih (fuel := fuel) _ next
+      cases ha : a.access code with
+      | none => rw [ha] at safe; exact safe
+      | some _ => rw [ha] at safe; exact safe.2
+
+section ConfinedExecution
+
+set_option genInjectivity false
+
+/-- A prefix checks permission on the stack before each executed instruction.
+The instruction at the endpoint belongs to the continuation. -/
+inductive ReachesIn (cd : CallData) (code : List Opcode) (allowed : Nat → Prop) :
+    Machine → Nat → Machine → Prop where
+  | refl (m : Machine) : ReachesIn cd code allowed m 0 m
+  | step {m m' m'' : Machine} {g : Nat} :
+      m.step cd code = some (.next m') →
+      (∀ k, m.access code = some k → allowed k) →
+      ReachesIn cd code allowed m' g m'' →
+      ReachesIn cd code allowed m (m.gasBound code + g) m''
+
+/-- A terminating run checks all instructions, including the terminal step. -/
+inductive EndsIn (cd : CallData) (code : List Opcode) (allowed : Nat → Prop) :
+    Machine → Nat → Option (List Nat × (Nat → Nat)) → Prop where
+  | returned {m : Machine} {data : List Nat} {storage : Nat → Nat} :
+      m.step cd code = some (.returned data storage) →
+      (∀ k, m.access code = some k → allowed k) →
+      EndsIn cd code allowed m (m.gasBound code) (some (data, storage))
+  | reverted {m : Machine} :
+      m.step cd code = some .reverted →
+      (∀ k, m.access code = some k → allowed k) →
+      EndsIn cd code allowed m (m.gasBound code) none
+  | step {m m' : Machine} {g : Nat} {r : Option (List Nat × (Nat → Nat))} :
+      m.step cd code = some (.next m') →
+      (∀ k, m.access code = some k → allowed k) →
+      EndsIn cd code allowed m' g r →
+      EndsIn cd code allowed m (m.gasBound code + g) r
+
+variable {cd : CallData} {code : List Opcode} {allowed larger : Nat → Prop}
+  {m n p : Machine} {g g' k : Nat} {r : Option (List Nat × (Nat → Nat))}
+
+theorem ReachesIn.toReaches (h : ReachesIn cd code allowed m g n) : Reaches cd code m g n := by
+  induction h with
+  | refl => exact .refl _
+  | step hs _ _ ih => exact .step hs ih
+
+theorem EndsIn.toEnds (h : EndsIn cd code allowed m g r) : Ends cd code m g r := by
+  induction h with
+  | returned hs _ => exact .returned hs
+  | reverted hs _ => exact .reverted hs
+  | step hs _ _ ih => exact .step hs ih
+
+theorem ReachesIn.trans (h : ReachesIn cd code allowed m g n)
+    (tail : ReachesIn cd code allowed n g' p) : ReachesIn cd code allowed m (g + g') p := by
+  induction h with
+  | refl => rw [Nat.zero_add]; exact tail
+  | step hs ok _ ih => rw [Nat.add_assoc]; exact .step hs ok (ih tail)
+
+theorem ReachesIn.ends (h : ReachesIn cd code allowed m g n)
+    (tail : EndsIn cd code allowed n g' r) : EndsIn cd code allowed m (g + g') r := by
+  induction h with
+  | refl => rw [Nat.zero_add]; exact tail
+  | step hs ok _ ih => rw [Nat.add_assoc]; exact .step hs ok (ih tail)
+
+theorem ReachesIn.mono (h : ReachesIn cd code allowed m g n)
+    (incl : ∀ j, allowed j → larger j) : ReachesIn cd code larger m g n := by
+  induction h with
+  | refl => exact .refl _
+  | step hs ok _ ih => exact .step hs (fun j hj => incl j (ok j hj)) ih
+
+theorem EndsIn.mono (h : EndsIn cd code allowed m g r)
+    (incl : ∀ j, allowed j → larger j) : EndsIn cd code larger m g r := by
+  induction h with
+  | returned hs ok => exact .returned hs (fun j hj => incl j (ok j hj))
+  | reverted hs ok => exact .reverted hs (fun j hj => incl j (ok j hj))
+  | step hs ok _ ih => exact .step hs (fun j hj => incl j (ok j hj)) ih
+
+/-- Determinism identifies the next instruction after any ordinary prefix,
+including prefixes that revisit the same program counter. -/
+theorem EndsIn.atReach (h : EndsIn cd code allowed m g r) (path : Reaches cd code m g' n)
+    (next : n.access code = some k) : allowed k := by
+  induction path generalizing g with
+  | refl =>
+    cases h with
+    | returned _ ok | reverted _ ok | step _ ok _ => exact ok k next
+  | step hs _ ih =>
+    cases h with
+    | returned he _ | reverted he _ => rw [hs] at he; cases he
+    | step he _ tail =>
+      rw [hs] at he
+      cases he
+      exact ih tail next
+
+/-- Extract a sufficient step budget from the run, independently of bytecode size. -/
+theorem EndsIn.toConfined (h : EndsIn cd code allowed m g r) :
+    ∃ fuel, Confined cd code allowed fuel m := by
+  induction h with
+  | @returned m _ _ hs ok | @reverted m hs ok =>
+    refine ⟨1, ?_⟩
+    rw [Confined, hs]
+    cases e : m.access code with
+    | none => exact True.intro
+    | some k => exact ⟨ok k e, True.intro⟩
+  | @step m _ _ _ hs ok _ ih =>
+    obtain ⟨fuel, safe⟩ := ih
+    refine ⟨fuel + 1, ?_⟩
+    rw [Confined, hs]
+    cases e : m.access code with
+    | none => exact safe
+    | some k => exact ⟨ok k e, safe⟩
+
+end ConfinedExecution
+
 /-! ## The cases of a step -/
 
 theorem step_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : Step}
@@ -428,12 +601,14 @@ theorem sstore_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : 
     (h : m.exec cd code .sstore = some st) :
     ∃ k v t, m.stack = k :: v :: t ∧
       st = .next { m with
-        pc := m.pc + 1, stack := t, storage := fun j => if j = k then v else m.storage j } := by
-  simp only [exec] at h
-  split at h
-  · rename_i k v t hs; cases h; exact ⟨k, v, t, hs, rfl⟩
-  · cases h
-  · cases h
+        pc := m.pc + 1, stack := t, storage := store m.storage k v } := by
+  rw [exec] at h
+  cases hs : m.stack with
+  | nil => rw [hs] at h; cases h
+  | cons k rest =>
+    cases rest with
+    | nil => rw [hs] at h; cases h
+    | cons v t => rw [hs] at h; cases h; exact ⟨k, v, t, rfl, rfl⟩
 
 theorem jumpTo_eq_some {code : List Opcode} {m : Machine} {a : Nat} {t : List Nat} {st : Step}
     (h : m.jumpTo code a t = some st) :
@@ -730,10 +905,13 @@ private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o
         memWrite_lt hwf.mem_lt hb, hwf.storage_lt⟩
   | sload => exact unary_wf hwf hx fun _ _ => wrap256_lt _
   | sstore =>
-      obtain ⟨_, v, _, hs, hne⟩ := sstore_eq_some hx; cases hne
-      have hv : v < wordMod := hwf.stack_lt v (hs ▸ .tail _ (.head _))
+      obtain ⟨k, v, _, hs, hne⟩ := sstore_eq_some hx; cases hne
       refine ⟨hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ (.tail _ ht)), hwf.mem_lt, ?_⟩
-      intro j; dsimp only; split <;> first | exact hv | exact hwf.storage_lt j
+      intro j
+      change store m.storage k v j < wordMod
+      by_cases hj : j = wrap256 k
+      · rw [hj, store_same]; exact wrap256_lt _
+      · rw [store_other _ hj]; exact hwf.storage_lt j
   | jump =>
       obtain ⟨_, _, _, hs, _, hne⟩ := jump_eq_some hx; cases hne
       exact ⟨hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ ht), hwf.mem_lt, hwf.storage_lt⟩

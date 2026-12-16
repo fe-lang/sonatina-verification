@@ -258,7 +258,7 @@ rotation preserves their order, for every assignment of the three slots. -/
 theorem pickThird (cd : CallData) (st : Nat → Nat) (a b c : Nat) :
     let ops : List Opcode := [.swap ⟨0, by decide⟩, .swap ⟨1, by decide⟩]
     (pick (y := 0) (deepest 1)).bind (fun p => assemble p.code) = some ops ∧
-    Machine.Reaches cd ops ⟨0, [a, b, c], [], 0, st⟩ 6 ⟨2, [c, a, b], [], 0, st⟩ := by
+    Machine.ReachesIn cd ops (fun _ => False) ⟨0, [a, b, c], [], 0, st⟩ 6 ⟨2, [c, a, b], [], 0, st⟩ := by
   let p := (pick (y := 0) (deepest 1)).get rfl
   refine ⟨rfl, ?_⟩
   exact p.sound cd (a, b, c, ⟨⟩) st (assemble_placed (f := p.code) rfl)
@@ -316,7 +316,7 @@ private def testZero (h : Nat) : Lower.Unary (L := L) semantics .isz h :=
   ⟨.iszero, 3, fun _ _ _ hs => Runs.iszero hs⟩
 
 theorem wordModZero (cd : CallData) (st : Nat → Nat) :
-    Machine.Reaches cd [.iszero] ⟨0, [wordMod], [], 0, st⟩ 3 ⟨1, [1], [], 0, st⟩ :=
+    Machine.ReachesIn cd [.iszero] (fun _ => False) ⟨0, [wordMod], [], 0, st⟩ 3 ⟨1, [1], [], 0, st⟩ :=
   (testZero 0).sound cd wordMod [] rfl st (assemble_placed (code := [.iszero]) (f := (testZero 0).code) rfl)
 
 private def compiler : Lower.Compiler (L := L) semantics
@@ -347,7 +347,7 @@ theorem sharedDepth (cd : CallData) (st : Nat → Nat) (x y : Nat) :
     let ref : Cover [T] [T] [T] := .both .nil
     (pick (y := T) ref).bind (fun p =>
       (assemble p.code).map fun ops => (ops, codeSize ops, p.gas)) = some (code, 1, 3) ∧
-    Machine.Reaches cd code ⟨0, [x, y], [], 0, st⟩ 3 ⟨1, [y, x, y], [], 0, st⟩ := by
+    Machine.ReachesIn cd code (fun _ => False) ⟨0, [x, y], [], 0, st⟩ 3 ⟨1, [y, x, y], [], 0, st⟩ := by
   let p := (pick (y := T) (.both .nil : Cover [T] [T] [T])).get rfl
   refine ⟨rfl, ?_⟩
   exact p.sound cd (x, y, ⟨⟩) st (assemble_placed (f := p.code) rfl)
@@ -372,6 +372,21 @@ private def emitted : List Opcode :=
 The right projection removes just the word with POP. -/
 theorem asymmetric : (generated.bind fun p => assemble p.fragment) = some emitted := rfl
 
+/-- Even a discarded storage read would violate the pure compilation
+certificate. The prefix may end in either branch of the emitted code. -/
+theorem asymmetricNoStorage {cd : CallData} {st : Nat → Nat} {g : Nat} {m : Machine}
+    (path : Machine.Reaches cd emitted ⟨0, [], [], 0, st⟩ g m) :
+    m.access emitted = none := by
+  have asm := asymmetric
+  cases e : generated with
+  | none => rw [e] at asm; cases asm
+  | some p =>
+    rw [e] at asm
+    obtain ⟨_, _, run⟩ := p.confined (code := emitted) asm cd st
+    cases next : m.access emitted with
+    | none => rfl
+    | some _ => exact (run.atReach path next).elim
+
 theorem asymmetricResult (cd : CallData) (st : Nat → Nat) :
     ∃ g, g ≤ 52 ∧ Machine.Ends cd emitted ⟨0, [], [], 0, st⟩ g
       (some ([if wrap256 (cd.word 32) = 0 then wrap256 (cd.word 0) else 0], st)) := by
@@ -395,5 +410,52 @@ theorem asymmetricGas :
     runFlag 41 0 = some (51, [41]) ∧ runFlag 0 1 = some (52, [0]) := by decide +kernel
 
 end Modular
+
+namespace Binary
+
+open Sonatina.Sequent
+
+private abbrev T : Ty Unit := .base ()
+
+private inductive Op : Ty Unit → Ty Unit → Type where
+  | add : Op (.tensor T T) T
+
+private abbrev L : Sig := ⟨Unit, Op, fun _ _ => Empty⟩
+
+private def ops : PureOp L Lower.V
+  | _, _, .add, (x, y) => wrap256 (Nat.add x y)
+
+private def compiler : Lower.PureCompiler (L := L) ops
+  | _, _, .add, _ => some ⟨.pair, .add, 3, fun cd x _ hs => Runs.add (cd := cd) (x := x.1) (y := x.2) hs⟩
+
+private def input : Lower.Input [T] :=
+  ⟨fun cd => (wrap256 (cd.word 0), ⟨⟩), .before .push0 .calldataload, 5,
+    fun cd => Runs.then (Runs.push0 (s := []) (cd := cd) rfl) (Runs.calldataload rfl)⟩
+
+/-- One word supplies both arguments to the first ADD and remains live
+in its continuation. The second ADD consumes both remaining words. -/
+private def triple : Command L [T] [T] :=
+  .cut (.prim .add (.pair .var (.both .nil) .var)) (.both .nil)
+    (.muTilde (.cut (.prim .add (.pair .var (.right (.left .nil)) .var))
+      (.left (.left .nil)) (.covar .here)))
+
+private def noEffects : NoEff L := fun o => nomatch o
+
+private def program :=
+  Lower.compilePureWith (L := L) (ops := ops) compiler w input triple (triple.pureOf noEffects)
+
+private def code : List Opcode :=
+  [.push0, .calldataload, .dup ⟨0, by decide⟩, .dup ⟨1, by decide⟩, .add,
+    .swap ⟨0, by decide⟩, .add, .push0, .mstore, .push w 32, .push0, .ret]
+
+theorem sharedOperands : (program.bind fun p => assemble p.fragment) = some code := rfl
+
+theorem tripleResult (cd : CallData) (st : Nat → Nat) :
+    let x := wrap256 (cd.word 0)
+    ∃ g, g ≤ 33 ∧ Machine.Ends cd code ⟨0, [], [], 0, st⟩ g
+      (some ([wrap256 (x + wrap256 (x + x))], st)) :=
+  (program.get (by rfl)).sound (code := code) (by rfl) cd st
+
+end Binary
 
 end Sonatina.Checks.Typed

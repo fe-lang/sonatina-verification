@@ -165,6 +165,28 @@ theorem sloadWord : stackAfter [.push0, .sload] = some [0] := rfl
 
 theorem sloadZero : stackAfter [.push0, .sload, .iszero] = some [1] := rfl
 
+/-- The large key aliases slot 1. The backing map distinguishes the two
+natural numbers so a missed normalization changes the loaded result. -/
+theorem sloadWrappedKey :
+    let st := fun j => if j = 1 then wordMod + 9 else 5
+    Machine.step (call 0 []) [.sload] ⟨0, [wordMod + 1], [], 0, st⟩ =
+      some (.next ⟨1, [9], [], 0, st⟩) := rfl
+
+theorem sstoreWrappedOperands :
+    let st := fun j => wordMod + j
+    let start : Machine := ⟨0, [wordMod + 1, wordMod + 7], [], 0, st⟩
+    let result := Machine.run (call 0 []) [.sstore, .stop] 2 start
+    result.map (fun p => (p.1, p.2.map fun r => (r.2 1, r.2 2, r.2 (wordMod + 1)))) =
+      some (22100, some (7, wordMod + 2, st (wordMod + 1))) := rfl
+
+/-- A discarded load touches slot 1 even when its raw operand exceeds
+the word modulus. A step budget ending before STOP cannot certify a run. -/
+theorem confinedRead :
+    let start : Machine := ⟨0, [wordMod + 1], [], 0, fun _ => 0⟩
+    let checked := Machine.Confined (call 0 []) [.sload, .pop, .stop]
+    checked (· = 1) 3 start ∧ ¬checked (· ≠ 1) 3 start ∧ ¬checked (· = 1) 2 start :=
+  ⟨⟨rfl, True.intro⟩, fun h => h.1 rfl, fun h => h.2⟩
+
 theorem oversizedOperands :
     stackAfter [.div] [wordMod+4, wordMod+2] = some [2] ∧
     stackAfter [.mod] [5, wordMod] = some [0] ∧

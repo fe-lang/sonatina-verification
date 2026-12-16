@@ -53,6 +53,8 @@ inductive Fragment : Nat → Option Nat → LabelIntf Nat → Type where
   | swap {h} (n : Fin 16) (accessible : n.val + 1 < h) : Fragment h (some h) ⟨[], []⟩
   | mload {h} : Fragment (h + 1) (some (h + 1)) ⟨[], []⟩
   | mstore {h} : Fragment (h + 2) (some h) ⟨[], []⟩
+  | sload {h} : Fragment (h + 1) (some (h + 1)) ⟨[], []⟩
+  | sstore {h} : Fragment (h + 2) (some h) ⟨[], []⟩
   | ret {h} : Fragment (h + 2) none ⟨[], []⟩
   | revert {h} : Fragment (h + 2) none ⟨[], []⟩
   | stop {h} : Fragment h none ⟨[], []⟩
@@ -175,6 +177,8 @@ private def planAt {α : Type} : {pre : Nat} → {post : Option Nat} → {K : La
   | h, _, _, .swap n _, _, k => k (plain h (.swap n))
   | _, _, _, .mload (h := h), _, k => k (plain (h + 1) .mload)
   | _, _, _, .mstore (h := h), _, k => k (plain (h + 2) .mstore)
+  | _, _, _, .sload (h := h), _, k => k (plain (h + 1) .sload)
+  | _, _, _, .sstore (h := h), _, k => k (plain (h + 2) .sstore)
   | _, _, _, .ret (h := h), _, k => k (plain (h + 2) .ret)
   | _, _, _, .revert (h := h), _, k => k (plain (h + 2) .revert)
   | h, _, _, .stop, _, k => k (plain h .stop)
@@ -245,9 +249,9 @@ private def metric (m : Metric) : {pre : Nat} → {post : Option Nat} → {K : L
     .more fun _ => k (m.pick (l + (1 + r)) (Nat.max l (Nat.max h r)))
   | h+2, _, _, .add, k | h+2, _, _, .mul, k | h+2, _, _, .sub, k
   | h+2, _, _, .lt, k | h+2, _, _, .eq, k | h+2, _, _, .mstore, k
-  | h+2, _, _, .ret, k | h+2, _, _, .revert, k => k (m.pick 1 (h+2))
+  | h+2, _, _, .sstore, k | h+2, _, _, .ret, k | h+2, _, _, .revert, k => k (m.pick 1 (h+2))
   | h+1, _, _, .iszero, k | h+1, _, _, .calldataload, k
-  | h+1, _, _, .pop, k | h+1, _, _, .mload, k => k (m.pick 1 (h+1))
+  | h+1, _, _, .pop, k | h+1, _, _, .mload, k | h+1, _, _, .sload, k => k (m.pick 1 (h+1))
   | h, _, _, .stop, k | h, _, _, .swap _ _, k | h, _, _, .jumpdest, k => k (m.pick 1 h)
 
 private theorem metric_correct (m : Metric) (f : Fragment pre post K) (pc : Nat)
@@ -772,6 +776,10 @@ theorem Placed.skip (p : Placed (.skip (h := h)) code pc stop ⟨⟩) : pc = sto
 /-- A single ordinary instruction with the given peak, at every base address. -/
 def Single (x : Fragment pre post ⟨[], []⟩) (o : Opcode) (peak : Nat) : Prop :=
   layout x = fun _ => plain peak o
+
+theorem Single.sload : Single (.sload (h := h)) .sload (h + 1) := rfl
+
+theorem Single.sstore : Single (.sstore (h := h)) .sstore (h + 2) := rfl
 
 theorem Placed.op {x : Fragment pre post ⟨[], []⟩} {o : Opcode} {peak : Nat}
     (p : Placed x code pc stop ⟨⟩) (h : Single x o peak) :

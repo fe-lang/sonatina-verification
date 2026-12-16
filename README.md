@@ -2,7 +2,7 @@
 
 Sonatina is a **verified optimizing compiler under development in Lean 4**. Our goal is production infrastructure that language and backend authors can share. The first application is compiling smart contracts to the Ethereum Virtual Machine (EVM).
 
-The prototype compiles pure sequents to typed EVM fragments. It can compare four ways to share arithmetic across two branches and prove that the selected opcode program returns the source result in a local machine model. A separate [conditional compiler](SonatinaExamples/Branch.lean) accepts a small source language on the command line.
+The prototype compiles arithmetic, branches and [storage requests](docs/architecture/verification.md#from-storage-requests-to-evm-execution) to typed EVM fragments. It can remove an overwritten store and verify the selected program’s return value, storage update and access permissions. It can compare four ways to share arithmetic across two branches and prove that the selected opcode program returns the source result in a local machine model. A separate [conditional compiler](SonatinaExamples/Branch.lean) accepts a small source language on the command line.
 
 [Design brief](CHARTER.md#core-design-brief) · [Architecture](ARCHITECTURE.md) · [Sequent language](docs/architecture/sequents.md) · [Roadmap](ROADMAP.md) · [Run the example](#run-the-proof-of-concept)
 

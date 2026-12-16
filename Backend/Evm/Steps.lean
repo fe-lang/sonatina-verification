@@ -3,11 +3,12 @@ import Backend.Evm.Typed
 /-!
 # Execution of placed fragments
 
-A straight-line block transforms its stack in the enclosing program. Every
-instance of `Runs` consumes a placement at arbitrary instruction indices and
-preserves storage and the empty memory used by pure expressions. The final
-return alone allocates memory. Jump rules take the exact destination from
-the enclosing block's placement, including the instruction index.
+A straight-line block transforms its stack and storage in the enclosing
+program. `RunsWith` relates the two states at every valid placement
+and checks the address of every storage access. `Runs` allows no
+storage accesses and preserves arbitrary storage literally. The final
+return alone allocates memory. Jump rules take the exact destination
+from the enclosing block's placement.
 -/
 
 set_option autoImplicit false
@@ -17,31 +18,80 @@ namespace Sonatina.Typed
 
 abbrev Closed (n m : Nat) := Fragment n (some m) ⟨[], []⟩
 
-/-- A stack transformation with an exact path charge in the machine model. -/
+/-- A placed stack and storage transition. The charge sums opcode bounds,
+including the cold-access bound for storage. -/
+def RunsWith {n m : Nat} (f : Closed n m) (cd : CallData) (allowed : Nat → Prop)
+    (s : List Nat) (st : Nat → Nat) (t : List Nat) (st' : Nat → Nat) (gas : Nat) : Prop :=
+  ∀ {code pc stop}, Placed f code pc stop ⟨⟩ →
+    Machine.ReachesIn cd code allowed ⟨pc, s, [], 0, st⟩ gas ⟨stop, t, [], 0, st'⟩
+
+/-- A pure stack transformation performs no storage reads or writes. -/
 def Runs {n m : Nat} (f : Closed n m) (cd : CallData) (s t : List Nat) (gas : Nat) : Prop :=
   ∀ {code pc stop} (st : Nat → Nat), Placed f code pc stop ⟨⟩ →
-    Machine.Reaches cd code ⟨pc, s, [], 0, st⟩ gas ⟨stop, t, [], 0, st⟩
+    Machine.ReachesIn cd code (fun _ => False) ⟨pc, s, [], 0, st⟩ gas ⟨stop, t, [], 0, st⟩
 
-variable {cd : CallData} {code : List Opcode} {pc stop k : Nat}
+variable {allowed : Nat → Prop} {cd : CallData} {code : List Opcode} {pc stop k : Nat}
   {n h m : Nat} {s t u : List Nat} {x y g g' : Nat}
 
 private theorem step {a b : Machine} {o : Opcode}
     (op : nth? code a.pc = some o) (start : a.stack.length ≤ 1024)
-    (finish : b.stack.length ≤ 1024) (exec : a.exec cd code o = some (.next b)) :
-    Machine.Reaches cd code a (o.gasBound a.activeWords a.stack) b := by
+    (finish : b.stack.length ≤ 1024)
+    (permitted : ∀ k, Machine.storageKey o a.stack = some k → allowed k)
+    (exec : a.exec cd code o = some (.next b)) :
+    Machine.ReachesIn cd code allowed a (o.gasBound a.activeWords a.stack) b := by
   have ok : a.step cd code = some (.next b) := by
     rw [Machine.step, if_pos start, op, Option.bind_some, exec]
     exact if_pos finish
-  have run := Machine.Reaches.step ok (.refl _)
+  have permit : ∀ k, a.access code = some k → allowed k := by
+    rw [Machine.access, op]
+    exact permitted
+  have run := Machine.ReachesIn.step ok permit (.refl _)
   rw [Machine.gasBound, op] at run
   exact run
 
+theorem Runs.withStorage {f : Closed n m} (a : Runs f cd s t g) (st : Nat → Nat) :
+    RunsWith f cd allowed s st t st g :=
+  fun p => (a st p).mono fun _ h => h.elim
+
+namespace RunsWith
+
+variable {st st' st'' : Nat → Nat}
+
+theorem «then» {f : Closed n h} {q : Closed h m}
+    (a : RunsWith f cd allowed s st t st' g) (b : RunsWith q cd allowed t st' u st'' g') :
+    RunsWith (f.before q) cd allowed s st u st'' (g + g') := by
+  intro _ _ _ p
+  obtain ⟨_, l, r⟩ := p.before
+  exact (a l).trans (b r)
+
+theorem single {f : Closed n m} (o : Opcode) (peak : Nat)
+    (op : Single f o peak) (start : s.length ≤ peak) (finish : t.length ≤ peak)
+    (permitted : ∀ k, Machine.storageKey o s = some k → allowed k)
+    (exec : ∀ (code : List Opcode) (pc : Nat),
+      Machine.exec cd code ⟨pc, s, [], 0, st⟩ o = some (.next ⟨pc + 1, t, [], 0, st'⟩)) :
+    RunsWith f cd allowed s st t st' (o.gasBound 0 s) := by
+  intro code pc stop p
+  obtain ⟨atPc, rfl, limit⟩ := p.op op
+  exact step atPc (Nat.le_trans start limit) (Nat.le_trans finish limit) permitted (exec code pc)
+
+theorem sload (hs : s.length = h) (st : Nat → Nat) (ok : allowed (wrap256 x)) :
+    RunsWith (.sload (h := h)) cd allowed (x :: s) st (wrap256 (st (wrap256 x)) :: s) st 2100 := by
+  subst h
+  exact single .sload _ .sload (Nat.le_refl _) (Nat.le_refl _)
+    (fun _ h => Option.some.inj h ▸ ok) (fun _ _ => rfl)
+
+theorem sstore (hs : s.length = h) (st : Nat → Nat) (ok : allowed (wrap256 x)) :
+    RunsWith (.sstore (h := h)) cd allowed (x :: y :: s) st s (Machine.store st x y) 22100 := by
+  subst h
+  exact single .sstore _ .sstore (Nat.le_refl _) (Nat.le_add_right _ 2)
+    (fun _ h => Option.some.inj h ▸ ok) (fun _ _ => rfl)
+
+end RunsWith
+
 theorem Runs.then {f : Closed n h} {q : Closed h m}
     (a : Runs f cd s t g) (b : Runs q cd t u g') :
-    Runs (f.before q) cd s u (g + g') := by
-  intro _ _ _ st p
-  obtain ⟨_, l, r⟩ := p.before
-  exact (a st l).trans (b st r)
+    Runs (f.before q) cd s u (g + g') :=
+  fun st p => RunsWith.then (a.withStorage st) (b.withStorage st) p
 
 namespace Runs
 
@@ -49,47 +99,47 @@ namespace Runs
 The placement supplies the actual opcode and stack bound in every program. -/
 theorem single {f : Closed n m} (o : Opcode) (peak : Nat)
     (op : Single f o peak) (start : s.length ≤ peak) (finish : t.length ≤ peak)
+    (clean : Machine.storageKey o s = none)
     (exec : ∀ (code : List Opcode) (pc : Nat) (st : Nat → Nat),
       Machine.exec cd code ⟨pc, s, [], 0, st⟩ o = some (.next ⟨pc + 1, t, [], 0, st⟩)) :
-    Runs f cd s t (o.gasBound 0 s) := by
-  intro code pc stop st p
-  obtain ⟨atPc, rfl, limit⟩ := p.op op
-  exact step atPc (Nat.le_trans start limit) (Nat.le_trans finish limit) (exec code pc st)
+    Runs f cd s t (o.gasBound 0 s) :=
+  fun st p => RunsWith.single o peak op start finish
+    (fun _ eq => nomatch clean.symm.trans eq) (fun code pc => exec code pc st) p
 
 theorem push0 (hs : s.length = h) :
     Runs (.push0 (h := h)) cd s (0 :: s) 2 := by
   subst h
-  refine single .push0 (s.length + 1) ?_ (Nat.le_succ _) (Nat.le_refl _) ?_ <;> intros <;> rfl
+  refine single .push0 (s.length + 1) ?_ (Nat.le_succ _) (Nat.le_refl _) rfl ?_ <;> intros <;> rfl
 
 theorem push (w : Fin 32) (v : Nat) (hs : s.length = h) :
     Runs (.push (h := h) w v) cd s (v % 256 ^ (w.val + 1) :: s) 3 := by
   subst h
-  refine single (.push w v) (s.length + 1) ?_ (Nat.le_succ _) (Nat.le_refl _) ?_ <;> intros <;> rfl
+  refine single (.push w v) (s.length + 1) ?_ (Nat.le_succ _) (Nat.le_refl _) rfl ?_ <;> intros <;> rfl
 
 theorem add (hs : s.length = h) :
     Runs (.add (h := h)) cd (x :: y :: s) (wrap256 (x + y) :: s) 3 := by
   subst h
-  refine single .add (s.length + 2) ?_ (Nat.le_refl _) (Nat.le_succ _) ?_ <;> intros <;> rfl
+  refine single .add (s.length + 2) ?_ (Nat.le_refl _) (Nat.le_succ _) rfl ?_ <;> intros <;> rfl
 
 theorem mul (hs : s.length = h) :
     Runs (.mul (h := h)) cd (x :: y :: s) (wrap256 (x * y) :: s) 5 := by
   subst h
-  refine single .mul (s.length + 2) ?_ (Nat.le_refl _) (Nat.le_succ _) ?_ <;> intros <;> rfl
+  refine single .mul (s.length + 2) ?_ (Nat.le_refl _) (Nat.le_succ _) rfl ?_ <;> intros <;> rfl
 
 theorem iszero (hs : s.length = h) :
     Runs (.iszero (h := h)) cd (x :: s) ((if wrap256 x = 0 then 1 else 0) :: s) 3 := by
   subst h
-  refine single .iszero (s.length + 1) ?_ (Nat.le_refl _) (Nat.le_refl _) ?_ <;> intros <;> rfl
+  refine single .iszero (s.length + 1) ?_ (Nat.le_refl _) (Nat.le_refl _) rfl ?_ <;> intros <;> rfl
 
 theorem calldataload (hs : s.length = h) :
     Runs (.calldataload (h := h)) cd (x :: s) (wrap256 (cd.word x) :: s) 3 := by
   subst h
-  refine single .calldataload (s.length + 1) ?_ (Nat.le_refl _) (Nat.le_refl _) ?_ <;> intros <;> rfl
+  refine single .calldataload (s.length + 1) ?_ (Nat.le_refl _) (Nat.le_refl _) rfl ?_ <;> intros <;> rfl
 
 theorem pop (hs : s.length = h) :
     Runs (.pop (h := h)) cd (x :: s) s 2 := by
   subst h
-  refine single .pop (s.length + 1) ?_ (Nat.le_refl _) (Nat.le_succ _) ?_ <;> intros <;> rfl
+  refine single .pop (s.length + 1) ?_ (Nat.le_refl _) (Nat.le_succ _) rfl ?_ <;> intros <;> rfl
 
 end Runs
 
@@ -98,8 +148,8 @@ variable {a : Nat} {w : Fin 32}
 private theorem pushAddress (op : nth? code pc = some (.push w a))
     (fits : a < 256 ^ (w.val + 1)) (hs : s.length + 1 ≤ 1024) (cd : CallData)
     (st : Nat → Nat) :
-    Machine.Reaches cd code ⟨pc, s, [], 0, st⟩ 3 ⟨pc + 1, a :: s, [], 0, st⟩ := by
-  refine step (o := .push w a) op (Nat.le_of_succ_le hs) hs ?_
+    Machine.ReachesIn cd code allowed ⟨pc, s, [], 0, st⟩ 3 ⟨pc + 1, a :: s, [], 0, st⟩ := by
+  refine step (o := .push w a) op (Nat.le_of_succ_le hs) hs (fun _ h => nomatch h) ?_
   change some (Machine.advance _ (a % 256 ^ (w.val + 1) :: s)) = _
   rw [immediate_exact fits]
   rfl
@@ -107,39 +157,39 @@ private theorem pushAddress (op : nth? code pc = some (.push w a))
 /-- Transfer to the particular entry justified by the binding. -/
 theorem Placed.runJump (p : Placed (.jump (h := h) w) code pc stop (a, ⟨⟩))
     (hs : s.length = h) (hit : jumpTarget code a = some k) (cd : CallData) (st : Nat → Nat) :
-    Machine.Reaches cd code ⟨pc, s, [], 0, st⟩ 11 ⟨k, s, [], 0, st⟩ := by
+    Machine.ReachesIn cd code allowed ⟨pc, s, [], 0, st⟩ 11 ⟨k, s, [], 0, st⟩ := by
   subst h
   obtain ⟨push, op, fits, limit, _⟩ := p.jump
   refine (pushAddress push fits limit cd st (s := s)).trans (g' := 8) ?_
-  refine step (o := .jump) op limit (Nat.le_of_succ_le limit) ?_
+  refine step (o := .jump) op limit (Nat.le_of_succ_le limit) (fun _ h => nomatch h) ?_
   dsimp only [Machine.exec]
   rw [Machine.jumpTo, hit]
   rfl
 
 theorem Placed.runJumpiZero (p : Placed (.jumpi (h := h) w) code pc stop (a, ⟨⟩))
     (hs : s.length = h) (cd : CallData) (st : Nat → Nat) :
-    Machine.Reaches cd code ⟨pc, 0 :: s, [], 0, st⟩ 13 ⟨stop, s, [], 0, st⟩ := by
+    Machine.ReachesIn cd code allowed ⟨pc, 0 :: s, [], 0, st⟩ 13 ⟨stop, s, [], 0, st⟩ := by
   subst h
   obtain ⟨push, op, fits, limit, rfl⟩ := p.jumpi
   refine (pushAddress push fits limit cd st (s := 0 :: s)).trans (g' := 10) ?_
-  exact step (o := .jumpi) op limit (Nat.le_of_succ_le (Nat.le_of_succ_le limit)) rfl
+  exact step (o := .jumpi) op limit (Nat.le_of_succ_le (Nat.le_of_succ_le limit)) (fun _ h => nomatch h) rfl
 
 theorem Placed.runJumpiNonzero (p : Placed (.jumpi (h := h) w) code pc stop (a, ⟨⟩))
     (hs : s.length = h) (hit : jumpTarget code a = some k) {x : Nat} (hx : x ≠ 0)
     (cd : CallData) (st : Nat → Nat) :
-    Machine.Reaches cd code ⟨pc, x :: s, [], 0, st⟩ 13 ⟨k, s, [], 0, st⟩ := by
+    Machine.ReachesIn cd code allowed ⟨pc, x :: s, [], 0, st⟩ 13 ⟨k, s, [], 0, st⟩ := by
   subst h
   obtain ⟨push, op, fits, limit, _⟩ := p.jumpi
   refine (pushAddress push fits limit cd st (s := x :: s)).trans (g' := 10) ?_
-  refine step (o := .jumpi) op limit (Nat.le_of_succ_le (Nat.le_of_succ_le limit)) ?_
+  refine step (o := .jumpi) op limit (Nat.le_of_succ_le (Nat.le_of_succ_le limit)) (fun _ h => nomatch h) ?_
   dsimp only [Machine.exec]
   rw [if_neg hx, Machine.jumpTo, hit]
   rfl
 
 theorem runDest (hd : nth? code k = some .jumpdest) (hs : s.length ≤ 1024)
     (cd : CallData) (st : Nat → Nat) :
-    Machine.Reaches cd code ⟨k, s, [], 0, st⟩ 1 ⟨k + 1, s, [], 0, st⟩ :=
-  step (o := .jumpdest) hd hs hs rfl
+    Machine.ReachesIn cd code allowed ⟨k, s, [], 0, st⟩ 1 ⟨k + 1, s, [], 0, st⟩ :=
+  step (o := .jumpdest) hd hs hs (fun _ h => nomatch h) rfl
 
 /-- Store one result at offset zero and return exactly 32 bytes. -/
 def returnWord : Fragment 1 none ⟨[], []⟩ :=
@@ -147,7 +197,7 @@ def returnWord : Fragment 1 none ⟨[], []⟩ :=
 
 theorem runReturn (p : Placed returnWord code pc stop ⟨⟩)
     (cd : CallData) (st : Nat → Nat) (x : Nat) :
-    Machine.Ends cd code ⟨pc, [x], [], 0, st⟩ 13 (some ([x], st)) := by
+    Machine.EndsIn cd code allowed ⟨pc, [x], [], 0, st⟩ 13 (some ([x], st)) := by
   unfold returnWord at p
   obtain ⟨i, first, p⟩ := p.before
   obtain ⟨j, store, p⟩ := p.before
@@ -157,15 +207,15 @@ theorem runReturn (p : Placed returnWord code pc stop ⟨⟩)
   obtain ⟨atSize, rfl, _⟩ := size.op (o := .push ⟨0, by decide⟩ 32) (peak := 1) rfl
   obtain ⟨atOff, rfl, _⟩ := off.op (o := .push0) (peak := 2) rfl
   have atRet := (ret.op (o := .ret) (peak := 2) rfl).1
-  have write : Machine.Reaches cd code ⟨i, [0, x], [], 0, st⟩ 6 ⟨i + 1, [], [x], 1, st⟩ := by
+  have write : Machine.ReachesIn cd code allowed ⟨i, [0, x], [], 0, st⟩ 6 ⟨i + 1, [], [x], 1, st⟩ := by
     have cost : Opcode.gasBound 0 [0, x] .mstore = 6 :=
       show 3 + (memoryGas (maxNat 0 (63 / 32)) - memoryGas 0) = 6 by decide
     rw [← cost]
-    exact step atStore (show 2 ≤ 1024 by decide) (Nat.zero_le _) rfl
-  have len : Machine.Reaches cd code ⟨i + 1, [], [x], 1, st⟩ 3 ⟨i + 2, [32], [x], 1, st⟩ :=
-    step (o := .push ⟨0, by decide⟩ 32) atSize (Nat.zero_le _) (show 1 ≤ 1024 by decide) rfl
-  have zero : Machine.Reaches cd code ⟨i + 2, [32], [x], 1, st⟩ 2 ⟨i + 3, [0, 32], [x], 1, st⟩ :=
-    step (o := .push0) atOff (show 1 ≤ 1024 by decide) (show 2 ≤ 1024 by decide) rfl
+    exact step atStore (show 2 ≤ 1024 by decide) (Nat.zero_le _) (fun _ h => nomatch h) rfl
+  have len : Machine.ReachesIn cd code allowed ⟨i + 1, [], [x], 1, st⟩ 3 ⟨i + 2, [32], [x], 1, st⟩ :=
+    step (o := .push ⟨0, by decide⟩ 32) atSize (Nat.zero_le _) (show 1 ≤ 1024 by decide) (fun _ h => nomatch h) rfl
+  have zero : Machine.ReachesIn cd code allowed ⟨i + 2, [32], [x], 1, st⟩ 2 ⟨i + 3, [0, 32], [x], 1, st⟩ :=
+    step (o := .push0) atOff (show 1 ≤ 1024 by decide) (show 2 ≤ 1024 by decide) (fun _ h => nomatch h) rfl
   let m : Machine := ⟨i + 3, [0, 32], [x], 1, st⟩
   have room : m.stack.length ≤ 1024 := show 2 ≤ 1024 by decide
   have op : nth? code m.pc = some .ret := atRet
@@ -175,9 +225,12 @@ theorem runReturn (p : Placed returnWord code pc stop ⟨⟩)
   have cost : m.gasBound code = 0 := by
     rw [Machine.gasBound, op]
     exact show Opcode.gasBound 1 [0, 32] .ret = 0 by decide
-  have finish := Machine.Ends.returned last
+  have permit : ∀ k, m.access code = some k → allowed k := by
+    rw [Machine.access, op]
+    exact fun _ h => nomatch h
+  have finish := Machine.EndsIn.returned last permit
   rw [cost] at finish
-  have prefixRun := (Runs.push0 (s := [x]) rfl st first).trans write
+  have prefixRun := (Runs.withStorage (Runs.push0 (s := [x]) rfl) st first).trans write
   exact ((prefixRun.trans len).trans zero).ends finish
 
 /-! ## Bringing an occurrence to the top of the stack -/
@@ -222,7 +275,7 @@ theorem Runs.dupAt (width : n < 16) (access : n < h) {p : List Nat}
     Runs (.dup ⟨n, width⟩ access) cd (p ++ x :: s) (x :: (p ++ x :: s)) 3 := by
   subst n
   subst h
-  refine Runs.single (.dup ⟨p.length, width⟩) _ ?_ (Nat.le_succ _) (Nat.le_refl _) ?_
+  refine Runs.single (.dup ⟨p.length, width⟩) _ ?_ (Nat.le_succ _) (Nat.le_refl _) rfl ?_
   · rfl
   · intro code pc st
     dsimp only [Machine.exec]
@@ -240,7 +293,7 @@ theorem Runs.swapAt (width : n < 16) (access : n + 1 < h) {p : List Nat}
     Runs (.swap ⟨n, width⟩ access) cd (x :: (p ++ y :: s)) (y :: (p ++ x :: s)) 3 := by
   subst n
   subst h
-  refine Runs.single (.swap ⟨p.length, width⟩) _ ?_ (Nat.le_refl _) ?_ ?_
+  refine Runs.single (.swap ⟨p.length, width⟩) _ ?_ (Nat.le_refl _) ?_ rfl ?_
   · rfl
   · rw [List.length_cons, List.length_cons, lengthJoin, lengthJoin]
     exact Nat.le_refl _
