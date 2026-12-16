@@ -72,31 +72,36 @@ def call (s : P.Issue t) : P.Free (P.Reply s) t :=
 
 def Verified.call (s : P.Issue t) (h : (S t).Pre s) :
     Verified S (fun u d => (S t).Post s h ⟨u, d⟩) (Free.call s) :=
-  .request h fun _ post => .pure post
+  Container.FreeDep.call (r := Container.DepPoly.sigma S) ⟨t, s⟩ h
 
 /-- Replace leaves without changing the issued commands or their splits. -/
 def bind : {t : R} → P.Free X t → ((u : R) → X u → P.Free Y u) → P.Free Y t
   | _, .pure x, k => k _ x
   | _, .impure cmd e next, k => .impure cmd e fun j y => (next j y).bind k
 
-/-- Interpreting after sequencing agrees at every reply with sequencing
-the interpretations, including replies a particular provider never gives. -/
-def toFreeBind (k : (u : R) → X u → P.Free Y u) : {t : R} → (m : P.Free X t) →
-    Container.Free.Agreement (m.toFree.bind fun x => (k x.1 x.2).toFree) (m.bind k).toFree
-  | _, .pure x => .refl (k _ x).toFree
+/-- Compare each issue of the prefix once. At a return, use the supplied
+comparison of the two continuations directly. Substitution supplies the
+comparison for the remaining source tree here. -/
+private def bindAgreement (k : (u : R) → X u → P.Free Y u)
+    (other : Sigma X → Container.Free (Container.sigma P.signature) (Sigma Y))
+    (agree : (x : Sigma X) → Container.Free.Agreement (other x) (k x.1 x.2).toFree) :
+    {t : R} → (m : P.Free X t) →
+    Container.Free.Agreement (m.toFree.bind other) (m.bind k).toFree
+  | t, .pure x => agree ⟨t, x⟩
   | t, .impure cmd e next =>
     .request (C := Container.sigma P.signature) ⟨t, cmd, e⟩ fun d =>
-      toFreeBind k (next d.2.split d.2.value)
+      bindAgreement k other agree (next d.2.split d.2.value)
 
-/-- Sequence the evidence in step with bind. At a leaf the continuation
-gets the actual witness. No traversal of its output proof is needed. -/
-def Verified.bind {k : (u : R) → X u → P.Free Y u} :
-    {t : R} → {m : P.Free X t} → Verified S D m →
-    ((u : R) → (x : X u) → D u x → Verified S E (k u x)) → Verified S E (m.bind k)
-  | _, .pure x, h, ok => ok _ x h.result
-  | _, .impure _ _ next, h, ok =>
-    .request h.parts.1 fun d post =>
-      Verified.bind (m := next d.2.split d.2.value) (h.parts.2 d post) ok
+/-- Sequencing commutes with interpretation at every reply. -/
+def toFreeBind (k : (u : R) → X u → P.Free Y u) (m : P.Free X t) :
+    Container.Free.Agreement (m.toFree.bind fun x => (k x.1 x.2).toFree) (m.bind k).toFree :=
+  bindAgreement k _ (fun x => .refl (k x.1 x.2).toFree) m
+
+/-- The ordinary bind passes the actual witness to the indexed continuation. -/
+def Verified.bind {k : (u : R) → X u → P.Free Y u} {m : P.Free X t} (h : Verified S D m)
+    (ok : (u : R) → (x : X u) → D u x → Verified S E (k u x)) : Verified S E (m.bind k) :=
+  Container.FreeDep.reindex (toFreeBind k m)
+    (Container.FreeDep.bind h (fun x => ok x.1 x.2))
 
 /-- The unit and associativity laws concern all branches of the indexed
 interpretation. Neither operation introduces a frame. -/
@@ -118,26 +123,26 @@ def bindAssoc {Z : R → Type z} (k : (u : R) → X u → P.Free Y u)
 
 /-- Both computations return the same pair of resumption index and value. -/
 def runBind (p : Container.Section (Container.sigma P.signature))
-    (k : (u : R) → X u → P.Free Y u) : {t : R} → (m : P.Free X t) →
-    (m.bind k).run p ≡ (k (m.run p).1 (m.run p).2).run p
-  | _, .pure _ => .refl
-  | t, .impure cmd e next =>
-    let d := p ⟨t, cmd, e⟩
-    runBind p k (next d.2.split d.2.value)
+    (k : (u : R) → X u → P.Free Y u) (m : P.Free X t) :
+    (m.bind k).run p ≡ (k (m.run p).1 (m.run p).2).run p :=
+  ((toFreeBind k m).symm.run (Homotopy.refl p)).trans
+    (Container.Free.runBind p (fun x => (k x.1 x.2).toFree) m.toFree)
 
-/-- Execution recovers the exact evidence computed by the continuation
-after transport along the result law. -/
+/-- Execution recovers the exact evidence computed by the continuation. -/
 def Verified.runBind {p : Container.Section (Container.sigma P.signature)}
     (e : Container.Evidence (Container.DepPoly.sigma S) p)
-    {k : (u : R) → X u → P.Free Y u} (ok : (u : R) → (x : X u) → D u x → Verified S E (k u x)) :
-    {t : R} → {m : P.Free X t} → (h : Verified S D m) →
+    {k : (u : R) → X u → P.Free Y u} (ok : (u : R) → (x : X u) → D u x → Verified S E (k u x))
+    {m : P.Free X t} (h : Verified S D m) :
     Identity.transport (fun z : Sigma Y => E z.1 z.2) (Free.runBind p k m)
       ((Verified.bind (k := k) h ok).run e) ≡
-      (ok _ _ (Verified.run h e)).run e
-  | _, .pure _, _ => .refl
-  | t, .impure cmd σ next, h =>
-    let d := p ⟨t, cmd, σ⟩
-    Verified.runBind e ok (m := next d.2.split d.2.value) (h.parts.2 d (e _ h.parts.1))
+      (ok _ _ (Verified.run h e)).run e :=
+  let j := toFreeBind k m
+  let next := fun x : Sigma X => (k x.1 x.2).toFree
+  let proof := fun x : Sigma X => ok x.1 x.2
+  Identity.transportChain (fun z : Sigma Y => E z.1 z.2) (j.symm.run (Homotopy.refl p))
+    (Container.Free.runBind p next m.toFree)
+    (Container.FreeDep.runReindexBack e j (Container.FreeDep.bind h proof))
+    (Container.FreeDep.runBind e (f := next) proof h)
 
 -- A new issue supplies the sent resource first. A resumption supplies
 -- the frame first. Use the given witness whenever its orientation fits,
@@ -236,67 +241,43 @@ def subst (f : Impl P.expanded Q) : {t : R} → P.Free X t → Q.Free X t
   | t, .impure cmd e next =>
     (f t ⟨cmd, e⟩).bind fun _ d => subst f (next d.split d.value)
 
-/-- Feed the implementation's postcondition to the original continuation
-at the same reply and the same admission. -/
-def Verified.subst (ok : f.Verified S T) : {t : R} → {m : P.Free X t} →
-    Verified S D m → Verified T D (m.subst f)
-  | _, .pure _, h => .pure h.result
-  | t, .impure cmd e next, h =>
-    let s : P.Issue t := ⟨cmd, e⟩
-    Verified.bind (m := f t s) (k := fun _ d => Free.subst f (next d.split d.value))
-      (D := fun u d => (S t).Post s h.parts.1 ⟨u, d⟩) (E := D)
-      (ok ⟨t, s⟩ h.parts.1) fun u d post =>
-        Verified.subst ok (m := next d.split d.value) (h.parts.2 ⟨u, d⟩ post)
-
 /-- The ordinary implementation performs the same calls and routes every
 reply identically, even along paths a particular provider never takes. -/
 def toFreeSubst (f : Impl P.expanded Q) : {t : R} → (m : P.Free X t) →
     Container.Free.Agreement (m.toFree.subst f.toImpl) (m.subst f).toFree
   | _, .pure _ => .pure .refl
   | t, .impure cmd e next =>
-    let a := f t ⟨cmd, e⟩
     let k := fun u (d : P.Reply ⟨cmd, e⟩ u) => subst f (next d.split d.value)
-    ((Container.Free.Agreement.refl a.toFree).bind
-      (fun d => toFreeSubst f (next d.2.split d.2.value))).trans
-        (toFreeBind k a)
+    bindAgreement k (fun d => (next d.2.split d.2.value).toFree.subst f.toImpl)
+      (fun d => toFreeSubst f (next d.2.split d.2.value)) (f t ⟨cmd, e⟩)
+
+/-- Feed the implementation's postcondition to the original continuation
+at the same reply and the same admission. -/
+def Verified.subst (ok : f.Verified S T) {m : P.Free X t} (h : Verified S D m) :
+    Verified T D (m.subst f) :=
+  Container.FreeDep.reindex (toFreeSubst f m) (Container.FreeDep.subst ok h)
 
 /-- Run the lowered program or supply the abstract program with the
 provider implemented by f. Both runs return the same index and value. -/
-def runSubst (f : Impl P.expanded Q) (p : Container.Section (Container.sigma Q.signature)) :
-    {t : R} → (m : P.Free X t) → (m.subst f).run p ≡ m.run (f.toImpl.run p)
-  | _, .pure _ => .refl
-  | t, .impure cmd e next =>
-    let a := f t ⟨cmd, e⟩
-    let d := (a.run p).2
-    (runBind p (fun u (d : P.Reply ⟨cmd, e⟩ u) => subst f (next d.split d.value)) a).trans
-      (runSubst f p (next d.split d.value))
+def runSubst (f : Impl P.expanded Q) (p : Container.Section (Container.sigma Q.signature))
+    (m : P.Free X t) : (m.subst f).run p ≡ m.run (f.toImpl.run p) :=
+  ((toFreeSubst f m).symm.run (Homotopy.refl p)).trans
+    (Container.Free.runSubst f.toImpl p m.toFree)
 
 /-- The two executions compute the same witness after transport along
 runSubst. The provider proof can carry data. -/
 def Verified.runSubst (ok : f.Verified S T)
     {p : Container.Section (Container.sigma Q.signature)}
-    (good : Container.Evidence (Container.DepPoly.sigma T) p) :
-    {t : R} → {m : P.Free X t} → (h : Verified S D m) →
+    (good : Container.Evidence (Container.DepPoly.sigma T) p)
+    {m : P.Free X t} (h : Verified S D m) :
     Identity.transport (fun z : Sigma X => D z.1 z.2) (Free.runSubst f p m)
       ((Verified.subst ok h).run good) ≡
-      Verified.run h (Container.ImplDep.run ok good)
-  | _, .pure _, _ => .refl
-  | t, .impure cmd e next, h =>
-    let s : P.Issue t := ⟨cmd, e⟩
-    let a := f t s
-    let F := fun u (d : P.Reply s u) => (S t).Post s h.parts.1 ⟨u, d⟩
-    let k := fun u (d : P.Reply s u) => Free.subst f (next d.split d.value)
-    let d := a.run p
-    let first := Free.runBind p k a
-    let second := Free.runSubst f p (next d.2.split d.2.value)
-    let part := Verified.runBind (m := a) (D := F) (E := D) (k := k) good
-      (fun u r post => Verified.subst ok (m := next r.split r.value) (h.parts.2 ⟨u, r⟩ post))
-      (ok ⟨t, s⟩ h.parts.1)
-    let last := Verified.runSubst ok good (m := next d.2.split d.2.value)
-      (h.parts.2 d ((ok ⟨t, s⟩ h.parts.1).run good))
-    let G := fun z : Sigma X => D z.1 z.2
-    (Identity.transportTrans G first second _).trans
-      ((Identity.cong (Identity.transport G second) part).trans last)
+      Verified.run h (Container.ImplDep.run ok good) :=
+  let j := toFreeSubst f m
+  Identity.transportChain (fun z : Sigma X => D z.1 z.2) (j.symm.run (Homotopy.refl p))
+    (Container.Free.runSubst f.toImpl p m.toFree)
+    (Container.FreeDep.runReindexBack good j (Container.FreeDep.subst ok h))
+    (Container.FreeDep.runSubst ok good h)
 
 end Free
 
@@ -356,12 +337,10 @@ abbrev demand (S : P.Spec) (E : (u : R) → Y u → Type w)
     (k : (u : R) → X u → P.Free Y u) (u : R) (x : X u) :=
   Verified S E (k u x)
 
-def Verified.toDemand (k : (u : R) → X u → P.Free Y u) :
-    {t : R} → {m : P.Free X t} → Verified S E (m.bind k) → Verified S (demand S E k) m
-  | _, .pure _, h => .pure h
-  | _, .impure _ _ next, h =>
-    .request h.parts.1 fun d post =>
-      Verified.toDemand k (m := next d.2.split d.2.value) (h.parts.2 d post)
+def Verified.toDemand (k : (u : R) → X u → P.Free Y u) {m : P.Free X t}
+    (h : Verified S E (m.bind k)) : Verified S (demand S E k) m :=
+  Container.FreeDep.toDemand (fun x : Sigma X => (k x.1 x.2).toFree)
+    (x := m.toFree) (h.reindex (toFreeBind k m).symm)
 
 def Verified.ofDemand {m : P.Free X t} (h : Verified S (demand S E k) m) :
     Verified S E (m.bind k) :=
@@ -371,14 +350,14 @@ def Verified.ofDemand {m : P.Free X t} (h : Verified S (demand S E k) m) :
 of the enclosing computation, including any data it carries. -/
 def Verified.runToDemand {p : Container.Section (Container.sigma P.signature)}
     (good : Container.Evidence (Container.DepPoly.sigma S) p)
-    (k : (u : R) → X u → P.Free Y u) :
-    {t : R} → {m : P.Free X t} → (h : Verified S E (m.bind k)) →
-      Identity.transport (fun z : Sigma Y => E z.1 z.2) (Free.runBind p k m) (h.run good) ≡
-        ((Verified.toDemand k (m := m) h).run good).run good
-  | _, .pure _, _ => .refl
-  | t, .impure cmd σ next, h =>
-    let d := p ⟨t, cmd, σ⟩
-    Verified.runToDemand good k (m := next d.2.split d.2.value) (h.parts.2 d (good _ h.parts.1))
+    (k : (u : R) → X u → P.Free Y u) {m : P.Free X t} (h : Verified S E (m.bind k)) :
+    Identity.transport (fun z : Sigma Y => E z.1 z.2) (Free.runBind p k m) (h.run good) ≡
+      ((Verified.toDemand k (m := m) h).run good).run good :=
+  let j := (toFreeBind k m).symm
+  let next := fun x : Sigma X => (k x.1 x.2).toFree
+  Identity.transportChain (fun z : Sigma Y => E z.1 z.2) (j.run (Homotopy.refl p))
+    (Container.Free.runBind p next m.toFree) (Container.FreeDep.runReindex good j h)
+    (Container.FreeDep.runToDemand good next (x := m.toFree) (h.reindex j))
 
 end Free
 
@@ -406,45 +385,141 @@ variable {T : Spec.{r,c',b',p',q'} Q}
 
 /-- Recover verification of the caller against the implementation's runs.
 The converse is substitution with f.specDep. -/
-def toSpec (f : Impl P.expanded Q) :
-    {t : R} → {m : P.Free X t} → Verified T D (m.subst f) → Verified (f.spec T) D m
-  | _, .pure _, h => .pure h.result
-  | t, .impure cmd σ next, h =>
-    let s : P.Issue t := ⟨cmd, σ⟩
-    let k := fun u (d : P.Reply s u) => (next d.split d.value).subst f
-    let a := f t s
-    let w := Verified.toDemand k (m := a) h
-    .request (Container.FreeDep.admit a.toFree w) fun d path =>
-      toSpec f (m := next d.2.split d.2.value)
-        (Container.FreeDep.resume a.toFree w path)
+def toSpec (f : Impl P.expanded Q) {m : P.Free X t} (h : Verified T D (m.subst f)) :
+    Verified (f.spec T) D m :=
+  Container.FreeDep.toSpec f.toImpl (x := m.toFree) (h.reindex (Free.toFreeSubst f m).symm)
 
 /-- Running the recovered proof with the induced provider computes
 the same result witness as the original proof of the lowering. -/
 def runToSpec (f : Impl P.expanded Q)
     {p : Container.Section (Container.sigma Q.signature)}
-    (good : Container.Evidence (Container.DepPoly.sigma T) p) :
-    {t : R} → {m : P.Free X t} → (h : Verified T D (m.subst f)) →
+    (good : Container.Evidence (Container.DepPoly.sigma T) p)
+    {m : P.Free X t} (h : Verified T D (m.subst f)) :
     Identity.transport (fun z : Sigma X => D z.1 z.2) (Free.runSubst f p m) (h.run good) ≡
-      (toSpec f (m := m) h).run (Container.ImplDep.run (f.specDep T) good)
-  | _, .pure _, _ => .refl
-  | t, .impure cmd σ next, h =>
-    let s : P.Issue t := ⟨cmd, σ⟩
-    let k := fun u (d : P.Reply s u) => (next d.split d.value).subst f
-    let a := f t s
-    let w := Verified.toDemand k (m := a) h
-    let d := a.run p
-    let rest := next d.2.split d.2.value
-    let path := (Container.FreeDep.own a.toFree (Container.FreeDep.admit a.toFree w)).run good
-    let suffix := Container.FreeDep.resume a.toFree w path
-    let first := Free.runBind p k a
-    let second := Free.runSubst f p rest
-    let part := (Verified.runToDemand good k (m := a) h).trans
-      (Identity.cong (fun e : Verified T D (rest.subst f) => e.run good)
-        (Container.FreeDep.runResume good a.toFree w).symm)
-    let G := fun z : Sigma X => D z.1 z.2
-    (Identity.transportTrans G first second _).trans
-      ((Identity.cong (Identity.transport G second) part).trans
-        (runToSpec f good (m := rest) suffix))
+      (toSpec f (m := m) h).run (Container.ImplDep.run (f.specDep T) good) :=
+  let j := (Free.toFreeSubst f m).symm
+  Identity.transportChain (fun z : Sigma X => D z.1 z.2) (j.run (Homotopy.refl p))
+    (Container.Free.runSubst f.toImpl p m.toFree) (Container.FreeDep.runReindex good j h)
+    (Container.FreeDep.runToSpec f.toImpl good (x := m.toFree) (h.reindex j))
+
+private def cancelTransport {A : Type x} (G : A → Type v) {a b : A} (e : a ≡ b)
+    {x y : G a} (same : Identity.transport G e x ≡ Identity.transport G e y) : x ≡ y := by
+  cases e
+  exact same
+
+/-- Factor the proof through the source and substitute back. The resulting
+verification computes exactly the original witness at each total provider. -/
+def recoverSubst {m : P.Free X t}
+    (f : Impl P.expanded Q) (h : Verified T D (m.subst f))
+    {p : Container.Section (Container.sigma Q.signature)}
+    (good : Container.Evidence (Container.DepPoly.sigma T) p) :
+    let recovered := toSpec f (m := m) h
+    (subst (f.specDep T) recovered).run good ≡ h.run good :=
+  let G := fun z : Sigma X => D z.1 z.2
+  let e := Free.runSubst f p m
+  let w := toSpec f (m := m) h
+  let same := (runSubst (f.specDep T) good w).trans
+    (runToSpec f good (m := m) h).symm
+  cancelTransport G e same
+
+/-- Extract the continuation obligation and bind it back. Both executions
+compute the same dependent witness at the actual return index. -/
+def recoverBind {Y : R → Type y} {S : Spec.{r,c,b,p,q} P}
+    {E : (u : R) → Y u → Type w} {m : P.Free X t}
+    (k : (u : R) → X u → P.Free Y u) (h : Verified S E (m.bind k))
+    {p : Container.Section (Container.sigma P.signature)}
+    (good : Container.Evidence (Container.DepPoly.sigma S) p) :
+    let recovered := toDemand k (m := m) h
+    (ofDemand (k := k) recovered).run good ≡ h.run good :=
+  let G := fun z : Sigma Y => E z.1 z.2
+  let e := Free.runBind p k m
+  let w := toDemand k (m := m) h
+  let same := (runBind good (k := k) (fun _ _ proof => proof) w).trans
+    (runToDemand good k (m := m) h).symm
+  cancelTransport G e same
 
 end Free.Verified
+
+/-! ## Retaining a resource through lowering
+
+At every issue the admission identifies a protected part of the frame.
+The provider still owes the original postcondition at the chosen admission.
+This constrains the splits at interaction boundaries. Accesses inside a
+provider require a separate argument about its implementation. -/
+
+namespace Retain
+
+variable {Y : R → Type y} {f : R} {E : (u : R) → Y u → Type w}
+
+/-- The protected resource must remain inside the retained side of every issue. -/
+def keeps (f : R) (S : Spec.{r,c,b,p,q} P) : P.Spec := fun t =>
+  { Pre := fun s => (S t).Pre s × ((localPart : R) × Sep localPart f s.frame)
+    Post := fun s h d => (S t).Post s h.1 d }
+
+variable {S : Spec.{r,c,b,p,q} P} {s : P.Issue t}
+
+/-- At issue, the command's resources combine separately with the protected part. -/
+def apart (h : (keeps f S t).Pre s) : (u : R) × Sep s.sent f u :=
+  let j := assocLeft s.split (comm h.2.2)
+  ⟨_, j.2.1⟩
+
+/-- At each return, the reply split carries the same protected part. -/
+def resume (h : (keeps f S t).Pre s) {u : R} (d : P.Reply s u) :
+    (a : R) × Sep f a u :=
+  let j := assoc (comm h.2.2) d.split
+  ⟨_, j.2.1⟩
+
+/-- Internal bind carries the exact resource through every request. -/
+def under {A : Contract.{r,c,b,p,q} P} :
+    {a t : R} → {m : P.Free X a} → Free.Verified A.framed D m →
+    (σ : Sep f a t) → {k : Wand X (P.Free Y) f} →
+    DWand.At f X (fun j x => D _ x → Free.Verified (keeps f A.framed) E (k j x)) →
+    Free.Verified (keeps f A.framed) E (m.under σ k)
+  | _, _, .pure x, h, σ, _, ok => ok σ x h.result
+  | _, _, .impure _ e next, h, σ, k, ok =>
+    let issue := assoc e (comm σ)
+    .request ⟨h.parts.1, _, issue.2.2⟩ fun d post =>
+      let resume := assoc (comm issue.2.2) d.2.split
+      under (A := A) (m := next resume.2.2 d.2.value) (k := k)
+        (h.parts.2 ⟨_, resume.2.2, d.2.value⟩ post) resume.2.1 ok
+
+/-- At return the frame is retained by the split in the source reply itself. -/
+def extend {A : Contract.{r,c,b,p,q} P} {B : Contract.{r,c',b',p',q'} Q}
+    {g : Impl P Q} (ok : g.Verified A B.framed)
+    (t : R) (s : P.Issue t) (h : (A.framed t).Pre s) :
+    Free.Verified (keeps s.frame B.framed)
+      (fun u d => (A.framed t).Post s h ⟨u, d⟩) (g.extend t s) := by
+  have mOk : Free.Verified B.framed
+      (fun u y => (A s.sent).Post s.cmd h ⟨u, y⟩) (g s.sent s.cmd) := ok ⟨s.sent, s.cmd⟩ h
+  unfold Impl.extend
+  generalize g s.sent s.cmd = m at mOk ⊢
+  cases m with
+  | pure x => exact .pure mOk.result
+  | impure cmd e next =>
+    let issue := assoc e s.split
+    refine .request ⟨mOk.parts.1, _, issue.2.2⟩ fun d post => ?_
+    let resume := assoc (comm issue.2.2) d.2.split
+    exact under (A := B) (m := next resume.2.2 d.2.value)
+      (D := fun u y => (A s.sent).Post s.cmd h ⟨u, y⟩)
+      (Y := P.Reply s) (E := fun u d => (A.framed t).Post s h ⟨u, d⟩)
+      (k := fun j y => .pure ⟨j, y⟩)
+      (mOk.parts.2 ⟨_, resume.2.2, d.2.value⟩ post) resume.2.1
+      (fun _ _ w => .pure w)
+
+/-- Keeping the whole frame also keeps any of its parts. -/
+def part {a outer : R} (σ : Sep a f outer) (S : Spec.{r,c,b,p,q} P) :
+    (Container.DepPoly.sigma (keeps outer S)).Map (Container.DepPoly.sigma (keeps f S)) :=
+  fun _ h =>
+    let j := assocLeft h.2.2 σ
+    ⟨⟨h.1, _, j.2.2⟩, fun _ post => post⟩
+
+/-- The retained part survives lowering by an extended local implementation. -/
+def lower (f : R) {A : Contract.{r,c,b,p,q} P} {B : Contract.{r,c',b',p',q'} Q}
+    {g : Impl P Q} (ok : g.Verified A B.framed) :
+    g.extend.Verified (keeps f A.framed) (keeps f B.framed) :=
+  fun s h => Container.FreeDep.mapSpec (part h.2.2 B.framed) _
+    (extend ok s.1 s.2 h.1)
+
+end Retain
+
 end Prelude.PRSA.Poly

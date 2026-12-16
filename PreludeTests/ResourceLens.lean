@@ -314,6 +314,13 @@ def missingChange (k : Square.Verified comparison markStaged unchanged (.id mark
 
 end Tagged
 
+/-- Read a receipt from either end of a transport of dependent evidence. -/
+private def project {X : Type} {D : X → Type} (π : (x : X) → D x → Nat)
+    {x y : X} (e : x ≡ y) {hx : D x} {hy : D y} (eq : Identity.transport D e hx ≡ hy) :
+    π x hx ≡ π y hy := by
+  cases e
+  exact Identity.cong (π _) eq
+
 namespace Reuse
 open Cells
 
@@ -345,12 +352,20 @@ def updated (n : Nat) (s : Store) (x : Nat) :=
   (s ≡ second (n + 2)) × (x ≡ n + 2) × Nat
 
 /-- The first reply supplies the next issue's split, command and admission. -/
+private def againOk (n : Nat) (u : Store) (d : request.Reply (first n) u)
+    (post : (d.value.1 ≡ n + 1) × Nat) :
+    Free.Verified increment.framed (updated n) (again n u d) :=
+  .request ⟨n + 1, post⟩ fun r done =>
+    let e := r.2.value.2.trans (Identity.cong second done.1)
+    .pure ⟨(unique r.2.split (idLeft _)).trans e, done⟩
+
 def valid (n : Nat) : Free.Verified increment.framed (updated n) (twice n) :=
-  let h := Free.Verified.call (S := increment.framed) (first n) ⟨n, .refl, 0⟩
-  Free.Verified.bind (k := again n) (E := updated n) h fun _ _ post =>
-    .request ⟨n + 1, post⟩ fun d done =>
-      let r := d.2.value.2.trans (Identity.cong second done.1)
-      .pure ⟨(unique d.2.split (idLeft _)).trans r, done⟩
+  .request ⟨n, .refl, 0⟩ fun d => againOk n d.1 d.2
+
+/-- Sequencing the proofs computes the displayed two requests by reduction. -/
+def byBind (n : Nat) :
+    let h := Free.Verified.call (S := increment.framed) (first n) ⟨n, .refl, 0⟩
+    valid n ≡ Free.Verified.bind (k := again n) (E := updated n) h (againOk n) := .refl
 
 def add (z : Nat) : Wand (fun _ => Nat) (request.Free (fun _ => Nat)) (some z, none, none) :=
   fun _ x => .pure (x + z)
@@ -439,8 +454,19 @@ def loweredResult (z n : Nat) (record : Nat → Nat → Nat) :
     result z n ((lowered z n).run provider).1 ((lowered z n).run provider).2 :=
   (Free.Verified.subst lowerOk.extend (enclosingOk z n)).run (providerOk record)
 
+private def receipt {z n x : Nat} {s : Store} (post : result z n s x) := post.2.2
+
+private def receiptSubst (z n : Nat) {S : advance.Spec} {T : request.Spec}
+    (ok : lower.extend.Verified S T) (good : Container.Evidence (Container.DepPoly.sigma T) provider)
+    (h : Free.Verified S (result z n) (enclosing z n)) :
+    receipt ((Free.Verified.subst ok h).run good) ≡ (h.run (Container.ImplDep.run ok good)).2.2 :=
+  project (D := fun x : Sigma (fun _ : Store => Nat) => result z n x.1 x.2)
+    (fun _ d => d.2.2) (Free.runSubst lower.extend provider (enclosing z n))
+    (Free.Verified.runSubst ok good h)
+
 def loweredReceipts (z n : Nat) (record : Nat → Nat → Nat) :
-    (loweredResult z n record).2.2 ≡ record (record 0 n) (n + 1) := .refl
+    receipt (loweredResult z n record) ≡ record (record 0 n) (n + 1) :=
+  receiptSubst z n lowerOk.extend (providerOk record) (enclosingOk z n)
 
 /-- Computing the right reply while omitting the writes gives the wrong cell. -/
 def skip : Impl advance request := fun _ c => .pure (c.1 + 2)
@@ -702,48 +728,6 @@ def noAccess : trace (caller.subst untouched.extend) ≡ [] := .refl
 
 end FrameAccess
 
-/-! Can ordinary free computations express both indexed extractions? -/
-namespace Extraction
-
-universe s p s' p' u v w z i j
-
-section
-open Container
-variable {C : Container.{s,p}} {D : Container.{s',p'}} {X : Type u} {Y : Type v}
-  {S : DepPoly.{s,p,w,z} C} {T : DepPoly.{s',p',w,z} D}
-  {E : Y → Type i} {A : X → Type j}
-
-private def demand (k : X → Container.Free C Y) :
-    {a : Container.Free C X} → FreeDep S E (a.bind k) → FreeDep S (fun x => FreeDep S E (k x)) a
-  | .pure _, h => .pure h
-  | .request _ f, h => .request h.parts.1 fun d post => demand k (a := f d) (h.parts.2 d post)
-
-private def spec (f : Container.Impl C D) :
-    {a : Container.Free C X} → FreeDep T A (a.subst f) → FreeDep (f.spec T) A a
-  | .pure _, h => .pure h.result
-  | .request s k, h =>
-    let w := demand (fun d => (k d).subst f) (a := f s) h
-    .request (FreeDep.admit (f s) w) fun d path =>
-      spec f (a := k d) (FreeDep.resume (f s) w path)
-end
-
-universe r b c b' c'
-variable {R : Type r} [PRSA R] {P : Poly.{r,c,b} R} {Q : Poly.{r,c',b'} R}
-  {X : R → Type u} {Y : R → Type v} {t : R} {m : P.Free X t}
-  {S : Spec.{r,c,b,w,z} P} {T : Spec.{r,c',b',w,z} Q}
-  {E : (u : R) → Y u → Type i} {A : (u : R) → X u → Type j}
-
-def recoverDemand (k : (u : R) → X u → P.Free Y u) (h : Free.Verified S E (m.bind k)) :
-    Free.Verified S (Free.demand S E k) m :=
-  demand (fun x : Sigma X => (k x.1 x.2).toFree)
-    (a := m.toFree) (h.reindex (Free.toFreeBind k m).symm)
-
-def recoverSpec (f : Impl P.expanded Q) (h : Free.Verified T A (m.subst f)) :
-    Free.Verified (f.spec T) A m :=
-  spec f.toImpl (a := m.toFree) (h.reindex (Free.toFreeSubst f m).symm)
-
-end Extraction
-
 namespace Correlation
 
 /-- Both occurrences have permission even under independent replies. -/
@@ -760,87 +744,6 @@ def distinguishes :
   ⟨providerOk echo, fun h => nomatch (show false ≡ true from h).toEq⟩
 
 end Correlation
-
-namespace Retain
-
-universe r c b x y p q v w
-variable {R : Type r} [PRSA R] {P : Poly.{r,c,b} R}
-  {X : R → Type x} {Y : R → Type y} {f : R}
-  {D : (u : R) → X u → Type v} {E : (u : R) → Y u → Type w}
-
-/-- The protected resource must remain inside the retained side of every issue. -/
-def keeps (f : R) (S : Spec.{r,c,b,p,q} P) : P.Spec := fun t =>
-  { Pre := fun s => (S t).Pre s × ((localPart : R) × Sep localPart f s.frame)
-    Post := fun s h d => (S t).Post s h.1 d }
-
-variable {S : Spec.{r,c,b,p,q} P} {t : R} {s : P.Issue t}
-
-/-- At issue, the command's resources combine separately with the protected part. -/
-def apart (h : (keeps f S t).Pre s) : (u : R) × Sep s.sent f u :=
-  let j := assocLeft s.split (comm h.2.2)
-  ⟨_, j.2.1⟩
-
-/-- At each return, the reply split carries the same protected part. -/
-def resume (h : (keeps f S t).Pre s) {u : R} (d : P.Reply s u) :
-    (a : R) × Sep f a u :=
-  let j := assoc (comm h.2.2) d.split
-  ⟨_, j.2.1⟩
-
-/-- Internal bind carries the exact resource through every request. -/
-def under {A : Contract.{r,c,b,p,q} P} :
-    {a t : R} → {m : P.Free X a} → Free.Verified A.framed D m →
-    (σ : Sep f a t) → {k : Wand X (P.Free Y) f} →
-    DWand.At f X (fun j x => D _ x → Free.Verified (keeps f A.framed) E (k j x)) →
-    Free.Verified (keeps f A.framed) E (m.under σ k)
-  | _, _, .pure x, h, σ, _, ok => ok σ x h.result
-  | _, _, .impure _ e next, h, σ, k, ok =>
-    let issue := assoc e (comm σ)
-    .request ⟨h.parts.1, _, issue.2.2⟩ fun d post =>
-      let resume := assoc (comm issue.2.2) d.2.split
-      under (A := A) (m := next resume.2.2 d.2.value) (k := k)
-        (h.parts.2 ⟨_, resume.2.2, d.2.value⟩ post) resume.2.1 ok
-
-universe c' b' p' q'
-variable {Q : Poly.{r,c',b'} R}
-
-/-- At return the frame is retained by the split in the source reply itself. -/
-def extend {A : Contract.{r,c,b,p,q} P} {B : Contract.{r,c',b',p',q'} Q}
-    {g : Impl P Q} (ok : g.Verified A B.framed)
-    (t : R) (s : P.Issue t) (h : (A.framed t).Pre s) :
-    Free.Verified (keeps s.frame B.framed)
-      (fun u d => (A.framed t).Post s h ⟨u, d⟩) (g.extend t s) := by
-  have mOk : Free.Verified B.framed
-      (fun u y => (A s.sent).Post s.cmd h ⟨u, y⟩) (g s.sent s.cmd) := ok ⟨s.sent, s.cmd⟩ h
-  unfold Impl.extend
-  generalize g s.sent s.cmd = m at mOk ⊢
-  cases m with
-  | pure x => exact .pure mOk.result
-  | impure cmd e next =>
-    let issue := assoc e s.split
-    refine .request ⟨mOk.parts.1, _, issue.2.2⟩ fun d post => ?_
-    let resume := assoc (comm issue.2.2) d.2.split
-    exact under (A := B) (m := next resume.2.2 d.2.value)
-      (D := fun u y => (A s.sent).Post s.cmd h ⟨u, y⟩)
-      (Y := P.Reply s) (E := fun u d => (A.framed t).Post s h ⟨u, d⟩)
-      (k := fun j y => .pure ⟨j, y⟩)
-      (mOk.parts.2 ⟨_, resume.2.2, d.2.value⟩ post) resume.2.1
-      (fun _ _ w => .pure w)
-
-/-- Keeping the whole frame also keeps any of its parts. -/
-def part {a outer : R} (σ : Sep a f outer) (S : Spec.{r,c,b,p,q} P) :
-    (Container.DepPoly.sigma (keeps outer S)).Map (Container.DepPoly.sigma (keeps f S)) :=
-  fun _ h =>
-    let j := assocLeft h.2.2 σ
-    ⟨⟨h.1, _, j.2.2⟩, fun _ post => post⟩
-
-/-- The retained part survives lowering by an extended local implementation. -/
-def lower (f : R) {A : Contract.{r,c,b,p,q} P} {B : Contract.{r,c',b',p',q'} Q}
-    {g : Impl P Q} (ok : g.Verified A B.framed) :
-    g.extend.Verified (keeps f A.framed) (keeps f B.framed) :=
-  fun s h => Container.FreeDep.mapSpec (part h.2.2 B.framed) _
-    (extend ok s.1 s.2 h.1)
-
-end Retain
 
 namespace Reuse
 open Cells
@@ -866,8 +769,10 @@ def lowerRetains (z n : Nat) :
 
 /-- The stronger precondition leaves both increments' receipts intact. -/
 def retainedReceipts (z n : Nat) (record : Nat → Nat → Nat) :
-    ((lowerRetains z n).run (p := provider)
-      (fun s h => providerOk record s h.1)).2.2 ≡ record (record 0 n) (n + 1) := .refl
+    receipt ((lowerRetains z n).run (p := provider) (fun s h => providerOk record s h.1)) ≡
+      record (record 0 n) (n + 1) :=
+  receiptSubst z n (Retain.lower _ lowerOk)
+    (fun s h => providerOk record s h.1) (enclosingRetains z n)
 
 end Reuse
 
@@ -958,5 +863,30 @@ def notLocal (h : LocalReply (P := call vacant) peek) : Empty :=
   nomatch bad.toEq
 
 end ReplyLocality
+
+namespace Tagged
+
+/-- The target admits the flipped issue. Its reply determines the source
+split, while extraction and substitution preserve the provider's receipt. -/
+def recoverFlip (b : Bool) (receipt : Nat) :
+    let s : one.Issue .here := { sent := .here, frame := .here, cmd := (), split := (true, true) }
+    let f := Impl.ofMap change
+    let t : one.Spec := fun _ =>
+      { Pre := fun i => i.split.2 ≡ false
+        Post := fun _ _ d => (d.2.split ≡ (true, b)) × Nat }
+    let p : Container.Section (Container.sigma one.signature) := fun _ =>
+      ⟨.here, { received := .here, split := (true, b), value := () }⟩
+    let good : Container.Evidence (Container.DepPoly.sigma t) p := fun _ _ => ⟨.refl, receipt⟩
+    let D := fun u (d : one.Reply s u) => (d.split.2 ≡ !b) × Nat
+    let m := Free.call s
+    let h : Free.Verified t D (m.subst f) := .request .refl fun _ post =>
+      .pure ⟨Identity.cong (fun e => (flip e).2) post.1, post.2⟩
+    let w := Free.Verified.toSpec f (m := m) (D := D) h
+    let restored := Free.Verified.subst (f.specDep t) w
+    (restored.run good).2 ≡ receipt := by
+  intro s f t p good D m h w restored
+  exact Identity.cong Prod.snd (Free.Verified.recoverSubst f (m := m) (D := D) h good)
+
+end Tagged
 
 end PreludeTests.ResourceLens

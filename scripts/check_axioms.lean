@@ -378,6 +378,9 @@ def checkImportWalls (repoRoots : NameSet) (modNames : Array Name)
       let impRoot := m.getRoot
       if impRoot == `Init then
         continue
+      if isTestMod modName && isTestMod m && top != impRoot then
+        failures := failures.push s!"[IMPORT WALL] {modName}: cannot import test/check `{m}` from another root"
+        continue
       if isCoreModule modName && impRoot != `Prelude && !isCoreModule m then
         failures := failures.push s!"[IMPORT WALL] {modName}: Core may import Init/Prelude/Core only (got `{m}`)"
         continue

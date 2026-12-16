@@ -332,64 +332,7 @@ end IteratedChecks
 
 namespace HiddenRead
 
-variable {K : Type k} {V : Type v} {A : Type a} [DecidableEq K]
-
-private def key : Heap.Op K V → K
-  | .load i | .store i _ => i
-
-/-- The selected key is outside the retained heap. Follow only the machine's actual reply. -/
-def outside (frame : Heap K V) : DepPoly ((Heap.container K V).runtime (Heap K V) Unit) where
-  Pre q := frame (key q.1) ≡ none
-  Post q _ d := Heap.machine q ≡ d
-
-private def freeKey {p f w : Heap K V} (σ : PRSA.Sep p f w)
-    (op : Heap.Op K V) {r : (Heap.container K V).Pos op × Heap K V}
-    (success : Heap.machine (op, p) ≡ .inr r) : f (key op) ≡ none :=
-  PMap.frameFree (σ (key op)) fun missing => by
-    cases op with
-    | load i =>
-      change p i = none at missing
-      change Heap.loadOut (p i) p ≡ .inr r at success
-      rw [missing] at success
-      exact (Identity.inlNotInr success).elim
-    | store i x =>
-      change p i = none at missing
-      change Heap.storeOut (p i) (p.set i x) ≡ .inr r at success
-      rw [missing] at success
-      exact (Identity.inlNotInr success).elim
-
-/-- Successful execution on the sent heap excludes access to the retained keys
-at every load and store along the actual whole-heap execution. -/
-def avoids : (x : Free (Heap.container K V) A) → {p f w : Heap K V} → PRSA.Sep p f w →
-    {out : A × Heap K V} → Heap.machine.run x p ≡ .inr out →
-    FreeDep (outside f) (fun _ => Unit) (x.thread w)
-  | .pure _, _, _, _, _, _, _ => .pure ()
-  | .request op next, p, f, w, σ, _, ok =>
-    let rest := Free.resume (R := Heap K V) (E := Unit) next
-    Sum.casesOn (motive := fun r => Heap.machine (op, p) ≡ r →
-        FreeDep (outside f) (fun _ => Unit) (.request (op, w) rest)) (Heap.machine (op, p))
-      (fun _ h => (Identity.inlNotInr
-        ((Identity.cong (fun r => (rest r).run Heap.machine) h.symm).trans ok)).elim)
-      (fun r h =>
-        let succ := (Identity.cong (fun r => (rest r).run Heap.machine) h.symm).trans ok
-        let ext := Identity.transport
-            (fun v => LocalAt (fun _ : Unit => Unit) f v (Heap.machine (op, w))) h
-            (Heap.machineLocal σ op)
-        .request (freeKey σ op h) fun _ reply =>
-          Identity.transport (fun d => FreeDep (outside f) (fun _ => Unit) (rest d))
-            (ext.2.2.down.symm.trans reply) (avoids (next r.1) ext.2.1 succ)) .refl
-
-/-- A protected part of the retained heap is also outside every primitive access. -/
-def protects {P : PRSA.Poly (Heap K V)} {t f : Heap K V} (s : P.Issue t)
-    (keep : (r : Heap K V) × PRSA.Sep r f s.frame)
-    (x : Free (Heap.container K V) A)
-    {out : A × Heap K V} (ok : Heap.machine.run x s.sent ≡ .inr out) :
-    FreeDep (outside f) (fun _ => Unit) (x.thread t) :=
-  let restrict : (outside s.frame).Map (outside f) := fun q h =>
-    let i := key q.1
-    let j := Identity.transport (PRSA.Join (keep.1 i) (f i)) h (keep.2 i)
-    ⟨(PRSA.Join.empty j).2, fun _ same => same⟩
-  FreeDep.mapSpec restrict _ (avoids x s.split ok)
+open Heap (outside avoids)
 
 /-- The sent heap owns only false. The retained heap owns only true. -/
 def sent (a : Nat) : Heap Bool Nat := PMap.single false a

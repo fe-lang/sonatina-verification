@@ -15,20 +15,20 @@ The [roadmap](../../ROADMAP.md#audit-acceptance-criteria) gives the tests for re
 
 ### The same issue twice
 
-A [request proof](../../Prelude/Container/Verified.lean#L38) chooses an admission and covers every reply carrying the corresponding postcondition. A [path through that proof](../../Prelude/Container/Verified.lean#L156) can choose a different permitted reply at each occurrence. [Execution](../../Prelude/Container/Verified.lean#L83) uses one total section throughout. A section is a function of the entire issue, including its resource data.
+A [request proof](../../Prelude/Container/Verified.lean#L38) chooses an admission and covers every reply carrying the corresponding postcondition. A [path through that proof](../../Prelude/Container/Verified.lean#L164) can choose a different permitted reply at each occurrence. [Execution](../../Prelude/Container/Verified.lean#L83) uses one total section throughout. A section is a function of the entire issue, including its resource data.
 
-[Ask for the same bit twice](../../PreludeTests/ResourceLens.lean#L592) with trivial resources and a contract permitting either reply. Require the two answers to agree.
+[Ask for the same bit twice](../../PreludeTests/ResourceLens.lean#L618) with trivial resources and a contract permitting either reply. Require the two answers to agree.
 
-- [Every section conforms](../../PreludeTests/ResourceLens.lean#L599), [one exists](../../PreludeTests/ResourceLens.lean#L602), [both requests have permission](../../PreludeTests/ResourceLens.lean#L750) and [every run returns equal bits](../../PreludeTests/ResourceLens.lean#L607). Changing the second command allows [a conforming provider to distinguish the issues](../../PreludeTests/ResourceLens.lean#L757).
-- [Verification implies a contradiction](../../PreludeTests/ResourceLens.lean#L611). It must handle `false` followed by `true`. No fixed section can produce that path.
+- [Every section conforms](../../PreludeTests/ResourceLens.lean#L625), [one exists](../../PreludeTests/ResourceLens.lean#L628), [both requests have permission](../../PreludeTests/ResourceLens.lean#L734) and [every run returns equal bits](../../PreludeTests/ResourceLens.lean#L633). Changing the second command allows [a conforming provider to distinguish the issues](../../PreludeTests/ResourceLens.lean#L741).
+- [Verification implies a contradiction](../../PreludeTests/ResourceLens.lean#L637). It must handle `false` followed by `true`. No fixed section can produce that path.
 
-[Extracting a continuation obligation](../../Prelude/Separation/Free.lean#L359) and [reassembling it](../../Prelude/Separation/Free.lean#L366) are exact for that proof discipline. The counterexample rules out a converse from success under every conforming section to verification under the original contract. A changing resource index, history or request identity could make the two issues distinct. Any such semantics needs its own argument.
+[Extracting a continuation obligation](../../Prelude/Separation/Free.lean#L340) and [reassembling it](../../Prelude/Separation/Free.lean#L345) are exact for that proof discipline. The counterexample rules out a converse from success under every conforming section to verification under the original contract. A changing resource index, history or request identity could make the two issues distinct. Any such semantics needs its own argument.
 
 ### Permission to issue a call
 
 Consider an interface with one possible request and one possible reply. [`DepPoly.noCall`](../../Prelude/Container/Section.lean#L168) gives the caller no admissions. [Every provider conforms](../../PreludeTests/Container.lean#L360) because it owes a postcondition only when given an admission. [A provider exists](../../PreludeTests/Container.lean#L362). If the caller issues the request anyway, [every execution returns the expected value](../../PreludeTests/Container.lean#L365), and [verification against each provider’s graph succeeds](../../PreludeTests/Container.lean#L367). [The original contract still forbids the call](../../PreludeTests/Container.lean#L371).
 
-The graph alone characterizes results. Given a total section `p`, [`ofRun`](../../PreludeTests/Container.lean#L423) takes evidence of `Q (x.run p)` to `FreeDep p.graph Q x`. [Running it](../../Prelude/Container/Verified.lean#L83) with [graph evidence](../../Prelude/Container/Section.lean#L157) [returns the supplied witness](../../PreludeTests/Container.lean#L426). This says nothing about whether the original precondition holds.
+The graph alone characterizes results. Given a total section `p`, [`ofRun`](../../Prelude/Container/Verified.lean#L530) takes evidence of `Q (x.run p)` to `FreeDep p.graph Q x`. [Running it](../../Prelude/Container/Verified.lean#L83) with [graph evidence](../../Prelude/Container/Section.lean#L157) [returns the supplied witness](../../Prelude/Container/Verified.lean#L533). This says nothing about whether the original precondition holds.
 
 ### Two admissions for one pure result
 
@@ -40,21 +40,21 @@ The isomorphism concerns evidence at a **total, pure answer**. If the original a
 
 ### Two different issues
 
-[Ask two distinct commands](../../PreludeTests/ResourceLens.lean#L536) and require equal replies. Both constant implementations work. Any fixed, independent per-issue contract accepting both [accepts their mixture](../../PreludeTests/ResourceLens.lean#L566), which fails. This is the scope of [`noExact`](../../PreludeTests/ResourceLens.lean#L571).
+[Ask two distinct commands](../../PreludeTests/ResourceLens.lean#L562) and require equal replies. Both constant implementations work. Any fixed, independent per-issue contract accepting both [accepts their mixture](../../PreludeTests/ResourceLens.lean#L592), which fails. This is the scope of [`noExact`](../../PreludeTests/ResourceLens.lean#L597).
 
-For the pure answer family, choose a single bit for the whole implementation and require both commands to return it. [Extraction](../../PreludeTests/ResourceLens.lean#L581) and [reassembly](../../PreludeTests/ResourceLens.lean#L588) prove that this is exact. One bit of shared information suffices here. The example establishes neither a need to retain complete paths nor an advantage for any particular search strategy.
+For the pure answer family, choose a single bit for the whole implementation and require both commands to return it. [Extraction](../../PreludeTests/ResourceLens.lean#L607) and [reassembly](../../PreludeTests/ResourceLens.lean#L614) prove that this is exact. One bit of shared information suffices here. The example establishes neither a need to retain complete paths nor an advantage for any particular search strategy.
 
 ## Can a permission check survive lowering?
 
 Consider two tests for an implementation. Check permissions on the entire tree of replies allowed by the target contract. Separately, check the required result for every fixed provider. Both tests can pass on each operation and the permission check can still fail after substitution.
 
-The [source and target](../../PreludeTests/Container.lean#L483) both permit only the query tagged `false`. The source promises the answer `false`. The target permits either answer and [has a conforming provider](../../PreludeTests/Container.lean#L489). The [verified caller](../../PreludeTests/Container.lean#L496) makes the forbidden query only if the answer is `true`. Either way the caller returns `false`.
+The [source and target](../../PreludeTests/Container.lean#L381) both permit only the query tagged `false`. The source promises the answer `false`. The target permits either answer and [has a conforming provider](../../PreludeTests/Container.lean#L387). The [verified caller](../../PreludeTests/Container.lean#L394) makes the forbidden query only if the answer is `true`. Either way the caller returns `false`.
 
-[Implement the source query](../../PreludeTests/Container.lean#L503) by asking the same target question twice and taking the exclusive OR of the answers. Each call has permission. With one fixed provider, the answers agree and their exclusive OR is `false`. The implementation [passes both tests](../../PreludeTests/Container.lean#L508). Yet a [permission proof for the substituted tree implies a contradiction](../../PreludeTests/Container.lean#L517). It must admit the forbidden call after the replies `false` and `true`.
+[Implement the source query](../../PreludeTests/Container.lean#L401) by asking the same target question twice and taking the exclusive OR of the answers. Each call has permission. With one fixed provider, the answers agree and their exclusive OR is `false`. The implementation [passes both tests](../../PreludeTests/Container.lean#L406). Yet a [permission proof for the substituted tree implies a contradiction](../../PreludeTests/Container.lean#L415). It must admit the forbidden call after the replies `false` and `true`.
 
 ### Keep the admission and fix the reply
 
-The [checked construction](../../PreludeTests/Container.lean#L386) uses the existing `DepPoly` and `FreeDep`. For a contract \(S\) and a total section \(p\) with evidence of \(S\), specialize the contract at each request \(a\).
+The [checked construction](../../Prelude/Container/Verified.lean#L499) uses the existing `DepPoly` and `FreeDep`. For a contract \(S\) and a total section \(p\) with evidence of \(S\), specialize the contract at each request \(a\).
 
 $$
 S_p.\mathrm{Pre}(a) = S.\mathrm{Pre}(a)
@@ -62,49 +62,49 @@ S_p.\mathrm{Pre}(a) = S.\mathrm{Pre}(a)
 S_p.\mathrm{Post}(a,h,d) = (p(a) = d).
 $$
 
-The request rule still requires \(h\). Only the reply \(p(a)\) can continue. [Conformance](../../PreludeTests/Container.lean#L393) supplies the original postcondition at exactly that admission and reply. [Specializing an existing proof preserves its result witness](../../PreludeTests/Container.lean#L403). Given permission along this path, [`withResult`](../../PreludeTests/Container.lean#L408) installs a dependent result proof and [execution recovers it](../../PreludeTests/Container.lean#L416).
+The request rule still requires \(h\). Only the reply \(p(a)\) can continue. [Conformance](../../Prelude/Container/Verified.lean#L507) supplies the original postcondition at exactly that admission and reply. [Specializing an existing proof preserves its result witness](../../Prelude/Container/Verified.lean#L510). Given permission along this path, [`withResult`](../../Prelude/Container/Verified.lean#L515) installs a dependent result proof and [execution recovers it](../../Prelude/Container/Verified.lean#L523).
 
-For each conforming target provider \(p\), [check the implementation](../../PreludeTests/Container.lean#L431) against the specialized target contract \(T_p\). Its [induced source provider](../../PreludeTests/Container.lean#L437) answers each query by running that implementation against \(p\). [Substitution](../../PreludeTests/Container.lean#L445) uses that same provider throughout the caller. [Two lowerings compose](../../PreludeTests/Container.lean#L450), and [the computed dependent witness agrees](../../PreludeTests/Container.lean#L464) after transport along the equality of results.
+For each conforming target provider \(p\), [check the implementation](../../Prelude/Container/Verified.lean#L538) against the specialized target contract \(T_p\). Its [induced source provider](../../Prelude/Container/Verified.lean#L544) answers each query by running that implementation against \(p\). [Substitution](../../Prelude/Container/Verified.lean#L553) uses that same provider throughout the caller. [Two lowerings compose](../../Prelude/Container/Verified.lean#L559), and [the computed dependent witness agrees](../../Prelude/Container/Verified.lean#L573) after transport along the equality of results.
 
 | When the caller makes the forbidden query | Result under every fixed provider | Permission under the specialized contract |
 | --- | --- | --- |
-| The two replies differ | `false` | [Verified after substitution](../../PreludeTests/Container.lean#L526) |
-| The two replies agree | [`false`](../../PreludeTests/Container.lean#L531) | [Impossible for every provider](../../PreludeTests/Container.lean#L537) |
+| The two replies differ | `false` | [Verified after substitution](../../PreludeTests/Container.lean#L424) |
+| The two replies agree | [`false`](../../PreludeTests/Container.lean#L429) | [Impossible for every provider](../../PreludeTests/Container.lean#L435) |
 
-The [unconditional forbidden call](../../PreludeTests/Container.lean#L548) also fails. The distinction survives even when the caller’s return value hides the violation.
+The [unconditional forbidden call](../../PreludeTests/Container.lean#L446) also fails. The distinction survives even when the caller’s return value hides the violation.
 
 ### Can the caller choose an admission before linking?
 
-The quantifier order matters. For every conforming provider we can construct a proof, and that construction can inspect the entire provider. In [one example](../../PreludeTests/Container.lean#L561), either Boolean is a valid admission. The proof uses the **second** reply as its admission for the **first** request. [Two conforming providers agree on the first reply](../../PreludeTests/Container.lean#L569) yet the proof chooses different first admissions. A caller that has seen only the same history in both runs cannot make those choices.
+The quantifier order matters. For every conforming provider we can construct a proof, and that construction can inspect the entire provider. In [one example](../../PreludeTests/Container.lean#L459), either Boolean is a valid admission. The proof uses the **second** reply as its admission for the **first** request. [Two conforming providers agree on the first reply](../../PreludeTests/Container.lean#L467) yet the proof chooses different first admissions. A caller that has seen only the same history in both runs cannot make those choices.
 
-[A constant choice also works](../../PreludeTests/Container.lean#L575) for this computation. The example distinguishes properties of a supplied proof from the existence of a different proof suitable for separate compilation. A compiler needs to establish which choices it must actually make before linking and which evidence serves only to justify a result.
+[A constant choice also works](../../PreludeTests/Container.lean#L473) for this computation. The example distinguishes properties of a supplied proof from the existence of a different proof suitable for separate compilation. A compiler needs to establish which choices it must actually make before linking and which evidence serves only to justify a result.
 
 ### When is the choice independent of the provider?
 
-Suppose each request \(a\) has a decision procedure \(d(a) : \mathrm{Dec}(S.\mathrm{Pre}(a))\) fixed independently of the provider. In the specialized contract \(S_p\), the reply still has to equal \(p(a)\) whichever admission we choose. This lets us [change the admission with a specification map](../../PreludeTests/Container.lean#L593). In the original contract the postcondition can depend on the admission, so this argument would need an additional map of postconditions.
+Suppose each request \(a\) has a decision procedure \(d(a) : \mathrm{Dec}(S.\mathrm{Pre}(a))\) fixed independently of the provider. In the specialized contract \(S_p\), the reply still has to equal \(p(a)\) whichever admission we choose. This lets us [change the admission with a specification map](../../PreludeTests/Container.lean#L487). In the original contract the postcondition can depend on the admission, so this argument would need an additional map of postconditions.
 
-At a reached request, the existing proof rules out a negative decision. [The positive decision supplies the new admission](../../PreludeTests/Container.lean#L598), and the continuation uses the same procedure. [Identical requests receive identical admissions](../../PreludeTests/Container.lean#L608) even across different providers. [Execution recovers the original dependent result witness](../../PreludeTests/Container.lean#L619). The guarded example [works with this policy after lowering](../../PreludeTests/Container.lean#L690) and [denies the forbidden query](../../PreludeTests/Container.lean#L694).
+At a reached request, the existing proof rules out a negative decision. [The positive decision supplies the new admission](../../PreludeTests/Container.lean#L492), and the continuation uses the same procedure. [Identical requests receive identical admissions](../../PreludeTests/Container.lean#L502) even across different providers. [Execution recovers the original dependent result witness](../../PreludeTests/Container.lean#L513). The guarded example [works with this policy after lowering](../../PreludeTests/Container.lean#L579) and [denies the forbidden query](../../PreludeTests/Container.lean#L583).
 
-The executable choice comes from \(d\). The proof that justifies it can still depend on \(p\). The [constant policy](../../PreludeTests/Container.lean#L653) replaces the admission that predicted the second reply. [The old admission can differ](../../PreludeTests/Container.lean#L658). Code that inspects the old witness therefore needs a separate comparison.
+The executable choice comes from \(d\). The proof that justifies it can still depend on \(p\). The [constant policy](../../PreludeTests/Container.lean#L542) replaces the admission that predicted the second reply. [The old admission can differ](../../PreludeTests/Container.lean#L547). Code that inspects the old witness therefore needs a separate comparison.
 
-**Visible inputs matter.** The complete [resource issue](../../Prelude/Separation/Polynomial.lean#L48) includes the retained frame and split. A decision using either can depend on hidden data. If the emitted action or refusal factors through the available inputs, [equal visible inputs give equal actions](../../PreludeTests/Container.lean#L634). [Choosing a hidden tag fails this test](../../PreludeTests/Container.lean#L662). [Ignoring the tag passes](../../PreludeTests/Container.lean#L669). For a choice made before linking, only information available then belongs in that view. A runtime choice may also use replies already received.
+**Visible inputs matter.** The complete [resource issue](../../Prelude/Separation/Polynomial.lean#L48) includes the retained frame and split. A decision using either can depend on hidden data. If the emitted action or refusal factors through the available inputs, [equal visible inputs give equal actions](../../PreludeTests/Container.lean#L528). [Choosing a hidden tag fails this test](../../PreludeTests/Container.lean#L551). [Ignoring the tag passes](../../PreludeTests/Container.lean#L558). For a choice made before linking, only information available then belongs in that view. A runtime choice may also use replies already received.
 
 These checks assume a supplied decision procedure and a total, conforming provider for a well-founded computation. They do not synthesize a decision procedure for arbitrary contracts or grant repeated stateful calls the same reply.
 
 ## Who can touch the frame?
 
-The caller [sends nothing](../../PreludeTests/ResourceLens.lean#L669) and retains an exclusive cell containing `false`. Its postcondition requires the same final cell. An [implementation](../../Prelude/Separation/Free.lean#L199) of the [expanded interface](../../Prelude/Separation/Polynomial.lean#L62) sees the entire issue. It can [send the cell twice](../../PreludeTests/ResourceLens.lean#L646) to a target operation that flips it. The update is enforced by the [reply type](../../PreludeTests/ResourceLens.lean#L631). A [total provider](../../PreludeTests/ResourceLens.lean#L661) [satisfying the contract](../../PreludeTests/ResourceLens.lean#L665) executes the calls.
+The caller [sends nothing](../../PreludeTests/ResourceLens.lean#L695) and retains an exclusive cell containing `false`. Its postcondition requires the same final cell. An [implementation](../../Prelude/Separation/Free.lean#L204) of the [expanded interface](../../Prelude/Separation/Polynomial.lean#L62) sees the entire issue. It can [send the cell twice](../../PreludeTests/ResourceLens.lean#L672) to a target operation that flips it. The update is enforced by the [reply type](../../PreludeTests/ResourceLens.lean#L657). A [total provider](../../PreludeTests/ResourceLens.lean#L687) [satisfying the contract](../../PreludeTests/ResourceLens.lean#L691) executes the calls.
 
 | Implementation | Cell during target calls | Final cell |
 | --- | --- | --- |
-| Expanded, with [verified substitution](../../PreludeTests/ResourceLens.lean#L676) | [`false → true → false`](../../PreludeTests/ResourceLens.lean#L690) | [`false`](../../PreludeTests/ResourceLens.lean#L680) |
-| Local identity extended with [`Impl.extend`](../../Prelude/Separation/Free.lean#L214) | [No calls](../../PreludeTests/ResourceLens.lean#L701) | [`false`](../../PreludeTests/ResourceLens.lean#L698) |
+| Expanded, with [verified substitution](../../PreludeTests/ResourceLens.lean#L702) | [`false → true → false`](../../PreludeTests/ResourceLens.lean#L716) | [`false`](../../PreludeTests/ResourceLens.lean#L706) |
+| Local identity extended with [`Impl.extend`](../../Prelude/Separation/Free.lean#L219) | [No calls](../../PreludeTests/ResourceLens.lean#L727) | [`false`](../../PreludeTests/ResourceLens.lean#L724) |
 
 Final equality suffices for the stated observation. To promise exclusive access throughout execution the compiler needs two more facts. Each request must keep the protected resource on the caller’s side of the split. Each primitive must respect that boundary.
 
 ### At each request
 
-For a protected resource \(F\), [strengthen the admission](../../PreludeTests/ResourceLens.lean#L772) of the existing dependent specification. Write \(s\) for the issue at total resource \(t\).
+For a protected resource \(F\), [strengthen the admission](../../Prelude/Separation/Free.lean#L455) of the existing dependent specification. Write \(s\) for the issue at total resource \(t\).
 
 $$
 \mathrm{Pre}_{F}(t,s) =
@@ -112,33 +112,33 @@ $$
   \sum_{r}\mathrm{Sep}(r,F,s.\mathrm{frame}).
 $$
 
-The postcondition uses the original admission. Reassociation proves [separation at issue](../../PreludeTests/ResourceLens.lean#L779) and [recovery of the same resource at every reply](../../PreludeTests/ResourceLens.lean#L784). [Internal bind](../../PreludeTests/ResourceLens.lean#L790) carries the witness through the requests. [Extending a local implementation](../../PreludeTests/ResourceLens.lean#L807) protects its caller’s whole frame. [Restriction to a subpart](../../PreludeTests/ResourceLens.lean#L830) gives a [verified lowering](../../PreludeTests/ResourceLens.lean#L837) that the existing substitution rule accepts.
+The postcondition uses the original admission. Reassociation proves [separation at issue](../../Prelude/Separation/Free.lean#L462) and [recovery of the same resource at every reply](../../Prelude/Separation/Free.lean#L467). [Internal bind](../../Prelude/Separation/Free.lean#L473) carries the witness through the requests. [Extending a local implementation](../../Prelude/Separation/Free.lean#L487) protects its caller’s whole frame. [Restriction to a subpart](../../Prelude/Separation/Free.lean#L510) gives a [verified lowering](../../Prelude/Separation/Free.lean#L517) that the existing substitution rule accepts.
 
-The check admits [the identity](../../PreludeTests/ResourceLens.lean#L876) and [two increments](../../PreludeTests/ResourceLens.lean#L849) with a nonempty frame. [Lowering the two increments](../../PreludeTests/ResourceLens.lean#L862) keeps [both receipts in order](../../PreludeTests/ResourceLens.lean#L868). It excludes [the temporary flip](../../PreludeTests/ResourceLens.lean#L881) and [a read](../../PreludeTests/ResourceLens.lean#L912) that discards the value and [returns the cell unchanged](../../PreludeTests/ResourceLens.lean#L909).
+The check admits [the identity](../../PreludeTests/ResourceLens.lean#L781) and [two increments](../../PreludeTests/ResourceLens.lean#L752) with a nonempty frame. [Lowering the two increments](../../PreludeTests/ResourceLens.lean#L765) keeps [both receipts in order](../../PreludeTests/ResourceLens.lean#L771). It excludes [the temporary flip](../../PreludeTests/ResourceLens.lean#L786) and [a read](../../PreludeTests/ResourceLens.lean#L817) that discards the value and [returns the cell unchanged](../../PreludeTests/ResourceLens.lean#L814).
 
 An entry split or a result condition still has to establish ownership for a computation with no requests. Separation implies exclusion only for resources whose algebra enforces it, such as the exclusive cells here.
 
 ### Inside a primitive
 
-Even a [structurally protected request](../../PreludeTests/ResourceLens.lean#L948) that sends nothing can [reveal the retained word](../../PreludeTests/ResourceLens.lean#L953). Its provider [meets a permissive contract](../../PreludeTests/ResourceLens.lean#L941). Requiring the returned resource and value to [depend only on what was sent](../../PreludeTests/ResourceLens.lean#L924) excludes [that provider](../../PreludeTests/ResourceLens.lean#L955) and [admits the increment provider](../../PreludeTests/ResourceLens.lean#L931). This check covers neither the return split nor reads whose results are discarded.
+Even a [structurally protected request](../../PreludeTests/ResourceLens.lean#L853) that sends nothing can [reveal the retained word](../../PreludeTests/ResourceLens.lean#L858). Its provider [meets a permissive contract](../../PreludeTests/ResourceLens.lean#L846). Requiring the returned resource and value to [depend only on what was sent](../../PreludeTests/ResourceLens.lean#L829) excludes [that provider](../../PreludeTests/ResourceLens.lean#L860) and [admits the increment provider](../../PreludeTests/ResourceLens.lean#L836). This check covers neither the return split nor reads whose results are discarded.
 
-The [heap model](../../Sonatina/Resources/HeapMachine.lean#L75) gives a stronger test. Run the same primitive body on the sent heap alone. Unowned loads and stores trap. If that execution succeeds, [every load and store on the whole heap avoids the retained keys](../../Sonatina/Checks/StateSeparation.lean#L363), including [any protected part of the frame](../../Sonatina/Checks/StateSeparation.lean#L383). The proof applies [machine locality](../../Sonatina/Resources/HeapMachine.lean#L103) at each successful step.
+The [heap model](../../Sonatina/Resources/HeapMachine.lean#L77) gives a stronger test. Run the same primitive body on the sent heap alone. Unowned loads and stores trap. If that execution succeeds, [every load and store on the whole heap avoids the retained keys](../../Sonatina/Resources/HeapMachine.lean#L436), including [any protected part of the frame](../../Sonatina/Resources/HeapMachine.lean#L456). The proof applies [machine locality](../../Sonatina/Resources/HeapMachine.lean#L105) at each successful step.
 
-Two reads that discard their answers [agree on the whole heap](../../Sonatina/Checks/StateSeparation.lean#L405). The [permitted read succeeds](../../Sonatina/Checks/StateSeparation.lean#L421) on its own cell. The [hidden read traps on that fragment](../../Sonatina/Checks/StateSeparation.lean#L412) and [violates the protected boundary](../../Sonatina/Checks/StateSeparation.lean#L425). It still [satisfies the locality relation](../../Sonatina/Checks/StateSeparation.lean#L415), which allows that error on the smaller heap. This is why successful execution on the sent heap is a premise.
+Two reads that discard their answers [agree on the whole heap](../../Sonatina/Checks/StateSeparation.lean#L348). The [permitted read succeeds](../../Sonatina/Checks/StateSeparation.lean#L364) on its own cell. The [hidden read traps on that fragment](../../Sonatina/Checks/StateSeparation.lean#L355) and [violates the protected boundary](../../Sonatina/Checks/StateSeparation.lean#L368). It still [satisfies the locality relation](../../Sonatina/Checks/StateSeparation.lean#L358), which allows that error on the smaller heap. This is why successful execution on the sent heap is a premise.
 
 ### Can a verified call lower to heap operations?
 
-Consider [one update](../../Sonatina/Checks/HeapUpdate.lean#L29) of an owned cell \(i \mapsto x\). The caller retains a frame \(F\). For a fixed pure function \(f\), the [contract](../../Sonatina/Checks/HeapUpdate.lean#L33) requires the reply \(y = f(x)\). The reply carries \(i \mapsto y\) and a split joining that cell with the same \(F\). The [source provider](../../Sonatina/Checks/HeapUpdate.lean#L48) constructs this split from the issue split.
+Consider [one update](../../Sonatina/Checks/HeapUpdate.lean#L30) of an owned cell \(i \mapsto x\). The caller retains a frame \(F\). For a fixed pure function \(f\), the [contract](../../Sonatina/Checks/HeapUpdate.lean#L34) requires the reply \(y = f(x)\). The reply carries \(i \mapsto y\) and a split joining that cell with the same \(F\). The [source provider](../../Sonatina/Checks/HeapUpdate.lean#L49) constructs this split from the issue split.
 
-The [emitted body](../../Sonatina/Checks/HeapUpdate.lean#L23) loads \(i\), applies \(f\) to the reply, stores the result at \(i\) and returns it. [Equal keys give identical code](../../Sonatina/Checks/HeapUpdate.lean#L40) for fixed \(f\). The [increment check](../../Sonatina/Checks/HeapUpdate.lean#L101) emits code for cells \((n,b)\) and runs it on \((m,c)\). It returns \(m+1\) and leaves \(c\) alone. The first load determines what gets stored. If the key is absent, [the load traps](../../Sonatina/Checks/HeapUpdate.lean#L66) before the store.
+The [emitted body](../../Sonatina/Checks/HeapUpdate.lean#L24) loads \(i\), applies \(f\) to the reply, stores the result at \(i\) and returns it. [Equal keys give identical code](../../Sonatina/Checks/HeapUpdate.lean#L41) for fixed \(f\). The [increment check](../../Sonatina/Checks/HeapUpdate.lean#L102) emits code for cells \((n,b)\) and runs it on \((m,c)\). It returns \(m+1\) and leaves \(c\) alone. The first load determines what gets stored. If the key is absent, [the load traps](../../Sonatina/Checks/HeapUpdate.lean#L67) before the store.
 
-[Lowering](../../Sonatina/Checks/HeapUpdate.lean#L85) uses the verified call's admission to identify the protected part of \(F\). Success on the sent cell supplies the access proof. [Execution on the whole heap](../../Sonatina/Checks/HeapUpdate.lean#L69) returns the value and final heap specified by the source reply. The proof retains the split and [recovers exactly the source witness](../../Sonatina/Checks/HeapUpdate.lean#L90), including [a caller-supplied record of the answer](../../Sonatina/Checks/HeapUpdate.lean#L119).
+[Lowering](../../Sonatina/Checks/HeapUpdate.lean#L86) uses the verified call's admission to identify the protected part of \(F\). Success on the sent cell supplies the access proof. [Execution on the whole heap](../../Sonatina/Checks/HeapUpdate.lean#L70) returns the value and final heap specified by the source reply. The proof retains the split and [recovers exactly the source witness](../../Sonatina/Checks/HeapUpdate.lean#L91), including [a caller-supplied record of the answer](../../Sonatina/Checks/HeapUpdate.lean#L120).
 
 | Body | Access to protected keys | Returned value and final heap |
 | --- | --- | --- |
-| [Update](../../Sonatina/Checks/HeapUpdate.lean#L85) | None | Both agree |
-| [Read and discard the retained cell first](../../Sonatina/Checks/HeapUpdate.lean#L130) | Forbidden read, traps on the sent fragment | Both agree on the whole heap |
-| [Skip the store](../../Sonatina/Checks/HeapUpdate.lean#L142) | None | Correct value, stale cell |
+| [Update](../../Sonatina/Checks/HeapUpdate.lean#L86) | None | Both agree |
+| [Read and discard the retained cell first](../../Sonatina/Checks/HeapUpdate.lean#L131) | Forbidden read, traps on the sent fragment | Both agree on the whole heap |
+| [Skip the store](../../Sonatina/Checks/HeapUpdate.lean#L143) | None | Correct value, stale cell |
 
 This check covers one call on the heap machine. It assumes \(f\) is fixed before the issue. It leaves open how to lower a continuation that uses the reply to choose another operation, how to account for failure after a write and how to connect the result to the sequent language and target instructions.
 
@@ -152,7 +152,22 @@ The [closed program returning 7](../../SonatinaExamples/Branch/Source.lean#L63) 
 
 ## Where does the resource structure matter?
 
-The [indexed demand](../../Prelude/Separation/Free.lean#L359) and [implementation specification](../../Prelude/Separation/Free.lean#L409) can also be extracted by recursion over ordinary `FreeDep`. The checks recover [the first type](../../PreludeTests/ResourceLens.lean#L736) and [the second type](../../PreludeTests/ResourceLens.lean#L741) by reindexing along [`toFreeBind`](../../Prelude/Separation/Free.lean#L84) and [`toFreeSubst`](../../Prelude/Separation/Free.lean#L253). The indices, split witnesses and admissible continuations still constrain which computations can be formed. Inhabiting the same types leaves agreement of the computed witnesses and relative cost to be shown.
+[Indexed trees](../../Prelude/Separation/Free.lean#L30) constrain which calls can be formed. A reply chooses a subtree at the resource index determined by its split. An ordinary tree can return a different index without issuing a call. [The indexed representation rules that out](../../PreludeTests/ResourceLens.lean#L415).
+
+Once the tree exists, [ordinary dependent verification](../../Prelude/Separation/Free.lean#L51) suffices. The comparisons for [bind](../../Prelude/Separation/Free.lean#L96) and [substitution](../../Prelude/Separation/Free.lean#L246) relate every branch to the ordinary computation. Extraction uses the comparisons backwards and reassembly uses them forwards. The [bind](../../Prelude/Separation/Free.lean#L427) and [substitution](../../Prelude/Separation/Free.lean#L412) laws identify the resulting witness with the original at each conforming total provider. They make no claim of equality between whole proof trees. [A split-sensitive test](../../PreludeTests/ResourceLens.lean#L871) flips the issue and reply tags and retains the provider’s receipt.
+
+**Cost of reindexing.** [The comparison](../../Prelude/Separation/Free.lean#L85) takes the continuation’s comparison as an argument, so it can resume directly when an implementation returns. Moving evidence along the comparison still costs time. The table gives median milliseconds for five paired runs of the Lean 4.29 interpreter on Apple silicon, alternating which version ran first.
+
+| Operation | Source depth | Indexed recursion at `3168d14` | Shared verification |
+| --- | ---: | ---: | ---: |
+| Bind | 8 | 36.90 | 64.45 |
+| Bind | 64 | 32.24 | 54.70 |
+| Bind | 512 | 31.45 | 53.89 |
+| Substitution | 8 | 138.36 | 217.86 |
+| Substitution | 64 | 136.43 | 216.76 |
+| Substitution | 512 | 135.80 | 216.02 |
+
+Each row covers 8,192 source requests divided into chains of the stated depth. Each chain starts with false and sends the negation of each [echoed reply](../../PreludeTests/ResourceLens.lean#L738) next. Bind adds one final request per chain. Substitution implements each request with a single call. Timings include building the proof, extracting the obligation, reassembling it, running it and checking a numeric receipt. All 23,360 receipts agreed across the ten runs. The measurements concern this interpreter workload only.
 
 [`siteDemand`](../../Sonatina/Checks/Universes.lean#L240) identifies the postconditions by reduction for a supplied site whose result contract already asks for verification of the continuation. Deriving that obligation from a sequent command remains a separate compiler problem.
 

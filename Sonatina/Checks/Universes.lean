@@ -261,13 +261,19 @@ def recoverSubst {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R} {Q : Poly.{r,cm
     (good : Container.Evidence (Container.DepPoly.sigma T) p) :
     let recovered := Free.Verified.toSpec f (m := m) h
     (Free.Verified.subst (f.specDep T) recovered).run good ≡ h.run good :=
-  let G := fun z : Sigma X => D z.1 z.2
-  let e := Free.runSubst f p m
-  let w := Free.Verified.toSpec f (m := m) h
-  let same := (Free.Verified.runSubst (f.specDep T) good w).trans
-    (Free.Verified.runToSpec f good (m := m) h).symm
-  (Identity.transportSymm G e _).symm.trans
-    ((Identity.cong (Identity.transport G e.symm) same).trans (Identity.transportSymm G e _))
+  Free.Verified.recoverSubst f (m := m) h good
+
+/-- Extract the continuation obligation and bind it back. Both executions
+compute the same dependent witness at the actual return index. -/
+def recoverBind {R : Type r} [PRSA R] {P : Poly.{r,cmd,resp} R}
+    {X : R → Type u} {Y : R → Type result} {t : R} {m : P.Free X t}
+    {S : Spec.{r,cmd,resp,pre,post} P} {E : (u : R) → Y u → Type proof}
+    (k : (u : R) → X u → P.Free Y u) (h : Free.Verified S E (m.bind k))
+    {p : Container.Section (Container.sigma P.signature)}
+    (good : Container.Evidence (Container.DepPoly.sigma S) p) :
+    let recovered := Free.Verified.toDemand k (m := m) h
+    (Free.Verified.ofDemand (k := k) recovered).run good ≡ h.run good :=
+  Free.Verified.recoverBind k (m := m) h good
 
 end Iteration
 

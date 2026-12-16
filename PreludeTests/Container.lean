@@ -365,7 +365,7 @@ def witness : (p : Section identity) × Evidence forbidden p :=
 def everyRunOK (p : Section identity) : ask.run p ≡ () := .refl
 
 def byGraph (p : Section identity) : FreeDep p.graph (fun x => x ≡ ()) ask :=
-  .request .unit fun _ same => .pure same.symm
+  FixedProvider.ofRun p ask (everyRunOK p)
 
 /-- Observing the expected result supplies no permission to issue the call. -/
 def noAdmission (h : FreeDep forbidden (fun x => x ≡ ()) ask) : Empty :=
@@ -373,110 +373,8 @@ def noAdmission (h : FreeDep forbidden (fun x => x ≡ ()) ask) : Empty :=
 
 end Permission
 
-/-! How much of a request proof is needed for one fixed provider? -/
-namespace FixedProvider
-open Container
-
-universe w z v v' s' p' w' z' s'' p'' w'' z''
-variable {C : Container.{s,p}} {D : Container.{s',p'}}
-  {S : DepPoly.{s,p,w,z} C} {T : DepPoly.{s',p',w',z'} D}
-  {α : Type u} {Q : α → Type v} {R : α → Type v'} {x : Free C α} {f : Impl C D}
-
-/-- Keep the original admission and restrict replies to the graph of this section. -/
-def along (S : DepPoly.{s,p,w,z} C) (p : Section C) : DepPoly C :=
-  ⟨S.Pre, fun a _ b => p a ≡ b⟩
-
-def actual (S : DepPoly.{s,p,w,z} C) (p : Section C) : Evidence (along S p) p :=
-  fun _ _ => .refl
-
-/-- A conforming provider supplies the original postcondition at the chosen admission. -/
-def specialize {p : Section C} (e : Evidence S p) : S.Map (along S p) :=
-  fun a h => ⟨h, fun _ same => Identity.transport (S.Post a h) same (e a h)⟩
-
-private def runMapSpec {U : DepPoly.{s,p,w',z'} C} {f : Section C} (m : S.Map U)
-    (e : Evidence U f) : (x : Free C α) → (h : FreeDep S Q x) →
-    (FreeDep.mapSpec m x h).run e ≡ h.run (Evidence.map m e)
-  | .pure _, _ => .refl
-  | .request a k, h =>
-    runMapSpec m e (k (f a)) (h.parts.2 (f a) (Evidence.map m e a h.parts.1))
-
-def runSpecialize {p : Section C} (e : Evidence S p) (x : Free C α) (h : FreeDep S Q x) :
-    (FreeDep.mapSpec (specialize e) x h).run (actual S p) ≡ h.run e :=
-  runMapSpec (specialize e) (actual S p) x h
-
-/-- Reuse the admissions on the actual path with a new dependent result. -/
-def withResult (p : Section C) :
-    (x : Free C α) → FreeDep (along S p) R x → Q (x.run p) → FreeDep (along S p) Q x
-  | .pure _, _, q => .pure q
-  | .request a k, h, q =>
-    .request h.parts.1 fun _ same =>
-      Identity.transport (fun i => FreeDep (along S p) Q (k i)) same
-        (withResult p (k (p a)) (h.parts.2 _ .refl) q)
-
-def runWithResult (p : Section C) :
-    (x : Free C α) → (h : FreeDep (along S p) R x) → (q : Q (x.run p)) →
-    (withResult p x h q).run (actual S p) ≡ q
-  | .pure _, _, _ => .refl
-  | .request a k, h, q => runWithResult p (k (p a)) (h.parts.2 _ .refl) q
-
-/-- The ordinary graph supplies every admission. The reverse map is FreeDep.run. -/
-def ofRun (p : Section C) (x : Free C α) (q : Q (x.run p)) : FreeDep p.graph Q x :=
-  withResult (S := p.graph) p x (FreeDep.graph p x) q
-
-def runOfRun (p : Section C) (x : Free C α) (q : Q (x.run p)) :
-    (ofRun p x q).run p.graphEvidence ≡ q :=
-  runWithResult (S := p.graph) p x (FreeDep.graph p x) q
-
-/-- Fix the target provider for the whole implementation, including repeated calls. -/
-abbrev implements (S : DepPoly.{s,p,w,z} C) (T : DepPoly.{s',p',w',z'} D) (f : Impl C D) :=
-  (p : Section D) → Evidence T p → ImplDep S (along T p) f
-
-def specializeImpl (ok : ImplDep S T f) : implements S T f :=
-  fun _ e => ok.postMap (specialize e)
-
-def induced (ok : implements S T f) (p : Section D) (e : Evidence T p) :
-    Evidence S (f.run p) := (ok p e).run (actual T p)
-
-/-- At every admitted call the implementation computes the induced section's reply. -/
-def link (ok : implements S T f) (p : Section D) (e : Evidence T p) :
-    ImplDep (along S (f.run p)) (along T p) f :=
-  fun a h => withResult p (f a) (ok p e a h) .refl
-
-def lower (ok : implements S T f)
-    (h : (p : Section C) → Evidence S p → FreeDep (along S p) Q x)
-    (p : Section D) (e : Evidence T p) : FreeDep (along T p) Q (x.subst f) :=
-  (h (f.run p) (induced ok p e)).subst (link ok p e)
-
-def compose {E : Container.{s'',p''}} {U : DepPoly.{s'',p'',w'',z''} E} {g : Impl D E}
-    (ok : implements S T f) (next : implements T U g) : implements S U (f.trans g) :=
-  fun p e a h => lower next (fun q d => ok q d a h) p e
-
-private def runCongr {p : Section C} (e e' : Evidence S p)
-    (same : (a : C.Shape) → (h : S.Pre a) → e a h ≡ e' a h) :
-    {x : Free C α} → (h : FreeDep S Q x) → h.run e ≡ h.run e'
-  | .pure _, _ => .refl
-  | .request a _, h =>
-    let k := h.parts.2 (p a)
-    (runCongr e e' same (k (e a h.parts.1))).trans
-      (Identity.cong (fun post => (k post).run e') (same a h.parts.1))
-
-/-- Transport the computed witness back to the caller's actual result. -/
-def runLower (ok : implements S T f)
-    (h : (p : Section C) → Evidence S p → FreeDep (along S p) Q x)
-    (p : Section D) (e : Evidence T p) :
-    Identity.transport Q (Free.runSubst f p x) ((lower ok h p e).run (actual T p)) ≡
-      (h (f.run p) (induced ok p e)).run (actual S (f.run p)) :=
-  let source := h (f.run p) (induced ok p e)
-  let step := link ok p e
-  (FreeDep.runSubst step (actual T p) source).trans
-    (runCongr (step.run (actual T p)) (actual S (f.run p))
-      (fun a pre => runWithResult (Q := fun b => (f.run p) a ≡ b) p (f a) (ok p e a pre) .refl)
-      source)
-
-end FixedProvider
-
 namespace GuardedCall
-open Container FixedProvider
+open Container Container.FixedProvider
 
 /-- Only the query false is permitted. Its abstract answer must be false. -/
 private abbrev bits : Container := ⟨Bool, fun _ => Bool⟩
@@ -552,7 +450,7 @@ def stillForbidden (p : Section identity)
 end Permission
 
 namespace AdmissionChoice
-open Container FixedProvider
+open Container Container.FixedProvider
 
 private def alternatives : DepPoly GuardedCall.bits := ⟨fun _ => Bool, fun _ _ _ => Unit⟩
 private def queries : Free GuardedCall.bits Bool := .request false fun _ => Free.call true
@@ -575,11 +473,7 @@ def dependsOnLater :
 def uniform : FreeDep alternatives (fun _ => Unit) queries :=
   .request false fun _ _ => .request false fun _ _ => .pure ()
 
-end AdmissionChoice
-
 /-! Choosing an admission at a visible request. -/
-namespace FixedProvider
-open Container
 
 universe w z v v' z'
 variable {C : Container.{s,p}} {S : DepPoly.{s,p,w,z} C} {α : Type u} {Q : α → Type v}
@@ -590,7 +484,7 @@ private def choose {A : Type w} : (d : Dec A) → A → (h : A) × (d ≡ .yes h
   | .no refute, h => (refute h).elim
 
 /-- The specialized reply only identifies the answer. Changing the admission preserves it. -/
-def useDecision (d : (a : C.Shape) → Dec (S.Pre a)) (f : Section C) :
+private def useDecision (d : (a : C.Shape) → Dec (S.Pre a)) (f : Section C) :
     (along S f).Map (along S f) :=
   fun a h => ⟨(choose (d a) h).1, fun _ same => same⟩
 
@@ -619,12 +513,12 @@ def sameChoice {β : Type v'} {P : β → Type z'} (d : (a : C.Shape) → Dec (S
 def runDecision (d : (a : C.Shape) → Dec (S.Pre a)) {f : Section C}
     {x : Free C α} (h : FreeDep (along S f) Q x) :
     (FreeDep.mapSpec (useDecision d f) x h).run (actual S f) ≡ h.run (actual S f) :=
-  runMapSpec (useDecision d f) (actual S f) _ h
+  FreeDep.runMapSpec (useDecision d f) (actual S f) _ h
 
 universe obs act
 
 /-- Only the projected action of a positive decision is executable. -/
-def action {B : Type act} (emit : (a : C.Shape) → S.Pre a → B) (a : C.Shape) :
+private def action {B : Type act} (emit : (a : C.Shape) → S.Pre a → B) (a : C.Shape) :
     Dec (S.Pre a) → Option B
   | .yes h => some (emit a h)
   | .no _ => none
@@ -643,11 +537,6 @@ def sameVisible {V : Type obs} {B : Type act} (view : C.Shape → V)
   let left := (agrees a).trans (Identity.cong (action (S := S) emit a) (atRequest d h).1)
   let right := (agrees b).trans (Identity.cong (action (S := S) emit b) (atRequest d j).1)
   Identity.someInject (left.symm.trans ((Identity.cong policy same).trans right))
-
-end FixedProvider
-
-namespace AdmissionChoice
-open Container FixedProvider
 
 /-- Each provider sees its own replies, but the first choice can be made before either. -/
 def beforeLink (p : Section GuardedCall.bits) :
@@ -679,7 +568,7 @@ def ignoreTag (p q : Section GuardedCall.bits) :
 end AdmissionChoice
 
 namespace GuardedCall
-open Container FixedProvider
+open Container Container.FixedProvider
 
 private def authorize : (a : bits.Shape) → Dec (target.Pre a)
   | false => .yes ()
@@ -689,7 +578,7 @@ private def authorize : (a : bits.Shape) → Dec (target.Pre a)
 the structural permission premise for the lowered caller. -/
 def decided (p : Section bits) :
     FreeDep (along target p) (fun b => b ≡ false) ((caller true).subst twice) :=
-  FreeDep.mapSpec (useDecision (S := target) authorize p) _ (linked p (conforms p))
+  FreeDep.mapSpec (AdmissionChoice.useDecision (S := target) authorize p) _ (linked p (conforms p))
 
 def forbiddenRejected : authorize true ≡ .no (fun h => h) := .refl
 

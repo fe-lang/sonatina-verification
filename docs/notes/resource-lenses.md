@@ -47,7 +47,7 @@ $$
 \mathrm{Step}_Q(Y)(t).
 $$
 
-For a value \(z:F(f)\), the continuation \((j,x)\mapsto\langle z,j,x\rangle\) gives strength with \(Y=F\ast X\). [retain](../../PreludeTests/ResourceLens.lean#L491) carries both \(z\) and its evidence through the call. [Local.extend](../../Prelude/Separation/Lens.lean#L129) uses \((j,x)\mapsto\langle j,x\rangle\) to make a reply to the original issue. This packages the decoded response with the split that lets the caller resume.
+For a value \(z:F(f)\), the continuation \((j,x)\mapsto\langle z,j,x\rangle\) gives strength with \(Y=F\ast X\). [retain](../../PreludeTests/ResourceLens.lean#L517) carries both \(z\) and its evidence through the call. [Local.extend](../../Prelude/Separation/Lens.lean#L129) uses \((j,x)\mapsto\langle j,x\rangle\) to make a reply to the original issue. This packages the decoded response with the split that lets the caller resume.
 
 Write \(p\cdot q\sim r\) for a witness of \(\mathrm{Sep}(p,q,r)\). The algebra need not determine \(r\) from \(p,q\). Two applications of associativity construct the necessary splits.
 
@@ -130,14 +130,14 @@ The caller keeps the first cell and asks an operation to advance the second cell
 
 | Starting cells | Implementation | Caller’s sum | Final cells | Contract |
 | --- | --- | --- | --- | --- |
-| \((7,4)\) | [Increment twice](../../PreludeTests/ResourceLens.lean#L416) | 13 | \((7,6)\) | Satisfied |
-| \((7,4)\) | [Compute the reply without writing](../../PreludeTests/ResourceLens.lean#L446) | 13 | \((7,4)\) | Violated |
+| \((7,4)\) | [Increment twice](../../PreludeTests/ResourceLens.lean#L431) | 13 | \((7,6)\) | Satisfied |
+| \((7,4)\) | [Compute the reply without writing](../../PreludeTests/ResourceLens.lean#L472) | 13 | \((7,4)\) | Violated |
 
-The [abstract interface](../../PreludeTests/ResourceLens.lean#L408) allows a numeric reply at any returned index. Its [contract](../../PreludeTests/ResourceLens.lean#L412) requires the updated cell as well as that number. Both implementations are well typed. For the second, [`skipObserved`](../../PreludeTests/ResourceLens.lean#L448) proves that the sum is correct for all inputs and [`skipRejected`](../../PreludeTests/ResourceLens.lean#L451) proves that the operation cannot meet the contract.
+The [abstract interface](../../PreludeTests/ResourceLens.lean#L423) allows a numeric reply at any returned index. Its [contract](../../PreludeTests/ResourceLens.lean#L427) requires the updated cell as well as that number. Both implementations are well typed. For the second, [`skipObserved`](../../PreludeTests/ResourceLens.lean#L474) proves that the sum is correct for all inputs and [`skipRejected`](../../PreludeTests/ResourceLens.lean#L477) proves that the operation cannot meet the contract.
 
 ### Derive the implementation type
 
-C. B. Aberlé, [*Compositional Program Verification with Polynomial Functors in Dependent Type Theory*](https://arxiv.org/pdf/2604.01303v1#page=8), arXiv:2604.01303v1, 2026, §5.2, Definition 5.2 and Theorem 5.3, implements a source request by a free computation over the target interface. Sonatina uses the [resource-indexed computation](resource-polynomials.md#sequencing-returning-calls) in that position. For source \(P\) and target \(Q\) over one separation algebra, [`Impl`](../../Prelude/Separation/Free.lean#L199) has type
+C. B. Aberlé, [*Compositional Program Verification with Polynomial Functors in Dependent Type Theory*](https://arxiv.org/pdf/2604.01303v1#page=8), arXiv:2604.01303v1, 2026, §5.2, Definition 5.2 and Theorem 5.3, implements a source request by a free computation over the target interface. Sonatina uses the [resource-indexed computation](resource-polynomials.md#sequencing-returning-calls) in that position. For source \(P\) and target \(Q\) over one separation algebra, [`Impl`](../../Prelude/Separation/Free.lean#L204) has type
 
 $$
 \mathrm{Impl}(P,Q)=
@@ -145,13 +145,13 @@ $$
 \mathrm{Free}_Q(P.\mathrm{Resp}(c))(a).
 $$
 
-Start at the resource sent with \(c\). If the computation finishes at \(b\), it owes a source response of type \(P.\mathrm{Resp}(c)(b)\). [`Impl.Verified`](../../Prelude/Separation/Free.lean#L209) uses the existing [`Container.ImplDep`](../../Prelude/Container/Verified.lean#L243). Each source admission fixes the required source postcondition on that response. The implementation must establish it assuming the contracts of its target calls.
+Start at the resource sent with \(c\). If the computation finishes at \(b\), it owes a source response of type \(P.\mathrm{Resp}(c)(b)\). [`Impl.Verified`](../../Prelude/Separation/Free.lean#L214) uses the existing [`Container.ImplDep`](../../Prelude/Container/Verified.lean#L251). Each source admission fixes the required source postcondition on that response. The implementation must establish it assuming the contracts of its target calls.
 
-At a call site the source is \(\widehat P\), the [expanded interface](resource-polynomials.md#expand-the-two-connectives). The implementation sees the whole issue and must return a reply containing a split that recombines the response with the caller’s frame. [`Impl.extend`](../../Prelude/Separation/Free.lean#L214) builds this implementation from a local one by carrying the caller’s frame through the target calls. [The proof](../../Prelude/Separation/Free.lean#L217) uses local contracts on both sides. The [frame rule](../../Prelude/Separation/Free.lean#L145) receives the sent resource first at issue and the frame first at resumption. It exchanges the sides only when needed. The algebra need not recover a witness after two exchanges.
+At a call site the source is \(\widehat P\), the [expanded interface](resource-polynomials.md#expand-the-two-connectives). The implementation sees the whole issue and must return a reply containing a split that recombines the response with the caller’s frame. [`Impl.extend`](../../Prelude/Separation/Free.lean#L219) builds this implementation from a local one by carrying the caller’s frame through the target calls. [The proof](../../Prelude/Separation/Free.lean#L222) uses local contracts on both sides. The [frame rule](../../Prelude/Separation/Free.lean#L150) receives the sent resource first at issue and the frame first at resumption. It exchanges the sides only when needed. The algebra need not recover a witness after two exchanges.
 
 An arbitrary expanded implementation can [use the retained cell and restore it](prototype-audit.md#who-can-touch-the-frame). A final split alone cannot authorize concurrent use of that cell by its owner. The audit checks [how to retain a resource at each request](prototype-audit.md#at-each-request) and [what a primitive must establish about its accesses](prototype-audit.md#inside-a-primitive).
 
-A [one-call map](../../Prelude/Separation/Free.lean#L307) gives the special case of a computation issuing one request and decoding its reply. [Extending one adapter](../../Sonatina/Checks/Universes.lean#L201) and [composing two lenses](../../Sonatina/Checks/Universes.lean#L228) give definitionally equal terms and verification evidence whether the embedding happens before or after the operation.
+A [one-call map](../../Prelude/Separation/Free.lean#L288) gives the special case of a computation issuing one request and decoding its reply. [Extending one adapter](../../Sonatina/Checks/Universes.lean#L201) and [composing two lenses](../../Sonatina/Checks/Universes.lean#L228) give definitionally equal terms and verification evidence whether the embedding happens before or after the operation.
 
 ### What happens to the caller’s proof?
 
@@ -162,12 +162,12 @@ m : P.Free X t
 f.Verified S T → Free.Verified S D m → Free.Verified T D (m.subst f)
 ```
 
-[Substitution](../../Prelude/Separation/Free.lean#L234) runs the implementation at each issue, then resumes the original continuation with the returned split and value. [Verified substitution](../../Prelude/Separation/Free.lean#L241) uses the caller’s admission to select the implementation proof. The implementation establishes the postcondition that the continuation expects for that exact reply. This is the indexed form of [`FreeDep⇒` and `◦Dep`](https://arxiv.org/pdf/2604.01303v1#page=27) in Aberlé’s Appendix D. It uses pointwise bind because the implementation already accounts for the caller’s frame.
+[Substitution](../../Prelude/Separation/Free.lean#L239) runs the implementation at each issue, then resumes the original continuation with the returned split and value. [Verified substitution](../../Prelude/Separation/Free.lean#L256) uses the caller’s admission to select the implementation proof. The implementation establishes the postcondition that the continuation expects for that exact reply. This is the indexed form of [`FreeDep⇒` and `◦Dep`](https://arxiv.org/pdf/2604.01303v1#page=27) in Aberlé’s Appendix D. It uses pointwise bind because the implementation already accounts for the caller’s frame.
 
-- [`toFreeSubst`](../../Prelude/Separation/Free.lean#L253) establishes structural agreement with ordinary substitution on all branches. [Two successive passes](../../Prelude/Separation/Free.lean#L335) agree with substituting the [composite](../../Prelude/Separation/Free.lean#L317).
-- [`runSubst`](../../Prelude/Separation/Free.lean#L265) compares the lowered computation running against a total target provider with the original running against the source provider induced by that implementation. They return the same index and value. When the target provider satisfies \(T\), [`Verified.runSubst`](../../Prelude/Separation/Free.lean#L276) identifies the computed witnesses after transport along that equality. [`runComposite`](../../Sonatina/Checks/Universes.lean#L211) applies this law to two verified implementations.
+- [`toFreeSubst`](../../Prelude/Separation/Free.lean#L246) establishes structural agreement with ordinary substitution on all branches. [Two successive passes](../../Prelude/Separation/Free.lean#L316) agree with substituting the [composite](../../Prelude/Separation/Free.lean#L298).
+- [`runSubst`](../../Prelude/Separation/Free.lean#L262) compares the lowered computation running against a total target provider with the original running against the source provider induced by that implementation. They return the same index and value. When the target provider satisfies \(T\), [`Verified.runSubst`](../../Prelude/Separation/Free.lean#L269) identifies the computed witnesses after transport along that equality. [`runComposite`](../../Sonatina/Checks/Universes.lean#L211) applies this law to two verified implementations.
 
-In the example the [caller proof](../../PreludeTests/ResourceLens.lean#L430) mentions only the abstract contract. [The lowered proof](../../PreludeTests/ResourceLens.lean#L438) uses it unchanged. The [receipt](../../PreludeTests/ResourceLens.lean#L442) records both increments for any supplied evidence update function.
+In the example the [caller proof](../../PreludeTests/ResourceLens.lean#L445) mentions only the abstract contract. [The lowered proof](../../PreludeTests/ResourceLens.lean#L453) uses it unchanged. The [receipt](../../PreludeTests/ResourceLens.lean#L467) records both increments for any supplied evidence update function.
 
 **Scope.** The proof covers one source interface and one target interface over the same resource algebra, with well-founded returning computations. Aberlé’s `compDep` also treats families of independently implemented interfaces. The resource-indexed version of that result remains open. Whether two different providers are interchangeable depends on the observations constrained by the contract. For example, exposing the intermediate increment would require specifying that publication.
 
@@ -177,14 +177,14 @@ Suppose the compiler can see the whole use of the second cell in the [two-increm
 
 | Required observation | Two increments | Reply without writing |
 | --- | --- | --- |
-| Sum and unchanged caller frame | [Verified](../../PreludeTests/ResourceLens.lean#L460) | [Verified](../../PreludeTests/ResourceLens.lean#L471) |
-| Also return the updated cell | [Verified](../../PreludeTests/ResourceLens.lean#L438) | [Impossible](../../PreludeTests/ResourceLens.lean#L477) |
+| Sum and unchanged caller frame | [Verified](../../PreludeTests/ResourceLens.lean#L486) | [Verified](../../PreludeTests/ResourceLens.lean#L497) |
+| Also return the updated cell | [Verified](../../PreludeTests/ResourceLens.lean#L453) | [Impossible](../../PreludeTests/ResourceLens.lean#L503) |
 
-These checks quantify over both starting values. The [private observation](../../PreludeTests/ResourceLens.lean#L456) fixes the first and third slots and the numeric result. It omits the second slot. The compiler would need to justify that observation at the enclosing boundary before using the rewrite. A later load, a published write or a visible failure could invalidate it.
+These checks quantify over both starting values. The [private observation](../../PreludeTests/ResourceLens.lean#L482) fixes the first and third slots and the numeric result. It omits the second slot. The compiler would need to justify that observation at the enclosing boundary before using the rewrite. A later load, a published write or a visible failure could invalidate it.
 
 ### One occurrence with a fixed continuation
 
-Let \(a\) be the proposed computation at a call site, \(k\) the continuation, \(T\) the specification of target calls and \(D\) the result predicate. Derive the obligation **before choosing** \(a\). For each return index \(u\) and reply \(d\), [require verification](../../Prelude/Separation/Free.lean#L355) of everything that remains to run.
+Let \(a\) be the proposed computation at a call site, \(k\) the continuation, \(T\) the specification of target calls and \(D\) the result predicate. Derive the obligation **before choosing** \(a\). For each return index \(u\) and reply \(d\), [require verification](../../Prelude/Separation/Free.lean#L336) of everything that remains to run.
 
 $$
 K(u,d) = \mathrm{Verified}(T,D,k(u,d)).
@@ -198,13 +198,13 @@ $$
 \mathrm{Verified}(T,K,a).
 $$
 
-[Extraction](../../Prelude/Separation/Free.lean#L359) follows the calls of \(a\), keeping each admission. At a return it leaves the proof of the continuation intact. [Reassembly](../../Prelude/Separation/Free.lean#L366) uses dependent bind, passing that proof on unchanged. [Execution](../../Prelude/Separation/Free.lean#L372) recovers the same result witness for every total provider satisfying \(T\). Each double arrow in this section gives maps of verification evidence in both directions. Exactness is relative to the verification rules for well-founded calls. These rules can require evidence on [paths that no fixed section can take](prototype-audit.md#the-same-issue-twice). The extraction proof uses the constructors of [Aberlé’s `FreeDep`](https://arxiv.org/pdf/2604.01303v1#page=26), Appendix D, p. 26, in the indexed interpretation above.
+[Extraction](../../Prelude/Separation/Free.lean#L340) uses [ordinary `FreeDep.toDemand`](../../Prelude/Container/Verified.lean#L435) to follow the calls of \(a\), keeping each admission. At a return it leaves the proof of the continuation intact. [Reassembly](../../Prelude/Separation/Free.lean#L345) uses dependent bind, passing that proof on unchanged. [Running the reassembled proof](../../Prelude/Separation/Free.lean#L427) recovers the same result witness for every total provider satisfying \(T\). Each double arrow in this section gives maps of verification evidence in both directions. Exactness is relative to the verification rules for well-founded calls. These rules can require evidence on [paths that no fixed section can take](prototype-audit.md#the-same-issue-twice). The extraction proof uses the constructors of [Aberlé’s `FreeDep`](https://arxiv.org/pdf/2604.01303v1#page=26), Appendix D, p. 26, in the indexed interpretation above.
 
 ### One implementation used throughout a caller
 
-A [caller](../../PreludeTests/ResourceLens.lean#L536) asks two different commands for bits and requires the answers to agree. An implementation returning false twice works. So does one returning true twice. Any fixed issue contract admitting both implementations [also admits their mixture](../../PreludeTests/ResourceLens.lean#L566), by selecting the corresponding proof separately at each command. Choosing false for the first command and true for the second violates the caller’s requirement. [`noExact`](../../PreludeTests/ResourceLens.lean#L571) therefore rules out a single fixed per-issue contract that is both necessary and sufficient, even for pure replies with trivial resources.
+A [caller](../../PreludeTests/ResourceLens.lean#L562) asks two different commands for bits and requires the answers to agree. An implementation returning false twice works. So does one returning true twice. Any fixed issue contract admitting both implementations [also admits their mixture](../../PreludeTests/ResourceLens.lean#L592), by selecting the corresponding proof separately at each command. Choosing false for the first command and true for the second violates the caller’s requirement. [`noExact`](../../PreludeTests/ResourceLens.lean#L597) therefore rules out a single fixed per-issue contract that is both necessary and sufficient, even for pure replies with trivial resources.
 
-For an implementation \(f\), [`f.spec T`](../../Prelude/Separation/Free.lean#L394) specializes the [ordinary implementation specification](../../Prelude/Container/Verified.lean#L392) at each input index. To admit a source issue, choose a valid precondition witness at each target call that can arise. Evidence for a source reply is then a path through those calls ending in that reply. Each step carries its target postcondition witness. The caller still determines what the replies must accomplish together.
+For an implementation \(f\), [`f.spec T`](../../Prelude/Separation/Free.lean#L373) specializes the [ordinary implementation specification](../../Prelude/Container/Verified.lean#L398) at each input index. To admit a source issue, choose a valid precondition witness at each target call that can arise. Evidence for a source reply is then a path through those calls ending in that reply. Each step carries its target postcondition witness. The caller still determines what the replies must accomplish together.
 
 $$
 \mathrm{Verified}(T,D,m.\mathrm{subst}(f))
@@ -212,7 +212,7 @@ $$
 \mathrm{Verified}(f.\mathrm{spec}(T),D,m).
 $$
 
-[Extract](../../Prelude/Separation/Free.lean#L409) the demand at each source issue. [Keep its admissions](../../Prelude/Container/Verified.lean#L212) and [recover the next proof](../../Prelude/Container/Verified.lean#L216) from each possible path. Conversely, [substitute](../../Prelude/Separation/Free.lean#L241) the implementation using its [own verification](../../Prelude/Separation/Free.lean#L398). [The round trip](../../Sonatina/Checks/Universes.lean#L256) preserves the computed result witness under a total verified target provider. For the bit example, the single equation \(g(\mathrm{false})=g(\mathrm{true})\) on the candidate answer function \(g\) is [sufficient](../../PreludeTests/ResourceLens.lean#L551) and [necessary](../../PreludeTests/ResourceLens.lean#L560).
+The [indexed operation](../../Prelude/Separation/Free.lean#L388) uses [`FreeDep.toSpec`](../../Prelude/Container/Verified.lean#L451) to extract the demand at each source issue. [Keep its admissions](../../Prelude/Container/Verified.lean#L220) and [recover the next proof](../../Prelude/Container/Verified.lean#L224) from each possible path. Conversely, [substitute](../../Prelude/Separation/Free.lean#L256) the implementation using its [own verification](../../Prelude/Separation/Free.lean#L377). [The round trip](../../Prelude/Separation/Free.lean#L412) preserves the computed result witness under a total verified target provider. For the bit example, the single equation \(g(\mathrm{false})=g(\mathrm{true})\) on the candidate answer function \(g\) is [sufficient](../../PreludeTests/ResourceLens.lean#L577) and [necessary](../../PreludeTests/ResourceLens.lean#L586).
 
 **Compiler consequence.** A search can derive a fixed obligation for one occurrence, or retain a joint constraint while choosing several implementations. Forming \(K\) captures the continuation. Checking it may still require verifying that continuation for each admitted reply. The shared criterion depends on the candidate and can retain whole paths. It gives a correctness test for proposed simplifications of those obligations. [One shared bit suffices for this example](prototype-audit.md#two-different-issues). Deriving compact, decidable tests automatically for a useful fragment remains open.
 

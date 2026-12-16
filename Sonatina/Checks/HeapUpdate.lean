@@ -1,5 +1,4 @@
-import PreludeTests.Container
-import PreludeTests.ResourceLens
+import Sonatina.Resources.HeapMachine
 import Sonatina.Checks.StateSeparation
 
 /-! Lower a single owned-cell update to ordinary heap operations. -/
@@ -10,7 +9,9 @@ set_option genInjectivity false
 namespace Sonatina.Checks.HeapUpdate
 
 open Prelude PRSA PRSA.Poly StateSeparation.HiddenRead
-open PreludeTests.Containers.FixedProvider PreludeTests.ResourceLens.Retain
+open Container.FixedProvider (actual withResult runWithResult)
+open PRSA.Poly.Retain (keeps)
+open Heap (outside protects avoids)
 open scoped Prelude
 
 universe k v w

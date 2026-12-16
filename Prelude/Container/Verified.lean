@@ -150,6 +150,14 @@ def runReindex {provider : Section C} (e : Evidence r provider) {x y : Free C α
         (Identity.transRefl ((next (provider a)).run (Homotopy.refl provider)))).trans
         (runReindex e (next (provider a)) (p.2 (provider a) (e a p.1))))
 
+/-- Read the witness of a reindexed proof back at its original result. -/
+def runReindexBack {provider : Section C} (e : Evidence r provider) {x y : Free C α}
+    (agree : Free.Agreement x y) (h : FreeDep r Q x) :
+    Identity.transport Q (agree.symm.run (Homotopy.refl provider))
+      ((h.reindex agree).run e) ≡ h.run e :=
+  (Identity.cong₂ (Identity.transport Q) (agree.runSymm provider)
+    (runReindex e agree h).symm).trans (Identity.transportSymm Q _ _)
+
 /-- The runs of a computation along its evidence. A run of a returned value is the identity of
 that value and the result. A run of a call has a response with its postcondition, and a run of
 the continuation at that response. -/
@@ -357,12 +365,10 @@ def runSubst (gg : ImplDep r t g) {provider : Section D} (e : Evidence t provide
       let p := h.parts
       let first := Free.runBind provider (fun i => (k i).subst g) (g a)
       let second := Free.runSubst g provider (k ((g a).run provider))
-      let whole := ((gg a p.1).bind (fun i post => (p.2 i post).subst gg)).run e
-      (Identity.transportTrans Q first second whole).trans
-        ((Identity.cong (Identity.transport Q second)
-          (runBind e (fun i post => (p.2 i post).subst gg) (gg a p.1))).trans
-          (runSubst gg e (x := k ((g a).run provider))
-            (p.2 ((g a).run provider) ((gg a p.1).run e))))
+      Identity.transportChain Q first second
+        (runBind e (fun i post => (p.2 i post).subst gg) (gg a p.1))
+        (runSubst gg e (x := k ((g a).run provider))
+          (p.2 ((g a).run provider) ((gg a p.1).run e)))
 
 end FreeDep
 
@@ -417,5 +423,165 @@ def Impl.specMap {f : Impl C D} {t : DepPoly.{s', p', w', z'} D} {q : DepPoly.{s
   fun a pre => ⟨Impl.specPre ff a pre, Impl.specPost ff a pre⟩
 
 end Specification
+
+namespace FreeDep
+
+variable {C : Container.{s, p}} {D : Container.{s', p'}} {α : Type u} {β : Type u'}
+  {r : DepPoly.{s, p, w, z} C} {t : DepPoly.{s', p', w', z'} D}
+  {Q : α → Type v} {R : β → Type v'}
+
+/-- Cut a proof at the returns of the prefix. Each leaf holds the verification
+of the continuation for that result. Bind with the identity reassembles it. -/
+def toDemand (k : α → Free C β) :
+    {x : Free C α} → FreeDep r R (x.bind k) → FreeDep r (fun a => FreeDep r R (k a)) x
+  | .pure _, h => .pure h
+  | .request _ f, h =>
+    .request h.parts.1 fun d post => toDemand k (x := f d) (h.parts.2 d post)
+
+def runToDemand {provider : Section C} (good : Evidence r provider) (k : α → Free C β) :
+    {x : Free C α} → (h : FreeDep r R (x.bind k)) →
+    Identity.transport R (Free.runBind provider k x) (h.run good) ≡
+      ((toDemand k (x := x) h).run good).run good
+  | .pure _, _ => .refl
+  | .request a f, h =>
+    runToDemand good k (x := f (provider a)) (h.parts.2 (provider a) (good a h.parts.1))
+
+/-- Recover the caller's proof. Keep each implementation's admissions and
+resume the appropriate continuation on every path through them. -/
+def toSpec (f : Impl C D) :
+    {x : Free C α} → FreeDep t Q (x.subst f) → FreeDep (f.spec t) Q x
+  | .pure _, h => .pure h.result
+  | .request a k, h =>
+    let w := toDemand (fun d => (k d).subst f) (x := f a) h
+    .request (admit (f a) w) fun d path =>
+      toSpec f (x := k d) (resume (f a) w path)
+
+def runToSpec (f : Impl C D) {provider : Section D} (good : Evidence t provider) :
+    {x : Free C α} → (h : FreeDep t Q (x.subst f)) →
+    Identity.transport Q (Free.runSubst f provider x) (h.run good) ≡
+      (toSpec f (x := x) h).run (ImplDep.run (f.specDep t) good)
+  | .pure _, _ => .refl
+  | .request a k, h =>
+    let next := fun d => (k d).subst f
+    let w := toDemand next (x := f a) h
+    let rest := k ((f a).run provider)
+    let path := (own (f a) (admit (f a) w)).run good
+    Identity.transportChain Q (Free.runBind provider next (f a)) (Free.runSubst f provider rest)
+      ((runToDemand good next (x := f a) h).trans
+        (Identity.cong (fun e : FreeDep t Q (rest.subst f) => e.run good)
+          (runResume good (f a) w).symm))
+      (runToSpec f good (x := rest) (resume (f a) w path))
+
+/-- Mapping a specification preserves the computed witness when provider
+evidence is mapped in the opposite direction. -/
+def runMapSpec {U : DepPoly.{s, p, w', z'} C} {f : Section C} (m : r.Map U)
+    (e : Evidence U f) : (x : Free C α) → (h : FreeDep r Q x) →
+    (FreeDep.mapSpec m x h).run e ≡ h.run (Evidence.map m e)
+  | .pure _, _ => .refl
+  | .request a k, h =>
+    runMapSpec m e (k (f a)) (h.parts.2 (f a) (Evidence.map m e a h.parts.1))
+
+end FreeDep
+
+/-! ## Verification at a fixed provider
+
+The same total section answers every query, including repeated ones.
+Each call still requires its admission. A proof parameterized by the section
+may choose an admission using that section's answers to other queries. -/
+
+namespace FixedProvider
+
+variable {C : Container.{s, p}} {D : Container.{s', p'}}
+  {S : DepPoly.{s, p, w, z} C} {T : DepPoly.{s', p', w', z'} D}
+  {α : Type u} {Q : α → Type v} {R : α → Type v'} {x : Free C α} {f : Impl C D}
+
+/-- Keep the original admission and restrict replies to the graph of this section. -/
+def along (S : DepPoly.{s, p, w, z} C) (p : Section C) : DepPoly C :=
+  ⟨S.Pre, fun a _ b => p a ≡ b⟩
+
+/-- The section answers according to its own graph. -/
+def actual (S : DepPoly.{s, p, w, z} C) (p : Section C) : Evidence (along S p) p :=
+  fun _ _ => .refl
+
+/-- A conforming provider supplies the original postcondition at the chosen admission. -/
+def specialize {p : Section C} (e : Evidence S p) : S.Map (along S p) :=
+  fun a h => ⟨h, fun _ same => Identity.transport (S.Post a h) same (e a h)⟩
+
+def runSpecialize {p : Section C} (e : Evidence S p) (x : Free C α) (h : FreeDep S Q x) :
+    (FreeDep.mapSpec (specialize e) x h).run (actual S p) ≡ h.run e :=
+  FreeDep.runMapSpec (specialize e) (actual S p) x h
+
+/-- Reuse the admissions on the actual path with a new dependent result. -/
+def withResult (p : Section C) :
+    (x : Free C α) → FreeDep (along S p) R x → Q (x.run p) → FreeDep (along S p) Q x
+  | .pure _, _, q => .pure q
+  | .request a k, h, q =>
+    .request h.parts.1 fun _ same =>
+      Identity.transport (fun i => FreeDep (along S p) Q (k i)) same
+        (withResult p (k (p a)) (h.parts.2 _ .refl) q)
+
+def runWithResult (p : Section C) :
+    (x : Free C α) → (h : FreeDep (along S p) R x) → (q : Q (x.run p)) →
+    (withResult p x h q).run (actual S p) ≡ q
+  | .pure _, _, _ => .refl
+  | .request a k, h, q => runWithResult p (k (p a)) (h.parts.2 _ .refl) q
+
+/-- The ordinary graph supplies every admission. The reverse map is FreeDep.run. -/
+def ofRun (p : Section C) (x : Free C α) (q : Q (x.run p)) : FreeDep p.graph Q x :=
+  withResult (S := p.graph) p x (FreeDep.graph p x) q
+
+def runOfRun (p : Section C) (x : Free C α) (q : Q (x.run p)) :
+    (ofRun p x q).run p.graphEvidence ≡ q :=
+  runWithResult (S := p.graph) p x (FreeDep.graph p x) q
+
+/-- Fix the target provider for the whole implementation, including repeated calls. -/
+abbrev implements (S : DepPoly.{s, p, w, z} C) (T : DepPoly.{s', p', w', z'} D) (f : Impl C D) :=
+  (p : Section D) → Evidence T p → ImplDep S (along T p) f
+
+def specializeImpl (ok : ImplDep S T f) : implements S T f :=
+  fun _ e => ok.postMap (specialize e)
+
+def induced (ok : implements S T f) (p : Section D) (e : Evidence T p) :
+    Evidence S (f.run p) := (ok p e).run (actual T p)
+
+/-- At every admitted call the implementation computes the induced section's reply. -/
+def link (ok : implements S T f) (p : Section D) (e : Evidence T p) :
+    ImplDep (along S (f.run p)) (along T p) f :=
+  fun a h => withResult p (f a) (ok p e a h) .refl
+
+/-- Lower a verified caller with the source section induced by the target provider. -/
+def lower (ok : implements S T f)
+    (h : (p : Section C) → Evidence S p → FreeDep (along S p) Q x)
+    (p : Section D) (e : Evidence T p) : FreeDep (along T p) Q (x.subst f) :=
+  (h (f.run p) (induced ok p e)).subst (link ok p e)
+
+/-- Both stages use the same target provider and its induced intermediate section. -/
+def compose {E : Container.{s'', p''}} {U : DepPoly.{s'', p'', w'', z''} E} {g : Impl D E}
+    (ok : implements S T f) (next : implements T U g) : implements S U (f.trans g) :=
+  fun p e a h => lower next (fun q d => ok q d a h) p e
+
+private def runCongr {p : Section C} (e e' : Evidence S p)
+    (same : (a : C.Shape) → (h : S.Pre a) → e a h ≡ e' a h) :
+    {x : Free C α} → (h : FreeDep S Q x) → h.run e ≡ h.run e'
+  | .pure _, _ => .refl
+  | .request a _, h =>
+    let k := h.parts.2 (p a)
+    (runCongr e e' same (k (e a h.parts.1))).trans
+      (Identity.cong (fun post => (k post).run e') (same a h.parts.1))
+
+/-- Transport the computed witness back to the caller's actual result. -/
+def runLower (ok : implements S T f)
+    (h : (p : Section C) → Evidence S p → FreeDep (along S p) Q x)
+    (p : Section D) (e : Evidence T p) :
+    Identity.transport Q (Free.runSubst f p x) ((lower ok h p e).run (actual T p)) ≡
+      (h (f.run p) (induced ok p e)).run (actual S (f.run p)) :=
+  let source := h (f.run p) (induced ok p e)
+  let step := link ok p e
+  (FreeDep.runSubst step (actual T p) source).trans
+    (runCongr (step.run (actual T p)) (actual S (f.run p))
+      (fun a pre => runWithResult (Q := fun b => (f.run p) a ≡ b) p (f a) (ok p e a pre) .refl)
+      source)
+
+end FixedProvider
 
 end Prelude.Container

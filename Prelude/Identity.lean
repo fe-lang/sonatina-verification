@@ -121,6 +121,13 @@ def transportTrans (P : α → Type v) (p : a ≡ b) (q : b ≡ c) (x : P a) :
     transport P (p.trans q) x ≡ transport P q (transport P p x))
     (fun _ => .refl) p q
 
+/-- Compose witness comparisons along successive changes of index. -/
+def transportChain (P : α → Type v) (p : a ≡ b) (q : b ≡ c)
+    {x : P a} {y : P b} {z : P c}
+    (first : transport P p x ≡ y) (second : transport P q y ≡ z) :
+    transport P (p.trans q) x ≡ z :=
+  (transportTrans P p q x).trans ((cong (transport P q) first).trans second)
+
 def transportSymm (P : α → Type v) (p : a ≡ b) (x : P a) :
     transport P p.symm (transport P p x) ≡ x :=
   ind (fun _ p => transport P p.symm (transport P p x) ≡ x) .refl p

@@ -125,6 +125,16 @@ def run {f g : Section C} {x y : Free C α} (h : Agreement x y) (same : Homotopy
     (fun a {_ k'} next =>
       ((next (f a)).run same).trans (Identity.cong (fun i => (k' i).run g) (same a)))
 
+/-- Reversing a comparison reverses the result path at a fixed provider. -/
+def runSymm (provider : Section C) {x y : Free C α} (h : Agreement x y) :
+    h.symm.run (Homotopy.refl provider) ≡ (h.run (Homotopy.refl provider)).symm :=
+  Agreement.casesOn
+    (motive := fun _ _ j =>
+      j.symm.run (Homotopy.refl provider) ≡ (j.run (Homotopy.refl provider)).symm)
+    h (fun _ => .refl) fun a {_ _} next =>
+      (Identity.transRefl _).trans ((runSymm provider (next (provider a))).trans
+        (Identity.cong Identity.symm (Identity.transRefl _).symm))
+
 end Agreement
 
 /-- The left unit law of `bind`. It holds by computation. -/
