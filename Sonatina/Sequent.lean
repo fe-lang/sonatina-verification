@@ -30,19 +30,24 @@ abbrev Pred (X : Type u) := X → Type u
 scoped instance : PRSA Ctx := Split.disjoint
 local infixr:65 " ∗ " => PRSA.Star
 
--- Γ contains exactly the free inputs. R is the result of the command.
--- Binary constructors store the two terms and the witness of ∗ separately
+-- Γ contains the inputs and R is the result. The arms of caseSum share Γ.
+-- Pair and cut store the two terms and the witness of ∗ separately
 -- to keep locally bound indices out of nested inductive occurrences.
 mutual
   inductive Producer : Ty → Pred Ctx where
     | var {A} : Producer A [A]
     | mu {A Γ} : Command A Γ → Producer A Γ
+    | unit : Producer .one []
+    | inl {A B Γ} : Producer A Γ → Producer (.sum A B) Γ
+    | inr {A B Γ} : Producer B Γ → Producer (.sum A B) Γ
     | pair {A B Γ Δ Θ} : Producer A Γ → Split Γ Δ Θ → Producer B Δ →
         Producer (.tensor A B) Θ
 
   inductive Consumer : Ty → Ty → Pred Ctx where
     | covar {A} : Consumer A A []
     | muTilde {A R Γ} : Command R (A :: Γ) → Consumer A R Γ
+    | dropUnit {R Γ} : Command R Γ → Consumer .one R Γ
+    | caseSum {A B R Γ} : Consumer A R Γ → Consumer B R Γ → Consumer (.sum A B) R Γ
     | split {A B R Γ} : Command R (A :: B :: Γ) → Consumer (.tensor A B) R Γ
 
   inductive Command : Ty → Pred Ctx where
@@ -86,6 +91,9 @@ mutual
   def Producer.subst : {A : Ty} → {Γ Δ : Ctx} → Producer A Γ → Sub Γ Δ → Producer A Δ
     | _, _, _, .var, s => s.single
     | _, _, _, .mu body, s => .mu (body.subst s)
+    | _, _, _, .unit, .refl => .unit
+    | _, _, _, .inl p, s => .inl (p.subst s)
+    | _, _, _, .inr q, s => .inr (q.subst s)
     | _, _, _, .pair p w q, s =>
       let r := Sub.divide w s
       pair ⟨p.subst r.px, r.sep, q.subst r.qx⟩
@@ -93,6 +101,8 @@ mutual
   def Consumer.subst : {A R : Ty} → {Γ Δ : Ctx} → Consumer A R Γ → Sub Γ Δ → Consumer A R Δ
     | _, _, _, _, .covar, .refl => .covar
     | _, _, _, _, .muTilde body, s => .muTilde (body.subst (s.lift _))
+    | _, _, _, _, .dropUnit d, s => .dropUnit (d.subst s)
+    | _, _, _, _, .caseSum l r, s => .caseSum (l.subst s) (r.subst s)
     | _, _, _, _, .split body, s => .split (body.subst ((s.lift _).lift _))
 
   def Command.subst : {R : Ty} → {Γ Δ : Ctx} → Command R Γ → Sub Γ Δ → Command R Δ
@@ -101,22 +111,36 @@ mutual
       cut ⟨p.subst r.px, r.sep, c.subst r.qx⟩
 end
 
--- Reassociate (p ∗ q) ∗ id into p ∗ (q ∗ id) to fill both bound occurrences.
-private def matchPair (p : Producer A Γ) (w : Split Γ Δ Θ) (q : Producer B Δ) :
-    {Ξ : Ctx} → Split Θ Ξ Ω → Consumer (.tensor A B) R Ξ → Command R Ω
-  | Ξ, z, .split body =>
-    let parts : ((Producer A ∗ Producer B) ∗ Sub Ξ) Ω := ⟨⟨p, w, q⟩, z, Sub.identity Ξ⟩
-    body.subst parts.assoc
-  | _, z, .covar => .cut (.pair p w q) z .covar
-  | _, z, .muTilde c => .cut (.pair p w q) z (.muTilde c)
-
+-- Split the cases by producer first. Enumerating the compatible consumers
+-- keeps the dependent match free of propositional extensionality.
 private def meet : {A : Ty} → {Γ Δ : Ctx} →
     Producer A Γ → Split Γ Δ Θ → Consumer A R Δ → Command R Θ
-  | _, _, _, .pair p w q, z, c => matchPair p w q z c
-  | _, _, _, .var, z, c => .cut .var z c
-  | _, _, _, .mu b, z, c => .cut (.mu b) z c
+  | _, _, _, .var, w, k => .cut .var w k
+  | _, _, _, .mu d, w, k => .cut (.mu d) w k
+  | _, _, Ξ, .pair (A := A) (B := B) p w q, z, k =>
+    match k with
+    | .split body =>
+      let parts : ((Producer A ∗ Producer B) ∗ Sub Ξ) Θ := ⟨⟨p, w, q⟩, z, Sub.identity Ξ⟩
+      body.subst parts.assoc
+    | .covar => .cut (.pair p w q) z .covar
+    | .muTilde d => .cut (.pair p w q) z (.muTilde d)
+  | _, _, _, .unit, w, k =>
+    match k with
+    | .dropUnit d => Identity.transport (Command R) (Split.disjoint.idLeftInv w) d
+    | .covar => .cut .unit w .covar
+    | .muTilde d => .cut .unit w (.muTilde d)
+  | _, _, _, .inl p, w, k =>
+    match k with
+    | .caseSum l _ => .cut p w l
+    | .covar => .cut (.inl p) w .covar
+    | .muTilde d => .cut (.inl p) w (.muTilde d)
+  | _, _, _, .inr q, w, k =>
+    match k with
+    | .caseSum _ r => .cut q w r
+    | .covar => .cut (.inr q) w .covar
+    | .muTilde d => .cut (.inr q) w (.muTilde d)
 
-/-- One principal tensor cut. Other roots are unchanged. -/
+/-- One principal reduction. Other roots are unchanged. -/
 def Command.reduce : {Ω : Ctx} → Command R Ω → Command R Ω
   | _, .cut p w c => meet p w c
 
@@ -132,6 +156,9 @@ mutual
   def Producer.run : {A : Ty} → {Γ : Ctx} → Producer A Γ → Env Γ → Val A
     | _, _, .var, ρ => ρ.1
     | _, _, .mu d, ρ => d.run ρ
+    | _, _, .unit, _ => ()
+    | _, _, .inl p, ρ => Sum.inl (p.run ρ)
+    | _, _, .inr q, ρ => Sum.inr (q.run ρ)
     | _, _, .pair p w q, ρ =>
       let r := w.partition ρ
       (p.run r.1, q.run r.2)
@@ -139,6 +166,11 @@ mutual
   def Consumer.run : {A R : Ty} → {Γ : Ctx} → Consumer A R Γ → Env Γ → Val A → Val R
     | _, _, _, .covar, _, x => x
     | _, _, _, .muTilde d, ρ, x => d.run ⟨x, ρ⟩
+    | _, _, _, .dropUnit d, ρ, _ => d.run ρ
+    | _, _, _, .caseSum l r, ρ, x =>
+      match x with
+      | .inl a => l.run ρ a
+      | .inr b => r.run ρ b
     | _, _, _, .split d, ρ, x => d.run ⟨x.1, x.2, ρ⟩
 
   def Command.run : {R : Ty} → {Γ : Ctx} → Command R Γ → Env Γ → Val R
@@ -262,6 +294,9 @@ mutual
       (s : Sub Γ Δ) → (ρ : Env Δ) → p.run (s.env ρ) ≡ (p.subst s).run ρ
     | _, _, _, .var, s, ρ => (Sub.envSingle s ρ).symm
     | _, _, _, .mu body, s, ρ => body.substSound s ρ
+    | _, _, _, .unit, .refl, _ => .refl
+    | _, _, _, .inl p, s, ρ => Identity.cong Sum.inl (p.substSound s ρ)
+    | _, _, _, .inr q, s, ρ => Identity.cong Sum.inr (q.substSound s ρ)
     | _, _, _, .pair p w q, s, ρ =>
       let r := Sub.divide w s
       let a := Split.partition r.sep ρ
@@ -275,6 +310,11 @@ mutual
     | A, _, _, _, .muTilde body, s, ρ, x =>
       (Identity.cong body.run (Sub.envLift A s x ρ).symm).trans
         (body.substSound (s.lift A) ⟨x, ρ⟩)
+    | _, _, _, _, .dropUnit d, s, ρ, _ => d.substSound s ρ
+    | _, _, _, _, .caseSum l r, s, ρ, x =>
+      match x with
+      | .inl a => l.substSound s ρ a
+      | .inr b => r.substSound s ρ b
     | .tensor A B, _, _, _, .split body, s, ρ, x =>
       (Identity.cong body.run (Sub.envPair s x.1 x.2 ρ).symm).trans
         (body.substSound ((s.lift B).lift A) ⟨x.1, x.2, ρ⟩)
@@ -289,7 +329,14 @@ mutual
           (c.substSound r.qx a.2 _))
 end
 
-/-! ## Soundness of a principal tensor cut -/
+/-! ## Soundness of principal cuts -/
+
+private def unitSound (d : Command R Γ) (e : Γ ≡ Δ) (ρ : Env Γ) (σ : Env Δ)
+    (h : Identity.transport Env e ρ ≡ σ) :
+    d.run ρ ≡ (Identity.transport (Command R) e d).run σ := by
+  cases e
+  cases h
+  exact .refl
 
 private def tensorSound {Ξ : Ctx} (p : Producer A Γ) (w : Split Γ Δ Θ) (q : Producer B Δ)
     (z : Split Θ Ξ Ω) (body : Command R (A :: B :: Ξ)) (ρ : Env Ω) :
@@ -307,21 +354,21 @@ private def tensorSound {Ξ : Ctx} (p : Producer A Γ) (w : Split Γ Δ Θ) (q :
       Identity.cong applyBody (Split.partitionAssoc w z ρ)
     _ ≡ _ := body.substSound parts.assoc ρ
 
-private def pairSound (p : Producer A Γ) (w : Split Γ Δ Θ) (q : Producer B Δ) :
-    {Ξ : Ctx} → (z : Split Θ Ξ Ω) → (c : Consumer (.tensor A B) R Ξ) → (ρ : Env Ω) →
-    let d := Command.cut (.pair p w q) z c
-    d.run ρ ≡ d.reduce.run ρ
-  | _, z, .split body, ρ => tensorSound p w q z body ρ
-  | _, _, .covar, _ => .refl
-  | _, _, .muTilde _, _ => .refl
-
-/-- A root reduction preserves every pure answer for arbitrary operands and bodies. -/
+/-- A root reduction preserves the result for every environment. -/
 def Command.reduceSound (d : Command R Γ) (ρ : Env Γ) :
     d.run ρ ≡ d.reduce.run ρ := by
   cases d with
-  | cut p z c =>
+  | cut p z k =>
     cases p with
-    | pair p w q => exact pairSound p w q z c ρ
+    | unit =>
+      cases k with
+      | dropUnit d => exact unitSound d _ _ ρ (Split.partitionEmptyLeft z ρ)
+      | covar | muTilde => exact .refl
+    | inl | inr => cases k <;> exact .refl
+    | pair p w q =>
+      cases k with
+      | split d => exact tensorSound p w q z d ρ
+      | covar | muTilde => exact .refl
     | var | mu => exact .refl
 
 /-- Carry the postcondition through reduction at the original admission. -/

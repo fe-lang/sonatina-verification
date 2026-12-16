@@ -3,8 +3,8 @@ import Sonatina.Core.Choice
 
 /-! # Returning one of two literals
 
-The command routes a flag and two references into a pair. The caller
-selects a reference, looks up the source literal and observes its low byte.
+The command branches on a flag and returns a reference. The caller
+looks up the referenced source literal and observes its low byte.
 -/
 
 set_option autoImplicit false
@@ -24,53 +24,42 @@ def Source.eval (s : Source) (nonzero : Bool) : Nat :=
 
 abbrev bit : Ty := .sum .one .one
 
-/-- Calldata supplies only the optional leading bit. -/
-def inputs (usesFlag : Bool) (Γ : Ctx) : Ctx :=
-  if usesFlag then bit :: Γ else Γ
+/-- Calldata supplies the sole input of a conditional. -/
+def inputs (usesFlag : Bool) : Ctx := if usesFlag then [bit] else []
 
-def bindInputs {Γ : Ctx} (ρ : Env Γ) (b : Bool) :
-    (usesFlag : Bool) → Env (inputs usesFlag Γ)
-  | true => ⟨if b then Sum.inr () else Sum.inl (), ρ⟩
-  | false => ρ
+def bindInputs (b : Bool) : (usesFlag : Bool) → Env (inputs usesFlag)
+  | true => ⟨if b then Sum.inr () else Sum.inl (), ⟨⟩⟩
+  | false => ⟨⟩
 
 /-- The source is the static table. Left and right name its two entries. -/
-def refs : Env [bit, bit] := ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩
-
-def selectField (s : Source) (x : Val bit × Val bit × Val bit) : Nat :=
-  let ref := match x.1 with
-    | Sum.inl _ => x.2.1
-    | Sum.inr _ => x.2.2
-  match ref with
+def lookup (s : Source) : Val bit → Nat
   | Sum.inl _ => s.onZero
   | Sum.inr _ => s.onNonzero
 
-/-- Only the inner split distinguishes the two references. -/
-def send (order : Binding.Split [bit] [bit] [bit, bit]) :
-    Command (.tensor bit (.tensor bit bit)) [bit, bit, bit] :=
-  .cut (.pair .var (.left (.right (.right .nil))) (.pair .var order .var))
-    (.left (.left (.left .nil))) .covar
+/-- Each arm consumes the unit payload and returns its own reference. -/
+def branch (onZero onNonzero : Producer bit []) : Command bit [bit] :=
+  .cut .var (.left .nil) (.caseSum
+    (.dropUnit (.cut onZero .nil .covar))
+    (.dropUnit (.cut onNonzero .nil .covar)))
 
-def direct : Command .one [.one] :=
-  .cut .var (.left .nil) .covar
+def direct : Command .one [] := .cut .unit .nil .covar
 
-/-- The caller and the static inputs are fixed for both flag values. -/
+/-- Both flag values use the same literal table. -/
 structure Program (s : Source) where
   usesFlag : Bool
-  staticInputs : Ctx
   output : Ty
-  term : Command output (inputs usesFlag staticInputs)
-  ρ : Env staticInputs
+  term : Command output (inputs usesFlag)
   caller : Val output → Nat
-  verified : (b : Bool) → s.eval b ≡ caller (term.run (bindInputs ρ b usesFlag)) % 256
+  verified : (b : Bool) → s.eval b ≡ caller (term.run (bindInputs b usesFlag)) % 256
 
 def initial (s : Source) : Program s :=
-  ⟨true, [bit, bit], _, send (.left (.right .nil)), refs, selectField s,
+  ⟨true, bit, branch (.inl .unit) (.inr .unit), lookup s,
     fun b => by cases b <;> exact .refl⟩
 
 variable {s : Source}
 
 def value (p : Program s) (b : Bool) : Nat :=
-  p.caller (p.term.run (bindInputs p.ρ b p.usesFlag))
+  p.caller (p.term.run (bindInputs b p.usesFlag))
 
 def result (p : Program s) (b : Bool) := value p b % 256
 
@@ -87,7 +76,7 @@ def fold (p : Program s) (same : result p false ≡ result p true) : Candidate (
     | true => same.symm
   let literal := value p false
   let d : Program s :=
-    ⟨false, [.one], .one, direct, ⟨(), ⟨⟩⟩, fun _ => literal,
+    ⟨false, .one, direct, fun _ => literal,
       fun b => (implements p b).trans (agree b)⟩
   ⟨d, fun b => agree b⟩
 

@@ -1,7 +1,7 @@
 import Sonatina.Sequent
 
 /-!
-# Tensor cut reduction with repeated types
+# Principal cuts and routing with repeated types
 
 The split witnesses distinguish inputs of the same type.
 -/
@@ -169,5 +169,17 @@ def checked (x y z : Val A) :
   ⟨reduced A ⟨x, y, z, ⟨⟩⟩ true, reduced A ⟨x, y, z, ⟨⟩⟩ false⟩
 
 end Nested
+
+/-- The chosen consumer receives the entire payload under the original split. -/
+def selectArms {B R : Ty} {Γ Δ Θ : Ctx} (p : Producer A Γ) (q : Producer B Γ)
+    (w : Split Γ Δ Θ) (l : Consumer A R Δ) (r : Consumer B R Δ) :
+    ((Command.cut (.inl p) w (.caseSum l r)).reduce ≡ .cut p w l) ×
+    ((Command.cut (.inr q) w (.caseSum l r)).reduce ≡ .cut q w r) :=
+  ⟨.refl, .refl⟩
+
+/-- Discharging unit leaves both inputs of the surviving command in place. -/
+def dropUnit {B R : Ty} (d : Command R [A, B]) :
+    (Command.cut .unit (.right (.right .nil)) (.dropUnit d)).reduce ≡ d :=
+  .refl
 
 end Sonatina.Checks

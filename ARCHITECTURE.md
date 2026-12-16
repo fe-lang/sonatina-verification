@@ -1,10 +1,10 @@
 # Sonatina compiler architecture
 
-The [core design brief](CHARTER.md#core-design-brief) sets the direction. **Sonatina has one intermediate language.** Start with [the seven sequent rules](docs/architecture/sequents.md#judgments-and-rules) to see how to construct a term. Read [verification](docs/architecture/verification.md) to see what licenses a change to it. The [roadmap](ROADMAP.md) records what Lean checks and which obligations remain.
+The [core design brief](CHARTER.md#core-design-brief) sets the direction. **Sonatina has one intermediate language.** Start with [the sequent rules](docs/architecture/sequents.md#judgments-and-rules) to see how to construct a term. Read [verification](docs/architecture/verification.md) to see what licenses a change to it. The [roadmap](ROADMAP.md) records what Lean checks and which obligations remain.
 
 ## From an IR term to a verified implementation
 
-An IR program is a [command](Sonatina/Sequent.lean#L48) indexed by a list of input types and one result type. Consider two commands that return a pair, with κ marking the output.
+An IR program is a [command](Sonatina/Sequent.lean#L53) indexed by a list of input types and one result type. Consider two commands that return a pair, with κ marking the output.
 
 ```text
 ⟨(x,y) | κ⟩             ⟨(y,x) | κ⟩
@@ -14,7 +14,7 @@ In both cases the [context](Sonatina/Sequent.lean#L27) is `[A, A]` and the resul
 
 Formation checks types, binding and linear use. A proof of [satisfaction](docs/architecture/sequents.md#execution-and-verification) \(c \models S\) establishes that the command meets the specification in every admitted environment. The [pure cut rule](docs/architecture/verification.md#verifying-a-pure-cut) composes a producer proof with a consumer obligation at the same split as the term. Deriving such evidence for all formation rules remains open.
 
-A frontend must also explain how source inputs supply the open ports and how to observe the result. For example, the conditional compiler's [`Program s`](SonatinaExamples/Branch/Source.lean#L57) packages a command, its static inputs, a convention for supplying the runtime flag, a caller that reads the result and a proof that the low byte of the caller’s answer agrees with the source expression \(s\) for either runtime flag.
+A frontend must also explain how source inputs supply the open ports and how to observe the result. For example, the conditional compiler's [`Program s`](SonatinaExamples/Branch/Source.lean#L48) packages a command, a convention for supplying the runtime flag, a caller that reads the result and a proof that the low byte of the caller’s answer agrees with the source expression \(s\) for either runtime flag.
 
 ## What does sequentialization have to recover?
 
@@ -70,7 +70,7 @@ Lean checks [currying and uncurrying pointwise](Prelude/Separation.lean#L249). T
 
 **Proposed semantics.** Grigory Kondyrev and David I. Spivak, [*The compact double category Int(Poly★) models control flow and data transformations*](https://arxiv.org/pdf/2509.05462v2#page=19), arXiv:2509.05462v2 (2026), §§3.2–3.3, describe wiring diagrams, nesting and an algebra of partial functions. The goal is to derive the diagram of a sequent from its formation.
 
-At a cut the [occurrence injections](Sonatina/Binding.lean#L30) identify each child's free occurrences in the parent. [Reassociation preserves these injections](Sonatina/Binding.lean#L131). A graphical semantics must also account for the principal connection, the output made available by `mu` and the inputs bound by `muTilde` and `split`. It must explain how substitution corresponds to nesting and why interpreting the resulting diagram agrees with [execution](Sonatina/Sequent.lean#L144).
+At a cut the [occurrence injections](Sonatina/Binding.lean#L30) identify each child's free occurrences in the parent. [Reassociation preserves these injections](Sonatina/Binding.lean#L131). A graphical semantics must also account for the principal connection, the output made available by `mu` and the inputs bound by `muTilde` and `split`. For `caseSum` it must explain how alternative routes use the same inputs on different executions. It must explain how substitution corresponds to nesting and why interpreting the resulting diagram agrees with [execution](Sonatina/Sequent.lean#L176).
 
 For a hole of interface \(P\), surrounding boxes \(R\) and outer interface \(Q\), compact closure gives
 \(\mathcal C(R+P,Q)\cong\mathcal C(R,P^\vee+Q)\)
@@ -80,7 +80,7 @@ in \(\mathcal C=\mathrm{Int}(\mathrm{Poly}_\star)\) ([§2.2, eq. 15](https://arx
 
 A frontend must give source semantics, a representation of inputs and exits, and an initial IR term with evidence of source agreement. An optimizer must justify each replacement under the admitted observations. A backend must map the selected term to target locations, control transfers and instructions, then establish the promised behavior under explicit target assumptions.
 
-The [conditional example](docs/architecture/verification.md#conditional-return-example) exercises all three responsibilities on two literals. The command routes a flag and two literal references. The caller selects the literal, and lowering evaluates both possible flags for a branch. The resulting theorem covers the local opcode machine. The [production clients](CHARTER.md#first-application) require richer source and target interfaces.
+The [conditional example](docs/architecture/verification.md#conditional-return-example) exercises all three responsibilities on two literals. A case in the command selects the literal reference. The caller looks it up. Lowering evaluates both possible flags when emitting a branch. The resulting theorem covers the local opcode machine. The [production clients](CHARTER.md#first-application) require richer source and target interfaces.
 
 ### Intrinsically typed co-contextual bytecode
 

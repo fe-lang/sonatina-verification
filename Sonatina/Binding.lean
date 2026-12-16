@@ -148,19 +148,25 @@ private def transportCons {x : S} (h : A ≡ B) (v : F x) (ρ : All F A) :
   cases h
   exact .refl
 
-/-- Eliminating an empty right support leaves the entire environment on the left. -/
-def partitionEmptyRight : {A Z : List S} → (w : Split A [] Z) → (ρ : All F Z) →
-    Identity.transport (All F) (disjoint.idRightInv w) (w.partition ρ).1 ≡ ρ
-  | _, _, .nil, _ => .refl
-  | _, _, .left w, ρ =>
-    (transportCons (disjoint.idRightInv w) ρ.1 (w.partition ρ.2).1).trans
-      (Identity.cong (ρ.1, ·) (partitionEmptyRight w ρ.2))
-
 def partitionFlip : {A B C : List S} → (w : Split A B C) → (ρ : All F C) →
     w.flip.partition ρ ≡ ((w.partition ρ).2, (w.partition ρ).1)
   | _, _, _, .nil, _ => .refl
   | _, _, _, .left w, ρ => Identity.cong (fun r => (r.1, ρ.1, r.2)) (partitionFlip w ρ.2)
   | _, _, _, .right w, ρ => Identity.cong (fun r : _ × _ => ((ρ.1, r.1), r.2)) (partitionFlip w ρ.2)
+
+/-- A cut with a closed producer leaves the entire environment to the consumer. -/
+def partitionEmptyLeft : {A Z : List S} → (w : Split [] A Z) → (ρ : All F Z) →
+    Identity.transport (All F) (disjoint.idLeftInv w) (w.partition ρ).2 ≡ ρ
+  | _, _, .nil, _ => .refl
+  | _, _, .right w, ρ =>
+    (transportCons (disjoint.idLeftInv w) ρ.1 (w.partition ρ.2).2).trans
+      (Identity.cong (ρ.1, ·) (partitionEmptyLeft w ρ.2))
+
+/-- Eliminating an empty right support leaves the entire environment on the left. -/
+def partitionEmptyRight (w : Split A [] B) (ρ : All F B) :
+    Identity.transport (All F) (disjoint.idRightInv w) (w.partition ρ).1 ≡ ρ :=
+  (Identity.cong (fun r : _ × _ => Identity.transport (All F) (disjoint.idRightInv w) r.2)
+    (partitionFlip w ρ).symm).trans (partitionEmptyLeft w.flip ρ)
 
 /-- Reassociating the witnesses preserves the environment at each of the three children. -/
 def partitionAssoc : {A B C AB Z : List S} → (w : Split A B AB) → (t : Split AB C Z) →

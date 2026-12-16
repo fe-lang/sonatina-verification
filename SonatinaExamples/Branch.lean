@@ -25,8 +25,8 @@ variable {s : Source}
 
 /-- Omitting the flag gives the same environment for either calldata input. -/
 def constant? : (p : Program s) → Option ((b : Bool) → result p false ≡ result p b)
-  | ⟨true, _, _, _, _, _, _⟩ => none
-  | ⟨false, _, _, _, _, _, _⟩ => some fun _ => .refl
+  | ⟨true, _, _, _, _⟩ => none
+  | ⟨false, _, _, _, _⟩ => some fun _ => .refl
 
 def constant (p : Program s) := (constant? p).isSome
 
