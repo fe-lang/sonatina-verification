@@ -115,6 +115,29 @@ theorem writeCounts : returnedTicket.writes = 3 ∧ revertedTicket.writes = 3 :=
   ⟨receiptWrites loopPool preferPair _ _ (ready 3 0) rfl returnedRun,
    receiptWrites loopPool preferPair _ _ (ready 3 1) rfl revertedRun⟩
 
+/-- The byte-minimum certified program has a finite worst-case budget. -/
+theorem collapseWins :
+    metrics (Candidate.choose (fun a => a.bytes) collapsePool).winner.term =
+      (33,3,some 22177) := by decide +kernel
+
+private def skipWrite : Term [T,Bit] :=
+  .cut .var (.left (.right .nil)) (.drop (.cut .var (.left .nil) finish))
+
+/-- The same guard and return word cannot conceal a missing final write.
+Slot zero starts at nine and the one-trip loop sets it to zero. -/
+theorem missingFinalWrite :
+    ¬ Contextual.Equivalent (tests Typed.Lower.wordFlag) count skipWrite := by
+  intro h
+  let x := sample 1 0
+  let v := verify (Heap.PointsTo.single 0 x.old) x.n x.bound x.flag
+  obtain ⟨o,path,post⟩ := v.total evidence
+  have visible : observes 0 (count.eval relation (Typed.Lower.inputs x.cd) x.sent)
+      (finalView x.old x.n x.flag 0) :=
+    ⟨o,⟨path⟩,(Receipt.summary post).down 0⟩
+  obtain ⟨r,⟨wrong⟩,eq⟩ := ((h (⟨x,rfl⟩,0)).2 _).mp visible
+  cases wrong.down.down
+  cases eq
+
 theorem deadStore :
     metrics rollbackReady.val = (7,2,some 22109) ∧
     metrics (Candidate.choose (fun a => a.bytes) rollbackPool).winner.term = (3,2,some 4) ∧
@@ -148,7 +171,7 @@ theorem wrongSlotRejected :
     ¬ Contextual.Equivalent (tests .empty) (writeAbort .zero) (writeAbort .one) := by
   intro eq
   have safe := (verifyWriteAbort (Heap.PointsTo.single 0 9)).weaken
-  obtain ⟨h⟩ := (eq ⟨sample 0 0,rfl⟩).1.mp ⟨safe.mapQ (fun _ _ => ())⟩
+  obtain ⟨h⟩ := (eq (⟨sample 0 0,rfl⟩,1)).1.mp ⟨safe.mapQ (fun _ _ => ())⟩
   exact (rejected h).elim
 
 theorem faultBeforeRollback :

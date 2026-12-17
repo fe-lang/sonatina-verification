@@ -1,5 +1,4 @@
-import Sonatina.Sequent.Rel
-import Sonatina.Core.Choice
+import Sonatina.Analysis.Fork
 import Backend.Evm.Lower
 import Backend.Evm.Driver
 
@@ -27,6 +26,7 @@ inductive Ops : Ty Unit → Ty Unit → Type where
   | g : Ops T T
   | g' : Ops T T
   | f : Ops T T
+  deriving DecidableEq
 
 abbrev L : Sig := ⟨Unit, Ops, fun _ _ => Empty⟩
 abbrev Term := Acyclic L [T] [T, Flag]
@@ -80,36 +80,21 @@ section Transformations
 
 variable (M : LawfulElgotModel L) (ρ : Env M.ValBase [T, Flag])
 
-/-- Move the common input computation across the case, with both suffixes in place. -/
+private abbrev same : Fork.Same L := fun {_ _} => inferInstanceAs (DecidableEq (Ops _ _))
+
+/-- Recover the four schedules directly from the source's typed arms. -/
 theorem reuseCorrect :
-    M.Rel (unshared.val.eval M.toElgotModel ρ) (reuseOnly.val.eval M.toElgotModel ρ) := by
-  have move := Command.cutCase M (.prim .h .var) (.left (.right .nil))
-    (.var (L := L) (A := Flag)) (.left .nil) (arm (D := []) (.prim .f (.prim .g .var)))
-    (.diag _) (arm (.prim .f (.prim .g' .var))) ρ
-  rcases ρ with ⟨x, (p | p), _⟩ <;> exact M.symm move
+    M.Rel (unshared.val.eval M.toElgotModel ρ) (reuseOnly.val.eval M.toElgotModel ρ) :=
+  ((Fork.hoist M same unshared.val).get rfl).correct ρ
 
-/-- Peel the final operation in each arm and factor the common handler. -/
 theorem tailCorrect :
-    M.Rel (unshared.val.eval M.toElgotModel ρ) (tailOnly.val.eval M.toElgotModel ρ) := by
-  have factor := Command.factorJoin M (.var (L := L) (A := Flag)) (.right (.left .nil))
-    (arm (.prim .g (.prim .h .var))) (.diag _) (arm (.prim .g' (.prim .h .var)))
-    (.left (.left .nil)) finish ρ
-  refine M.trans ?_ factor
-  rcases ρ with ⟨x, (p | p), _⟩
-  · exact Command.tailPeel M .f (.prim .g (.prim .h .var)) (.left .nil)
-      (.covar (.here (xs := []))) ⟨x, ⟨⟩⟩
-  · exact Command.tailPeel M .f (.prim .g' (.prim .h .var)) (.left .nil)
-      (.covar (.here (xs := []))) ⟨x, ⟨⟩⟩
+    M.Rel (unshared.val.eval M.toElgotModel ρ) (tailOnly.val.eval M.toElgotModel ρ) :=
+  ((Fork.factor M same unshared.val).get rfl).correct ρ
 
-/-- Reuse the input computation under the handler already factored out. -/
 theorem sharedCorrect :
-    M.Rel (unshared.val.eval M.toElgotModel ρ) (shared.val.eval M.toElgotModel ρ) := by
-  refine M.trans (tailCorrect M ρ) ?_
-  have move := Command.cutCase M (.prim .h .var) (.left (.right .nil))
-    (.var (L := L) (A := Flag)) (.left .nil) (arm (D := [T]) (.prim .g .var))
-    (.diag _) (arm (.prim .g' .var)) ρ
-  rcases ρ with ⟨x, (p | p), _⟩ <;>
-    exact M.bindCongr (M.symm move) (fun _ => M.refl _)
+    M.Rel (unshared.val.eval M.toElgotModel ρ) (shared.val.eval M.toElgotModel ρ) :=
+  M.trans (tailCorrect M ρ)
+    (((Fork.hoist M same tailOnly.val).get rfl).correct ρ)
 
 end Transformations
 
@@ -121,9 +106,22 @@ private theorem agrees {d e : Term}
   fun ρ => congrArg (ExitVal.get (A := T) (V := V)) (Command.runPureEq V ops
     (d.val.straightOf noEff d.property) (e.val.straightOf noEff e.property) ρ (eq ρ))
 
+private def accept (source : Term)
+    (edit : Option (Candidate (Contextual.Tests.ofModel model) source.val)) :
+    List (Candidate tests source) :=
+  match edit with
+  | none => []
+  | some x =>
+    match x.term.decideAcyclic with
+    | .isFalse _ => []
+    | .isTrue ok => [⟨⟨x.term,ok⟩, agrees x.correct⟩]
+
+def sites : List (Discover.Site tests) :=
+  [fun d => accept d (Fork.factor model same d.val),
+   fun d => accept d (Fork.hoist model same d.val)]
+
 def alternatives : List (Candidate tests unshared) :=
-  [⟨reuseOnly, agrees (reuseCorrect model)⟩, ⟨tailOnly, agrees (tailCorrect model)⟩,
-   ⟨shared, agrees (sharedCorrect model)⟩]
+  Discover.joint tests unshared sites
 
 /-- The common suffix reduces the answer modulo the EVM word size. -/
 theorem resultWord (ρ : Env V [T, Flag]) : run unshared ρ < wordMod := by
@@ -160,7 +158,8 @@ def compilePure : Lower.PureCompiler (L := L) ops
 
 /-- A one-byte immediate suffices for this candidate pool. -/
 def lower (d : Term) :=
-  Lower.compile (L := L) (ops := ops) compilePure byte d.val (d.val.straightOf noEff d.property)
+  Lower.compilePureSpilling (L := L) (ops := ops) compilePure 14 byte Lower.wordFlag d.val
+    (d.val.straightOf noEff d.property)
 
 def target : Typed.Driver.Target Term Nat where
   Lowered d := Lower.Program (fun cd => run d (Lower.inputs cd))
@@ -212,16 +211,30 @@ theorem selectedWord (cost : Artifact → Nat) (ρ : Env V [T, Flag]) :
   rw [← same]
   exact resultWord ρ
 
-theorem runCandidate (c : Eligible) (cd : CallData) (st : Nat → Nat) :
+theorem runCandidateIn (c : Eligible) (cd : CallData) (st : Nat → Nat) :
     ∃ g, g ≤ worst c.term ∧
-      Machine.Ends cd c.term.code ⟨0, [], World.entry st⟩ g
+      Machine.EndsIn cd c.term.code (fun _ => False) ⟨0, [], World.entry st⟩ g
         (.returned (beBytes 32 (run unshared (Lower.inputs cd))) st []) := by
   obtain ⟨p, _, e, _, _, gas⟩ := c.term.assembled
   have same : run unshared (Lower.inputs cd) = run c.term.source (Lower.inputs cd) :=
     sourceCorrect c (Lower.inputs cd)
   unfold worst
   rw [same, ← gas]
-  exact p.sound e cd st
+  exact p.confined e cd st
+
+theorem runCandidate (c : Eligible) (cd : CallData) (st : Nat → Nat) :
+    ∃ g, g ≤ worst c.term ∧
+      Machine.Ends cd c.term.code ⟨0, [], World.entry st⟩ g
+        (.returned (beBytes 32 (run unshared (Lower.inputs cd))) st []) := by
+  obtain ⟨g, le, ends⟩ := runCandidateIn c cd st
+  exact ⟨g, le, ends.toEnds⟩
+
+/-- The selected schedule makes no storage or log access. -/
+theorem runSelectedIn (cost : Artifact → Nat) (cd : CallData) (st : Nat → Nat) :
+    ∃ g, g ≤ worst (select cost).winner.term ∧
+      Machine.EndsIn cd (compile cost) (fun _ => False) ⟨0, [], World.entry st⟩ g
+        (.returned (beBytes 32 (run unshared (Lower.inputs cd))) st []) :=
+  runCandidateIn (select cost).winner cd st
 
 /-- The actual emitted winner executes for every cost policy and calldata.
 The upper bound is that of the selected layout. -/

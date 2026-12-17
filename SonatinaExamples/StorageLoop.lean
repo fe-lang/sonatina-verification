@@ -61,19 +61,52 @@ def target (input : Lower.Input Γ) : Typed.Driver.Target (Term Γ) (Option Nat)
 abbrev Artifact (input : Lower.Input Γ) := Typed.Driver.Artifact (target input)
 abbrev prepare := (target (Lower.wordFlag (a := ()))).prepare
 
-/-- The comparison is restricted to calls that admit the source write.
+/-- A stop carries no heap. A normal exit exposes only the requested cell,
+including whether it was present in the local footprint. -/
+def observes (q : Nat) (run : Result → Type) (view : SlotResult) : Prop :=
+  ∃ o, Nonempty (run o) ∧ project q o = view
+
+/-- Calls admit the source write. Each slot is a separate experiment.
 Even a command with no finite run must justify its storage permissions. -/
-def tests (input : Lower.Input Γ) : Contextual.Tests (Term Γ) (Prop × (Result → Type)) where
-  Test := {x : Input // x.grants (.sstore 0)}
-  observe call d :=
-    let x := call.val
+def tests (input : Lower.Input Γ) : Contextual.Tests (Term Γ) (Prop × (SlotResult → Prop)) where
+  Test := {x : Input // x.grants (.sstore 0)} × Nat
+  observe test d :=
+    let x := test.1.val
     let ρ := input.read x.cd
     (Nonempty (Command.Verify ops spec false (fun _ => Unit) d ρ x.sent),
-      d.eval relation ρ x.sent)
-  Rel a b := (a.1 ↔ b.1) ∧ ∀ out, Nonempty (a.2 out) ↔ Nonempty (b.2 out)
+      observes test.2 (d.eval relation ρ x.sent))
+  Rel a b := (a.1 ↔ b.1) ∧ ∀ view, a.2 view ↔ b.2 view
   refl _ := ⟨Iff.rfl,fun _ => Iff.rfl⟩
   symm h := ⟨h.1.symm,fun o => (h.2 o).symm⟩
   trans h k := ⟨h.1.trans k.1,fun o => (h.2 o).trans (k.2 o)⟩
+
+private theorem observes.congr {r t : Result → Type}
+    (h : ∀ o, Nonempty (r o) ↔ Nonempty (t o)) (q : Nat) (view : SlotResult) :
+    observes q r view ↔ observes q t view := by
+  constructor
+  · rintro ⟨o,path,eq⟩; exact ⟨o,(h o).mp path,eq⟩
+  · rintro ⟨o,path,eq⟩; exact ⟨o,(h o).mpr path,eq⟩
+
+private theorem observes.summary {d : Term Γ} {ρ : Env V Γ} {s : Mem}
+    {old n : Nat} {b : Flag} (h : Command.Verify ops spec true (Summary old n b) d ρ s)
+    (q : Nat) (view : SlotResult) :
+    observes q (d.eval relation ρ s) view ↔ view = finalView old n b q := by
+  constructor
+  · rintro ⟨o,⟨path⟩,rfl⟩
+    exact (h.run evidence path).down q
+  · rintro rfl
+    obtain ⟨o,path,post⟩ := h.total evidence
+    exact ⟨o,⟨path⟩,post.down q⟩
+
+/-- Two projections of a candidate must refer to the very same output.
+Increase the fuel of both finite runs to a common amount. -/
+private theorem sameRun {d : Term Γ} {ρ : Env V Γ} {s : Mem} {a b : Result}
+    (h : Nonempty (d.eval relation ρ s a)) (k : Nonempty (d.eval relation ρ s b)) : a = b := by
+  obtain ⟨i,hi⟩ := (d.relIffFuel machine ops ρ s a).mp h
+  obtain ⟨j,hj⟩ := (d.relIffFuel machine ops ρ s b).mp k
+  let run := d.eval (ElgotModel.fuel machine ops) ρ
+  exact Option.some.inj ((run.stable (Nat.le_add_right i j) hi).symm.trans
+    (run.stable (Nat.le_add_left j i) hj))
 
 variable {input : Lower.Input Γ}
 
@@ -95,10 +128,17 @@ private theorem selected {base : Artifact input} {d : Term Γ}
     (h : Command.Verify ops spec true Q d (input.read x.cd) x.sent)
     (path : d.eval relation (input.read x.cd) x.sent o) :
     Nonempty (Command.Verify ops spec false (fun _ => Unit) c.term.source (input.read x.cd) x.sent) ∧
-    Nonempty (c.term.source.eval relation (input.read x.cd) x.sent o) := by
+    ∃ o', Nonempty (c.term.source.eval relation (input.read x.cd) x.sent o') ∧
+      ∀ q, project q o' = project q o := by
   cases eq
-  have law := c.correct ⟨x,write⟩
-  exact ⟨law.1.mp ⟨safety h⟩, (law.2 o).mp ⟨path⟩⟩
+  have cell (q : Nat) : observes q (c.term.source.eval relation (input.read x.cd) x.sent)
+      (project q o) :=
+    ((c.correct (⟨x,write⟩,q)).2 _).mp ⟨o,⟨path⟩,rfl⟩
+  obtain ⟨y,done,_⟩ := cell 0
+  refine ⟨(c.correct (⟨x,write⟩,0)).1.mp ⟨safety h⟩,y,done,?_⟩
+  intro q
+  obtain ⟨z,run,ok⟩ := cell q
+  exact (congrArg (project q) (sameRun done run)).trans ok
 
 private theorem reverted {base : Artifact input} {d : Term Γ}
     (c : Eligible base) (eq : base.source = d) (x : Input)
@@ -107,10 +147,16 @@ private theorem reverted {base : Artifact input} {d : Term Γ}
     (path : d.eval relation (input.read x.cd) x.sent (.inl (.inr ()))) :
     ∃ g, Lower.Within c.term.gas g ∧ Machine.EndsIn x.cd c.term.code x.allowed (entry st) g (.reverted []) := by
   obtain ⟨p,_,asm,_,_,gas⟩ := c.term.assembled
-  obtain ⟨⟨proof⟩,⟨run⟩⟩ := selected c eq x write h path
-  obtain ⟨g,le,ends,_⟩ := p.framedAbort framing asm x.cd x.split (World.entry st) ref
-    proof run (data := []) ⟨rfl,rfl⟩
-  exact ⟨g,gas ▸ le,ends.mono (x.permits write)⟩
+  obtain ⟨⟨proof⟩,o,⟨run⟩,same⟩ := selected c eq x write h path
+  have he := same 0
+  cases o with
+  | inr => cases he
+  | inl e =>
+    have eq : e = .inr () := Sum.inl.inj he
+    cases eq
+    obtain ⟨g,le,ends,_⟩ := p.framedAbort framing asm x.cd x.split (World.entry st) ref
+      proof run (data := []) ⟨rfl,rfl⟩
+    exact ⟨g,gas ▸ le,ends.mono (x.permits write)⟩
 
 private abbrev caller (x : Input) (f : Mem) := PLift (f = x.frame)
 
@@ -195,14 +241,23 @@ private theorem executes :
   | inr z =>
     obtain ⟨progress,⟨ok,hz⟩⟩ := ticket
     obtain ⟨p,_,asm,_⟩ := c.term.assembled
-    obtain ⟨⟨proof⟩,⟨run⟩⟩ := selected c loopReady.property x write (localProof x) path
-    obtain ⟨g,w,whole',_,ends,small,big,kept,logs,_,⟨sep⟩⟩ :=
-      p.framed framing asm x.cd x.split (World.entry st) ref proof run
-    rw [logs (fun bad => bad), hz] at ends
-    have final : Heap.PointsTo 0 (finalWord x.old x.n) z.2 := progress.final rfl ▸ progress.owns
-    exact ⟨g,.returned (beBytes 32 0) w.storage [],ends.mono (x.permits write),ok,rfl,rfl,
-      small _ _ final.cell,fun q free => kept q (fun own => own free),whole',big,
-      ⟨PRSA.resp final (PRSA.eqvRefl _) (PRSA.eqvRefl _) sep⟩⟩
+    obtain ⟨⟨proof⟩,o,⟨run⟩,same⟩ := selected c loopReady.property x write (localProof x) path
+    cases o with
+    | inl => exact nomatch same 0
+    | inr y =>
+      obtain ⟨g,w,whole',_,ends,small,big,kept,logs,_,⟨sep⟩⟩ :=
+        p.framed framing asm x.cd x.split (World.entry st) ref proof run
+      have cell (q : Nat) : (y.1,y.2 q) = (z.1,z.2 q) := Sum.inr.inj (same q)
+      have exitEq := congrArg Prod.fst (cell 0)
+      change y.1 = z.1 at exitEq
+      rw [logs (fun bad => bad), exitEq, hz] at ends
+      have localFinal : Heap.PointsTo 0 (finalWord x.old x.n) z.2 :=
+        progress.final rfl ▸ progress.owns
+      have final : Heap.PointsTo 0 (finalWord x.old x.n) y.2 := fun q =>
+        ⟨⟨(congrArg Prod.snd (cell q)).trans (localFinal q).down.down⟩⟩
+      exact ⟨g,.returned (beBytes 32 0) w.storage [],ends.mono (x.permits write),ok,rfl,rfl,
+        small _ _ final.cell,fun q free => kept q (fun own => own free),whole',big,
+        ⟨PRSA.resp final (PRSA.eqvRefl _) (PRSA.eqvRefl _) sep⟩⟩
 
 /-- Determinism transports the framed source receipt to any derivation of
 the winner's terminal observation, independently of its gas or layout. -/
@@ -258,13 +313,27 @@ theorem runRollback (pool : List (Eligible rollbackReady.val)) (cost : Artifact 
 
 private def pairCandidate : Candidate (tests Lower.wordFlag) count :=
   ⟨unrolled,fun call =>
-    let x := call.val
+    let x := call.1.val
     let h := localProof x
     ⟨⟨fun _ => ⟨safety (verifyUnrolled h)⟩,fun _ => ⟨safety h⟩⟩,
-      unroll (Lower.inputs x.cd) x.sent⟩⟩
+      observes.congr (unroll (Lower.inputs x.cd) x.sent) call.2⟩⟩
 
 def loopPool : List (Eligible loopReady.val) :=
   ((target Lower.wordFlag).admit (tests _) loopReady.property pairCandidate).toList
+
+/-- Agreement is proved cell by cell using both total specifications.
+Only the source verification counts the discarded intermediate writes. -/
+def collapseCandidate : Candidate (tests Lower.wordFlag) count :=
+  ⟨collapsed,fun call =>
+    let x := call.1.val
+    let original := localProof x
+    let alt := verifyCollapsed (Heap.PointsTo.single 0 x.old) x.n x.bound x.flag
+    let src := original.mapQ (fun _ h => Receipt.summary h)
+    ⟨⟨fun _ => ⟨safety alt⟩,fun _ => ⟨safety original⟩⟩,
+      fun v => (observes.summary src call.2 v).trans (observes.summary alt call.2 v).symm⟩⟩
+
+def collapsePool : List (Eligible loopReady.val) :=
+  ((target Lower.wordFlag).admit (tests _) loopReady.property collapseCandidate).toList ++ loopPool
 
 /-- The local effect of an authorized write is unobservable after rollback. -/
 private theorem erase (x : Input) (o : Result) :
@@ -277,10 +346,10 @@ private theorem erase (x : Input) (o : Result) :
 
 def rollbackPool : List (Eligible rollbackReady.val) :=
   ((target .empty).admit (tests _) rollbackReady.property ⟨abort,fun call =>
-    let x := call.val
+    let x := call.1.val
     ⟨⟨fun _ => ⟨safety (verifyAbort x.sent)⟩,
       fun _ => ⟨safety (verifyWriteAbort (Heap.PointsTo.single 0 x.old))⟩⟩,
-      erase x⟩⟩).toList
+      observes.congr (erase x) call.2⟩⟩).toList
 
 def loopCode := loopReady.val.code
 def rollbackCode := rollbackReady.val.code

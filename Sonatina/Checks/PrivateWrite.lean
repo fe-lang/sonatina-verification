@@ -1,4 +1,7 @@
 import Sonatina.Analysis.PrivateWrite
+import Sonatina.Sequent.Heap
+import Sonatina.Dialects.Abort
+import Sonatina.Dialects.Compose
 
 /-! Runtime operands, observable successors and retained cells. -/
 
@@ -8,6 +11,20 @@ set_option genInjectivity false
 namespace Sonatina.Checks.PrivateWrite
 open Prelude Container Sequent Sequent.PrivateWrite
 
+private abbrev Mem := Heap Nat Cell
+
+private def scan : Recognizer HeapSig HeapVal Cell
+  | _, HeapEff.store (A := A) => some (fun x => (x.1, ⟨A,x.2⟩))
+  | _, HeapEff.publish => none
+
+private abbrev heap : Lowering scan where
+  Result X := X × List Cell
+  run t := lowerRequests t []
+  store op decode h _ x k := by
+    cases op with
+    | store => cases h; rfl
+    | publish => cases h
+
 private abbrev bit := Ty.sum (Base := Unit) .one .one
 private abbrev exits := [Ty.one (Base := Unit), Ty.one]
 private def low : Producer HeapSig bit [] := .inl .unit
@@ -15,7 +32,7 @@ private def high : Producer HeapSig bit [] := .inr .unit
 private def old : Cell := ⟨bit, Sum.inl ()⟩
 private def held : Cell := ⟨.one, ()⟩
 
-private def entry {Γ : Ctx Unit} (ρ : Env HeapVal Γ) : Input Γ :=
+private def entry {Γ : Ctx Unit} (ρ : Env HeapVal Γ) : Input HeapVal Cell Γ :=
   let frame : Mem := PMap.single 1 held
   { env := ρ, sent := PMap.single 0 old, frame, whole := frame.set 0 old
     split := PMap.singleSep (A := fun _ : Nat => Cell) 0 old frame rfl }
@@ -23,7 +40,7 @@ private def entry {Γ : Ctx Unit} (ρ : Env HeapVal Γ) : Input Γ :=
 private abbrev Snapshot (D : Ctx Unit) :=
   Unit ⊕ ((ExitVal HeapVal D × List Cell) × Option Cell × Option Cell)
 
-private def view {D : Ctx Unit} : Out D → Snapshot D
+private def view {D : Ctx Unit} : Out heap D → Snapshot D
   | .inl _ => .inl ()
   | .inr (a, t) => .inr (a, t 0, t 1)
 
@@ -37,31 +54,31 @@ private def result (v : Val HeapVal bit) : Snapshot exits :=
 
 set_option backward.match.sparseCases false in
 /-- Count up to two leading stores. -/
-private def price {D Γ : Ctx Unit} (d : Code D Γ) : Nat :=
+private def price {D Γ : Ctx Unit} (d : Code HeapSig D Γ) : Nat :=
   match d.term.val with
   | .perform HeapEff.store _ _ (.drop (.perform HeapEff.store _ _ _)) => 2
   | .perform HeapEff.store _ _ _ => 1
   | _ => 0
 
-private def closed : Program exits (entry (Γ := [])) :=
+private def closed : Program heap HeapPure.eval exits (entry (Γ := [])) :=
   ⟨.full ⟨.perform HeapEff.store (.pair (.key 0) .nil high) .nil
     (.drop (.perform HeapEff.store (.pair (.key 0) .nil low) .nil (.covar .here))), trivial⟩,
     by intro ρ h; cases h⟩
 
-private def closedSite := (find closed.val).get (by rfl)
+private def closedSite := (find scan HeapPure.eval closed.val).get (by rfl)
 
-private theorem closedOK : obligation entry view (find closed.val) :=
+private theorem closedOK : obligation heap entry view (find scan HeapPure.eval closed.val) :=
   Site.byOverwrite (p := closed) closedSite ext (fun _ => ⟨rfl, rfl⟩)
 
 theorem constants :
-    let found := find closed.val
-    price (select entry view closed found (some (.isTrue closedOK)) price).winner.term.val = 1 ∧
-    (select entry view closed found none price).winner.term.val = closed.val := ⟨rfl, rfl⟩
+    let found := find scan HeapPure.eval closed.val
+    price (select heap entry view closed found (some (.isTrue closedOK)) price).winner.term.val = 1 ∧
+    (select heap entry view closed found none price).winner.term.val = closed.val := ⟨rfl, rfl⟩
 
 private abbrev args := [Key, bit, bit]
 private abbrev Values := Val HeapVal bit × Val HeapVal bit
 
-private def inputs (i : Nat) (v : Values) : Input args :=
+private def inputs (i : Nat) (v : Values) : Input HeapVal Cell args :=
   let frame : Mem := PMap.single (i+1) held
   { env := ⟨i, v.1, v.2, ⟨⟩⟩, sent := PMap.single i old, frame, whole := frame.set i old
     split := PMap.singleSep (A := fun _ : Nat => Cell) i old frame
@@ -71,26 +88,26 @@ private def lastStore : Command HeapSig exits [Key, bit] :=
   .perform HeapEff.store (.pair .var (.left (.right .nil)) .var)
     (.left (.left .nil)) (.covar .here)
 
-private def runtime : Code exits args :=
+private def runtime : Code HeapSig exits args :=
   .full ⟨.perform HeapEff.store (.pair .var (.left (.right .nil)) .var)
     (.both (.left (.right .nil))) (.drop lastStore), trivial⟩
 
-private def surviving : Code exits args :=
+private def surviving : Code HeapSig exits args :=
   ⟨[Key, bit], .keep (.skip (.keep .nil)), lastStore, trivial⟩
 
 /-- The caller skips one ambient input. The first store alone uses the first
 payload. Its key stays live because the handler needs it for the final store. -/
 theorem keptByHandler :
-    let d : Code exits (bit :: args) :=
+    let d : Code HeapSig exits (bit :: args) :=
       ⟨args, .skip (.keep (.keep (.keep .nil))),
         .join (.perform HeapEff.store (.pair .var (.left (.right .nil)) .var)
           (.left (.left .nil)) (.covar .here))
           (.both (.left (.right .nil))) (.drop lastStore), trivial, trivial⟩
-    ((find d).get (by rfl)).replacement =
+    ((find scan HeapPure.eval d).get (by rfl)).replacement =
       ⟨[Key, bit], .skip (.keep (.skip (.keep .nil))),
         .join (.cut .unit .nil (.covar .here)) (.right (.right .nil)) (.drop lastStore), trivial, trivial⟩ := rfl
 
-private def observe (i : Nat) : Out exits → Snapshot exits
+private def observe (i : Nat) : Out heap exits → Snapshot exits
   | .inl _ => .inl ()
   | .inr (a, t) => .inr (a, t i, t (i+1))
 
@@ -102,7 +119,7 @@ private theorem single (i : Nat) (v : Values) (t : Mem) {x : Cell} (h : t i = so
   rw [h]
   rfl
 
-private def program (i : Nat) : Program exits (inputs i) :=
+private def program (i : Nat) : Program heap HeapPure.eval exits (inputs i) :=
   ⟨runtime, by
     intro v bad
     let a := inputs i v
@@ -112,31 +129,31 @@ private def program (i : Nat) : Program exits (inputs i) :=
     rw [h] at bad
     exact nomatch bad.symm.trans (single i v _ (PMap.set_same a.sent i ⟨bit, v.1⟩))⟩
 
-private def runtimeSite := (find runtime).get (by rfl)
+private def runtimeSite := (find scan HeapPure.eval runtime).get (by rfl)
 
-private theorem accepted (i : Nat) : obligation (inputs i) (observe i) (find (program i).val) := by
+private theorem accepted (i : Nat) : obligation heap (inputs i) (observe i) (find scan HeapPure.eval (program i).val) := by
   have e : Extensional (observe i) := by
     intro x s t eq
     change Sum.inr (x, s i, s (i+1)) = (Sum.inr (x, t i, t (i+1)) : Snapshot exits)
     rw [eq i, eq (i+1)]
   exact Site.byOverwrite (p := program i) runtimeSite e (fun _ => ⟨rfl, rfl⟩)
 
-private def pool (i : Nat) := alternatives (inputs i) (observe i) (program i) (find runtime)
+private def pool (i : Nat) := alternatives heap (inputs i) (observe i) (program i) (find scan HeapPure.eval runtime)
   (some (.isTrue (accepted i)))
 
-private def winner (i : Nat) (cost : Code exits args → Nat) :=
+private def winner (i : Nat) (cost : Code HeapSig exits args → Nat) :=
   (Candidate.choose (fun c => cost c.val) (pool i)).winner
 
 theorem eliminates (i : Nat) : (winner i price).term.val = surviving ∧
     (winner i (fun _ => 0)).term.val = runtime := ⟨rfl, rfl⟩
 
 private theorem source (i : Nat) (v : Values) :
-    (tests (inputs i) (observe i)).observe v (program i) = result v.2 := by
+    (tests heap HeapPure.eval (inputs i) (observe i)).observe v (program i) = result v.2 := by
   have h := (winner i price).correct v
   refine h.trans ?_
   let x := inputs i v
   change observe i (Heap.machine.run (surviving.lower x.env) x.whole) = _
-  rw [single i v x.whole (PMap.set_same x.frame i old)]
+  erw [single i v x.whole (PMap.set_same x.frame i old)]
   change Sum.inr (ret, x.whole.set i ⟨bit, v.2⟩ i,
     x.whole.set i ⟨bit, v.2⟩ (i+1)) = (result v.2)
   have ne := Nat.succ_ne_self i
@@ -146,12 +163,12 @@ private theorem source (i : Nat) (v : Values) :
   rw [kept]
   rfl
 
-theorem selected (i : Nat) (cost : Code exits args → Nat) (v : Values) :
+theorem selected (i : Nat) (cost : Code HeapSig exits args → Nat) (v : Values) :
     let x := inputs i v
     observe i (Heap.machine.run ((winner i cost).term.val.lower x.env) x.whole) = result v.2 :=
   ((winner i cost).correct v).symm.trans (source i v)
 
-def selectedFrame (i : Nat) (cost : Code exits args → Nat) (v : Values) :=
+def selectedFrame (i : Nat) (cost : Code HeapSig exits args → Nat) (v : Values) :=
   rejoin (winner i cost).term v
 
 theorem nonempty (i : Nat) (v : Values) : (inputs i v).frame (i+1) = some held :=
@@ -164,10 +181,10 @@ private theorem tag {v : Values} {r s : Snapshot exits} (x : Receipt v r) (e : r
   cases e
   rfl
 
-theorem recorded (i : Nat) (cost : Code exits args → Nat) (v : Values) (n : Nat) :
+theorem recorded (i : Nat) (cost : Code HeapSig exits args → Nat) (v : Values) (n : Nat) :
     ((verifySelected cost (pool i) v (Receipt v) ⟨n+1, source i v, Nat.zero_lt_succ n⟩).run
       (FixedProvider.actual (Heap.outside (inputs i v).frame) Heap.machine)).val = n+1 := by
-  rw [runSelected]
+  rw [runSelected cost (pool i) v (Receipt v) ⟨n+1, source i v, Nat.zero_lt_succ n⟩]
   exact tag _ _
 
 namespace Dynamic
@@ -181,10 +198,10 @@ private def fresh : Cell := ⟨bit, Sum.inr ()⟩
 -- loaded tag and the final contents of the first address.
 private def initial : Mem := fun _ => some old
 
-private def sample (i j k : Nat) (_ : Unit) : Input keys :=
+private def sample (i j k : Nat) (_ : Unit) : Input HeapVal Cell keys :=
   ⟨⟨i, j, k, ⟨⟩⟩, initial, PRSA.unit, initial, PRSA.idRight initial⟩
 
-private def observe (i : Nat) : Out finish → Unit ⊕ (Val HeapVal reply × Option Cell)
+private def observe (i : Nat) : Out heap finish → Unit ⊕ (Val HeapVal reply × Option Cell)
   | .inl _ => .inl ()
   | .inr ((z, _), t) => .inr (z.get, t i)
 
@@ -193,10 +210,10 @@ private def after : Command HeapSig finish [Key, Key] :=
     (.perform HeapEff.store (.pair .var (.left .nil) low) (.right (.left .nil))
       (.drop (.cut .var (.left .nil) (.covar .here)))))
 
-private def code : Code finish keys :=
+private def code : Code HeapSig finish keys :=
   .full ⟨.perform HeapEff.store (.pair .var (.left .nil) high) (.left (.right (.right .nil))) (.drop after), trivial⟩
 
-private def site := (find code).get (by rfl)
+private def site := (find scan HeapPure.eval code).get (by rfl)
 
 private def answer (v : Cell) : ExitVal HeapVal finish × List Cell :=
   (Sum.inl (Cell.read bit v), [])
@@ -223,22 +240,23 @@ private theorem lookup (i j : Nat) : initial.set i fresh j = some (cell i j) := 
 private theorem original (i j k : Nat) :
     Heap.machine.run (code.lower (sample i j k ()).env) initial =
       .inr (answer (cell i j), (initial.set i fresh).set k old) := by
-  rw [site.lower]
+  change Heap.machine.run (heap.eval HeapPure.eval code (sample i j k ()).env) initial = _
+  rw [site.lower heap]
   exact residual i j k _ (lookup i j) (lookup i k)
 
-private def program (i j k : Nat) : Program finish (sample i j k) :=
+private def program (i j k : Nat) : Program heap HeapPure.eval finish (sample i j k) :=
   ⟨code, fun _ err => nomatch err.symm.trans (original i j k)⟩
 
 /-- The exact alias criterion depends on the observer and initial heap.
 The final cell forces an overwrite and the returned load forces separation. -/
 theorem aliasCriterion (i j k : Nat) :
-    site.Need (sample i j k) (observe i) ↔ i = k ∧ i ≠ j := by
+    site.Need heap (sample i j k) (observe i) ↔ i = k ∧ i ≠ j := by
   constructor
   · intro ok
-    have h := ((site.exactNeed _ _).mp ok).2 ()
+    have h := ((site.exactNeed heap _ _).mp ok).2 ()
     change observe i (Heap.machine.run (code.lower (sample i j k ()).env) initial) =
       observe i (Heap.machine.run (site.replacement.lower (sample i j k ()).env) initial) at h
-    rw [original, residual i j k initial (x := old) (y := old) rfl rfl] at h
+    erw [original, residual i j k initial (x := old) (y := old) rfl rfl] at h
     have e := Sum.inr.inj h
     constructor
     · by_cases same : i = k
@@ -259,14 +277,14 @@ theorem aliasCriterion (i j k : Nat) :
     · intro _
       exact ⟨⟨ne, fun _ _ => rfl⟩, ⟨ne, fun _ _ => rfl⟩⟩
 
-/-- A caller can decide the obligation with just two address comparisons. -/
+/-- A caller can decide the obligation heap with just two address comparisons. -/
 private def decision (i j k : Nat) :
-    Decidable (obligation (sample i j k) (observe i) (find code)) :=
+    Decidable (obligation heap (sample i j k) (observe i) (find scan HeapPure.eval code)) :=
   if h : i = k ∧ i ≠ j then .isTrue ((aliasCriterion i j k).mpr h)
   else .isFalse (fun ok => h ((aliasCriterion i j k).mp ok))
 
-private def optimize (i j k : Nat) (cost : Code finish keys → Nat) :=
-  (select (sample i j k) (observe i) (program i j k) (find code)
+private def optimize (i j k : Nat) (cost : Code HeapSig finish keys → Nat) :=
+  (select heap (sample i j k) (observe i) (program i j k) (find scan HeapPure.eval code)
     (some (decision i j k)) cost).winner.term.val
 
 theorem throughLoad (i j : Nat) (ne : i ≠ j) : optimize i j i price = site.replacement := by
@@ -274,16 +292,16 @@ theorem throughLoad (i j : Nat) (ne : i ≠ j) : optimize i j i price = site.rep
   rw [dif_pos (And.intro rfl ne)]
   rfl
 
-theorem aliasRejected (i : Nat) (cost : Code finish keys → Nat) :
-    ¬ site.Need (sample i i i) (observe i) ∧ optimize i i i cost = code := by
+theorem aliasRejected (i : Nat) (cost : Code HeapSig finish keys → Nat) :
+    ¬ site.Need heap (sample i i i) (observe i) ∧ optimize i i i cost = code := by
   refine ⟨fun h => ((aliasCriterion i i i).mp h).2 rfl, ?_⟩
   unfold optimize decision
   rw [dif_neg (fun h => h.2 rfl)]
   rfl
 
 theorem differentKeys (i j k : Nat) (ne : i ≠ k)
-    (cost : Code finish keys → Nat) :
-    ¬ site.Need (sample i j k) (observe i) ∧ optimize i j k cost = code := by
+    (cost : Code HeapSig finish keys → Nat) :
+    ¬ site.Need heap (sample i j k) (observe i) ∧ optimize i j k cost = code := by
   refine ⟨fun h => ne ((aliasCriterion i j k).mp h).1, ?_⟩
   unfold optimize decision
   rw [dif_neg (fun h => ne h.1)]
@@ -292,23 +310,23 @@ theorem differentKeys (i j k : Nat) (ne : i ≠ k)
 
 /-- With the same aliased load, retaining only the first cell suffices.
 The candidate is safe on the sent heap and changes an unobserved answer. -/
-private def finalCell (i : Nat) (r : Out finish) := (observe i r).map id Prod.snd
+private def finalCell (i : Nat) (r : Out heap finish) := (observe i r).map id Prod.snd
 
-private theorem weaker (i : Nat) : site.Need (sample i i i) (finalCell i) := by
-  apply (site.exactNeed _ _).mpr
+private theorem weaker (i : Nat) : site.Need heap (sample i i i) (finalCell i) := by
+  apply (site.exactNeed heap _ _).mpr
   constructor
   · intro _ bad
     exact nomatch bad.symm.trans (residual i i i initial (x := old) (y := old) rfl rfl)
   · intro _
     change finalCell i (Heap.machine.run (code.lower (sample i i i ()).env) initial) =
       finalCell i (Heap.machine.run (site.replacement.lower (sample i i i ()).env) initial)
-    rw [original, residual i i i initial (x := old) (y := old) rfl rfl]
+    erw [original, residual i i i initial (x := old) (y := old) rfl rfl]
     change Sum.inr ((initial.set i fresh).set i old i) =
       (Sum.inr (initial.set i old i) : Unit ⊕ Option Cell)
     rw [PMap.set_same, PMap.set_same]
 
 theorem weakerObserver (i : Nat) :
-    (select (sample i i i) (finalCell i) (program i i i) (find code)
+    (select heap (sample i i i) (finalCell i) (program i i i) (find scan HeapPure.eval code)
       (some (.isTrue (weaker i))) price).winner.term.val = site.replacement := rfl
 
 end Dynamic
@@ -322,15 +340,15 @@ private def arm (value : Producer HeapSig bit []) : Consumer HeapSig .one exits 
 private def handler : Consumer HeapSig .one exits [bit] :=
   .drop (.cut .var (.left .nil) (.caseSum (arm low) .nil (arm high)))
 
-private def program (halt : Bool) : Program exits (entry (Γ := [bit])) :=
+private def program (halt : Bool) : Program heap HeapPure.eval exits (entry (Γ := [bit])) :=
   ⟨.full ⟨.join (.perform HeapEff.store (.pair (.key 0) .nil high) .nil
       (.covar (if halt then .there (.there .here) else .here))) (.right .nil) handler, ⟨trivial, trivial, trivial⟩⟩, by
     rintro ⟨x, _⟩ bad
     cases halt <;> cases x <;> cases bad⟩
 
-private def site (halt : Bool) := (find (program halt).val).get (by rfl)
+private def site (halt : Bool) := (find scan HeapPure.eval (program halt).val).get (by rfl)
 
-private theorem both : (site false).DisjointOverwrite entry := by
+private theorem both : (site false).DisjointOverwrite heap entry := by
   rintro ⟨x, _⟩
   cases x <;> exact ⟨rfl, rfl⟩
 
@@ -338,8 +356,8 @@ private theorem both : (site false).DisjointOverwrite entry := by
 theorem overwrite :
     let p := program false
     let ok := (site false).byOverwrite (p := p) ext both
-    (select entry view p (find p.val) (some (.isTrue ok))
-      (fun d => (find d).isSome.toNat)).winner.term.val =
+    (select heap entry view p (find scan HeapPure.eval p.val) (some (.isTrue ok))
+      (fun d => (find scan HeapPure.eval d).isSome.toNat)).winner.term.val =
         .full ⟨.join (.cut .unit .nil (.covar .here)) (.right .nil) handler, ⟨trivial, trivial, trivial⟩⟩ := rfl
 
 /-- The replacement still uses the flag to choose the final tag. -/
@@ -349,35 +367,35 @@ theorem routes (x : Val HeapVal bit) :
   cases x <;> rfl
 
 /-- Exiting through the second outer occurrence skips both overwrites. -/
-theorem bypass : ¬ (site true).Need entry view :=
+theorem bypass : ¬ (site true).Need heap entry view :=
   fun h => nomatch h.2 ⟨Sum.inl (), ⟨⟩⟩
 
-theorem earlyExit (cost : Code exits [bit] → Nat) :
+theorem earlyExit (cost : Code HeapSig exits [bit] → Nat) :
     let p := program true
-    (select entry view p (find p.val) (some (.isFalse bypass)) cost).winner.term.val = p.val :=
+    (select heap entry view p (find scan HeapPure.eval p.val) (some (.isFalse bypass)) cost).winner.term.val = p.val :=
   rfl
 
 end Branch
 
-private def writeThen {D : Ctx Unit} (k : Command HeapSig D []) (hk : k.isAcyclic) : Code D [] :=
+private def writeThen {D : Ctx Unit} (k : Command HeapSig D []) (hk : k.isAcyclic) : Code HeapSig D [] :=
   .full ⟨.perform HeapEff.store (.pair (.key 0) .nil high) .nil (.drop k), hk⟩
 
 private def overwriteLow : Command HeapSig exits [] :=
   .perform HeapEff.store (.pair (.key 0) .nil low) .nil (.covar .here)
 
-private def readBack : Program [.sum bit .one] (entry (Γ := [])) :=
+private def readBack : Program heap HeapPure.eval [.sum bit .one] (entry (Γ := [])) :=
   ⟨writeThen (.perform (HeapEff.load bit) (.key 0) .nil (.muTilde
     (.perform HeapEff.store (.pair (.key 0) .nil low) (.right .nil)
       (.drop (.cut .var (.left .nil) (.covar .here)))))) trivial, by intro ρ h; cases h⟩
 
-private def publish : Program exits (entry (Γ := [])) :=
+private def publish : Program heap HeapPure.eval exits (entry (Γ := [])) :=
   ⟨writeThen (.perform (HeapEff.load bit) (.key 0) .nil (.muTilde
     (.perform HeapEff.publish .var (.left .nil) (.drop overwriteLow)))) trivial, by intro ρ h; cases h⟩
 
-private def Refused {D : Ctx Unit} (p : Program D (entry (Γ := []))) : Prop :=
-  let found := find p.val
-  ∃ bad : ¬ obligation entry view found,
-    ∀ cost, (select entry view p found (some (.isFalse bad)) cost).winner.term.val = p.val
+private def Refused {D : Ctx Unit} (p : Program heap HeapPure.eval D (entry (Γ := []))) : Prop :=
+  let found := find scan HeapPure.eval p.val
+  ∃ bad : ¬ obligation heap entry view found,
+    ∀ cost, (select heap entry view p found (some (.isFalse bad)) cost).winner.term.val = p.val
 
 theorem readReturned : Refused readBack :=
   ⟨(fun h => nomatch h.2 ⟨⟩), fun _ => rfl⟩
@@ -394,14 +412,14 @@ private def restore : Command HeapSig exits [] :=
 
 /-- The first write guards the protected operation. Removing it makes the
 low arm reachable, yet the observation on the whole heap stays unchanged. -/
-private def guarded (bad : Command HeapSig exits []) (hb : bad.isAcyclic) : Program exits (entry (Γ := [])) :=
+private def guarded (bad : Command HeapSig exits []) (hb : bad.isAcyclic) : Program heap HeapPure.eval exits (entry (Γ := [])) :=
   ⟨writeThen (.perform (HeapEff.load bit) (.key 0) .nil
     (.caseSum (.caseSum (.drop bad) .nil (.drop overwriteLow)) .nil (.drop overwriteLow))) ⟨⟨hb, trivial⟩, trivial⟩,
     by intro ρ h; cases h⟩
 
 private def blocked (bad : Command HeapSig exits []) (hb : bad.isAcyclic) : Prop :=
   let p := guarded bad hb
-  let s := (find p.val).get (by rfl)
+  let s := (find scan HeapPure.eval p.val).get (by rfl)
   let t := (entry (Γ := []) ⟨⟩).whole
   let run := s.replacement.lower ⟨⟩
   (∀ ρ, view (Heap.machine.run (p.val.lower ρ) t) =
@@ -415,5 +433,55 @@ theorem retained : blocked snoop trivial ∧ blocked restore trivial := by
     exact nomatch (proof.parts.2 _ ⟨rfl⟩).parts.1.down
   · refine ⟨fun _ => rfl, fun proof => ?_, ⟨fun h => h.1 ⟨⟩ rfl, fun _ => rfl⟩⟩
     exact nomatch (proof.parts.2 _ ⟨rfl⟩).parts.1.down
+
+namespace Composite
+
+private abbrev S := Sig.sum (fun _ _ => Empty) (KVStorage () ()) (fun _ _ => Empty) Abort
+private def ops : PureOp S HeapVal := fun op => Sum.elim Empty.elim Empty.elim op
+private def probe : Recognizer S HeapVal Nat :=
+  recognize (L := S) (V := HeapVal) (StoreCap.here.left Abort) id id
+
+private def beforeAbort : Code S [.one] [Key, Key] :=
+  .full ⟨.perform (.inl .store) (.pair .var (.left (.right .nil)) .var)
+    (.left (.left .nil)) (.drop (.perform (.inr .revert) .unit .nil .absurd)), trivial⟩
+
+/-- The left slice is recognized even when the suffix aborts. Permission
+to delete the store still requires the observer and ownership checks. -/
+theorem recognized :
+    (find probe ops beforeAbort).map (·.replacement) =
+      some ⟨[], .skip (.skip .nil), .perform (.inr .revert) .unit .nil .absurd, trivial⟩ := rfl
+
+/-- Capture a rollback separately from an ownership fault. -/
+private def translate {X : Type} : Free (Eff S HeapVal) X →
+    Free (Heap.container Nat Nat) (Option X)
+  | .pure x => .pure (some x)
+  | .request ⟨.inl .load,x⟩ k => .request (.load x) fun v => translate (k v)
+  | .request ⟨.inl .store,x⟩ k => .request (.store x.1 x.2) fun _ => translate (k ⟨⟩)
+  | .request ⟨.inr .revert,_⟩ _ => .pure none
+
+private def lowered : Lowering probe where
+  Result := Option
+  run := translate
+  store op f h _ x k := by
+    cases op with
+    | inl o => cases o; cases h; rfl
+    | inr o => cases o
+
+private def state (s : Heap Nat Nat) (_ : Unit) : Input HeapVal Nat [Key,Key] :=
+  ⟨⟨(0 : Nat),(1 : Nat),⟨⟩⟩,s,PRSA.unit,s,PRSA.idRight _⟩
+
+private def outcome : Out lowered [.one] → Unit ⊕ Option (ExitVal HeapVal [.one])
+  | .inl err => .inl err
+  | .inr r => .inr r.1
+
+/-- A rollback hides an owned store. It cannot hide a prior ownership fault. -/
+theorem ownership :
+    let site := (find probe ops beforeAbort).get (by decide +kernel)
+    site.Need lowered (state (PMap.single 0 7)) outcome ∧
+      ¬ site.Need lowered (state (fun _ => none)) outcome := by
+  intro site
+  exact ⟨⟨fun _ bad => (by cases bad), fun _ => rfl⟩,fun h => by cases h.2 ()⟩
+
+end Composite
 
 end Sonatina.Checks.PrivateWrite

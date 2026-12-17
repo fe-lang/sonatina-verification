@@ -6,15 +6,15 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ## Scoreboard
 
-**Base commit** `7c52b3f` · **Working tree** [M6-2](../../ROADMAP.md#milestone-vi-front-1--evm-placement-m6-2) · P1-04 closed.
+**Verified checkpoint** [M6-3](../../ROADMAP.md#3-test-the-sequentialization-hypothesis) (post-`a3abebe`) · P2-09, P2-28 and P3-06 closed.
 
 | Severity | Total | Closed | Partial | Open / Planned / Deferred |
 |---|---:|---:|---:|---:|
 | **P0** | 3 | **3** | 0 | 0 |
 | **P1** | 12 | **10** | 0 | 2 |
-| **P2** | 30 | **18** | 3 | 9 |
-| **P3** | 14 | **1** | 6 | 7 |
-| **Total** | **59** | **32** | **9** | **18** |
+| **P2** | 30 | **20** | 2 | 8 |
+| **P3** | 14 | **2** | 6 | 6 |
+| **Total** | **59** | **35** | **8** | **16** |
 
 - **Pre-Milestone VI blockers:** **22 / 22 closed** (3/3 P0, 6/6 P1, 13/13 P2) + ERC-20 `transfer` exit test passed (`a008046`).
 - **Completed remediation waves:**
@@ -26,7 +26,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 - **Milestone VI fronts:**
   - **Front 1 — Backend spilling & placement (`P1-04`):** [Verified stack and memory placement](../architecture/verification.md#where-do-live-values-go-beyond-dup16) stays inside the EVM backend.
   - **Front 2 — Forward-only `EvmBridge` (`P2-05`, `P3-11`, `P3-12`):** Forward simulation from `Backend.Evm` (`Machine.EndsIn`, `World`, `Outcome`) to pinned Cancun `EVMLean` (`Ethereum.EVM.Ξ`), isolated inside `EvmBridge`.
-  - **Front 3 — Bounded VSDG discovery + `Sonatina.Driver` + dialect slices (`P2-09`, `P2-28`, `P3-06`):** The [shared driver](../../Sonatina/Driver.lean) and [dialect coproducts](../../Sonatina/Dialects/Compose.lean) support preparation and dispatch. Generalized rewrite discovery, per-slot comparisons and multi-site search remain open.
+  - **Front 3 — Bounded VSDG discovery + `Sonatina.Driver` + dialect slices (`P2-09`, `P2-28`, `P3-06`):** The [shared driver](../../Sonatina/Driver.lean) and [dialect coproducts](../../Sonatina/Dialects/Compose.lean) support preparation and dispatch. The [bounded comparison](../../ROADMAP.md#3-test-the-sequentialization-hypothesis) exercises source retention and placement under a lowering budget.
   - **Front 4 — Calls (`P1-10`), diagnostics (`P2-01`), and first frontends (`Stele` → `Fe`, `P3-08`):** Target-independent calls, structured `Except Reject` diagnostics, shared `Sonatina.Frontend` co-de Bruijn elaboration helpers, and API extraction checkpoints.
 
 ---
@@ -60,7 +60,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ---
 
-## P2 — Redundancy, Hygiene & Ad-Hoc Constructions (18 / 30 Closed, 3 Partial)
+## P2 — Redundancy, Hygiene & Ad-Hoc Constructions (20 / 30 Closed, 2 Partial)
 
 | ID | Summary | Timing | Status | Commit / Target | Verified Evidence / Remaining Scope |
 |---|---|---|---|---|---|
@@ -72,7 +72,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P2-06** | Dead-store-before-`REVERT` changes static-mode behavior | Before | **Closed** | `a8966ba`, `a008046` | Typed `Access` distinguishes `.sstore` and `.log`; `StorageLoop` rollback explicitly requires `.sstore` (with read-only counterexample); `Erc20.Success.notStatic` refutes static execution. |
 | **P2-07** | Tautological receipt fields (`sameTicket`, `Ticket.total`) | Before | **Closed** | `62b91a6`, `a008046` | Both fields deleted; `winningTicket` and `receiptWrites` prove transport; `otherTicket` and `otherCount` mechanically show non-vacuity. |
 | **P2-08** | Duplicated client driver across examples and storage runtime in example | Before | **Closed** | `a008046` + M6-1 | All five clients use [`Typed.Driver.Target.asTarget`](../../Backend/Evm/Driver.lean) and the [shared storage runtime](../../Backend/Evm/Storage.lean) serves the storage clients. [`Driver.failedUnselectable`](../../Sonatina/Driver.lean) applies to any target, including the [non-EVM check](../../Sonatina/Checks/Driver.lean). |
-| **P2-09** | Signature-specific `PrivateWrite.find` and `Exchange` discovery | VI+ | **Partial** | M6-1 → M6-3 | [`StoreCap`](../../Sonatina/Dialects/KVStorage.lean) recognizes a chosen injection and [distinguishes repeated slices](../../Sonatina/Checks/Dialects.lean). The [storage client](../../SonatinaExamples/Storage/Source.lean) uses the shared semantic laws at a supplied site. Consume the capability in [`PrivateWrite.find`](../../Sonatina/Analysis/PrivateWrite.lean), generalize exchange discovery and isolate fixtures. |
+| **P2-09** | Signature-specific `PrivateWrite.find` and `Exchange` discovery | VI+ | **Closed** | M6-3 | [`PrivateWrite.find`](../../Sonatina/Analysis/PrivateWrite.lean) accepts a recognizer for a selected storage slice. [`Exchange.discover`](../../Sonatina/Analysis/Exchange.lean) checks exchanges in arbitrary command contexts, including [effectful calls](../../Sonatina/Checks/Exchange.lean). |
 | **P2-10** | Store-plus-revert provider duplicated; missing Aberlé Prop. 6.3 sum & `mapStop` | VI+ | **Closed** | `a8966ba`, `a008046` | `Machine.mapStop`, `DepPoly.mapStop`, `Evidence.mapStop`, `Local.mapStop`, `Machine.copair`, `DepPoly.sigmaRuntime`, `Evidence.copair`, `Local.copair` in [Runtime.lean](../../Prelude/Container/Runtime.lean) and [Frame.lean](../../Prelude/Container/Frame.lean); used live in `StorageLoop` and `Erc20`. |
 | **P2-11** | `Command.Verify` & `FreeDep` joined one way; `Storage` round-trip proof | VI+ | **Closed** | `a008046`, `c22111e` | Two-way acyclic bridge complete in [Verify.lean](../../Sonatina/Sequent/Verify.lean): `ofFreeDep` (landing in `true`) + `run_ofFreeDep`, `toFreeDep` + `run_toFreeDep` (exact receipt equality in both directions), and 5-line `Command.freePath`; `Storage` lowers through `Command.Verify` + `compileRel`. |
 | **P2-12** | `Verify.frame` changes spec index (no internal frame rule) | VI+ | **Closed** | `a8966ba`, `a008046` | `Command.Verify.frameIn` on `r.frame (fun _ => PUnit)` in [Verify.lean](../../Sonatina/Sequent/Verify.lean), used live in [Erc20/Safety.lean](../../SonatinaExamples/Erc20/Safety.lean). |
@@ -91,13 +91,13 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P2-25** | `genInjectivity false` pasted in 62+ files; undocumented `sparseCases` | VI+ | **Open** | Backlog (VI+) | Move `genInjectivity` once to [lakefile.toml](../../lakefile.toml) `leanOptions` and document `sparseCases`. |
 | **P2-26** | Kernel deep recursion on `SUB` through definitional wrapper | Before | **Closed** | `62b91a6` | `wordMod` moved first across all `SUB` sites + kernel regression added. |
 | **P2-27** | 6 doc/citation inaccuracies (Yellow Paper fork, gas wording, VSDG, Schuster, Elgot) | Before | **Closed** | `62b91a6` | All 6 corrected; Shanghai `efc5f9a` minimum fork & Cancun `EVMLean` target cited in [CITATIONS.md](../../CITATIONS.md) & backend docstrings. |
-| **P2-28** | `Storage` alias guard host-side only; `StorageLoop` extensional heap observer | VI+ | **Open** | Milestone VI Front 3 | Emit on-chain guard fallback for `Storage`; observe per-slot in `StorageLoop`. |
+| **P2-28** | `Storage` alias guard host-side only; `StorageLoop` extensional heap observer | VI+ | **Closed** | M6-3 | [`Storage.runGuarded`](../../SonatinaExamples/Storage.lean) covers every calldata alias pattern. [`StorageLoop.collapseCandidate`](../../SonatinaExamples/StorageLoop.lean) compares the last write per slot, including the zero-trip case. |
 | **P2-29** | 107/142 declarations in `Lower.lean` private | Before | **Closed** | `a008046` | Split into 13 public submodules under [Backend/Evm/Lower.lean](../../Backend/Evm/Lower.lean) with `Block`, `Block.Valid`, `Finishes`, `Implements`, `Chunk`, `StateProgram` public. |
 | **P2-30** | Untouched-slot preservation re-proved per effect primitive | Before | **Closed** | `a8966ba`, `a008046` | `Machine.ReachesIn.frame` / `EndsIn.frame` proved once in [EvmMachine.lean](../../Backend/Evm/EvmMachine.lean) and used directly by `StateProgram.framed` & `Erc20`. |
 
 ---
 
-## P3 — Minor & Future Items (1 / 14 Closed, 6 Partial)
+## P3 — Minor & Future Items (2 / 14 Closed, 6 Partial)
 
 | ID | Summary | Status | Commit / Target | Notes |
 |---|---|---|---|---|
@@ -106,7 +106,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P3-03** | Loop extras (hoisting, rotation, threaded state, multi-head) | **Partial** | `a008046` + VI+ | Open `Command.loop` & `Command.loopHoist` landed; loop rotation & multi-head remain VI+. |
 | **P3-04** | Unused law surface, fragment-predicate preservation, `Sharing56` dedup | **Open** | Milestone VI Front 3 | Revisit alongside discovery clients. |
 | **P3-05** | Verification polish (universe lift, `Verify.caseSum`, `ImplDep` laws) | **Partial** | `c22111e` + VI+ | `Verify.raise` (via unified `transport`) and `Consumer.Verify.caseSum` landed in `c22111e`; `ImplDep` algebra laws remain for VI+. |
-| **P3-06** | Multi-site selection composition, tie-breaking, closed `runSelected` | **Open** | Milestone VI Front 3 | [`Driver.Target.prepare`](../../Sonatina/Driver.lean) measures one emitted alternative. Search over combinations and the associated tie and execution theorems remain open. |
+| **P3-06** | Multi-site selection composition, tie-breaking, closed `runSelected` | **Closed** | M6-3 | [`Candidate.compose`](../../Sonatina/Core/Choice.lean) chains certificates. [`Candidate.First`](../../Sonatina/Core/Choice.lean) proves the tie rule. [`Discover.runSelected`](../../Sonatina/Analysis/Discover.lean) transfers closed executions and [`Pressure.runSelected`](../../SonatinaExamples/Pressure.lean) covers emitted winners. |
 | **P3-07** | `Int(Poly★)` string-diagram trace from Elgot `iter` | **Deferred** | Research | No compiler dependency; `Prelude.Loop` resolves the constructive concern. |
 | **P3-08** | Authoring & ABI (named syntax, mapping pattern, init code, payload sums, reply-or-stop) | **Partial** | `a008046` + M6 Front 4 | Payload sums & mapping-slot `Refines` pattern (`Erc20`) landed; shared `Sonatina.Frontend` elaboration helpers, deployment code, and reply-or-stop requests remain for Front 4. |
 | **P3-09** | Peephole codegen (`SWAP1 SWAP1`, pre-`REVERT` pops, double `JUMPDEST`, per-label width) | **Open** | Milestone VI+ | Peephole laws after spilling/placement lands. |
@@ -129,4 +129,5 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | 2026-12-16 | `5dc5919` | Wave R3a | Closed `P1-07`, `P2-14`; partial `P2-19`, `P2-20`. McBride `Sep (ov : Bool)`, usage-masked `split`, `HSub` (824×–395,000× speedup). |
 | 2026-12-16 | `c22111e` | Wave R3b | Closed `P1-08`, `P1-09`, `P2-11`; partial `P2-20` (`Free.Agreement`), `P3-05` (`raise`/`caseSum`). Unified partial/total `Verify`, 10-hole `Context`, relational `Tests`, −111 lines across examples. |
 | 2026-12-16 | `7c52b3f` | M6-1 | Generic driver and four composable slices. P2-09 is partial. [`StorageLoop.compileEffect`](../../SonatinaExamples/StorageLoop/Compiler.lean) composes storage and rollback. All 14 emitted byte streams match the base. |
-| 2026-12-16 | M6-2 (post-7c52b3f) | M6-2 | Closed `P1-04`. [Placement checks](../../ROADMAP.md#milestone-vi-front-1--evm-placement-m6-2) cover wide environments, masked tensors, captured branches and loops, a framed store and two policies. All 14 byte streams match `7c52b3f`. |
+| 2026-12-16 | `a3abebe` | M6-2 | Closed `P1-04`. [Placement checks](../../ROADMAP.md#milestone-vi-front-1--evm-placement-m6-2) cover wide environments, masked tensors, captured branches and loops, a framed store and two policies. All 14 byte streams match `7c52b3f`. |
+| 2026-12-17 | M6-3 (post-a3abebe) | M6-3 | Closed `P2-09`, `P2-28` and `P3-06`. [Bounded discovery](../../ROADMAP.md#3-test-the-sequentialization-hypothesis), guarded deletion and per-slot collapse. All 14 baseline streams match. |

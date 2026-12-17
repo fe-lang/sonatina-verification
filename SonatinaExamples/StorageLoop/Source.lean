@@ -189,6 +189,75 @@ def verify {s : Mem} {old : Nat} (own : Heap.PointsTo 0 old s)
       cases Sum.inl.inj post.down.down
       exact ⟨h.writes,h.total,e.symm⟩
 
+/-- A test can inspect the stop, or the returned exit and one storage cell. -/
+abbrev SlotResult := Stop ⊕ (ExitVal V [T] × Option Nat)
+
+def project (q : Nat) : Result → SlotResult
+  | .inl e => .inl e
+  | .inr (z,t) => .inr (z,t q)
+
+/-- The guard decides whether any heap is visible. On a normal exit, the
+counter value is unchanged when no iteration ran and zero otherwise. -/
+def finalView (old n : Nat) (b : Flag) (q : Nat) : SlotResult :=
+  match b with
+  | .inl () => .inr (.inl (0 : Nat), (PMap.single 0 (finalWord old n) : Mem) q)
+  | .inr () => .inl (.inr ())
+
+def Summary (old n : Nat) (b : Flag) (o : Result) :=
+  PLift (∀ q, project q o = finalView old n b q)
+
+def Receipt.summary {old n : Nat} {b : Flag} {o : Result}
+    (h : Receipt old n b o) : Summary old n b o := by
+  cases o with
+  | inl e =>
+    cases e with
+    | inl => exact Empty.elim h
+    | inr => cases h.property.2; exact ⟨fun _ => rfl⟩
+  | inr p =>
+    obtain ⟨z,t⟩ := p
+    obtain ⟨p,⟨hb,hz⟩⟩ := h
+    cases hb
+    cases hz
+    have final : Heap.PointsTo 0 (finalWord old n) t := p.final rfl ▸ p.owns
+    exact ⟨fun q => congrArg (fun v => (Sum.inr (.inl (0 : Nat),v) : SlotResult)) (final q).down.down⟩
+
+private def keepGuard : Command L [Bit,T] [Bit] :=
+  .cut .var (.left .nil) (.covar .here)
+
+private def lastWrite : Consumer L Bit [Bit,T] [Bit] :=
+  .caseSum (.drop (.perform (.inl .store)
+    (.pair (.const (.inl .zero)) .nil (.const (.inl .zero))) (.right .nil)
+    (.drop keepGuard))) (.both .nil) (.drop keepGuard)
+
+/-- Only a nonempty countdown writes slot zero. The final guard still
+executes after the store, so either branch can roll back. -/
+def collapsed : Command L [T] [T,Bit] :=
+  finishCtx.plug
+    (.cut (.prim (.inl .iszero) .var) (.left (.right .nil)) lastWrite)
+
+def verifyCollapsed {s : Mem} {old : Nat} (own : Heap.PointsTo 0 old s)
+    (n : Nat) (bound : n < wordMod) (b : Flag) :
+    Command.Verify ops spec true (Summary old n b) collapsed ⟨n,b,⟨⟩⟩ s := by
+  let mid := fun (flag : Flag) t => Heap.PointsTo 0 (finalWord old n) t × PLift (flag = b)
+  refine .join mid (.cut ?_) ?_
+  · cases n with
+    | zero => exact .inr (.drop (.cut (.covar ⟨own,⟨rfl⟩⟩)))
+    | succ n =>
+      change Consumer.Verify ops spec true _ lastWrite ⟨b,⟨⟩⟩ (ops (.inl .iszero) (n+1)) s
+      rw [notZero bound]
+      exact .inl (.drop (.perform ⟨old,own⟩ (fun _ bad => PEmpty.elim bad.2)
+        (fun _ _ written => .drop (.cut (.covar ⟨written.down,⟨rfl⟩⟩)))))
+  · rintro flag t ⟨last,⟨rfl⟩⟩
+    cases flag with
+    | inl =>
+      refine .inl (.drop (.cut (.covar ⟨?_⟩)))
+      exact fun q => congrArg (fun v => (Sum.inr (.inl (0 : Nat),v) : SlotResult)) (last q).down.down
+    | inr =>
+      refine .inr (.drop (.perform ⟨⟩ ?_ (fun z => PEmpty.elim z)))
+      intro err post
+      cases Sum.inl.inj post.down.down
+      exact ⟨fun _ => rfl⟩
+
 def unrolled : Command L [T] [T,Bit] :=
   finishCtx.plug (.loop initial (.left (.left .nil)) body.twice)
 

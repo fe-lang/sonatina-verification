@@ -1,5 +1,6 @@
 import Sonatina.Sequent
 import Sonatina.Core.Choice
+import Sonatina.Analysis.Discover
 
 /-!
 # Eliminating an exchange under a conditional
@@ -271,5 +272,46 @@ def select (found : Option (Site V d))
     (check : Option (Decidable (obligation V f h admit observe found)))
     (cost : Acyclic L [Pair A] Γ → Nat) :=
   Candidate.choose cost (alternatives V f h admit observe found check)
+
+end Sonatina.Sequent.Exchange
+
+namespace Sonatina.Sequent.Exchange
+
+open Prelude Sonatina.Binding Sonatina.Contextual
+
+universe p e t
+variable {L : Sig.{s,p,e}} {A B : Ty L.Base} {D Γ E Θ : Ctx L.Base}
+
+private def align (eq : A = B) (i : Elem (.tensor B A) D) : Elem (.tensor A B) D := by
+  cases eq
+  exact i
+
+set_option backward.match.sparseCases false in
+/-- Propose forwarding the original pair to the very same exit. Its fields
+must agree in type even when the enclosing interface has many exits. -/
+private def bypass [DecidableEq L.Base] : Command L D Γ → Option (Command L D Γ)
+  | .cut (A := .tensor A B) p w
+      (.split (.keep (.keep .nil)) (.cut (.pair .var (.right (.left .nil)) .var)
+          (.left (.left .nil)) (.covar i))) =>
+      if h : A = B then some (.cut p w (.covar (align h i))) else none
+  | _ => none
+
+/-- Search arbitrary command contexts, including effect continuations and
+loop bodies. Discharge the observation on the entire plugged program.
+An unknown verdict or a counterexample leaves the exchange in place. -/
+def discover [DecidableEq L.Base] {O : Type o}
+    (obs : Tests.{_,o,t} (Command L E Θ) O)
+    (check : ∀ x y, Option (Decidable (Equivalent obs x y))) : Discover.Site obs :=
+  Discover.walk obs fun k d =>
+    match bypass d with
+    | none => []
+    | some e =>
+      let replacement := k.plug e
+      match check (k.plug d) replacement with
+      | none => []
+      | some cert =>
+        match cert with
+        | .isTrue h => [⟨replacement, h⟩]
+        | .isFalse _ => []
 
 end Sonatina.Sequent.Exchange

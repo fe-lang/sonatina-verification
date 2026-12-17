@@ -34,11 +34,13 @@ def bounded (d : Term) : Option ((p : Code d) × {b : Nat // p.gas = some b}) :=
 def emit (d : Term) : Option (List Opcode) :=
   (bounded d).bind fun p => assemble p.1.fragment
 
-def target : Typed.Driver.Target Program Nat where
-  Lowered d := (p : Code d.val) × {b : Nat // p.gas = some b}
-  lower d := bounded d.val
+private def targetFor {S : Type} (get : S → Term) : Typed.Driver.Target S Nat where
+  Lowered d := (p : Code (get d)) × {b : Nat // p.gas = some b}
+  lower d := bounded (get d)
   fragment p := p.1.fragment
   gas p := p.2.val
+
+def target : Typed.Driver.Target Program Nat := targetFor Subtype.val
 
 abbrev Artifact := Typed.Driver.Artifact target
 abbrev prepare := target.prepare
@@ -90,6 +92,62 @@ def source (c : Eligible) : Candidate tests baseline :=
   ⟨c.term.source, fun t => (congrArg (tests.observe t) firstSource.symm).trans (c.correct t)⟩
 
 abbrev entry (st : Nat → Nat) : Machine := ⟨0, [], World.entry st⟩
+
+/-! ## Unconditional execution, including the alias fallback -/
+
+def allTarget : Typed.Driver.Target Term Nat := targetFor id
+
+private def onChain := (allTarget.prepare guardedCandidate.term).get (by decide +kernel)
+
+def guardArtifact : Typed.Driver.Artifact allTarget := onChain.val
+
+/-- Every slot of EVM storage exists. The certified branch, for all calldata
+and every initial state, returns the original word and preserves the original
+program's final value at each slot. No host-side admission is needed. -/
+theorem runGuarded (cd : CallData) (st : Nat → Nat) :
+    ∃ g st' z, g ≤ guardArtifact.gas ∧
+      Machine.EndsIn cd guardArtifact.code (WordStorage.permits True (fun _ => True))
+        (entry st) g (.returned (beBytes 32 z) st' []) ∧
+      ∀ slot, ∃ word, observe slot (machine.run (eval original cd) (fun q => some (st q))) =
+        .inr (z, some word) ∧ wrap256 (st' slot) = wrap256 word := by
+  obtain ⟨p,_,asm,_,_,gas⟩ := guardArtifact.assembled
+  let c : Candidate allTests original := ⟨guardArtifact.source, by
+    rw [show guardArtifact.source = guardedCandidate.term from onChain.property]
+    exact guardedCandidate.correct⟩
+  let s : Mem := fun q => some (st q)
+  obtain ⟨z,t,sourceResult,full⟩ := sourceTotal cd st
+  have agrees (q : Nat) : observe q (machine.run (eval c.term cd) s) = .inr (z.get, t q) := by
+    refine (c.correct ⟨cd,s,q⟩).symm.trans ?_
+    change observe q (machine.run (eval original cd) (fun q => some (st q))) = _
+    rw [sourceResult]; rfl
+  cases path : machine.run (eval c.term cd) s with
+  | inl =>
+    have bad := agrees 0
+    rw [path] at bad
+    cases bad
+  | inr r =>
+    have proof := completed c.term cd s (fun bad => nomatch path.symm.trans bad)
+    have ref : Refines s st := by intro q v own; cases own; rfl
+    obtain ⟨g,dst,le,ends,ref',_⟩ :=
+      p.1.soundFree asm cd (w := World.entry st) proof c.term.term.property path ref
+    have bound : p.1.gas = some guardArtifact.gas := p.2.property.trans (congrArg some gas)
+    rw [bound] at le
+    rw [ends.frame.2 (fun bad => bad)] at ends
+    refine ⟨g,dst.storage,r.1.get,le,ends.mono ?_,?_⟩
+    · intro access own
+      cases access with
+      | sload => exact ⟨trivial,trivial⟩
+      | sstore => trivial
+      | log => exact own
+    · intro q
+      obtain ⟨v,own⟩ := full q
+      have same := agrees q
+      rw [path,own] at same
+      have eq : (r.1.get, r.2 q) = (z.get, some v) := Sum.inr.inj same
+      refine ⟨v,?_,ref' q v (congrArg Prod.snd eq)⟩
+      have returned : r.1.get = z.get := congrArg Prod.fst eq
+      rw [sourceResult,returned]
+      exact congrArg (fun cell => Sum.inr (z.get, cell)) own
 
 /-- Permission is checked on every intermediate storage instruction. -/
 def allowed (x : Input) := WordStorage.permits True fun q => x.sent q ≠ none ∧ x.frame q = none

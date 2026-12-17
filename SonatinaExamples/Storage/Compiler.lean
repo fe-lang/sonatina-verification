@@ -1,4 +1,5 @@
-import Backend.Evm.Storage
+import Backend.Evm.Dialects.KVStorage
+import Backend.Evm.Dialects.WordArith
 import SonatinaExamples.Storage.Source
 
 /-!
@@ -25,60 +26,12 @@ def runtime : Lower.Runtime L Mem Unit :=
 def framing : Lower.Framing runtime (fun _ => Unit) :=
   WordStorage.framing machineLocal (fun _ _ bad => bad.elim)
 
-private theorem pushWord {h : Nat} {s : List Nat} {cd : CallData} (n : Nat) (hs : s.length = h) :
-    Runs (.push (h := h) ⟨31, by decide⟩ n) cd s (wrap256 n :: s) 3 := by
-  have same : n % 256 ^ (31 + 1) = wrap256 n :=
-    congrArg (n % ·) (show 256 ^ (31 + 1) = wordMod from rfl)
-  rw [← same]
-  intro _ _ _ st p
-  exact Runs.push ⟨31, by decide⟩ n hs st p
+def compilePure : Lower.PureCompiler (L := L) ops :=
+  fun op h => (Lower.compileWord () op h).map fun p => ⟨p.code, p.gas, p.sound⟩
 
-/-- Zero and one use compact encodings. Other constants use a full word.
-No input slot is allocated for unit. -/
-private def constant : (n h : Nat) → Lower.PureCode (L := L) ops (Sym.constant n) h
-  | 0, _ => ⟨.push0, 2, fun _ _ _ hs => Runs.push0 hs⟩
-  | 1, _ => ⟨.push ⟨0, by decide⟩ 1, 3, fun cd _ s hs => by
-      change Runs _ cd s (1 :: s) 3
-      exact Runs.push ⟨0, by decide⟩ 1 hs⟩
-  | n+2, _ => ⟨.push ⟨31, by decide⟩ (n+2), 3,
-      fun _ _ _ hs => pushWord (n+2) hs⟩
-
-def compilePure : Lower.PureCompiler (L := L) ops
-  | _, _, .constant n, h => some (constant n h)
-
-private def load (h : Nat) : Lower.EffectCode runtime Req.load h :=
-  ⟨.returning .sload (some 2100) (by
-    intro cd x sent y sent' w _ step ref
-    change machine (⟨Req.load, x⟩, sent) = .inr (y, sent') at step
-    rw [loadStep] at step
-    cases own : sent (wrap256 x) with
-    | none => rw [own] at step; cases step
-    | some v =>
-      rw [own] at step
-      cases step
-      refine ⟨w, ref, runtime.refl, ?_⟩
-      intro s hs
-      change RunsWith _ cd (runtime.Allowed sent) (x :: s) w (wrap256 v :: s) w (some 2100)
-      rw [← ref _ _ own]
-      exact RunsWith.sload hs w ⟨trivial,fun bad => nomatch own.symm.trans bad⟩)
-    (fun _ _ _ _ _ no => no.elim)⟩
-
-private def store (h : Nat) : Lower.EffectCode runtime Req.store h :=
-  ⟨.returning .sstore (some 22100) (by
-    rintro cd ⟨key, v⟩ sent y sent' w _ step ref
-    change machine (⟨Req.store, (key, v)⟩, sent) = .inr (y, sent') at step
-    rw [storeStep] at step
-    cases own : sent (wrap256 key) with
-    | none => rw [own] at step; cases step
-    | some _ =>
-      rw [own] at step
-      cases step
-      exact WordStorage.store cd key v True (fun bad => nomatch own.symm.trans bad) ref)
-    (fun _ _ _ _ _ no => no.elim)⟩
-
-def compileEffect : Lower.EffectCompiler runtime
-  | _, _, .load, h => some (load h)
-  | _, _, .store, h => some (store h)
+def compileEffect : Lower.EffectCompiler runtime :=
+  Lower.EffectCompiler.unprotect (Lower.compileKVWith () () id True (fun _ _ => False)
+    callEvidence (fun req => by change machine req = Sum.map id id (machine req); cases machine req <;> rfl) (fun _ h => h.elim))
 
 /-! ## Calldata at offsets 0, 32 and 64 -/
 

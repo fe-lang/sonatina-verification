@@ -620,6 +620,8 @@ def native_probe(libs: list[str]) -> int:
             return rc
         if rc := run_step("hsub", [str(exe), "hsub"]):
             return rc
+        if rc := run_step("discovery", [str(exe), "discover"]):
+            return rc
         return run_step("evm-bytes", [sys.executable, "scripts/check_evm_bytes.py", str(exe)])
 
 

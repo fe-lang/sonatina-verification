@@ -1,5 +1,6 @@
 import Sonatina.Checks.HSub
 import SonatinaExamples.Erc20
+import SonatinaExamples.Pressure
 import SonatinaExamples.Sharing
 import SonatinaExamples.Storage
 import SonatinaExamples.StorageLoop
@@ -54,8 +55,9 @@ private def transfer : IO Unit := do
 
 open Sonatina.Examples in
 private def programs : IO Unit := do
-  for d in [Sharing.unshared, Sharing.reuseOnly, Sharing.tailOnly, Sharing.shared] do
-    output (Sharing.emit d)
+  for cost in [Sharing.worst, fun a => a.bytes + 2 * a.gas,
+      fun a => a.bytes + 8 * a.peak, Sharing.bytes] do
+    output (some (Sharing.compile cost))
   for d in [Storage.original, Storage.eliminated] do
     output (Storage.emit d)
   for d in [Triangle.original, Triangle.unrolled] do
@@ -121,7 +123,143 @@ def substitution : IO Unit := do
 
 end Stress
 
+namespace Discovery
+open Sonatina.Examples
+
+private def guards : IO Unit := do
+  let st := fun q : Nat => if q == 0 then 13 else 37
+  let base := Storage.first
+  let alt := Storage.guardArtifact
+  let others := (Storage.admit Storage.firstSource Storage.deletion).toList
+  let gas : Storage.Artifact → Nat := fun d => d.gas
+  let host := (Storage.select gas).winner.term
+  for a in [base,host] do
+    IO.println s!"storage {a.bytes}B peak={a.peak} bound={a.gas}"
+  IO.println s!"guard {alt.bytes}B peak={alt.peak} bound={alt.gas}"
+  for (j,k,expected) in [(1,0,24298),(0,0,46403),(1,1,46411),(0,1,46411)] do
+    let cd := CallData.ofWords 0 0 [0,j,k]
+    let run := fun code => Machine.run cd code code.length (Storage.entry st)
+    let some (g,.returned x s []) := run base.code | throw (IO.userError "source failed")
+    let some (h,.returned y t []) := run alt.code | throw (IO.userError "guard failed")
+    unless x == y && s 0 == t 0 && s 1 == t 1 && h == expected && g == 46344 do
+      throw (IO.userError "wrong guarded outcome or gas")
+    let admitted := Storage.compileFor others gas cd
+    if j == 1 && k == 0 then
+      let some (24233,.returned z u []) := admitted.bind run | throw (IO.userError "host deletion failed")
+      unless x == z && s 0 == u 0 && s 1 == u 1 do throw (IO.userError "wrong deletion")
+    else unless admitted.isNone do throw (IO.userError "unsafe deletion admitted")
+    IO.println s!"keys 0,{j},{k} host={admitted.isSome} gas={g} guarded={h}"
+
+private def collapse : IO Unit := do
+  for c in ((Candidate.original _ _ : StorageLoop.Eligible StorageLoop.loopReady.val) ::
+      StorageLoop.collapsePool) do
+    let a := c.term
+    let mut gs := #[]
+    for n in [0,1,5,10] do
+      for flag in [0,1] do
+        let some (g,result) := Machine.run (.ofWords 0 0 [n,flag]) a.code (a.code.length * (n+2))
+            (StorageLoop.entry (fun _ => 9)) | throw (IO.userError "loop execution failed")
+        match result with
+        | .returned data s [] =>
+          unless flag == 0 && data == beBytes 32 0 && s 0 == StorageLoop.finalWord 9 n && s 1 == 9 do
+            throw (IO.userError "wrong count result or frame")
+        | .reverted [] => unless flag == 1 do throw (IO.userError "unexpected rollback")
+        | _ => throw (IO.userError "unexpected log or revert data")
+        gs := gs.push g
+    IO.println s!"count {a.bytes}B peak={a.peak} gas[n=0,1,5,10; return/revert]={gs}"
+    if a.bytes == 33 then
+      unless gs == #[63,53,22177,22167,22177,22167,22177,22167] do
+        throw (IO.userError "collapsed writes")
+
+private def sharing : IO Unit := do
+  for (cost,want) in ([(Sharing.bytes,48), (Sharing.peak,70), (Sharing.worst,70),
+       (fun a => Sharing.bytes a + 2 * Sharing.worst a,63),
+       (fun a => Sharing.bytes a + 8 * Sharing.peak a,55)] : List ((Sharing.Artifact → Nat) × Nat)) do
+    let g := Discover.greedy Sharing.target.asTarget Sharing.tests cost Sharing.baseline Sharing.sites 3
+    let j := Sharing.select cost
+    let dfs := Discover.exhaustive Sharing.tests Sharing.unshared Sharing.sites
+    let x := Candidate.choose cost (dfs.filterMap (Sharing.admit Sharing.baselineSource))
+    unless Sharing.feasible.length == 3 && g.term.bytes == want && j.winner.term.bytes == want &&
+        x.winner.term.bytes == want do throw (IO.userError "incorrect discovered fork")
+    IO.println s!"fork winner={want}B greedy/joint/exhaustive={cost g.term}"
+
+/-- Warm up, then time repeated calls with dynamic inputs. Charge the
+initial preparation to all strategies. Report the mean in microseconds. -/
+private def time {X : Type} (label : String) (f : X → Option Nat) (x : X) : IO Nat := do
+  let arg ← IO.mkRef x
+  let some want := f (← arg.get) | throw (IO.userError s!"{label} failed")
+  let rounds := 50
+  let start ← IO.monoNanosNow
+  for _ in [:rounds] do
+    unless f (← arg.get) == some want do throw (IO.userError "unstable search")
+  let ns := (← IO.monoNanosNow) - start
+  IO.println s!"{label} {ns / rounds / 1000} us, cost={want}"
+  return want
+
+open Examples.Pressure in
+private def pressure (a b : Nat) (limits : List Nat) : IO Unit := do
+  let n := 11
+  let x := (15,source n a b)
+  let moves := schedule n a b limits
+  let T := (target n).asTarget
+  let obs := tests n
+  let some base := T.prepare x | throw (IO.userError "pressure baseline failed")
+  let pool := Discover.prepare T obs base.val (Discover.joint obs base.val.source moves)
+  let all := base.val :: pool.map (·.term)
+  let budget := all.length - 1
+  IO.println s!"{moves.length} sites, {all.length} artifacts including baseline, {budget} new compilations allowed"
+  let some (_, .returned ref _ []) := executed base.val | throw (IO.userError "invalid baseline")
+  unless all.length == 2 ^ moves.length do throw (IO.userError "incomplete pressure pool")
+  for y in all do
+    let some (g,.returned out _ []) := executed y | throw (IO.userError "invalid placement")
+    unless out == ref && g ≤ y.gas.1 do throw (IO.userError "wrong result or charge")
+    IO.println s!"chains={a},{b} limit={y.source.1} {y.bytes}B peak={y.peak} slots={y.gas.2} gas={g}/{y.gas.1}"
+  let costs : List (String × (Artifact n → Nat)) :=
+    [("bytes",fun d => d.bytes), ("gas",actual), ("peak",fun d => d.peak),
+     ("2*bytes+gas",fun d => 2*d.bytes + actual d)]
+  -- Isolate lowering, checked assembly and measurement from search and execution.
+  let _ ← time "all preparations" (fun (inputs : List (Config n)) => do
+    let results ← inputs.mapM (fun x => (T.prepare x).map Subtype.val)
+    return (results.map (fun y => y.bytes)).foldl Nat.add 0) (all.map (·.source))
+  for (name,cost) in costs do
+    let greedy ← time s!"{name} greedy" (fun x => do
+      let p ← T.prepare x
+      return cost (Discover.greedy T obs cost p.val moves budget).term) x
+    let joint ← time s!"{name} joint" (fun x => do
+      let p ← T.prepare x
+      return cost (Discover.select T obs cost p.val moves budget).winner.term) x
+    let oracle ← time s!"{name} exhaustive" (fun x => do
+      let p ← T.prepare x
+      let ys := Discover.prepare T obs p.val (Discover.exhaustive obs p.val.source moves)
+      return cost (Candidate.choose cost ys).winner.term) x
+    unless joint == oracle && joint ≤ greedy do throw (IO.userError "incorrect joint minimum")
+    if limits.isEmpty then
+      -- Both policies now try exactly two new lowerings. The breadth-first
+      -- policy sees the two individual edits and cannot test their composition.
+      let capped ← time s!"{name} joint cap=2" (fun x => do
+        let p ← T.prepare x
+        return cost (Discover.select T obs cost p.val moves 2).winner.term) x
+      let localCost := cost (Discover.greedy T obs cost base.val moves 2).term
+      unless localCost == greedy && joint ≤ capped do throw (IO.userError "incorrect budget")
+      if name == "2*bytes+gas" then
+        unless greedy == 896 && joint == 893 && capped == joint do
+          throw (IO.userError "two-site counterexample")
+      if name == "gas" then
+        unless greedy == 492 && capped == 495 do throw (IO.userError "missing search regression")
+    if !limits.isEmpty && name == "bytes" then
+      unless greedy == 186 && joint == 146 do throw (IO.userError "placement counterexample")
+
+def sweep : IO Unit := do
+  guards
+  collapse
+  sharing
+  pressure 3 1 [14]
+  pressure 4 2 []
+
+end Discovery
+
 def main : List String → IO Unit
+  | ["discover"] => Discovery.sweep
   | ["bytes"] => programs
   | ["hsub"] => Stress.substitution
   | ["lower", n] => do
@@ -130,4 +268,4 @@ def main : List String → IO Unit
   | ["rank", n] => do
     let some count := n.toNat? | throw (IO.userError "Expected a natural number")
     rank count
-  | _ => throw (IO.userError "Usage  lake env lean --run scripts/prototype_audit.lean (rank N|lower N|hsub|bytes)")
+  | _ => throw (IO.userError "Usage  lake env lean --run scripts/prototype_audit.lean (rank N|lower N|hsub|discover|bytes)")

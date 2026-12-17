@@ -16,9 +16,9 @@ A programmer may already have found a good way to short-circuit a test or share 
 2. The **optimizer** proposes rewrites. Each [`Candidate`](Sonatina/Core/Choice.lean) carries a proof that the replacement preserves the [specified observations](ARCHITECTURE.md#contextual-equivalence).
 3. The **backend** determines which candidates it can compile. The [shared driver](Sonatina/Driver.lean) retains emitted code and its measurements so the selector can rank successful candidates by target costs.
 
-The examples start with sequent terms. For the sharing comparison we supply all four terms by hand, starting from the fully duplicated one. Sonatina has no VSDG translation or automatic search for those sharing choices.
+The examples start with sequent terms. Starting with one fully duplicated conditional, the [sharing pass](Sonatina/Analysis/Fork.lean) discovers four schedules. It operates directly on sequent syntax. Translation to and from a VSDG remains open.
 
-The selector ([`Candidate.choose`](Sonatina/Core/Choice.lean)) proves that its choice minimizes cost among the original and the supplied alternatives. Whether retaining the frontend’s choices about order and sharing helps us find better code within a fixed search budget is [an open empirical question](ROADMAP.md#3-test-the-sequentialization-hypothesis).
+The selector ([`Candidate.choose`](Sonatina/Core/Choice.lean)) proves that its choice minimizes cost among the original and the supplied alternatives. A [bounded experiment](ROADMAP.md#3-test-the-sequentialization-hypothesis) finds both gains and losses from retaining multiple choices with the same compilation budget.
 
 ## One language for constructing and changing programs
 
@@ -55,7 +55,7 @@ Both commands are well typed. Whether the optimizer may exchange the fields depe
 
 [Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. The refill rule ([`Command.refill`](Sonatina/Sequent.lean)) transfers verification between two pure, acyclic commands if they give the same answer in every admitted environment. Other fillings of the same context may have effects.
 
-The compiler [derives proof obligations from the consumer](docs/architecture/verification.md#deriving-obligations-from-a-consumer). The [exchange pass](docs/architecture/verification.md#eliminating-a-nested-exchange) follows nested right arms and checks symmetry only on pairs that can reach the exchange. It retains the original command alongside a certified alternative for cost comparison. Generalizing the search to other binders and interpreting the rules as [wiring diagrams](ARCHITECTURE.md#open-diagrams-and-their-interpretation) in Kondyrev and Spivak’s \(\mathrm{Int}(\mathrm{Poly}_\star)\) remain open.
+The compiler [derives proof obligations from the consumer](docs/architecture/verification.md#deriving-obligations-from-a-consumer). The [exchange pass](docs/architecture/verification.md#eliminating-a-nested-exchange) follows nested right arms and checks symmetry only on pairs that can reach the exchange. It retains the original command alongside a certified alternative for cost comparison. A [general traversal](Sonatina/Analysis/Discover.lean) checks edits under all ten frames. The [graphical interpretation](ARCHITECTURE.md#open-diagrams-and-their-interpretation) remains open.
 
 ## Run the proof of concept
 
@@ -63,7 +63,7 @@ From the repository root with [Lean 4.29.0](lean-toolchain), run `lake build`.
 
 ### Sharing across a branch
 
-In `if p then f(g(h(x))) else f(g′(h(x)))`, moving `h` before the branch and sharing `f` after it are independent choices. For each of the [four sequent terms](SonatinaExamples/Sharing.lean), [`Lower.compile`](Backend/Evm/Lower/Pure.lean) uses input occurrences and exit bindings to construct [typed EVM fragments](Backend/Evm/Typed.lean). [`assemble`](Backend/Evm/Typed.lean) resolves the jumps and checks immediate widths and stack bounds.
+In `if p then f(g(h(x))) else f(g′(h(x)))`, moving `h` before the branch and sharing `f` after it are independent choices. For each of the [four sequent terms](SonatinaExamples/Sharing.lean), [`Lower.compilePureSpilling`](Backend/Evm/Lower/Pure.lean) uses input occurrences and exit bindings to construct [typed EVM fragments](Backend/Evm/Typed.lean). [`assemble`](Backend/Evm/Typed.lean) resolves the jumps and checks immediate widths and stack bounds.
 
 Print the winning program’s byte count, peak stack height and gas bound for each of three objectives.
 
@@ -81,7 +81,7 @@ The [comparison table](ROADMAP.md#4-lower-control-transfers-to-typed-bytecode) i
 
 ### Eliminating an overwritten store
 
-The [storage program](SonatinaExamples/Storage/Source.lean) writes 1 to slot `i`, reads slot `j`, writes 0 to slot `k` and returns the read value. When `i = k` and `i ≠ j`, the first write can disappear. [`Storage.compileFor`](SonatinaExamples/Storage.lean) checks these address conditions on the host. The caller must also own both slots.
+The [storage program](SonatinaExamples/Storage/Source.lean) writes 1 to slot `i`, reads slot `j`, writes 0 to slot `k` and returns the read value. When `i = k` and `i ≠ j`, the first write can disappear. [`Storage.compileFor`](SonatinaExamples/Storage.lean) checks these address conditions on the host. The caller must also own both slots. [`Storage.runGuarded`](SonatinaExamples/Storage.lean) covers a separate on-chain implementation that falls back to both writes when the test fails.
 
 Run the selected code with `i = k = 0` and `j = 1`, then try a read from slot 0. The caller retains slot 2.
 

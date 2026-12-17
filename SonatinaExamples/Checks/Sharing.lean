@@ -26,6 +26,20 @@ private def pathCharge (a : Artifact) (flag : Nat) : Option Nat := do
 def metrics (d : Term) :=
   (prepare d).map fun ⟨a, _⟩ => (bytes a, peak a, worst a, pathCharge a 0, pathCharge a 1)
 
+/-- The named forms serve as structural oracles for a source-only run.
+The implicit original precedes these three certified descendants. -/
+theorem discovered : alternatives.map Candidate.term = [tailOnly,reuseOnly,shared] := (rfl)
+
+/-- One differing inner symbol and one differing outer symbol. The
+recognizer can find neither common boundary despite matching arm types. -/
+private def mismatch : Term :=
+  let arm (op : Ops T T) : Sequent.Consumer L .one [T] [T] :=
+    .drop (.cut (.prim op .var) (.left .nil) (.covar .here))
+  ⟨.cut .var (.right (.left .nil)) (.caseSum (arm .g) (.both .nil) (arm .g')), trivial, trivial⟩
+
+theorem distinctArms :
+    Discover.joint tests mismatch sites = [] := (rfl)
+
 theorem unsharedCosts : metrics unshared = some (70, 3, 89, some 86, some 89) := by decide +kernel
 theorem reuseCosts : metrics reuseOnly = some (63, 4, 89, some 86, some 89) := by decide +kernel
 theorem tailCosts : metrics tailOnly = some (55, 3, 98, some 98, some 90) := by decide +kernel

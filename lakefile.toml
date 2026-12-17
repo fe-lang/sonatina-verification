@@ -12,7 +12,7 @@ name = "Prelude"
 
 [[lean_lib]]
 name = "Sonatina"
-roots = ["Sonatina.Core", "Sonatina.Binding", "Sonatina.Sequent", "Sonatina.Analysis", "Sonatina.Resources", "Sonatina.Driver", "Sonatina.Dialects", "Sonatina.Checks"]
+roots = ["Sonatina.Core", "Sonatina.Binding", "Sonatina.Sequent", "Sonatina.Analysis", "Sonatina.Analysis.Discover", "Sonatina.Resources", "Sonatina.Driver", "Sonatina.Dialects", "Sonatina.Checks"]
 
 [[lean_lib]]
 name = "Backend"
@@ -20,7 +20,7 @@ roots = ["Backend.Evm", "Backend.Evm.Checks.EvmMachine", "Backend.Evm.Checks.Typ
 
 [[lean_lib]]
 name = "SonatinaExamples"
-roots = ["SonatinaExamples.Sharing", "SonatinaExamples.Checks.Sharing", "SonatinaExamples.Checks.Lower", "SonatinaExamples.Storage", "SonatinaExamples.Checks.Storage", "SonatinaExamples.Triangle", "SonatinaExamples.Checks.Triangle", "SonatinaExamples.StorageLoop", "SonatinaExamples.Checks.StorageLoop", "SonatinaExamples.Erc20.Source", "SonatinaExamples.Erc20.Safety", "SonatinaExamples.Erc20.Compiler", "SonatinaExamples.Erc20", "SonatinaExamples.Checks.Erc20"]
+roots = ["SonatinaExamples.Pressure", "SonatinaExamples.Checks.Pressure", "SonatinaExamples.Sharing", "SonatinaExamples.Checks.Sharing", "SonatinaExamples.Checks.Lower", "SonatinaExamples.Storage", "SonatinaExamples.Checks.Storage", "SonatinaExamples.Triangle", "SonatinaExamples.Checks.Triangle", "SonatinaExamples.StorageLoop", "SonatinaExamples.Checks.StorageLoop", "SonatinaExamples.Erc20.Source", "SonatinaExamples.Erc20.Safety", "SonatinaExamples.Erc20.Compiler", "SonatinaExamples.Erc20", "SonatinaExamples.Checks.Erc20"]
 
 [[lean_lib]]
 name = "PreludeTests"

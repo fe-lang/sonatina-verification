@@ -1,4 +1,4 @@
-import Backend.Evm.Lower.Compile
+import Backend.Evm.Lower.Spill
 
 /-! # Acyclic lowering and the pure specialization
 
@@ -50,12 +50,28 @@ private def silent (L : Sig) : Runtime L Unit Unit where
   spec := Container.DepPoly.trivial.{_,_,0,0} _
   ev := fun _ _ => ⟨⟩
   Refines := fun _ _ _ => True
-  Change := fun _ _ s t => t = s
+  Change := fun _ _ s t => t.storage = s.storage ∧ t.logs = s.logs
   Reverts := fun _ _ => False
   Allowed := fun _ _ => False
   allowedMono _ _ h := h
-  refl := rfl
-  trans h k := k.trans h
+  refl := ⟨rfl,rfl⟩
+  trans h k := ⟨k.1.trans h.1,k.2.trans h.2⟩
+
+private def pureProgram (input : Input Γ) {a : L.Base} (d : Command L [.base a] Γ)
+    (hd : d.isStraight) (p : StateProgram.{_,_,_,_,_,0} (silent L) ops input d)
+    (bound : Nat) (eq : p.gas = some bound) :
+    Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd))) :=
+  ⟨p.fragment, bound, p.spillSlots, by
+    intro code asm cd st
+    have run := Container.Machine.runCongr (d.evalRunPure (LawfulModel.free L V ops) hd (input.read cd))
+      (Homotopy.refl (silent L).machine) ()
+    have proof : Command.Verify ops (silent L).spec false (fun _ => PUnit.{1}) d (input.read cd) () :=
+      Command.Verify.trivial ops d (input.read cd) ()
+    obtain ⟨g, dst, le, ends, _, same⟩ :=
+      p.soundFree asm cd (w := World.entry st) proof (d.acyclicOfStraight hd) run True.intro
+    rw [same.1, same.2] at ends
+    rw [eq] at le
+    exact ⟨g, le, ends⟩⟩
 
 /-- An acyclic pure command executes without accessing storage or emitting
 logs. Every supported primitive preserves the caller's world exactly. -/
@@ -64,18 +80,19 @@ def compileWith (compiler : PureCompiler (L := L) ops) (width : Fin 32) (input :
     Option (Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd)))) := do
   let ⟨p, bound, eq⟩ ← compileState (rt := silent L) compiler (fun _ _ => none)
     width input d (d.acyclicOfStraight hd)
-  return ⟨p.fragment, bound, p.spillSlots, by
-    intro code asm cd st
-    have run := Container.Machine.runCongr (d.evalRunPure (LawfulModel.free L V ops) hd (input.read cd))
-      (Homotopy.refl (silent L).machine) ()
-    have proof : Command.Verify ops (silent L).spec false (fun _ => PUnit.{1}) d (input.read cd) () :=
-      Command.Verify.trivial ops d (input.read cd) ()
-    obtain ⟨g, dst, le, ends, _, same⟩ :=
-      p.soundFree asm cd (w := World.entry st) proof (d.acyclicOfStraight hd) run True.intro
-    change dst = World.entry st at same
-    cases same
-    rw [eq] at le
-    exact ⟨g, le, ends⟩⟩
+  return pureProgram input d hd p bound eq
+
+/-- Lower the same pure command under a stack residency policy. Spilling
+may use compiler-owned memory while storage and logs remain untouched. -/
+def compilePureSpilling (compiler : PureCompiler (L := L) ops) (stackLimit : Nat)
+    (width : Fin 32) (input : Input Γ)
+    {a : L.Base} (d : Command L [.base a] Γ) (hd : d.isStraight) :
+    Option (Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd)))) := do
+  let safe : SpillSafe (silent L) 64 := ⟨fun ref st logs _ => ⟨ref,st,logs⟩⟩
+  let p ← compileSpilling (rt := silent L) compiler (fun _ _ => none) safe stackLimit width input d
+  match eq : p.gas with
+  | some bound => some (pureProgram input d hd p bound eq)
+  | none => none
 
 /-- End-to-end elimination rule for partial lowering and assembly. The
 bound comes from the very program whose emission succeeded. -/

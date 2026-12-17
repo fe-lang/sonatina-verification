@@ -1,5 +1,9 @@
 import Sonatina.Analysis.Exchange
 import Sonatina.Checks.Hole
+import Sonatina.Dialects.KVStorage
+import Sonatina.Dialects.Abort
+import Sonatina.Dialects.Compose
+import Sonatina.Sequent.Fuel
 
 /-! Exercise the pass on IR built independently of its matcher. -/
 
@@ -209,3 +213,50 @@ theorem nestedCondition (admit : Env valBase [Tag, A, Tag, A] → Prop) :
     exact (h ρ ok x y).symm
 
 end Sonatina.Checks.Rewrite
+
+namespace Sonatina.Checks.Exchange.Effect
+
+open Prelude Prelude.Container Sonatina.Sequent Sonatina.Sequent.Exchange Sonatina.Contextual
+
+private abbrev L := Sig.sum (fun _ _ => Empty) (KVStorage false true) (fun _ _ => Empty) Abort
+private abbrev V : Bool → Type := fun _ => Bool
+private abbrev W : Ty L.Base := .base true
+private abbrev T := Command L [Pair W] [.base false, W]
+private abbrev Stop := Unit ⊕ Unit
+
+private def ops : PureOp L V :=
+  PureOp.sum (P₁ := (Abort.sig Bool).Pure) (P₂ := (Abort.sig Bool).Pure) (fun op => nomatch op) (fun op => nomatch op)
+
+private def machine : Machine (Eff L V) (Heap Bool Bool) Stop :=
+  Sig.sumMachine ((KVStorage.machine id id).mapStop Sum.inl) (Abort.machine (.inr ()))
+
+private def afterLoad (k : Consumer L (Pair W) [Pair W] []) : T :=
+  .perform (.inl .load) .var (.left (.right .nil))
+    (.muTilde (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) k))
+
+/-- The first key returns (false,true) before the exchange. The other key
+faults before entering the hole. Observe both paths, including the stop. -/
+private def observe (f : Bool × Bool → Bool) (key : Bool) (d : T) : Option (Stop ⊕ Bool) :=
+  match d.eval (ElgotModel.fuel machine ops) (key, true, ⟨⟩) (PMap.single false false) 0 with
+  | none => none
+  | some (.inl stop) => some (.inl stop)
+  | some (.inr (y, _)) => some (.inr (f (ExitVal.get y)))
+
+private def check (f : Bool × Bool → Bool) (x y : T) :
+    Option (Decidable (Equivalent (Tests.ofEq Bool (observe f)) x y)) :=
+  some (show Decidable (∀ b : Bool, observe f b x = observe f b y) from inferInstance)
+
+private def edits (f : Bool × Bool → Bool) :=
+  discover (.ofEq Bool (observe f)) (check f) (afterLoad (swap W))
+
+/-- Forwarding preserves disjunction and the enclosing load. -/
+theorem symmetric :
+    (edits (fun p => p.1 || p.2)).map Candidate.term = [afterLoad (.covar .here)] := (rfl)
+
+theorem asymmetric : (edits Prod.fst).length = 0 := by decide +kernel
+
+theorem unknown :
+    (discover (.ofEq Bool (observe (fun p => p.1 || p.2))) (fun _ _ => none)
+      (afterLoad (swap W))).length = 0 := by decide +kernel
+
+end Sonatina.Checks.Exchange.Effect

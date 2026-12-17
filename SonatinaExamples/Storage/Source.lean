@@ -1,4 +1,5 @@
 import Sonatina.Analysis.PrivateWrite
+import Sonatina.Dialects.WordArith
 import Backend.Evm.EvmMachine
 import Sonatina.Sequent.Verify
 import Sonatina.Sequent.Fuel
@@ -20,37 +21,19 @@ open Prelude Prelude.Container Sonatina.Sequent Sonatina.Binding
 
 abbrev T : Ty Unit := .base ()
 
-inductive Sym : Ty Unit → Ty Unit → Type where
-  | constant (n : Nat) : Sym .one T
-
-inductive Req : Ty Unit → Ty Unit → Type where
-  | load : Req T T
-  | store : Req (.tensor T T) .one
-
-abbrev L : Sig := ⟨Unit, Sym, Req⟩
+abbrev L : Sig := ⟨Unit, WordArith (), KVStorage () ()⟩
 abbrev V (_ : Unit) := Nat
 abbrev Mem := Heap Nat Nat
 
-def ops : PureOp L V
-  | _, _, .constant n, _ => wrap256 n
+def ops : PureOp L V := WordArith.nat (V := V) (w := ()) rfl
 
-def impl : Impl (Eff L V) (Heap.container Nat Nat)
-  | ⟨Req.load, x⟩ => .request (.load (wrap256 x)) fun y => .pure (wrap256 y)
-  | ⟨Req.store, p⟩ => .request (.store (wrap256 p.1) (wrap256 p.2)) fun _ => .pure ()
+def impl : Impl (Eff L V) (Heap.container Nat Nat) :=
+  KVStorage.impl wrap256 wrap256
 
-def machine : Container.Machine (Eff L V) Mem Unit := Heap.machine.impl impl
+def machine : Container.Machine (Eff L V) Mem Unit := KVStorage.machine wrap256 wrap256
 
-def machineLocal : machine.Local (fun _ => Unit) := Heap.machineLocal.impl impl
-
-theorem loadStep (x : Nat) (s : Mem) :
-    machine (⟨Req.load,x⟩,s) = Heap.loadOut ((s (wrap256 x)).map wrap256) s := by
-  change Heap.afterLoad (fun y => .pure (wrap256 y)) (s (wrap256 x)) s = _
-  cases s (wrap256 x) <;> rfl
-
-theorem storeStep (x y : Nat) (s : Mem) :
-    machine (⟨Req.store,(x,y)⟩,s) = Heap.storeOut (s (wrap256 x)) (s.set (wrap256 x) (wrap256 y)) := by
-  change Heap.afterStore (fun _ => .pure ()) (s (wrap256 x)) (s.set (wrap256 x) (wrap256 y)) = _
-  cases s (wrap256 x) <;> rfl
+def machineLocal : machine.Local (fun _ => Unit) :=
+  KVStorage.localMachine (P := WordArith ()) (k := ()) (v := ()) (V := V) wrap256 wrap256
 
 def translated {X : Type} (p : Free (Eff L V) X) : Free (Heap.container Nat Nat) X :=
   p.subst impl
@@ -106,22 +89,33 @@ def tests : Contextual.Tests Program (Unit ⊕ (Nat × Option Nat)) :=
 
 /-! ## Factor the store and discharge the exact contextual obligation -/
 
-private def pairArg (v : Nat) : Producer L (.tensor T T) [T] :=
-  .pair .var (.left .nil) (.const (Sym.constant v))
+private def pairArg (v : L.Pure .one T) : Producer L (.tensor T T) [T] :=
+  .pair .var (.left .nil) (.const v)
 
 private def tail {D : Ctx Unit} (exit : Elem T D) : Consumer L .one D [T,T] :=
-  .drop (.perform Req.load .var (.left (.right .nil)) (.muTilde
-    (.perform Req.store (pairArg 0) (.right (.left .nil)) (.drop
+  .drop (.perform .load .var (.left (.right .nil)) (.muTilde
+    (.perform .store (pairArg .zero) (.right (.left .nil)) (.drop
       (.cut .var (.left .nil) (.covar exit))))))
 
 private def splitStore : Cover [T] [T,T] [T,T,T] := .left (.right (.right .nil))
 
 def body {D : Ctx Unit} (exit : Elem T D) : Command L D [T,T,T] :=
-  .perform Req.store (pairArg 1) splitStore (tail exit)
+  .perform .store (pairArg .one) splitStore (tail exit)
 
 def original : Term := .full ⟨body .here, trivial⟩
 
-def eliminated : Term := PrivateWrite.residual splitStore (tail .here) trivial
+private def scan : PrivateWrite.Recognizer L V Nat :=
+  PrivateWrite.recognize (L := L) (V := V) (.here (k := ()) (v := ())) wrap256 wrap256
+
+private def heap : PrivateWrite.Lowering scan where
+  Result X := X
+  run := translated
+  store op f h _ x k := by cases op; cases h; rfl
+
+private def site := (PrivateWrite.find scan ops original).get (by decide +kernel)
+
+/-- Deleting the recognized store also removes the unused calldata word. -/
+def eliminated : Term := site.replacement
 
 private def suffix (a b : Nat) : Free (Heap.container Nat Nat) (ExitVal V [T]) :=
   .request (.load a) fun r => .request (.store b 0) fun _ => .pure (.inl (wrap256 r))
@@ -135,14 +129,12 @@ theorem tailTree (cd : CallData) :
 theorem sourceTree (cd : CallData) :
     translated (eval original cd) =
       .request (.store (i cd) 1) (fun _ => translated (eval eliminated cd)) := by
-  have first : eval original cd = Free.request (C := Eff L V)
-      ⟨Req.store, (i cd, (1 : Nat))⟩ (fun _ => eval eliminated cd) :=
-    PrivateWrite.peel (L := L) (D' := [T]) V ops Req.store (pairArg 1) splitStore (tail .here) trivial (inputs cd)
-  rw [first]
-  change Free.request (C := Heap.container Nat Nat) (.store (wrap256 (wrap256 (cd.word 0))) 1)
-    (fun _ => translated (eval eliminated cd)) = _
-  rw [wrap256_idempotent]
-  rfl
+  have step := site.lower heap (inputs cd)
+  change translated (eval original cd) =
+    Free.request (C := Heap.container Nat Nat) (.store (wrap256 (wrap256 (cd.word 0))) 1)
+      (fun _ => translated (eval eliminated cd)) at step
+  rw [wrap256_idempotent] at step
+  exact step
 
 /-- Uniform over initial heaps. A single heap can mask the first write if
 the cell already holds one. -/
@@ -174,11 +166,28 @@ private theorem suffixRun (a b : Nat) (s : Mem) {v w : Nat}
 
 private def zero : Mem := fun _ => some 0
 
-private theorem total (a b : Nat) : ∃ n, zero.set a 1 b = some n := by
+private def Full (s : Mem) : Prop := ∀ q, ∃ n, s q = some n
+
+private theorem total {s : Mem} (full : Full s) (a x : Nat) : Full (s.set a x) := by
+  intro b
   by_cases h : b = a
   · cases h
-    exact ⟨1, PMap.set_same zero a 1⟩
-  · exact ⟨0, PMap.set_other zero h 1⟩
+    exact ⟨x, PMap.set_same s a x⟩
+  · rw [PMap.set_other s h x]
+    exact full b
+
+/-- EVM storage supplies every slot. All three normalized requests therefore
+succeed without any distinctness or overwrite hypothesis. -/
+theorem sourceTotal (cd : CallData) (st : Nat → Nat) :
+    ∃ z t, machine.run (eval original cd) (fun q => some (st q)) = .inr (z,t) ∧
+      ∀ q, ∃ n, t q = some n := by
+  let s : Mem := fun q => some (st q)
+  have full : Full s := fun q => ⟨st q, rfl⟩
+  have written := total full (i cd) 1
+  obtain ⟨v,hv⟩ := written (j cd)
+  obtain ⟨_,hw⟩ := written (k cd)
+  rw [← translatedRun,sourceTree,tailTree]
+  exact ⟨.inl (wrap256 v),_,suffixRun _ _ _ hv hw, total written (k cd) 0⟩
 
 /-- Agreement for all initial states forces both an overwrite and an
 independent load. One all-zero heap distinguishes either violation. -/
@@ -189,8 +198,8 @@ theorem aliasCriterion (cd : CallData) : Need cd ↔ i cd = k cd ∧ i cd ≠ j 
     rw [tailTree] at e
     change observe (i cd) (Heap.machine.run (suffix (j cd) (k cd)) (zero.set (i cd) 1)) =
       observe (i cd) (Heap.machine.run (suffix (j cd) (k cd)) zero) at e
-    obtain ⟨v, hv⟩ := total (i cd) (j cd)
-    obtain ⟨w, hw⟩ := total (i cd) (k cd)
+    obtain ⟨v, hv⟩ := total (s := zero) (fun _ => ⟨0,rfl⟩) (i cd) 1 (j cd)
+    obtain ⟨w, hw⟩ := total (s := zero) (fun _ => ⟨0,rfl⟩) (i cd) 1 (k cd)
     rw [suffixRun _ _ _ hv hw, suffixRun _ _ zero (v := 0) (w := 0) rfl rfl] at e
     have eq := Sum.inr.inj e
     constructor
@@ -211,6 +220,78 @@ theorem aliasCriterion (cd : CallData) : Need cd ↔ i cd = k cd ∧ i cd ≠ j 
     · intro z t u agree
       exact congrArg (fun cell => Sum.inr (z.get, cell)) (agree slot)
     · exact ⟨h.2, fun _ _ => h.1⟩
+
+/-! ## On-chain alias test -/
+
+private abbrev Bit : Ty Unit := .sum .one .one
+
+private def compareKeys : Producer L Bit [T,T] :=
+  .prim .eq (.pair .var (.left (.right .nil)) .var)
+
+/-- Return the fallback flag. A distinct last key always needs both stores.
+When the keys agree, a load of the first key still needs both stores. -/
+private def fallback : Command L [Bit,T] [T,T,T] :=
+  .cut compareKeys (.both (.right (.left .nil))) (.caseSum
+    (.drop (.cut (.inr .unit) .nil (.covar .here))) (.right (.right .nil))
+    (.drop (.cut compareKeys (.left (.left .nil)) (.covar .here))))
+
+/-- The join shares a single copy of the fallback and deleted bodies. -/
+def guarded : Term :=
+  .full ⟨.join fallback (Cover.diag _) (.caseSum (.drop eliminated.term.val)
+    (.right (.both (.both .nil))) (.drop original.term.val)),
+    ⟨⟨trivial,trivial⟩, trivial,trivial⟩⟩
+
+private def flag (x y : Nat) : Val V Bit :=
+  if x = y then .inr ⟨⟩ else .inl ⟨⟩
+
+private theorem fallbackEval (cd : CallData) :
+    fallback.evalFree V ops ⟨trivial,trivial⟩ (inputs cd) =
+      .pure (.inl (if i cd = k cd then flag (i cd) (j cd) else .inr ⟨⟩)) := by
+  let answer := fun b : Val V Bit => Free.pure (C := Eff L V) (.inl b : ExitVal V [Bit,T])
+  change Sum.elim (fun _ => answer (.inr ⟨⟩))
+    (fun _ => answer (flag (wrap256 (i cd)) (wrap256 (j cd))))
+    (flag (wrap256 (i cd)) (wrap256 (k cd))) = _
+  unfold i j k
+  rw [wrap256_idempotent, wrap256_idempotent, wrap256_idempotent]
+  unfold flag
+  by_cases same : wrap256 (cd.word 0) = wrap256 (cd.word 64)
+  · rw [if_pos same, if_pos same]
+    rfl
+  · rw [if_neg same, if_neg same]
+    rfl
+
+theorem evalGuarded (cd : CallData) :
+    eval guarded cd =
+      if i cd = k cd ∧ i cd ≠ j cd then eval eliminated cd else eval original cd := by
+  let branch := fun b : Val V Bit =>
+    Sum.elim (fun _ => eval eliminated cd) (fun _ => eval original cd) b
+  change resume (Model.free L V ops) (fallback.evalFree V ops ⟨trivial,trivial⟩ (inputs cd))
+    branch = _
+  rw [fallbackEval]
+  unfold flag
+  by_cases overwrite : i cd = k cd
+  · rw [if_pos overwrite]
+    by_cases aliasing : i cd = j cd
+    · rw [if_pos aliasing,if_neg (fun h => h.2 aliasing)]
+      rfl
+    · rw [if_neg aliasing,if_pos ⟨overwrite,aliasing⟩]
+      rfl
+  · rw [if_neg overwrite,if_neg (fun h => overwrite h.1)]
+    rfl
+
+def allTests : Contextual.Tests Term (Unit ⊕ (Nat × Option Nat)) :=
+  .ofEq (CallData × Mem × Nat) fun t d => observe t.2.2 (machine.run (eval d t.1) t.2.1)
+
+/-- Applies to all calldata and all initial heaps, including ownership faults. -/
+def guardedCandidate : Candidate allTests original :=
+  ⟨guarded, by
+    rintro ⟨cd, s, slot⟩
+    change observe slot (machine.run (eval original cd) s) = observe slot (machine.run (eval guarded cd) s)
+    rw [evalGuarded]
+    split
+    · rename_i ok
+      exact (exactNeed cd).mp ((aliasCriterion cd).mpr ok) s slot
+    · rfl⟩
 
 def check (cd : CallData) : Decidable (Need cd) :=
   if h : i cd = k cd ∧ i cd ≠ j cd then .isTrue ((aliasCriterion cd).mpr h)
@@ -383,26 +464,26 @@ def callEvidence : Evidence permitsCalls machine :=
   Evidence.frame _ machineLocal (fun _ h _ failed _ => (h.down failed.down).elim)
     (fun _ _ => ⟨rfl⟩)
 
-private def extendDelivered {x : Input} {a : Admission x} {small big : Out} {f : Mem}
-    (h : Delivered a small) (ext : LocalAt (fun _ => Unit) f small big) :
-    Delivered a big := by
+private def extendDelivered {Q : Unit ⊕ Nat → Type} (noStop : Q (.inl ()) → False)
+    {small big : Out} {f : Mem} (h : Q (reply small)) (ext : LocalAt (fun _ => Unit) f small big) :
+    Q (reply big) := by
   cases small with
-  | inl => exact Empty.elim h
+  | inl => exact (noStop h).elim
   | inr r => rw [ext.down.eq]; exact h
 
 /-- The graph postcondition fixes the sent part of each reply. At the
 continuation, locality extends the remaining successful computation over
 the retained part without changing its receipt. -/
-private def permitTree {x : Input} {a : Admission x} :
+private def permitTree {Q : Unit ⊕ Nat → Type} (noStop : Q (.inl ()) → False) :
     (d : Free (Eff L V) (ExitVal V [T])) → (s : Mem) →
-    Delivered a (machine.run d s) → FreeDep permitsCalls (Delivered a) (d.thread s)
+    Q (reply (machine.run d s)) → FreeDep permitsCalls (fun r => Q (reply r)) (d.thread s)
   | .pure _, _, h => .pure h
   | .request op k, s, h => by
-    change Delivered a ((Free.resume k (machine (op,s))).run machine) at h
+    change Q (reply ((Free.resume k (machine (op,s))).run machine)) at h
     have enabled : machine (op,s) ≠ .inl () := by
       intro bad
       rw [bad] at h
-      exact Empty.elim h
+      exact (noStop h).elim
     let pre : permitsCalls.Pre (op,s) :=
       {left := s, right := PRSA.unit, sep := PRSA.idRight s, px := ⟨enabled⟩, qx := ⟨⟩}
     refine .request pre ?_
@@ -413,14 +494,25 @@ private def permitTree {x : Input} {a : Admission x} :
       obtain ⟨u,sep,eq⟩ := post
       change PLift (machine (op,s) = .inr (pair.1,u)) at eq
       rw [eq.down] at h
-      exact permitTree (k pair.1) pair.2 (extendDelivered h (machineLocal.run _ sep))
+      exact permitTree noStop (k pair.1) pair.2 (extendDelivered noStop h (machineLocal.run _ sep))
+
+/-- The unconditional guard only requires the winning tree to finish. -/
+def completed (d : Term) (cd : CallData) (s : Mem)
+    (ok : machine.run (eval d cd) s ≠ .inl ()) :
+    Command.Verify ops permitsCalls true (fun r => PLift (reply r ≠ .inl ()))
+      d.term.val (d.thin.select (inputs cd)) s :=
+  Command.Verify.ofFreeDep ops _ d.term.property _ _
+    (permitTree (Q := fun z => PLift (z ≠ .inl ())) (fun h => h.down rfl) (eval d cd) s
+      ⟨by cases h : machine.run (eval d cd) s with
+          | inl => exact (ok h).elim
+          | inr => intro bad; cases bad⟩)
 
 /-- Verify the exact winning command and its routed operands. -/
 def certificate (c : Candidate tests baseline) (x : Input) (a : Admission x) :
     Command.Verify ops permitsCalls true (Delivered a) c.term.val.term.val
       (c.term.val.thin.select (inputs x.cd)) x.sent :=
   Command.Verify.ofFreeDep ops _ c.term.val.term.property _ _
-    (permitTree (eval c.term.val x.cd) x.sent
+    (permitTree (Q := spec.Post x a) Empty.elim (eval c.term.val x.cd) x.sent
       (Eq.rec (motive := fun out _ => Delivered a out)
         (show Delivered a (.inr (success c x a).val) from winning c x a) (success c x a).property.symm))
 

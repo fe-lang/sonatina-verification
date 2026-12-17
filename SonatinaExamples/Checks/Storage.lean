@@ -130,7 +130,7 @@ theorem paid (ticket : Nat) : (actualReceipt ticket).ticket = ticket :=
 /-- In this command one input supplies both store operands and stays
 live across the store. Storing the same payload exercises both DUPs. -/
 private def writeSelf {D : Ctx Unit} : Command L (T :: D) [T] :=
-  .perform Req.store (.pair .var (.both .nil) .var) (.both .nil)
+  .perform .store (.pair .var (.both .nil) .var) (.both .nil)
     (.drop (.cut .var (.left .nil) (.covar .here)))
 
 private def shared : Term := ⟨[T], .keep (.skip (.skip .nil)), writeSelf, trivial⟩
@@ -138,7 +138,7 @@ private def shared : Term := ⟨[T], .keep (.skip (.skip .nil)), writeSelf, triv
 /-- The join handler must see the write performed by the body. -/
 private def resumed : Term :=
   ⟨[T], .keep (.skip (.skip .nil)), .join writeSelf (.left .nil)
-    (.muTilde (.perform Req.load .var (.left .nil) (.covar .here))), trivial, trivial⟩
+    (.muTilde (.perform .load .var (.left .nil) (.covar .here))), trivial, trivial⟩
 
 theorem sharedKeyValue :
     emit shared = some [.push0, .calldataload, .dup ⟨0, by decide⟩, .dup ⟨1, by decide⟩, .sstore,
@@ -173,14 +173,14 @@ theorem branchAccess (x : Input) (a : Admission x) (st : Nat → Nat) (ref : Ref
   selectedAccess expanded favorBranch x a st ref path access
 
 private def readFrame : Term :=
-  .full ⟨.perform Req.load (.const (Sym.constant 2)) (Cover.allRight _)
+  .full ⟨.perform .load (.const (.literal 2)) (Cover.allRight _)
     (.drop (body .here)), trivial⟩
 
 private def flipRestore : Term :=
-  .full ⟨.perform Req.store
-    (.pair (.const (Sym.constant 2)) .nil (.const (Sym.constant 0))) (Cover.allRight _)
-    (.drop (.perform Req.store
-      (.pair (.const (Sym.constant 2)) .nil (.const (Sym.constant 19))) (Cover.allRight _)
+  .full ⟨.perform .store
+    (.pair (.const (.literal 2)) .nil (.const .zero)) (Cover.allRight _)
+    (.drop (.perform .store
+      (.pair (.const (.literal 2)) .nil (.const (.literal 19))) (Cover.allRight _)
       (.drop (body .here)))), trivial⟩
 
 private def Forbidden (d : Term) : Prop :=
@@ -242,7 +242,7 @@ theorem unusedExcluded (cost : Artifact → Nat) :
 
 private def padded : Nat → Command L [T] [T,T,T]
   | 0 => body .here
-  | n + 1 => .cut (.const (Sym.constant 256)) (.allRight _) (.drop (padded n))
+  | n + 1 => .cut (.const (.literal 256)) (.allRight _) (.drop (padded n))
 
 /-- Eight PUSH32/POP pairs in the first arm put the second arm beyond
 PUSH1 range. The selected second arm still denotes the original program. -/

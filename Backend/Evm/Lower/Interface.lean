@@ -93,6 +93,26 @@ def Input.empty {S : Type u} : Input ([] : Ctx S) :=
     cases p.skip
     exact .refl _⟩
 
+def Input.wordsCtx {S : Type u} (a : S) : Nat → Ctx S
+  | 0 => []
+  | n+1 => (.base a) :: wordsCtx a n
+
+/-- Read consecutive ABI words, with each byte offset encoded by PUSH2. -/
+def Input.words {S : Type u} (a : S) (n : Nat) (offset : Nat := 0) : Input (wordsCtx a n) :=
+  match n with
+  | 0 => .empty
+  | m + 1 =>
+    let tail := words a m (offset + 32)
+    let pushWidth : Fin 32 := ⟨1, by decide⟩
+    { read := fun cd => (wrap256 (cd.word (offset % 256 ^ (pushWidth.val + 1))), tail.read cd)
+      code := .before tail.code (.before (.push pushWidth offset) .calldataload)
+      gas := tail.gas + (3 + 3)
+      sound := by
+        intro cd _ _ _ w p
+        exact Runs.then (tail.sound cd)
+          (Runs.then (Runs.push pushWidth offset (stack_length (tail.read cd)))
+            (Runs.calldataload (stack_length (tail.read cd)))) w p }
+
 /-- The external continuation chooses an ABI independently of internal jumps. -/
 structure ReturnCode {S : Type u} (A : Ty S) where
   encode : Val V A → Bytes
