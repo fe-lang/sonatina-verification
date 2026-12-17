@@ -28,11 +28,11 @@ def lowerWith (width : Fin 32) (d : Term) : Option (Code d) :=
 def lower (d : Term) := lowerWith ⟨0, by decide⟩ d
 
 /-- This ranking compares only artifacts with a finite static gas bound. -/
-def bounded (d : Term) : Option ((p : Code d) × {b : Nat // p.gas = some b}) :=
-  Lower.compileState compilePure compileEffect ⟨0, by decide⟩ (selectedInput d) d.term.val d.term.property
+def bounded (d : Term) : Checked ((p : Code d) × {b : Nat // p.gas = some b}) :=
+  Lower.compileStateExcept compilePure compileEffect ⟨0, by decide⟩ (selectedInput d) d.term.val d.term.property
 
-def emit (d : Term) : Option (List Opcode) :=
-  (bounded d).bind fun p => assemble p.1.fragment
+def emit (d : Term) : Checked (List Opcode) :=
+  (bounded d).bind fun p => assembleExcept p.1.fragment
 
 private def targetFor {S : Type} (get : S → Term) : Typed.Driver.Target S Nat where
   Lowered d := (p : Code (get d)) × {b : Nat // p.gas = some b}
@@ -45,9 +45,9 @@ def target : Typed.Driver.Target Program Nat := targetFor Subtype.val
 abbrev Artifact := Typed.Driver.Artifact target
 abbrev prepare := target.prepare
 
-theorem ready (a : Artifact) : emit a.source.val = some a.code := a.ready
+theorem ready (a : Artifact) : emit a.source.val = .ok a.code := a.ready
 
-private def prepared := (prepare baseline).get (by decide +kernel)
+private def prepared := (prepare baseline).toOption.get (by decide +kernel)
 
 def first : Artifact := prepared.val
 
@@ -58,7 +58,7 @@ theorem firstSource : first.source = baseline := by
 abbrev Eligible := Typed.Driver.Eligible tests first
 abbrev admit {base : Artifact} {d : Program} (h : base.source = d) := target.admit tests h
 
-def select (cost : Artifact → Nat) := Candidate.choose cost (admit firstSource deletion).toList
+def select (cost : Artifact → Nat) := Candidate.choose cost (admit firstSource deletion).toOption.toList
 
 variable (pool : List Eligible) (cost : Artifact → Nat)
 
@@ -97,7 +97,7 @@ abbrev entry (st : Nat → Nat) : Machine := ⟨0, [], World.entry st⟩
 
 def allTarget : Typed.Driver.Target Term Nat := targetFor id
 
-private def onChain := (allTarget.prepare guardedCandidate.term).get (by decide +kernel)
+private def onChain := (allTarget.prepare guardedCandidate.term).toOption.get (by decide +kernel)
 
 def guardArtifact : Typed.Driver.Artifact allTarget := onChain.val
 

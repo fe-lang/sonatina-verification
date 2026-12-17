@@ -13,7 +13,7 @@ universe u v w z
 
 structure Target (S : Type u) (G : Type v) where
   Lowered : S → Type w
-  lower : (d : S) → Option (Lowered d)
+  lower : (d : S) → Checked (Lowered d)
   fragment : {d : S} → Lowered d → Fragment 0 none ⟨[], []⟩
   gas : {d : S} → Lowered d → G
   /-- An optional exclusive byte ceiling on writes throughout execution. -/
@@ -28,33 +28,36 @@ variable {S : Type u} {G : Type v} {O : Type z} {T : Target.{u,v,w} S G}
 
 /-- Check the final stream once, including the loader and terminal code. -/
 def assembleWithin (endByte : Option Nat) (f : Fragment 0 none ⟨[], []⟩) :
-    Option (List Opcode) :=
+    Checked (List Opcode) :=
   match endByte with
-  | none => assemble f
+  | none => assembleExcept f
   | some limit =>
-    match assemble f with
-    | none => none
-    | some code => if Lower.writesBelow limit code then some code else none
+    match assembleExcept f with
+    | .error e => .error e
+    | .ok code => if Lower.writesBelow limit code then .ok code
+      else .error ⟨[], .footprintExceeded⟩
 
 theorem assembleWithin_spec {endByte : Option Nat} {f : Fragment 0 none ⟨[], []⟩}
-    {code} (ok : assembleWithin endByte f = some code) :
+    {code} (ok : assembleWithin endByte f = .ok code) :
     assemble f = some code ∧
     ∀ limit, endByte = some limit → Lower.writesBelow limit code = true := by
   cases endByte with
-  | none => exact ⟨ok,fun _ h => nomatch h⟩
+  | none => exact ⟨assembleExcept_ok ok,fun _ h => nomatch h⟩
   | some limit =>
     unfold assembleWithin at ok
-    cases eq : assemble f with
-    | none => rw [eq] at ok; cases ok
-    | some xs =>
+    cases eq : assembleExcept f with
+    | error => rw [eq] at ok; cases ok
+    | ok xs =>
       rw [eq] at ok
-      change (if Lower.writesBelow limit xs then some xs else none) = some code at ok
+      change (if Lower.writesBelow limit xs then Except.ok xs
+        else Except.error (⟨[], .footprintExceeded⟩ : Diagnostic)) = .ok code at ok
       split at ok
       · cases ok
-        exact ⟨rfl,fun _ h => by cases h; assumption⟩
+        exact ⟨assembleExcept_ok eq,fun _ h => by cases h; assumption⟩
       · cases ok
 
 def Target.asTarget (T : Target S G) : Sonatina.Driver.Target S (List Opcode) (Metrics G) where
+  Err := Diagnostic
   Lowered := T.Lowered
   lower := T.lower
   finish p := assembleWithin (T.memoryEnd (T.gas p)) (T.fragment p)
@@ -64,11 +67,12 @@ abbrev Artifact (T : Target S G) := Sonatina.Driver.Artifact T.asTarget
 abbrev Eligible (tests : Contextual.Tests S O) (base : Artifact T) :=
   Sonatina.Driver.Eligible tests base
 
-abbrev Target.emit (T : Target S G) := T.asTarget.emit
-abbrev Target.prepare (T : Target S G) := T.asTarget.prepare
+abbrev Target.emit (T : Target S G) : S → Checked (List Opcode) := T.asTarget.emit
+abbrev Target.prepare (T : Target S G) (d : S) :
+    Checked {a : Artifact T // a.source = d} := T.asTarget.prepare d
 abbrev Target.admit (T : Target S G) (tests : Contextual.Tests S O)
     {base : Artifact T} {d : S} (h : base.source = d) (c : Candidate tests d) :
-    Option (Eligible tests base) := T.asTarget.admit tests h c
+    Checked (Eligible tests base) := T.asTarget.admit (F := Except T.asTarget.Err) tests h c
 
 end Sonatina.Typed.Driver
 
@@ -84,7 +88,7 @@ def peak (a : Artifact T.asTarget) : Nat := a.metrics.peak
 def gas (a : Artifact T.asTarget) : G := a.metrics.gas
 
 theorem assembled (a : Artifact T.asTarget) :
-    ∃ p, T.lower a.source = some p ∧ assemble (T.fragment p) = some a.code ∧
+    ∃ p, T.lower a.source = .ok p ∧ assemble (T.fragment p) = some a.code ∧
       (T.fragment p).byteSize = a.bytes ∧ (T.fragment p).maxStack = a.peak ∧ T.gas p = a.gas := by
   obtain ⟨p,h,e,m⟩ := a.valid
   exact ⟨p,h,(Typed.Driver.assembleWithin_spec e).1,congrArg Typed.Driver.Metrics.bytes m,congrArg Typed.Driver.Metrics.peak m,congrArg Typed.Driver.Metrics.gas m⟩

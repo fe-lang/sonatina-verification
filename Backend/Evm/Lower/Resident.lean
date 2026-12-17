@@ -56,6 +56,7 @@ theorem Finishes.step {cd : CallData} {code : List Opcode} {allowed : Access →
   · exact run.ends last
   · exact run.trans last
   · exact run.ends last
+  · exact fun k hit => run.trans (last k hit)
 
 namespace Spill
 variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}

@@ -119,33 +119,33 @@ private def MixedRead.injection {pl : Placement Γ} {p : Producer L A Γ}
       (Runs.withWorld (runTag (pushed (zlen n) payload) tag) v)) e,mem,st,logs⟩⟩
 
 set_option backward.match.sparseCases false in
-def mixedProducer {α : Type} (compiler : PureCompiler (L := L) ops) :
+def mixedProducer {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops) :
     {A : Ty L.Base} → {Γ : Ctx L.Base} → (p : Producer L A Γ) → (pl : Placement Γ) →
     (h : Nat) → (MixedRead ops p pl h → Search α) → Search α
   | A, _, .var, pl, h, done =>
     match MixedRead.var ops A h pl with
-    | none => .done none
+    | none => reject path .spillLimit
     | some x => .more fun _ => done x
   | _, _, .unit, pl, h, done => .more fun _ => done (MixedRead.unit ops pl h)
   | _, _, .prim op p, pl, h, done =>
     match compiler op h with
-    | none => .done none
+    | none => reject path .unsupportedPureOp
     | some f => .more fun _ =>
-      mixedProducer compiler p pl h fun x => .more fun _ => done (x.prim f)
+      mixedProducer path compiler p pl h fun x => .more fun _ => done (x.prim f)
   | .tensor _ B, _, .pair p v q, pl, h, done =>
     let parts := v.split pl
-    .more fun _ => mixedProducer compiler p parts.1 (h + width B) fun x =>
-      .more fun _ => mixedProducer compiler q parts.2 h fun y =>
+    .more fun _ => mixedProducer path compiler p parts.1 (h + width B) fun x =>
+      .more fun _ => mixedProducer path compiler q parts.2 h fun y =>
         .more fun _ => done (MixedRead.pair (v := v) (pl := pl) x y)
   | .sum _ B, _, .inl p, pl, h, done =>
-    .more fun _ => mixedProducer compiler p pl h fun x => .more fun _ =>
+    .more fun _ => mixedProducer path compiler p pl h fun x => .more fun _ =>
       done (x.injection (.inl p) false _ (tagSize (maxL _ (width B))) (fun _ => rfl))
   | .sum A _, _, .inr p, pl, h, done =>
-    .more fun _ => mixedProducer compiler p pl h fun x => .more fun _ =>
+    .more fun _ => mixedProducer path compiler p pl h fun x => .more fun _ =>
       done (x.injection (.inr p) true _ (tagSize (maxR (width A) _)) (fun _ => rfl))
 
-def readProducer {α : Type} (compiler : PureCompiler (L := L) ops) {A : Ty L.Base} {Γ : Ctx L.Base}
+def readProducer {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops) {A : Ty L.Base} {Γ : Ctx L.Base}
     (p : Producer L A Γ) (pl : Slots Γ) (h : Nat) (done : Read ops p pl h → Search α) : Search α :=
-  mixedProducer compiler p (Slots.place pl) h done
+  mixedProducer path compiler p (Slots.place pl) h done
 
 end Sonatina.Typed.Lower

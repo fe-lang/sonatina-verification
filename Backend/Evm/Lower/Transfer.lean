@@ -54,6 +54,33 @@ def bypass {S : Type u} {D : Ctx S} {A B : Ty S} (Δ : Ctx S)
     rw [← he] at run
     exact @run
 
+/-- Move the saved return address over the reply, then transfer control.
+The caller supplies its own return destination. The suffix below the saved
+address is preserved word for word, independently of its size. -/
+def ReturnCode.subroutine {S : Type u} {A : Ty S} (n : Nat) :
+    Option {x : Arrival (Exits.subroutine (A := A) n) .here // x.block.falls = none} := do
+  let roll ← move (width A) 1 n false
+  have size : width A + 1 + n = n + 1 + width A := by
+    rw [Nat.add_comm (width A + 1), Nat.add_comm (width A), ← Nat.add_assoc]
+  let rotate := cast (congr (congrArg Closed size) (Eq.refl (width A + n + 1))) roll.code
+  let jump : Block (width A + n + 1) := ⟨[], none, .jumpDyn, some 8⟩
+  return ⟨⟨jump.before rotate roll.gas, by
+    intro F hf v cd a st allowed
+    cases F with
+    | nil => cases hf
+    | cons addr xs =>
+      apply Block.Valid.before (t := addr :: (enc A v ++ xs))
+      · intro code pc stop p _ _
+        refine ⟨8, Nat.le_refl _, ?_⟩
+        intro k hit
+        refine Placed.runJumpDyn p ?_ (a := addr) hit cd st
+        rw [len, encLength, Nat.succ.inj hf]
+        exact p.entry
+      · intro cd
+        refine Runs.reindex (roll.sound cd _ _ ?_ ?_) size rfl
+        · exact (pushed (encLength A v) hf).trans size.symm
+        · exact ⟨enc A v, [addr], xs, encLength A v, rfl, (cat _ [addr] xs).symm, rfl⟩⟩,rfl⟩
+
 def outer {S : Type u} (w : Fin 32) {A : Ty S} :
     {h : Nat} → {D : Ctx S} → (ex : Exits h D) → (i : Elem A D) →
     Option {x : Arrival ex i // x.block.falls = none}
@@ -71,6 +98,8 @@ def outer {S : Type u} (w : Fin 32) {A : Ty S} :
       obtain ⟨g,le,done⟩ := rc.sound place cd st v
       exact ⟨g, le, done.mono fun _ h => h.elim⟩⟩, rfl⟩
   | _, _, .last _, .there i => i.ofNil
+  | _, _, .subroutine n, .here => ReturnCode.subroutine n
+  | _, _, .subroutine _, .there i => i.ofNil
   | _, _, .frame (n := j) Δ _ _, .here =>
     some ⟨⟨⟨[some (height j Δ + width A)], none, .jump w, some 11⟩, by
       intro F hf v cd a st allowed code pc stop p hit _

@@ -33,7 +33,7 @@ def nested : Term :=
 
 set_option backward.match.sparseCases false in
 private def result (d : Term) (flag : Nat) : Option Bytes := do
-  let code ← emit d
+  let code ← (emit d).toOption
   let cd : CallData := .ofWords 0 0 [2, flag]
   let (_, result) ← Machine.run cd code 80 ⟨0, [], World.entry (fun _ => 0)⟩
   let .returned data _ [] := result | none
@@ -69,13 +69,57 @@ private def wider (d : Term) := do
     (d.val.straightOf noEff d.property)
   assemble p.fragment
 
-theorem fitsStack : (lower far).map (fun p => p.fragment.maxStack) = some 3 := by decide +kernel
-theorem widthFailure : emit far = none := by decide +kernel
-theorem widthUnpriced : prepare far = none := by decide +kernel
+theorem fitsStack : (lower far).toOption.map (fun p => p.fragment.maxStack) = some 3 := by decide +kernel
+theorem widthFailure : emit far = .error ⟨[], .jumpWidthOverflow⟩ :=
+  Sonatina.Driver.rejected (by decide +kernel)
+theorem widthUnpriced : prepare far = .error ⟨[], .jumpWidthOverflow⟩ :=
+  Sonatina.Driver.rejected (by decide +kernel)
 theorem wideEnough : (wider far).isSome = true := by decide +kernel
 
 theorem overflowExcluded (cost : Artifact → Nat) : (select cost).winner.term.source ≠ far :=
   failedUnselectable cost far widthFailure
+
+set_option backward.match.sparseCases false in
+/-- The restricted compiler accepts the left expression but cannot encode
+the right expression, even when the source always selects the left arm. -/
+private def limitedPure : Lower.PureCompiler (L := L) ops
+  | _, _, .g', _ => none
+  | _, _, op, h => compilePure op h
+
+private def limited : Typed.Driver.Target Term Nat :=
+  { target with
+    lower d := Lower.compileWithExcept (L := L) (ops := ops) limitedPure
+      ⟨0,by decide⟩ Lower.wordFlag d.val (d.val.straightOf noEff d.property) }
+
+private def left : Term :=
+  ⟨.cut .var (.right (.left .nil)) (.drop
+    (.cut (.prim .g .var) (.left .nil) (.covar .here))), trivial⟩
+
+private def fallback := (limited.prepare left).toOption.get (by decide +kernel)
+
+private def leftOnly : Candidate tests left :=
+  ⟨inject (.inl .unit), fun _ => rfl⟩
+
+private def missing : Diagnostic :=
+  ⟨[.cut, .drop, .cut, .caseRight, .drop], .unsupportedPureOp⟩
+
+theorem unsupportedPath : limited.emit leftOnly.term = .error missing ∧
+    limited.admit tests fallback.property leftOnly = .error missing :=
+  ⟨Sonatina.Driver.rejected (by decide +kernel), Sonatina.Driver.rejected (by decide +kernel)⟩
+
+theorem unsupportedExcluded (cost : Typed.Driver.Artifact limited → Nat)
+    (pool : List (Typed.Driver.Eligible tests fallback.val)) :
+    (Candidate.choose cost pool).winner.term.source ≠ leftOnly.term :=
+  Sonatina.Driver.failedUnselectable pool cost leftOnly.term unsupportedPath.1
+
+/-- A handler with no predecessor requires no target implementation,
+even when its primitive is missing from the target. -/
+theorem unsupportedDeadHandler :
+    let bypassed : Term :=
+      ⟨.join (left.val.route (fun A i => ⟨A, .var, .there i⟩))
+          (.left (.left .nil)) (applyAt .g'), trivial, trivial⟩
+    (limited.emit bypassed).toOption = some fallback.val.code :=
+  by decide +kernel
 
 end Sonatina.Examples.Checks.Lower
 
@@ -186,7 +230,7 @@ set_option backward.match.sparseCases false in
 /-- Record instruction count, encoded bytes, peak words, executed gas and
 returned bytes for the same compiled program on calldata `[3, flag]`. -/
 private def measure (d : Term) (flag : Nat := 0) : Option (Nat × Nat × Nat × Nat × Bytes) := do
-  let p ← lower d
+  let p ← (lower d).toOption
   let code ← assemble p.fragment
   let cd := CallData.ofWords 0 0 [3, flag]
   let (gas, .returned data _ []) ← Machine.run cd code 500 ⟨0, [], World.entry (fun _ => 0)⟩

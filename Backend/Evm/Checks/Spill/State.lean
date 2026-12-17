@@ -157,7 +157,7 @@ def verifyStore {s : Mem} {old : Nat} (own : Heap.PointsTo 0 old s) (ρ : Env V 
 def target {n : Nat} (d : Term n) : Typed.Driver.Target Nat (Nat × Option Nat) where
   Lowered _ := (slots : Nat) ×
     StateProgram.{0,0,0,0,0,0} (rt.protect (addr slots)) ops (inputs n) d
-  lower limit := compilePlaced (rt := rt) (ops := ops) words effects WordStorage.spillSafe
+  lower limit := compilePlacedExcept (rt := rt) (ops := ops) words effects WordStorage.spillSafe
     limit ⟨1, by decide⟩ (inputs n) d .word
   fragment p := p.2.fragment
   gas p := (p.1, p.2.gas)
@@ -265,7 +265,7 @@ structure Sample where
 
 set_option backward.match.sparseCases false in
 def measure {n : Nat} (d : Term n) (args : List Nat) : Option Sample := do
-  let ⟨a,_⟩ ← (target d).prepare 14
+  let ⟨a,_⟩ ← ((target d).prepare 14).toOption
   let st : Storage := fun i => if i = 0 then 5 else wordMod + 77
   let some (gas, .returned data dst []) := Machine.run (.ofWords 0 0 args)
       a.code (a.code.length * 3) ⟨0,[], World.entry st⟩ | none

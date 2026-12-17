@@ -167,14 +167,20 @@ theorem widened : (assemble (far ⟨1, by decide⟩)).map (fun code =>
 Widening the PUSH makes its encoded length available to the cost function. -/
 private def relocation : Sonatina.Typed.Driver.Target (Fin 32) Unit where
   Lowered _ := Closed
-  lower w := some (far w)
+  lower w := .ok (far w)
   fragment x := x
   gas _ := ()
 
 theorem priceAfterAssembly :
-    (relocation.prepare w).isNone = true ∧
-    (relocation.prepare ⟨1, by decide⟩).map (fun x => x.val.bytes) = some 259 :=
-  by decide +kernel
+    relocation.prepare w = .error ⟨[], .jumpWidthOverflow⟩ ∧
+    (relocation.prepare ⟨1, by decide⟩).toOption.map (fun x => x.val.bytes) = some 259 :=
+  ⟨Sonatina.Driver.rejected (by decide +kernel), by decide +kernel⟩
+
+/-- The caller's ten retained words count towards the callee's peak. -/
+theorem stackRejected :
+    assembleExcept (Fragment.block (.callJump w 1 10 1015) .forward .stop) =
+      .error ⟨[], .stackLimit⟩ :=
+  Sonatina.Driver.rejected (by decide +kernel)
 
 /-- A store-only provider grants no implicit read on a writable balance.
 Its key is taken from the normalized SSTORE operand. -/

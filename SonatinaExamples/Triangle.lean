@@ -211,10 +211,10 @@ def effects : Lower.EffectCompiler runtime
   | _, _, .revert, _ => some ⟨.emptyRevert (fun _ _ h => h)⟩
 
 def lower (d : Term) :=
-  Lower.compileRel.{_,_,_,_,_,0} (L := L) (ops := ops) compilePure effects byte Lower.wordFlag d
+  Lower.compileRelExcept.{_,_,_,_,_,0} (L := L) (ops := ops) compilePure effects byte Lower.wordFlag d
 
 def emit (d : Term) : Option (List Opcode) :=
-  (lower d).bind fun p => assemble p.fragment
+  (lower d).toOption.bind fun p => assemble p.fragment
 
 def tests := Contextual.Tests.ofModel (D := [Word]) (Γ := [Word,Flag])
   (LawfulElgotModel.rel machine ops)
@@ -231,7 +231,7 @@ def target : Typed.Driver.Target Term (Option Nat) where
 abbrev Artifact := Typed.Driver.Artifact target
 abbrev prepare := target.prepare
 
-private def prepared := (prepare original).get (by decide +kernel)
+private def prepared := (prepare original).toOption.get (by decide +kernel)
 
 def baseline : Artifact := prepared.val
 
@@ -240,7 +240,7 @@ theorem baselineSource : baseline.source = original := by
   exact prepared.property
 
 abbrev Eligible := Typed.Driver.Eligible tests baseline
-def feasible := (target.admit tests baselineSource alternative).toList
+def feasible := (target.admit tests baselineSource alternative).toOption.toList
 
 def select (cost : Artifact → Nat) := Candidate.choose cost feasible
 

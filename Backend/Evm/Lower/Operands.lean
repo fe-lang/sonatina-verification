@@ -179,7 +179,26 @@ def divide (w : Cover Γ Δ Θ) (h : Nat) : Option (Divide w h) := by
 
 end Support
 
-abbrev Search (α : Type) := Bounce (Option α)
+abbrev Search (α : Type) := Bounce (Checked α)
+
+/-- Extend in constant time on descent and reverse only on failure. -/
+abbrev Trail := List Driver.Locus
+
+def reject {α : Type} (path : Trail) (why : EvmReject) : Search α :=
+  .done (.error ⟨path.reverse, why⟩)
+
+def resume {α β : Type} (path : Trail) (why : EvmReject)
+    (k : β → Search α) : Option β → Search α
+  | none => reject path why
+  | some x => .more fun _ => k x
+
+def resumeChecked {α β : Type} (k : β → Search α) : Checked β → Search α
+  | .error e => .done (.error e)
+  | .ok x => .more fun _ => k x
+
+def checked {α : Type} (path : Trail) (why : EvmReject) : Option α → Checked α
+  | none => .error ⟨path.reverse, why⟩
+  | some x => .ok x
 
 variable {L : Sig.{u,p,e}} {ops : PureOp L V} {A B : Ty L.Base}
   {Γ Δ Θ Ξ Ω : Ctx L.Base} {h : Nat}
@@ -299,29 +318,29 @@ theorem tagSize {a b : Nat} (le : a ≤ b) : a + (b-a) + 1 = b + 1 :=
 set_option backward.match.sparseCases false in
 /-- Descents and resumptions both yield to the trampoline. A producer compiles
 once for a given continuation support and frame height. -/
-def producer {α : Type} (compiler : PureCompiler (L := L) ops) :
+def producer {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops) :
     {A : Ty L.Base} → {Γ Δ Θ : Ctx L.Base} → (p : Producer L A Γ) → (w : Cover Γ Δ Θ) →
     (h : Nat) → (Feed ops p w h → Search α) → Search α
   | _, _, _, _, .var, w, h, done =>
     match divide w h with
     | some x => .more fun _ => done (Feed.var x)
-    | none => .done none
+    | none => reject path .stackReach
   | _, _, _, _, .unit, w, h, done => .more fun _ => done (Feed.unit ops w h)
   | _, _, Δ, _, .prim op p, w, h, done =>
     match compiler op (height h Δ) with
-    | none => .done none
+    | none => reject path .unsupportedPureOp
     | some f => .more fun _ =>
-      producer compiler p w h fun x => .more fun _ => done (x.prim f)
+      producer path compiler p w h fun x => .more fun _ => done (x.prim f)
   | .tensor _ B, _, _, _, .pair p v q, w, h, done =>
     let u := v.flip.assoc w
-    .more fun _ => producer compiler p (.right (x := B) u.2.2) h fun x =>
-      .more fun _ => producer compiler q u.2.1 h fun y =>
+    .more fun _ => producer path compiler p (.right (x := B) u.2.2) h fun x =>
+      .more fun _ => producer path compiler q u.2.1 h fun y =>
         .more fun _ => done (Feed.pair (v := v) (w := w) x y)
   | .sum _ B, _, _, _, .inl p, w, h, done =>
-    .more fun _ => producer compiler p w h fun x => .more fun _ =>
+    .more fun _ => producer path compiler p w h fun x => .more fun _ =>
       done (x.injection (.inl p) false _ (tagSize (maxL _ (width B))) (fun _ => rfl))
   | .sum A _, _, _, _, .inr p, w, h, done =>
-    .more fun _ => producer compiler p w h fun x => .more fun _ =>
+    .more fun _ => producer path compiler p w h fun x => .more fun _ =>
       done (x.injection (.inr p) true _ (tagSize (maxR (width A) _)) (fun _ => rfl))
 
 end Sonatina.Typed.Lower

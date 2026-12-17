@@ -268,6 +268,39 @@ private theorem pushAddress (op : nth? code pc = some (.push w a))
   rw [immediate_exact fits]
   rfl
 
+/-- Reading a label pushes its checked, untruncated byte address. -/
+theorem Placed.runPushLabel {targetHeight : Nat}
+    (p : Placed (.pushLabel (h := h) w targetHeight) code pc stop (a, ⟨⟩))
+    (hs : s.length = h) (cd : CallData) (st : World) :
+    Machine.ReachesIn cd code allowed ⟨pc, s, st⟩ 3 ⟨stop, a :: s, st⟩ := by
+  obtain ⟨op, fits, limit, rfl⟩ := p.pushLabel
+  exact pushAddress op fits (hs ▸ limit) cd st
+
+/-- A dynamic jump consumes the PC on the stack. The continuation supplies
+the destination proof and the full height bound including any caller suffix. -/
+theorem Placed.runJumpDyn (p : Placed (.jumpDyn (h := h)) code pc stop ⟨⟩)
+    (room : s.length + 1 ≤ 1024) (hit : jumpTarget code a = some k) (cd : CallData) (st : World) :
+    Machine.ReachesIn cd code allowed ⟨pc, a :: s, st⟩ 8 ⟨k, s, st⟩ := by
+  have op := (p.op (o := .jump) (peak := h + 1) rfl).1
+  refine step (o := .jump) op room (Nat.le_of_succ_le room) (fun _ h => nomatch h) ?_
+  dsimp only [Machine.exec]
+  rw [Machine.jumpTo, hit]
+  rfl
+
+/-- The entry jump preserves all arguments, the return address, and the caller suffix.
+Use `Placed.callPeak` at the destination to establish room for the callee. -/
+theorem Placed.runCallJump {suffix peak : Nat}
+    (p : Placed (.callJump w h suffix peak) code pc stop (a, ⟨⟩))
+    (hs : s.length = h + suffix) (hit : jumpTarget code a = some k) (cd : CallData) (st : World) :
+    Machine.ReachesIn cd code allowed ⟨pc, s, st⟩ 11 ⟨k, s, st⟩ := by
+  obtain ⟨push, op, fits, limit, _⟩ := p.callJump
+  rw [← hs] at limit
+  refine (pushAddress push fits limit cd st (s := s)).trans (g' := 8) ?_
+  refine step (o := .jump) op limit (Nat.le_of_succ_le limit) (fun _ h => nomatch h) ?_
+  dsimp only [Machine.exec]
+  rw [Machine.jumpTo, hit]
+  rfl
+
 /-- Transfer to the particular entry justified by the binding. -/
 theorem Placed.runJump (p : Placed (.jump (h := h) w) code pc stop (a, ⟨⟩))
     (hs : s.length = h) (hit : jumpTarget code a = some k) (cd : CallData) (st : World) :

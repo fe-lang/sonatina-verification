@@ -77,17 +77,17 @@ def mixed {α : Type} (compiler : PureCompiler (L := L) ops) (safe : SpillSafe r
     (Mixed.{u,p,e,r,err,q} rt ops ex n h pl d → Search α) → Search α
   | _, h, pl, .cut (A := A) p c (.covar i), done =>
     match transfer w ex i adj, release 0 (width A) h with
-    | some x, some pop => .more fun _ => mixedProducer compiler p (c.split pl).1 h fun arg =>
+    | some x, some pop => .more fun _ => mixedProducer [] compiler p (c.split pl).1 h fun arg =>
         .more fun _ => done (deliver safe c arg x pop)
-    | _, _ => .done none
+    | _, _ => reject [] .stackReach
   | _, h, pl, .cut (A := A) (Δ := Δ) p c (.muTilde d), done =>
     if h + width A ≤ limit ∧ 0 < width A then
       .more fun _ => mixed compiler safe w ex n limit adj (Γ := A :: Δ) (h + width A)
         (.onStack h,(c.split pl).2) d fun x => .more fun _ =>
-        mixedProducer compiler p (c.split pl).1 h fun arg =>
+        mixedProducer [] compiler p (c.split pl).1 h fun arg =>
           .more fun _ => done (extend safe c arg x)
-    else .done none
-  | _, _, _, _, _ => .done none
+    else reject [] .stackReach
+  | _, _, _, _, _ => reject [] .stackReach
 
 def takeMixed {pl : Slots Γ} {d : Command L D (A :: Γ)}
     (x : Mixed (Γ := A :: Γ) rt ops ex n (0+width A) (.onStack 0, Slots.place pl) d) :

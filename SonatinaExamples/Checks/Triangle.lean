@@ -14,7 +14,7 @@ set_option Elab.async false
 namespace Sonatina.Examples.Checks.Triangle
 open Sonatina.Examples.Triangle
 
-private def twice : Artifact := ((prepare alternative.term).get (by decide +kernel)).val
+private def twice : Artifact := ((prepare alternative.term).toOption.get (by decide +kernel)).val
 
 set_option backward.match.sparseCases false in
 private def execute (a : Artifact) (n flag : Nat) : Option (Nat × Option Bytes) := do

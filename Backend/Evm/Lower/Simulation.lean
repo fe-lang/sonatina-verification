@@ -12,6 +12,7 @@ open Prelude Sonatina.Binding Sonatina.Sequent
 Bypassing a frame releases only its stack words. -/
 inductive Exits {S : Type u} : Nat → Ctx S → Type u where
   | last {A} : ReturnCode A → Exits 0 [A]
+  | subroutine {A} (n : Nat) : Exits (n+1) [A]
   | frame {A D n} (Δ : Ctx S) {Γ : Ctx S} (saved : Slots Γ) :
       Exits n D → Exits (height n Δ) (A :: D)
 
@@ -28,6 +29,8 @@ def Exits.pin {S : Type u} {A : Ty S} {D Γ : Ctx S} {h : Nat} (pl : Slots Γ)
 def Exits.exit {S : Type u} : {n : Nat} → {D : Ctx S} →
     Exits n D → List Nat → Targets → ExitVal V D → Result
   | _, _, .last rc, _, _, z => .ret (rc.encode (ExitVal.get z))
+  | _, _, .subroutine (A := A) _, F, _, z =>
+    .resume (F.headD 0) (enc A (ExitVal.get z) ++ F.tail)
   | _, A :: _, .frame Δ _ rest, F, t, z =>
     Sum.elim (fun a => .jump (t 0).2 (enc A a ++ F))
       (rest.exit (F.drop (ctxWidth Δ)) (fun n => t (n+1))) z

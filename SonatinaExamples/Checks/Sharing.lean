@@ -24,7 +24,7 @@ private def pathCharge (a : Artifact) (flag : Nat) : Option Nat := do
 
 /-- Encoded byte count, peak stack, gas bound and two execution witnesses. -/
 def metrics (d : Term) :=
-  (prepare d).map fun ⟨a, _⟩ => (bytes a, peak a, worst a, pathCharge a 0, pathCharge a 1)
+  (prepare d).toOption.map fun ⟨a, _⟩ => (bytes a, peak a, worst a, pathCharge a 0, pathCharge a 1)
 
 /-- The named forms serve as structural oracles for a source-only run.
 The implicit original precedes these three certified descendants. -/
@@ -65,7 +65,7 @@ def wrongArm : Term :=
   ⟨.cut .var (.right (.left .nil)) (.caseSum arm (.diag _) arm), trivial, trivial⟩
 
 /-- The bad term passes the independent stack and address checks. -/
-theorem wrongArmAssembles : (emit wrongArm).isSome = true := by decide +kernel
+theorem wrongArmAssembles : (emit wrongArm).isOk = true := by decide +kernel
 
 theorem wrongArmRejected : ¬ Contextual.Equivalent tests unshared wrongArm := by
   intro ok
@@ -79,8 +79,7 @@ theorem wrongArmUnselectable (cost : Artifact → Nat) : (select cost).winner.te
     sourceCorrect (select cost).winner
   exact wrongArmRejected (eq ▸ ok)
 
-/-- The command jumps past the new handler on both arms. Its return
-value is unchanged, but this backend requires a live bound exit. -/
+/-- The command jumps past the new handler on both arms. -/
 def unusedJoin : Term :=
   ⟨.join (unshared.val.route (fun A i => ⟨A, .var, .there i⟩)) (.left (.left .nil)) (.covar .here),
     ⟨trivial, trivial⟩, trivial⟩
@@ -88,15 +87,9 @@ def unusedJoin : Term :=
 def unused : Candidate tests unshared :=
   ⟨unusedJoin, by rintro ⟨x, (_ | _), _⟩ <;> rfl⟩
 
-theorem unusedUnsupported : lower unusedJoin = none := by decide +kernel
+theorem unusedAccepted : (admit baselineSource unused).isOk = true := by decide +kernel
 
-theorem unusedNoCost (cost : Artifact → Nat) :
-    (admit baselineSource unused).map (fun c => cost c.term) = none := (rfl)
-
-/-- Even when explicitly submitted, no cost policy can select the dead join. -/
-theorem unusedExcluded (cost : Artifact → Nat) :
-    (Candidate.choose cost ((unused :: alternatives).filterMap (admit baselineSource))).winner.term.source ≠
-      unusedJoin :=
-  failedUnselectable cost unusedJoin rfl
+/-- Neither the handler nor a branch to it occupies any bytes. -/
+theorem unusedErased : (emit unusedJoin).toOption = some baseline.code := by decide +kernel
 
 end Sonatina.Examples.Checks.Sharing

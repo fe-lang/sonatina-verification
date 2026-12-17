@@ -109,7 +109,7 @@ private def effects : EffectCompiler (rt.protect 64) :=
 /-- The policy varies while the source and calldata ABI remain fixed. -/
 def target {n : Nat} (d : Term n) : Typed.Driver.Target Nat (Nat × Option Nat) where
   Lowered _ := StateProgram.{0,0,0,0,0,0} rt ops (inputs n) d
-  lower limit := compileSpilling (rt := rt) (ops := ops) compiler effects
+  lower limit := compileSpillingExcept (rt := rt) (ops := ops) compiler effects
     safe limit ⟨1, by decide⟩ (inputs n) d
   fragment p := p.fragment
   gas p := (p.spillSlots, p.gas)
@@ -146,7 +146,7 @@ set_option backward.match.sparseCases false in
 /-- Static byte count, peak stack, slots, gas bound, actual charge and return. -/
 def measure (d : Term n) (limit : Nat) (cd : CallData) :
     Option (Nat × Nat × Nat × Option Nat × Nat × Nat) := do
-  let ⟨a,_⟩ ← (target d).prepare limit
+  let ⟨a,_⟩ ← ((target d).prepare limit).toOption
   let some (g, .returned data _ []) := Machine.run cd
       a.code a.code.length ⟨0, [], World.entry (fun _ => 0)⟩ | none
   return (a.bytes, a.peak, a.gas.1, a.gas.2, g, readBE 32 data)
@@ -184,7 +184,7 @@ private theorem fromMeasurement {cd : CallData} {limit : Nat} {row}
     (pass : measure d limit cd = some row) :
     ∃ a : Typed.Driver.Artifact (target d), a.source = limit := by
   unfold measure at pass
-  cases eq : (target d).prepare limit with
+  cases eq : ((target d).prepare limit).toOption with
   | none => rw [eq] at pass; cases pass
   | some a => exact ⟨a.val,a.property⟩
 
@@ -235,5 +235,28 @@ theorem flatExecution :
   refine ⟨a, policy, fun cd st => ?_⟩
   rw [← flatAnswer]
   exact executes (d := flat) trivial a cd st
+
+/-- Force evacuation with a one-word limit on a target without CALLER. The
+same handler is harmless when skipped and rejected when reachable. -/
+private def restricted (d : Term 2) : Checked (List Opcode) := do
+  let p ← compileSpillingExcept.{0,0,0,0,0,0} (rt := rt) (ops := ops)
+    compiler (fun _ _ => none) safe 1 ⟨1, by decide⟩ (inputs 2) d
+  assembleExcept p.fragment
+
+private def routeTo (i : Elem W [W,W]) : Route L [W] [W,W]
+  | _, .here => ⟨W,.var,i⟩
+  | _, .there k => nomatch k
+
+private def wideJoin (i : Elem W [W,W]) : Term 2 :=
+  let d : Term 2 := .cut (aggregate 2) (Cover.allRight _).flip (.covar .here)
+  .join (d.route (routeTo i))
+    (Cover.allRight _).flip (.drop (.perform (.inr .caller) .unit .nil (.covar .here)))
+
+theorem liveUnsupported : restricted (wideJoin .here) =
+    .error ⟨[.joinRight,.drop],.unsupportedEffectOp⟩ :=
+  Sonatina.Driver.rejected (by decide +kernel)
+
+theorem spilledDeadHandler :
+    (restricted (wideJoin (.there .here))).isOk = true := by decide +kernel
 
 end Sonatina.Checks.Spill

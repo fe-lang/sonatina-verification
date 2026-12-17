@@ -77,11 +77,11 @@ def aborting {op : L.Eff A .zero} {k : Consumer L .zero D Δ} (arg : Feed ops p 
         intro _ _ _ _ placed _ _
         exact sound cd x pre step ok ref _ (heightLen hf (w.split ρ).2) placed⟩
 
-def joinCut {d : Command L (A :: D) Γ} {k : Consumer L A D Δ} (w : Cover Γ Δ Θ)
+def joinCut (path : Trail) {d : Command L (A :: D) Γ} {k : Consumer L A D Δ} (w : Cover Γ Δ Θ)
     (x : Lowered rt ops (.push Δ ex) d) (c : Taken rt ops ex k) :
-    Option (Lowered rt ops ex (.join d w k)) := do
-  let split ← divide w h
-  let y ← connect x.block c.block
+    Checked (Lowered rt ops ex (.join d w k)) := do
+  let split ← checked path .stackReach (divide w h)
+  let y ← checked path .exitHeightMismatch (connect x.block c.block)
   return ⟨y.val.before split.code split.gas, by
     intro F hf ρ sent Q tot v
     refine Implements.prepend ?_ (fun cd => split.sound cd hf ρ)
@@ -90,6 +90,24 @@ def joinCut {d : Command L (A :: D) Γ} {k : Consumer L A D Δ} (w : Cover Γ Δ
       exact Implements.bind (f := k.eval (ElgotModel.rel rt.machine ops) (w.split ρ).2)
         (ρ := (w.split ρ).2) hf (x.sound (heightLen hf _) _ first)
         (fun a mid path => c.sound hf _ a (next a mid (first.run rt.ev path))) y.property⟩
+
+/-- The stack simulation chooses the final world before quantifying over
+placements. Even a block that cannot be assembled must therefore rule out
+the head at the source when no handler implementation is available. -/
+def bypassJoin {d : Command L (A :: D) Γ} {k : Consumer L A D Δ} (w : Cover Γ Δ Θ)
+    (x : Lowered rt ops (.push Δ ex) d) (y : {y // Bypasses x.block y})
+    (dead : ∀ {ρ : Env V Γ} {s t : R} {v : Val V A},
+      d.eval (ElgotModel.rel rt.machine ops) ρ s (.inr (.inl v,t)) → False) :
+    Option (Lowered rt ops ex (.join d w k)) := do
+  let split ← divide w h
+  return ⟨y.val.before split.code split.gas, by
+    intro F hf ρ sent Q tot v
+    refine Implements.prepend ?_ (fun cd => split.sound cd hf ρ)
+    cases v with
+    | join _ first _ =>
+      exact Implements.bind (f := k.eval (ElgotModel.rel rt.machine ops) (w.split ρ).2)
+        (ρ := (w.split ρ).2) hf (x.sound (heightLen hf _) _ first)
+        (fun _ _ path => False.elim (dead path)) (Bypasses.links (x := x.block) (y := y.val) y.property ⟨[],none,.stop,none⟩)⟩
 
 /-- The capture segment remains pinned below the state. Re-entry supplies
 a fresh occurrence of each captured value to the Cartesian loop body. -/
@@ -105,15 +123,15 @@ private theorem capture {F : List Nat} (hf : F.length = h)
   rw [cat, cat (enc A a) (stack ρ) (stack ρ ++ F)] at run
   exact @run
 
-def iterate {k : Consumer L A (A :: D) Δ} (arg : Feed ops p w h)
-    (c : Taken rt ops (.push Δ ex) k) : Option (Lowered rt ops ex (.loop p w k)) := by
+def iterate (path : Trail) {k : Consumer L A (A :: D) Δ} (arg : Feed ops p w h)
+    (c : Taken rt ops (.push Δ ex) k) : Checked (Lowered rt ops ex (.loop p w k)) := by
   rcases c with ⟨⟨live,fall,body,gas⟩, step⟩
   cases fall with
-  | some => exact none
+  | some => exact .error ⟨path.reverse,.exitHeightMismatch⟩
   | none =>
-    refine (divide (.left (x := A) (Cover.diag Δ)) h).bind ?_
+    refine (checked path .stackReach (divide (.left (x := A) (Cover.diag Δ)) h)).bind ?_
     intro dup
-    refine (feedback (l := live) (dup.code.before body)).map ?_
+    refine (checked path .exitHeightMismatch (feedback (l := live) (dup.code.before body))).map ?_
     rintro ⟨t,head,link⟩
     refine ⟨Block.before arg.code arg.gas ⟨t,none,head,none⟩,?_⟩
     intro F hf ρ sent Q tot v

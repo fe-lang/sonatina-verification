@@ -13,16 +13,17 @@ open Sonatina.Driver
 at most two addends and its cost counts the occupied operand slots. -/
 def target : Target (List Nat) Nat Nat where
   Lowered xs := {n : Nat // xs.sum = n}
-  lower xs := if xs.isEmpty then none else some ⟨xs.sum, rfl⟩
-  finish {xs} p := if xs.length ≤ 2 then some p.val else none
+  Err := Unit
+  lower xs := if xs.isEmpty then .error () else .ok ⟨xs.sum, rfl⟩
+  finish {xs} p := if xs.length ≤ 2 then .ok p.val else .error ()
   measure {xs} _ _ := xs.length
 
 def tests : Contextual.Tests (List Nat) Nat :=
   .ofEq Nat fun arg xs => arg + xs.sum
 
-def base := (target.prepare [3, 4]).get (by decide +kernel)
+def base := (target.prepare [3, 4]).toOption.get (by decide +kernel)
 
-def pool := (target.admit tests base.property ⟨[7], fun _ => rfl⟩).toList
+def pool := (target.admit tests base.property ⟨[7], fun _ => rfl⟩).toOption.toList
 
 theorem selected :
     let winner := (Candidate.choose (fun a => a.metrics) pool).winner.term
@@ -31,17 +32,17 @@ theorem selected :
 
 theorem emitted (cost : Artifact target → Nat) :
     let winner := (Candidate.choose cost pool).winner.term
-    target.emit winner.source = some winner.code :=
+    target.emit winner.source = .ok winner.code :=
   (Candidate.choose cost pool).winner.term.ready
 
-theorem emptyFails : (target.prepare []).isSome = false := rfl
+theorem emptyFails : (target.prepare []).isOk = false := rfl
 
 theorem tooWide :
-    (target.admit tests base.property ⟨[2, 3, 2], fun _ => rfl⟩).isSome = false := rfl
+    (target.admit tests base.property ⟨[2, 3, 2], fun _ => rfl⟩).isOk = false := rfl
 
 theorem excluded (cost : Artifact target → Nat)
     (others : List (Eligible tests base.val)) :
     (Candidate.choose cost others).winner.term.source ≠ [2, 3, 2] :=
-  failedUnselectable others cost _ rfl
+  failedUnselectable others cost _ (err := ()) rfl
 
 end Sonatina.Checks.Driver

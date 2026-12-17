@@ -59,11 +59,11 @@ private def programs : IO Unit := do
       fun a => a.bytes + 8 * a.peak, Sharing.bytes] do
     output (some (Sharing.compile cost))
   for d in [Storage.original, Storage.eliminated] do
-    output (Storage.emit d)
+    output (Storage.emit d).toOption
   for d in [Triangle.original, Triangle.unrolled] do
     output (Triangle.emit d)
   output (some StorageLoop.loopCode)
-  output ((StorageLoop.prepare StorageLoop.unrolled).map fun p => p.val.code)
+  output ((StorageLoop.prepare StorageLoop.unrolled).toOption.map fun p => p.val.code)
   for code in [StorageLoop.rollbackCode, StorageLoop.deadCode, StorageLoop.unsafeCode] do
     output (some code)
   transfer
@@ -130,7 +130,7 @@ private def guards : IO Unit := do
   let st := fun q : Nat => if q == 0 then 13 else 37
   let base := Storage.first
   let alt := Storage.guardArtifact
-  let others := (Storage.admit Storage.firstSource Storage.deletion).toList
+  let others := (Storage.admit Storage.firstSource Storage.deletion).toOption.toList
   let gas : Storage.Artifact → Nat := fun d => d.gas
   let host := (Storage.select gas).winner.term
   for a in [base,host] do
@@ -178,7 +178,7 @@ private def sharing : IO Unit := do
     let g := Discover.greedy Sharing.target.asTarget Sharing.tests cost Sharing.baseline Sharing.sites 3
     let j := Sharing.select cost
     let dfs := Discover.exhaustive Sharing.tests Sharing.unshared Sharing.sites
-    let x := Candidate.choose cost (dfs.filterMap (Sharing.admit Sharing.baselineSource))
+    let x := Candidate.choose cost (dfs.filterMap fun c => (Sharing.admit Sharing.baselineSource c).toOption)
     unless Sharing.feasible.length == 3 && g.term.bytes == want && j.winner.term.bytes == want &&
         x.winner.term.bytes == want do throw (IO.userError "incorrect discovered fork")
     IO.println s!"fork winner={want}B greedy/joint/exhaustive={cost g.term}"
@@ -203,7 +203,7 @@ private def pressure (a b : Nat) (limits : List Nat) : IO Unit := do
   let moves := schedule n a b limits
   let T := (target n).asTarget
   let obs := tests n
-  let some base := T.prepare x | throw (IO.userError "pressure baseline failed")
+  let .ok base := T.prepare x | throw (IO.userError "pressure baseline failed")
   let pool := Discover.prepare T obs base.val (Discover.joint obs base.val.source moves)
   let all := base.val :: pool.map (·.term)
   let budget := all.length - 1
@@ -219,17 +219,17 @@ private def pressure (a b : Nat) (limits : List Nat) : IO Unit := do
      ("2*bytes+gas",fun d => 2*d.bytes + actual d)]
   -- Isolate lowering, checked assembly and measurement from search and execution.
   let _ ← time "all preparations" (fun (inputs : List (Config n)) => do
-    let results ← inputs.mapM (fun x => (T.prepare x).map Subtype.val)
+    let results ← inputs.mapM (fun x => (T.prepare x).toOption.map Subtype.val)
     return (results.map (fun y => y.bytes)).foldl Nat.add 0) (all.map (·.source))
   for (name,cost) in costs do
     let greedy ← time s!"{name} greedy" (fun x => do
-      let p ← T.prepare x
+      let p ← (T.prepare x).toOption
       return cost (Discover.greedy T obs cost p.val moves budget).term) x
     let joint ← time s!"{name} joint" (fun x => do
-      let p ← T.prepare x
+      let p ← (T.prepare x).toOption
       return cost (Discover.select T obs cost p.val moves budget).winner.term) x
     let oracle ← time s!"{name} exhaustive" (fun x => do
-      let p ← T.prepare x
+      let p ← (T.prepare x).toOption
       let ys := Discover.prepare T obs p.val (Discover.exhaustive obs p.val.source moves)
       return cost (Candidate.choose cost ys).winner.term) x
     unless joint == oracle && joint ≤ greedy do throw (IO.userError "incorrect joint minimum")
@@ -237,7 +237,7 @@ private def pressure (a b : Nat) (limits : List Nat) : IO Unit := do
       -- Both policies now try exactly two new lowerings. The breadth-first
       -- policy sees the two individual edits and cannot test their composition.
       let capped ← time s!"{name} joint cap=2" (fun x => do
-        let p ← T.prepare x
+        let p ← (T.prepare x).toOption
         return cost (Discover.select T obs cost p.val moves 2).winner.term) x
       let localCost := cost (Discover.greedy T obs cost base.val moves 2).term
       unless localCost == greedy && joint ≤ capped do throw (IO.userError "incorrect budget")

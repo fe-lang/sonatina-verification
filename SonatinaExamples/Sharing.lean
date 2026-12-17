@@ -158,7 +158,7 @@ def compilePure : Lower.PureCompiler (L := L) ops
 
 /-- A one-byte immediate suffices for this candidate pool. -/
 def lower (d : Term) :=
-  Lower.compilePureSpilling (L := L) (ops := ops) compilePure 14 byte Lower.wordFlag d.val
+  Lower.compilePureSpillingExcept (L := L) (ops := ops) compilePure 14 byte Lower.wordFlag d.val
     (d.val.straightOf noEff d.property)
 
 def target : Typed.Driver.Target Term Nat where
@@ -175,7 +175,7 @@ abbrev bytes (a : Artifact) := a.bytes
 abbrev peak (a : Artifact) := a.peak
 abbrev worst (a : Artifact) := a.gas
 
-private def prepared := (prepare unshared).get (by decide +kernel)
+private def prepared := (prepare unshared).toOption.get (by decide +kernel)
 
 def baseline : Artifact := prepared.val
 
@@ -187,17 +187,17 @@ abbrev Eligible := Typed.Driver.Eligible tests baseline
 abbrev admit {base : Artifact} {d : Term} (h : base.source = d) := target.admit tests h
 
 /-- Every cost policy sees the same assembled alternatives and source. -/
-def feasible : List Eligible := alternatives.filterMap (admit baselineSource)
+def feasible : List Eligible := alternatives.filterMap fun c => (admit baselineSource c).toOption
 
 def select (cost : Artifact → Nat) := Candidate.choose cost feasible
 
 def compile (cost : Artifact → Nat) : List Opcode := (select cost).winner.term.code
 
 theorem emitsSelected (cost : Artifact → Nat) :
-    emit (select cost).winner.term.source = some (compile cost) :=
+    emit (select cost).winner.term.source = .ok (compile cost) :=
   (select cost).winner.term.ready
 
-theorem failedUnselectable (cost : Artifact → Nat) (d : Term) (h : emit d = none) :
+theorem failedUnselectable (cost : Artifact → Nat) (d : Term) {err : Diagnostic} (h : emit d = .error err) :
     (select cost).winner.term.source ≠ d :=
   Driver.failedUnselectable feasible cost d h
 

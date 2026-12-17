@@ -49,7 +49,7 @@ set_option backward.match.sparseCases false in
 /-- Measure assembled opcodes and actual machine charges independently of
 the lowering bound. The final three entries count reads and writes, then gas. -/
 private def metrics (d : Program) := do
-  let a ← prepare d
+  let a ← (prepare d).toOption
   let out ← Machine.run sample.cd a.val.code a.val.code.length (entry state)
   let .returned _ _ [] := out.2 | none
   let reads := a.val.code.filter fun op => match op with | Opcode.sload => true | _ => false
@@ -77,7 +77,7 @@ theorem keepSource : (select (fun _ => 0)).winner.term.source.val = original := 
 set_option backward.match.sparseCases false in
 /-- Gas, returned words, two owned slots, and one retained slot. -/
 private def path (cd : CallData) (d : Term) := do
-  let code ← emit d
+  let code ← (emit d).toOption
   let execution ← Machine.run cd code code.length (entry state)
   let .returned data st [] := execution.2 | none
   return (execution.1, data, st 0, st 1, st 2)
@@ -116,7 +116,7 @@ private theorem chosenRun :
 
 /-- Vary the admission while keeping the complete EVM run fixed. -/
 def actualReceipt (ticket : Nat) : Receipt (admission ticket) 37 :=
-  receipt (admit firstSource deletion).toList (fun a => a.gas) sample (admission ticket) state initial chosenRun
+  receipt (admit firstSource deletion).toOption.toList (fun a => a.gas) sample (admission ticket) state initial chosenRun
 
 /-- The same postcondition admits a different ticket. Only executing
 the verification determines which one is paid. -/
@@ -125,7 +125,7 @@ theorem otherTicket (ticket : Nat) :
   ⟨{ actualReceipt ticket with ticket := ticket + 1 }, Nat.succ_ne_self _⟩
 
 theorem paid (ticket : Nat) : (actualReceipt ticket).ticket = ticket :=
-  receiptTicket (admit firstSource deletion).toList (fun a => a.gas) sample (admission ticket) state initial chosenRun
+  receiptTicket (admit firstSource deletion).toOption.toList (fun a => a.gas) sample (admission ticket) state initial chosenRun
 
 /-- In this command one input supplies both store operands and stays
 live across the store. Storing the same payload exercises both DUPs. -/
@@ -141,7 +141,7 @@ private def resumed : Term :=
     (.muTilde (.perform .load .var (.left .nil) (.covar .here))), trivial, trivial⟩
 
 theorem sharedKeyValue :
-    emit shared = some [.push0, .calldataload, .dup ⟨0, by decide⟩, .dup ⟨1, by decide⟩, .sstore,
+    (emit shared).toOption = some [.push0, .calldataload, .dup ⟨0, by decide⟩, .dup ⟨1, by decide⟩, .sstore,
       .push0, .mstore, .push ⟨0, by decide⟩ 32, .push0, .ret] := by decide +kernel
 
 theorem writeThenRead :
@@ -157,7 +157,7 @@ private def branched : Term :=
 private def third : Candidate tests baseline :=
   ⟨⟨branched, fun x a => baseline.property x a⟩, fun _ => rfl⟩
 
-private def expanded := [deletion, third].filterMap (admit firstSource)
+private def expanded := [deletion, third].filterMap fun c => (admit firstSource c).toOption
 
 /-- Force the larger, branching alternative to exercise its access proof. -/
 private def favorBranch (c : Artifact) := if 23 < c.bytes then 0 else 1
@@ -215,8 +215,8 @@ theorem hiddenRead :
 theorem hiddenWrite :
     path sample.cd flipRestore = some (90555, beBytes 32 37, 0, wordMod + 37, 19) := by decide +kernel
 
-private def confined (d : Term) (ok : (emit d).isSome) : Prop :=
-  let code := (emit d).get ok
+private def confined (d : Term) (ok : (emit d).toOption.isSome) : Prop :=
+  let code := (emit d).toOption.get ok
   Machine.Confined sample.cd code (allowed sample) code.length (entry state)
 
 theorem forbiddenAtMachine :
@@ -229,16 +229,9 @@ private def unusedJoin : Term :=
 private def unused : Candidate tests baseline :=
   ⟨⟨unusedJoin, fun x a => baseline.property x a⟩, fun _ => rfl⟩
 
-theorem unusedNoCost (cost : Artifact → Nat) :
-    (admit firstSource unused).map (fun c => cost c.term) = none := (rfl)
-
-theorem unusedExcluded (cost : Artifact → Nat) :
-    (Candidate.choose cost ([unused, deletion].filterMap (admit firstSource))).winner.term.source.val ≠
-      unusedJoin := by
-  intro h
-  have ok := ready (Candidate.choose cost ([unused, deletion].filterMap (admit firstSource))).winner.term
-  rw [h] at ok
-  exact nomatch (show emit unusedJoin = none by decide +kernel).symm.trans ok
+theorem unusedAccepted :
+    (admit firstSource unused).toOption.map (fun c => c.term.code) = some first.code :=
+  by decide +kernel
 
 private def padded : Nat → Command L [T] [T,T,T]
   | 0 => body .here
@@ -253,7 +246,9 @@ private def far : Term :=
 private def overflow : Candidate tests baseline :=
   ⟨⟨far, fun x a => baseline.property x a⟩, fun _ => rfl⟩
 
-theorem widthRejected : (lower far).isSome = true ∧ admit firstSource overflow = none := by decide +kernel
+theorem widthRejected : (lower far).isSome = true ∧
+    admit firstSource overflow = .error ⟨[], .jumpWidthOverflow⟩ :=
+  ⟨by decide +kernel, Driver.rejected (by decide +kernel)⟩
 
 theorem widthWidened :
     ((lowerWith ⟨1, by decide⟩ far).bind (fun p => Typed.assemble p.fragment)).isSome = true := by decide +kernel

@@ -32,7 +32,7 @@ theorem Implements.bind {d : Relational.Comp R E (ExitVal V (A :: D))}
     refine ⟨dst, ch, ?_⟩
     intro a code pc stop p hits adj
     obtain ⟨b, _, l, hl, eq, le, _⟩ := glue p hits adj
-    exact Finishes.weaken (first (pushTarget b a) l hl (fun _ => eq)) le
+    exact Finishes.weaken (first (pushTarget b a) l hl eq) le
   | inr v =>
     obtain ⟨item, mid⟩ := v
     obtain ⟨m, ch, first⟩ := x (data := data) path ref True.intro
@@ -42,7 +42,7 @@ theorem Implements.bind {d : Relational.Comp R E (ExitVal V (A :: D))}
       refine ⟨m, ch, ?_⟩
       intro a code pc stop p hits adj
       obtain ⟨b, _, l, hl, eq, le, _⟩ := glue p hits adj
-      have done := first (pushTarget b a) l hl (fun _ => eq)
+      have done := first (pushTarget b a) l hl eq
       change Finishes _ _ _ _ _ (ex.exit ((stack ρ ++ F).drop (ctxWidth Δ)) a z) _ at done
       rw [dropStack] at done
       exact done.weaken le
@@ -50,10 +50,10 @@ theorem Implements.bind {d : Relational.Comp R E (ExitVal V (A :: D))}
       obtain ⟨dst, finish, done⟩ := handler v mid path rest ch.1 ok
       refine ⟨dst, changes.trans ch.2 finish, ?_⟩
       intro a code pc stop p hits adj
-      obtain ⟨b, _, l, hl, eq, _, _, handlerAt, hr, ha, resume⟩ := glue p hits adj
-      obtain ⟨g, le, run⟩ := first (pushTarget b a) l hl (fun _ => eq)
+      obtain ⟨b, _, l, hl, eq, _, live⟩ := glue p hits adj
+      obtain ⟨g, le, run⟩ := first (pushTarget b a) l hl eq
       change Machine.ReachesIn _ _ _ _ _ ⟨b.2, enc A v ++ (stack ρ ++ F), m⟩ at run
-      rw [eq] at run
+      obtain ⟨_, handlerAt, hr, ha, resume⟩ := live (reachedPC l run)
       obtain ⟨_, done', lift⟩ := resume (pushed (encLength A v) (heightLen hf ρ)) le
         (Block.Valid.mono (done a) (rt.allowedMono ch.2) handlerAt hr ha)
       obtain ⟨a', le', last⟩ := done'
@@ -63,6 +63,7 @@ theorem Implements.bind {d : Relational.Comp R E (ExitVal V (A :: D))}
       · exact run.ends last
       · exact run.trans last
       · exact run.ends last
+      · exact fun k hit => run.trans (last k hit)
 
 def Feedback {l t : List (Option Nat)}
     (body : Fragment n none ⟨[], ports l⟩) (head : Fragment n none ⟨[], ports t⟩) : Prop :=

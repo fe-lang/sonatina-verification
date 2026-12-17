@@ -36,16 +36,22 @@ theorem Program.sound {answer : CallData → Nat} (p : Program answer)
 
 /-- Keep an acyclic certificate only when all primitives provide a finite
 budget. The same fragment supports both relational and free execution. -/
+def compileStateExcept (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler rt)
+    (width : Fin 32) (input : Input Γ) {a : L.Base} (d : Command L [.base a] Γ)
+    (_ha : d.isAcyclic) :
+    Checked ((p : StateProgram rt ops input d) × {b : Nat // p.gas = some b}) := do
+  let p ← compileRelExcept compiler effects width input d
+  match eq : p.gas with
+  | none => .error ⟨[],.unboundedGas⟩
+  | some bound => .ok ⟨p, bound, eq⟩
+
 def compileState (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler rt)
     (width : Fin 32) (input : Input Γ) {a : L.Base} (d : Command L [.base a] Γ)
     (_ha : d.isAcyclic) :
-    Option ((p : StateProgram rt ops input d) × {b : Nat // p.gas = some b}) := do
-  let p ← compileRel compiler effects width input d
-  match eq : p.gas with
-  | none => none
-  | some bound => some ⟨p, bound, eq⟩
+    Option ((p : StateProgram rt ops input d) × {b : Nat // p.gas = some b}) :=
+  (compileStateExcept compiler effects width input d _ha).toOption
 
-private def silent (L : Sig) : Runtime L Unit Unit where
+def silent (L : Sig) : Runtime L Unit Unit where
   machine := fun _ => .inl ()
   spec := Container.DepPoly.trivial.{_,_,0,0} _
   ev := fun _ _ => ⟨⟩
@@ -75,24 +81,35 @@ private def pureProgram (input : Input Γ) {a : L.Base} (d : Command L [.base a]
 
 /-- An acyclic pure command executes without accessing storage or emitting
 logs. Every supported primitive preserves the caller's world exactly. -/
-def compileWith (compiler : PureCompiler (L := L) ops) (width : Fin 32) (input : Input Γ)
+def compileWithExcept (compiler : PureCompiler (L := L) ops) (width : Fin 32) (input : Input Γ)
     {a : L.Base} (d : Command L [.base a] Γ) (hd : d.isStraight) :
-    Option (Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd)))) := do
-  let ⟨p, bound, eq⟩ ← compileState (rt := silent L) compiler (fun _ _ => none)
+    Checked (Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd)))) := do
+  let ⟨p, bound, eq⟩ ← compileStateExcept (rt := silent L) compiler (fun _ _ => none)
     width input d (d.acyclicOfStraight hd)
   return pureProgram input d hd p bound eq
 
+def compileWith (compiler : PureCompiler (L := L) ops) (width : Fin 32) (input : Input Γ)
+    {a : L.Base} (d : Command L [.base a] Γ) (hd : d.isStraight) :
+    Option (Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd)))) :=
+  (compileWithExcept compiler width input d hd).toOption
+
 /-- Lower the same pure command under a stack residency policy. Spilling
 may use compiler-owned memory while storage and logs remain untouched. -/
+def compilePureSpillingExcept (compiler : PureCompiler (L := L) ops) (stackLimit : Nat)
+    (width : Fin 32) (input : Input Γ)
+    {a : L.Base} (d : Command L [.base a] Γ) (hd : d.isStraight) :
+    Checked (Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd)))) := do
+  let safe : SpillSafe (silent L) 64 := ⟨fun ref st logs _ => ⟨ref,st,logs⟩⟩
+  let p ← compileSpillingExcept (rt := silent L) compiler (fun _ _ => none) safe stackLimit width input d
+  match eq : p.gas with
+  | some bound => .ok (pureProgram input d hd p bound eq)
+  | none => .error ⟨[],.unboundedGas⟩
+
 def compilePureSpilling (compiler : PureCompiler (L := L) ops) (stackLimit : Nat)
     (width : Fin 32) (input : Input Γ)
     {a : L.Base} (d : Command L [.base a] Γ) (hd : d.isStraight) :
-    Option (Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd)))) := do
-  let safe : SpillSafe (silent L) 64 := ⟨fun ref st logs _ => ⟨ref,st,logs⟩⟩
-  let p ← compileSpilling (rt := silent L) compiler (fun _ _ => none) safe stackLimit width input d
-  match eq : p.gas with
-  | some bound => some (pureProgram input d hd p bound eq)
-  | none => none
+    Option (Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd)))) :=
+  (compilePureSpillingExcept compiler stackLimit width input d hd).toOption
 
 /-- End-to-end elimination rule for partial lowering and assembly. The
 bound comes from the very program whose emission succeeded. -/

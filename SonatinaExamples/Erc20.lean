@@ -130,11 +130,11 @@ abbrev Term := Command L Done []
 
 def target : Typed.Driver.Target Term (Option Nat) where
   Lowered d := Lower.StateProgram.{0,0,0,0,0,0} runtime ops .empty d
-  lower d := Lower.compileRel compilePure compileEffect ⟨1,by decide⟩ .empty d
+  lower d := Lower.compileRelExcept compilePure compileEffect ⟨1,by decide⟩ .empty d
   fragment p := p.fragment
   gas p := p.gas
 
-def program := (target.prepare transfer).get (by decide +kernel)
+def program := (target.prepare transfer).toOption.get (by decide +kernel)
 def code := program.val.code
 def gas := program.val.gas
 def peak := program.val.peak

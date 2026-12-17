@@ -6,15 +6,15 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ## Scoreboard
 
-**Base** M6-4 B1 (`c0309a1`). The scoreboard includes the [M6-4 B2 working tree](../architecture/verification.md#which-encoded-programs-refine-a-cancun-frame).
+**Base** M6-4 B2 (`630615e`). The scoreboard includes the [M6-5 (post-630615e)](../architecture/verification.md#how-do-internal-calls-return).
 
 | Severity | Total | Closed | Partial | Open / Planned / Deferred |
 |---|---:|---:|---:|---:|
 | **P0** | 3 | **3** | 0 | 0 |
-| **P1** | 12 | **10** | 0 | 2 |
-| **P2** | 30 | **21** | 2 | 7 |
+| **P1** | 12 | **11** | 0 | 1 |
+| **P2** | 30 | **22** | 2 | 6 |
 | **P3** | 14 | **3** | 5 | 6 |
-| **Total** | **59** | **37** | **7** | **15** |
+| **Total** | **59** | **39** | **7** | **13** |
 
 - **Pre-Milestone VI blockers:** **22 / 22 closed** (3/3 P0, 6/6 P1, 13/13 P2) + ERC-20 `transfer` exit test passed (`a008046`).
 - **Completed remediation waves:**
@@ -27,7 +27,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
   - **Front 1 — Backend spilling & placement (`P1-04`):** [Verified stack and memory placement](../architecture/verification.md#where-do-live-values-go-beyond-dup16) stays inside the EVM backend.
   - **Front 2 — Forward-only `EvmBridge` (`P2-05`, `P3-11`, `P3-12`):** Forward simulation from `Backend.Evm` (`Machine.EndsIn`, `World`, `Outcome`) to pinned Cancun `EVMLean` (`Ethereum.EVM.Ξ`), isolated inside `EvmBridge`.
   - **Front 3 — Bounded VSDG discovery + `Sonatina.Driver` + dialect slices (`P2-09`, `P2-28`, `P3-06`):** The [shared driver](../../Sonatina/Driver.lean) and [dialect coproducts](../../Sonatina/Dialects/Compose.lean) support preparation and dispatch. The [bounded comparison](../../ROADMAP.md#3-test-the-sequentialization-hypothesis) exercises source retention and placement under a lowering budget.
-  - **Front 4 — Calls (`P1-10`), diagnostics (`P2-01`), and first frontends (`Stele` → `Fe`, `P3-08`):** Target-independent calls, structured `Except Reject` diagnostics, shared `Sonatina.Frontend` co-de Bruijn elaboration helpers, and API extraction checkpoints.
+  - **Front 4 — Calls and diagnostics.** [Internal calls](../architecture/verification.md#how-do-internal-calls-return) and [structured rejection](../../Sonatina/Driver.lean) cover `P1-10` and `P2-01`. Frontend elaboration for Stele and Fe remains under `P3-08`.
 
 ---
 
@@ -41,7 +41,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ---
 
-## P1 — Architectural & Scalability Blockers (10 / 12 Closed)
+## P1 — Architectural & Scalability Blockers (11 / 12 Closed)
 
 | ID | Summary | Timing | Status | Commit / Target | Verified Evidence / Remaining Scope |
 |---|---|---|---|---|---|
@@ -54,17 +54,17 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P1-07** | Θ(width²) simultaneous substitution (`Sub.divide`) | VI+ | **Closed** | `5dc5919` | `Sub.divide` deleted; McBride §9 `HSub` + `HSub.guard` + `hsub{P,K,C}_sound` in [Sequent.lean](../../Sonatina/Sequent.lean); 512-binder 181.35 s → 459 ns (159M → 3 allocs), 4k cuts 183 ms → 0.222 ms (824×). |
 | **P1-08** | Rewrite laws hold at root only (no one-hole frames) | VI+ | **Closed** | `c22111e` | [Context.lean](../../Sonatina/Sequent/Context.lean) defines `Judgment`, all 10 `Frame` positions, `Context.{comp,plug,plugThinned,plugThinnedCongr,plugCongr}`; [Checks/Context.lean](../../Sonatina/Checks/Context.lean) lifts 5 laws under nested frames + `rfl` support-tightening regressions. |
 | **P1-09** | Loop clients need hand-built total runs & total `observe` | VI+ | **Closed** | `c22111e` | Unified `Bool`-indexed `Command.Verify` (`.loopCount`, `.total`, `twiceCount`) in [Verify.lean](../../Sonatina/Sequent/Verify.lean); relational [Contextual.lean](../../Sonatina/Core/Contextual.lean) (`Rel`, `Tests.ofEq`, `Tests.ofModel`); deleted `Program`/`rounds`/`path` across `Triangle`, `StorageLoop`, `Erc20` (−111 net lines); divergent `spin` candidate checked. |
-| **P1-10** | No call/return mechanism or shared subroutines | VI+ | **Planned** | Milestone VI Front 4 | Target-independent callee table / request interface with Elgot semantics + `DepPoly` contracts; dynamic return jump in `Backend.Evm`. |
+| **P1-10** | Typed calls and shared return addresses | VI+ | **Closed** | M6-5 | [`CallTable`](../../Sonatina/Dialects/Calls.lean) interprets verified bodies. [`Calls.runSite`](../../Backend/Evm/Lower/Calls.lean) proves entry and resumption. [Unequal depths](../../Backend/Evm/Checks/Calls/Depth.lean), [framed writes](../../Backend/Evm/Checks/Calls.lean) and [Cancun execution](../../EvmBridge/Checks/Calls.lean) exercise shared code. |
 | **P1-11** | `.get (by rfl)` & `admit` elaborator cliffs above current sizes | Before | **Closed** | `62b91a6`, `a008046` | Switched to `.get (by decide +kernel)` and generic [`Driver.Target.admit`](../../Sonatina/Driver.lean). |
 | **P1-12** | Expensive kernel evaluation on long closed programs (`Machine.run` O(N²)) | VI+ | **Open** | Milestone VI+ | Suffix-carrying `Machine.run` + block-by-block kernel composition when closed multi-KB checks are needed. |
 
 ---
 
-## P2 — Redundancy, Hygiene & Ad-Hoc Constructions (21 / 30 Closed, 2 Partial)
+## P2 — Redundancy, Hygiene & Ad-Hoc Constructions (22 / 30 Closed, 2 Partial)
 
 | ID | Summary | Timing | Status | Commit / Target | Verified Evidence / Remaining Scope |
 |---|---|---|---|---|---|
-| **P2-01** | Every lowering/assembly rejection is opaque `none`; unused join fails | VI+ | **Open** | Milestone VI Front 4 | Move `Option` → `Except Reject` with target-independent subterm locus + target reason; drop unused join handlers. |
+| **P2-01** | Lowering diagnostics and unused handlers | VI+ | **Closed** | M6-5 | [`Driver.Reject`](../../Sonatina/Driver.lean) pairs a path with a target reason. [`Sharing.unusedErased`](../../SonatinaExamples/Checks/Sharing.lean) preserves baseline bytes. [`Spill.liveUnsupported`](../../Backend/Evm/Checks/Spill.lean) distinguishes the live handler from its [dead counterpart](../../Backend/Evm/Checks/Spill.lean). |
 | **P2-02** | Plain opcodes duplicated in 13 sites; 5 opcodes lack `Fragment` | Before | **Closed** | `a8966ba` | [EvmCode.lean](../../Backend/Evm/EvmCode.lean) `PlainOp.table`, `Opcode.plain`, `Fragment.plain`, `Runs.plain`; `DIV`/`MOD`/`GT`/`CALLER`/`CALLVALUE`/`CALLDATASIZE` emittable. |
 | **P2-03** | No bytecode decoder or byte-level `JUMPDEST` agreement theorem | Before | **Closed** | `62b91a6`, `a8966ba` | `decodeAt`, `decode_encode`, `scan`, `scan_encode`, `jumpTarget_iff_scan` in [EvmCode.lean](../../Backend/Evm/EvmCode.lean) over full `Opcode` set. |
 | **P2-04** | Raw `Nat` stack words with no exported entry-state range corollary | Before | **Closed** | `62b91a6`, `a8966ba` | `Machine.Ranged`, `entry_range`, `entry_words` in [EvmMachine.lean](../../Backend/Evm/EvmMachine.lean) (no `storage_lt` hypothesis). |
@@ -111,7 +111,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P3-08** | Authoring & ABI (named syntax, mapping pattern, init code, payload sums, reply-or-stop) | **Partial** | `a008046` + M6 Front 4 | Payload sums & mapping-slot `Refines` pattern (`Erc20`) landed; shared `Sonatina.Frontend` elaboration helpers, deployment code, and reply-or-stop requests remain for Front 4. |
 | **P3-09** | Peephole codegen (`SWAP1 SWAP1`, pre-`REVERT` pops, double `JUMPDEST`, per-label width) | **Open** | Milestone VI+ | Peephole laws after spilling/placement lands. |
 | **P3-10** | EIP-170 24,576-byte code-size limit in `assemble` | **Open** | Backlog (VI+) | One check in `assemble`. |
-| **P3-11** | Duplicate jump steps and legacy bridge helpers | **Partial** | M6-4 B2 | The bridge uses [`StateRel`](../../EvmBridge/State.lean) with [`Machine.Ranged`](../../Backend/Evm/EvmMachine.lean). [`WellFormed.step`](../../Backend/Evm/EvmMachine.lean) has a [regression client](../../Backend/Evm/Checks/EvmMachine.lean) for the stronger storage invariant. [`assemble_jump`](../../Backend/Evm/Typed.lean) and [`assemble_jumpi`](../../Backend/Evm/Typed.lean) expose public two-step guarantees from assembly. Consolidating their proofs with placement lemmas remains open. |
+| **P3-11** | Duplicate jump steps and legacy bridge helpers | **Partial** | M6-4 B2 | The bridge uses [`StateRel`](../../EvmBridge/State.lean) with [`Machine.Ranged`](../../Backend/Evm/EvmMachine.lean). [`WellFormed.step`](../../Backend/Evm/EvmMachine.lean) has a [regression client](../../Backend/Evm/Checks/EvmMachine.lean) for the stronger storage invariant. [`assemble_jump`](../../Backend/Evm/Typed.lean) and [`assemble_jumpi`](../../Backend/Evm/Typed.lean) expose two-step guarantees for direct jumps and conditional jumps. Dynamic returns use [`Placed.runJumpDyn`](../../Backend/Evm/Steps.lean). Consolidating their proofs with placement lemmas remains open. |
 | **P3-12** | Word range, calldata, owner presence and storage gas | **Closed** | M6-4 B2 | [`decode_offset`](../../EvmBridge/Code.lean) handles truncated PUSH arguments. [`calldata_word`](../../EvmBridge/Call.lean) covers padded reads. [`StorageRel`](../../EvmBridge/FullState.lean) requires the owner and compares normalized words. [`sstore_sim`](../../EvmBridge/Storage.lean) covers the stipend check. Bitwise AND, OR and XOR are outside the emitted opcode language. |
 | **P3-13** | Gate polish (ambiguous doc suffixes, root policy table, native build) | **Closed** | `62b91a6` | Ambiguous doc suffixes rejected, root policy table unified, native driver compiled & executed in [verify.py](../../scripts/verify.py). |
 | **P3-14** | Host-stack recursion (`outer`/`unite`/evaluators), check critical path, 25-arm eq lemmas | **Open** | Backlog (VI+) | Trampoline on demand when a client hits depth limits. |
@@ -132,4 +132,5 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | 2026-12-16 | `a3abebe` | M6-2 | Closed `P1-04`. [Placement checks](../../ROADMAP.md#milestone-vi-front-1--evm-placement-m6-2) cover wide environments, masked tensors, captured branches and loops, a framed store and two policies. All 14 byte streams match `7c52b3f`. |
 | 2026-12-17 | `050dd9c` | M6-3 | Closed `P2-09`, `P2-28` and `P3-06`. [Bounded discovery](../../ROADMAP.md#3-test-the-sequentialization-hypothesis), guarded deletion and per-slot collapse. All 14 baseline streams match. |
 | 2026-12-17 | `c0309a1` | M6-4 B1 | [Core frame refinement](../../EvmBridge/Bridge.lean) through serialized code, exact gas and return or revert bytes. P2-05, P3-11 and P3-12 remain partial. |
-| 2026-12-17 | M6-4 B2 (post-c0309a1) | M6-4 B2 | Closed `P2-05` and `P3-12`. [Forward frame refinement](../../EvmBridge/Full.lean) covers the full emitted set. `P3-11` retains only backend cleanup. |
+| 2026-12-17 | `630615e` | M6-4 B2 | Closed `P2-05` and `P3-12`. [Forward frame refinement](../../EvmBridge/Full.lean) covers the full emitted set. `P3-11` retains only backend cleanup. |
+| 2026-12-17 | M6-5 (post-630615e) | M6-5 | Closed `P1-10` and `P2-01` with typed internal calls, [shared subroutines](../../Backend/Evm/Lower/Calls.lean), [structured failures](../../Backend/Evm/Reject.lean) and unused-handler elimination. |

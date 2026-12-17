@@ -186,13 +186,13 @@ private def arm {k : Consumer L A D Γ} (x : Take rt ops ex n pl k)
     exact Runs.reindex (pop.sound cd (s := []) rfl (zlen _)
       ((encLength A a).trans (Nat.zero_add _).symm)) e rfl⟩
 
-def choice {pl : Slots Θ} {l : Consumer L A D Γ} {r : Consumer L B D Δ}
+def choice (path : Trail) {pl : Slots Θ} {l : Consumer L A D Γ} {r : Consumer L B D Δ}
     (w : Fin 32) (c : Cover Γ Δ Θ) (x : Take rt ops ex n (c.split pl).1 l)
     (y : Take rt ops ex n (c.split pl).2 r) :
-    Option (Take rt ops ex n pl (.caseSum l c r)) := do
-  let a ← arm x _ (maxL _ (width B))
-  let b ← arm y _ (maxR (width A) _)
-  let u ← unite a.block.live b.block.live
+    Checked (Take rt ops ex n pl (.caseSum l c r)) := do
+  let a ← checked (.caseLeft :: path) .stackReach (arm x _ (maxL _ (width B)))
+  let b ← checked (.caseRight :: path) .stackReach (arm y _ (maxR (width A) _))
+  let u ← checked path .exitHeightMismatch (unite a.block.live b.block.live)
   if eq : a.block.falls = none then
     return ⟨maxNat a.slots b.slots,Block.branch w a.block b.block eq u,by
       intro ρ v sent Q tot ver
@@ -218,6 +218,6 @@ def choice {pl : Slots Θ} {l : Consumer L A D Γ} {r : Consumer L B D Δ}
           exact (Nat.zero_add _).symm
         · rw [len,zlen,encLength,diffAdd (maxR _ _)]
           exact Nat.le_trans (Nat.le_of_eq (Nat.zero_add _).symm) right.entry⟩
-  else none
+  else .error ⟨path.reverse, .exitHeightMismatch⟩
 
 end Sonatina.Typed.Lower.Spill

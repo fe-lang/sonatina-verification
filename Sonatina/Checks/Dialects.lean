@@ -1,3 +1,4 @@
+import Sonatina.Dialects.Calls
 import Sonatina.Dialects.Compose
 import Sonatina.Dialects.CallEnv
 import Sonatina.Dialects.KVStorage
@@ -130,5 +131,66 @@ def fixedCall (env : CallEnv.Fields Nat) :
 theorem offsetRead (env : CallEnv.Fields Nat) (s : Mem) (i : Nat) :
     CallEnv.machine (V := V) (w := Asset.word) (R := Mem) (E := Stop) (fun _ => env)
       (⟨.calldataload,i⟩,s) = .inr (env.calldataload i,s) := rfl
+
+namespace Calls
+
+/-- One unary callee in each layer of the call graph. -/
+abbrev types (_ : Unit) : Ty Asset × Ty Asset := (.base .word, .base .word)
+
+private def earlier : CallTable.{0,0,0,0,0,0,0,0,0,0} types ops spec where
+  body _ := .cut (.prim (.inl .pred) .var) (.left .nil) (.covar .here)
+  post _ x s out := PLift (out = .inr (WordArith.prev x,s))
+  verify _ _ _ := .cut (.covar ⟨rfl⟩)
+
+private abbrev C := CallOp.sig types
+private abbrev Extended := Sig.sum L.Pure L.Eff C.Pure C.Eff
+
+private def composedOps : PureOp Extended V :=
+  PureOp.sum (P₂ := C.Pure) ops (fun op => nomatch op)
+
+private def composedSpec : DepPoly.{_,_,0,0} ((Eff Extended V).runtime Mem Stop) :=
+  Sig.sumSpec spec earlier.spec
+
+private def composedMachine : Machine (Eff Extended V) Mem Stop :=
+  Sig.sumMachine machine (earlier.machine evidence)
+
+private def composedEvidence : Evidence composedSpec composedMachine :=
+  Sig.sumEvidence evidence (earlier.evidence (L := L) (P := C.Pure) evidence)
+
+private def classify : ∀ e, Bad e ⊕ PLift (Bad e → False)
+  | .inl _ => .inl ()
+  | .inr _ => .inr ⟨Empty.elim⟩
+
+private def composedLocal : composedMachine.Local Bad :=
+  Sig.sumLocal locality (earlier.localMachine (L := L) (P := C.Pure) evidence locality classify)
+
+/-- The second layer invokes the first twice. Both admissions come from the
+same coproduct specification as ordinary storage requests and clean stops. -/
+private def later : CallTable.{0,0,0,0,0,0,1,0,0,0} (fun _ : PUnit.{2} => types ())
+    composedOps composedSpec where
+  body _ := .perform (.inr (.call ())) .var (.left .nil) (.muTilde
+    (.perform (.inr (.call ())) .var (.left .nil) (.covar .here)))
+  post _ x s out := PLift (out = .inr (WordArith.prev (WordArith.prev x),s))
+  verify := by
+    intro _ x s
+    refine .perform ⟨⟩ ?_ ?_
+    · intro e stop; cases stop.down
+    intro y t first
+    cases first.down
+    refine .muTilde (.perform ⟨⟩ ?_ ?_)
+    · intro e stop; cases stop.down
+    intro y t second
+    cases second.down
+    exact .covar ⟨rfl⟩
+
+theorem nested (x : Nat) (s : Mem) :
+    later.machine (L := Extended) (P := C.Pure) composedEvidence (⟨.call PUnit.unit,x⟩,s) =
+      .inr (WordArith.prev (WordArith.prev x),s) :=
+  (later.evidence (L := Extended) (P := C.Pure) composedEvidence (⟨.call PUnit.unit,x⟩,s) ⟨⟩).down
+
+def nestedLocal : (later.machine (L := Extended) (P := C.Pure) composedEvidence).Local Bad :=
+  later.localMachine (L := Extended) composedEvidence composedLocal classify
+
+end Calls
 
 end Sonatina.Checks.Dialects

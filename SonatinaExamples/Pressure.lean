@@ -71,8 +71,8 @@ def target (n : Nat) : Typed.Driver.Target (Config n) (Nat × Nat) where
   Lowered := Compiled
   lower x :=
     match x.2.decidePermits false false with
-    | .isFalse _ => none
-    | .isTrue ok => (compilePureSpilling (ops := ops) (compileWord true) x.1
+    | .isFalse _ => .error ⟨[], .invalidEntry⟩
+    | .isTrue ok => (compilePureSpillingExcept (ops := ops) (compileWord true) x.1
         ⟨1,by decide⟩ (Input.words true (n+1)) x.2 ok).map (Compiled.mk ok)
   fragment p := p.program.fragment
   gas p := (p.program.gas,p.program.spillSlots)

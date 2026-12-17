@@ -54,7 +54,7 @@ variable {Γ : Ctx Unit}
 
 def target (input : Lower.Input Γ) : Typed.Driver.Target (Term Γ) (Option Nat) where
   Lowered d := Lower.StateProgram.{_,_,_,_,_,0} runtime ops input d
-  lower := Lower.compileRel.{_,_,_,_,_,0} compilePure compileEffect ⟨0,by decide⟩ input
+  lower := Lower.compileRelExcept.{_,_,_,_,_,0} compilePure compileEffect ⟨0,by decide⟩ input
   fragment p := p.fragment
   gas p := p.gas
 
@@ -217,8 +217,8 @@ structure Ticket (x : Input) (st : Nat → Nat) (out : Outcome) where
   writes : Nat
   post : Expected x st out
 
-def loopReady := (prepare count).get (by decide +kernel)
-def rollbackReady := ((target .empty).prepare (writeAbort .zero)).get (by decide +kernel)
+def loopReady := (prepare count).toOption.get (by decide +kernel)
+def rollbackReady := ((target .empty).prepare (writeAbort .zero)).toOption.get (by decide +kernel)
 
 section Countdown
 
@@ -319,7 +319,7 @@ private def pairCandidate : Candidate (tests Lower.wordFlag) count :=
       observes.congr (unroll (Lower.inputs x.cd) x.sent) call.2⟩⟩
 
 def loopPool : List (Eligible loopReady.val) :=
-  ((target Lower.wordFlag).admit (tests _) loopReady.property pairCandidate).toList
+  ((target Lower.wordFlag).admit (tests _) loopReady.property pairCandidate).toOption.toList
 
 /-- Agreement is proved cell by cell using both total specifications.
 Only the source verification counts the discarded intermediate writes. -/
@@ -333,7 +333,7 @@ def collapseCandidate : Candidate (tests Lower.wordFlag) count :=
       fun v => (observes.summary src call.2 v).trans (observes.summary alt call.2 v).symm⟩⟩
 
 def collapsePool : List (Eligible loopReady.val) :=
-  ((target Lower.wordFlag).admit (tests _) loopReady.property collapseCandidate).toList ++ loopPool
+  ((target Lower.wordFlag).admit (tests _) loopReady.property collapseCandidate).toOption.toList ++ loopPool
 
 /-- The local effect of an authorized write is unobservable after rollback. -/
 private theorem erase (x : Input) (o : Result) :
@@ -349,7 +349,7 @@ def rollbackPool : List (Eligible rollbackReady.val) :=
     let x := call.1.val
     ⟨⟨fun _ => ⟨safety (verifyAbort x.sent)⟩,
       fun _ => ⟨safety (verifyWriteAbort (Heap.PointsTo.single 0 x.old))⟩⟩,
-      observes.congr (erase x) call.2⟩⟩).toList
+      observes.congr (erase x) call.2⟩⟩).toOption.toList
 
 def loopCode := loopReady.val.code
 def rollbackCode := rollbackReady.val.code
@@ -358,7 +358,7 @@ def deadCode := compile rollbackPool (fun a => a.bytes)
 /-- This raw assembly is deliberately outside the candidate carrier.
 A clean stop cannot certify a preceding access to the retained slot. -/
 def unsafeCode : List Opcode :=
-  ((Lower.compileRel.{_,_,_,_,_,0} compilePure compileEffect ⟨0,by decide⟩ .empty (writeAbort .one)).bind
-    fun p => assemble p.fragment).get (by decide +kernel)
+  ((Lower.compileRelExcept.{_,_,_,_,_,0} compilePure compileEffect ⟨0,by decide⟩ .empty (writeAbort .one)).bind
+    fun p => assembleExcept p.fragment).toOption.get (by decide +kernel)
 
 end Sonatina.Examples.StorageLoop

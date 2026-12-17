@@ -1,4 +1,5 @@
 import Backend.Evm.EvmMachine
+import Backend.Evm.Reject
 import Sonatina.Binding.Label
 
 /-!
@@ -56,6 +57,13 @@ inductive Fragment : Nat → Option Nat → LabelIntf Nat → Type where
   | jumpdest {h} : Fragment h (some h) ⟨[h], []⟩
   | jump {h} (w : Fin 32) : Fragment h none ⟨[], [h]⟩
   | jumpi {h} (w : Fin 32) : Fragment (h + 1) (some h) ⟨[], [h]⟩
+  /-- Push a resolved byte address with no transfer of control. -/
+  | pushLabel {h} (w : Fin 32) (targetHeight : Nat) : Fragment h (some (h + 1)) ⟨[], [targetHeight]⟩
+  /-- Dynamic return. Its target obligation belongs to execution. -/
+  | jumpDyn {h} : Fragment (h + 1) none ⟨[], []⟩
+  /-- A relative entry shared by callers with different suffix heights.
+  The call contract identifies `peak` with the linked callee's maximum. -/
+  | callJump (w : Fin 32) (h suffix peak : Nat) : Fragment (h + suffix) none ⟨[], [h]⟩
   | seq {pre h post X Y K} : Fragment pre (some h) X → Comp X Y K →
       Fragment h post Y → Fragment pre post K
   /-- Insert a JUMPDEST exporting the next block's entry height. -/
@@ -91,6 +99,7 @@ The right subtree prepends its output to the tail before the left starts. -/
 private inductive Emitter : List Nat → Type where
   | skip : Emitter []
   | plain (o : Opcode) : Emitter []
+  | address {h} (w : Fin 32) : Emitter [h]
   | branch {h} (w : Fin 32) (o : Opcode) : Emitter [h]
   | pair {l r i} (split : Addresses i → Addresses l × Addresses r)
       (left : Emitter l) (right : Emitter r) : Emitter i
@@ -101,6 +110,8 @@ private def Emitter.write : {I : List Nat} → Emitter I → Addresses I → Lis
     (Output → Bounce Output) → Bounce Output
   | _, .skip, _, tail, k => k (some tail)
   | _, .plain o, _, tail, k => k (some (o :: tail))
+  | _, .address w, i, tail, k =>
+    k (if i.1 < 256 ^ (w.val + 1) then some (.push w i.1 :: tail) else none)
   | _, .branch w o, i, tail, k =>
     k (if i.1 < 256 ^ (w.val + 1) then some (.push w i.1 :: o :: tail) else none)
   | _, .pair split x y, i, tail, k =>
@@ -186,6 +197,10 @@ private def planAt {α : Type} : {pre : Nat} → {post : Option Nat} → {K : La
   | h, _, _, .jumpdest, pc, k => k (dest h pc)
   | h, _, _, .jump w, _, k => k (branch h (h + 1) w .jump)
   | h + 1, _, _, .jumpi w, _, k => k (branch h (h + 2) w .jumpi)
+  | h, _, _, .pushLabel w _, _, k => k ⟨w.val + 1 + 1, h + 1, ⟨⟩, .address w⟩
+  | h+1, _, _, .jumpDyn, _, k => k (plain (h+1) .jump)
+  | _, _, _, .callJump w h suffix peak, _, k =>
+    k (branch h (Nat.max (h + suffix + 1) (peak + suffix)) w .jump)
   | _, _, _, .seq x w y, pc, k =>
     .more fun _ => planAt x pc fun l =>
     .more fun _ => planAt y (pc + l.size) fun r =>
@@ -236,10 +251,13 @@ private inductive Metric where
 private def metric (m : Metric) : {pre : Nat} → {post : Option Nat} → {K : LabelIntf Nat} →
     Fragment pre post K → (Nat → Bounce Nat) → Bounce Nat
   | h, _, _, .skip, k => k (m.pick 0 h)
-  | h, _, _, .push w _, k => k (m.pick (w.val + 1 + 1) (h+1))
+  | h, _, _, .push w _, k | h, _, _, .pushLabel w _, k => k (m.pick (w.val + 1 + 1) (h+1))
   | h, _, _, .push0, k | h, _, _, .dup _ _, k => k (m.pick 1 (h+1))
   | h, _, _, .jump w, k => k (m.pick (w.val + 1 + 1 + 1) (h+1))
   | h + 1, _, _, .jumpi w, k => k (m.pick (w.val + 1 + 1 + 1) (h+2))
+  | h+1, _, _, .jumpDyn, k => k (m.pick 1 (h+1))
+  | _, _, _, .callJump w h suffix peak, k =>
+    k (m.pick (w.val + 1 + 1 + 1) (Nat.max (h + suffix + 1) (peak + suffix)))
   | _, _, _, .seq x _ y, k =>
     .more fun _ => metric m x fun l =>
     .more fun _ => metric m y fun r =>
@@ -296,7 +314,8 @@ theorem Fragment.entry_le_maxStack (f : Fragment pre post K) : pre ≤ f.maxStac
     rw [(estimates _ 0).2] at ih
     exact Nat.le_trans ih (leMax _ _)
   | plain op => exact Nat.add_le_add_left (leMax op.pops op.pushes) _
-  | push0 | push | dup | jump | jumpi => exact Nat.le_succ _
+  | push0 | push | dup | jump | jumpi | pushLabel => exact Nat.le_succ _
+  | callJump => exact Nat.le_trans (Nat.le_succ _) (leMax _ _)
   | _ => exact Nat.le_refl _
 
 theorem Fragment.seq_cost (x : Fragment pre (some h) X) (w : Comp X Y K)
@@ -319,11 +338,40 @@ theorem Fragment.block_cost (x : Fragment pre none X) (w : Comp X ⟨h :: Y.exp,
   rw [p.1, p.2, l.1, l.2, r.1, r.2, layout_block, layout_seq]
   exact ⟨rfl, congrArg (Nat.max _) (Nat.max_eq_right (r.2 ▸ y.entry_le_maxStack))⟩
 
-/-- Close the two directions of address flow. Reject a stack peak above 1024
-or an unrepresentable destination. Ordinary data PUSHes use Opcode truncation. -/
-def assemble (f : Fragment pre post ⟨[], []⟩) : Option (List Opcode) :=
+/-- Assembly failures are at the root because byte positions and peak height
+are properties of the complete linked program. -/
+def assembleExcept (f : Fragment pre post ⟨[], []⟩) : Checked (List Opcode) :=
   let plan := layout f 0
-  if plan.peak ≤ 1024 then plan.emit ⟨⟩ [] else none
+  if plan.peak ≤ 1024 then
+    match plan.emit ⟨⟩ [] with
+    | some code => .ok code
+    | none => .error ⟨[], .jumpWidthOverflow⟩
+  else .error ⟨[], .stackLimit⟩
+
+/-- Forget diagnostics when only successful assembly is observed. -/
+def assemble (f : Fragment pre post ⟨[], []⟩) : Option (List Opcode) :=
+  (assembleExcept f).toOption
+
+private theorem assemble_eq (f : Fragment pre post ⟨[], []⟩) :
+    assemble f =
+      if (layout f 0).peak ≤ 1024 then (layout f 0).emit ⟨⟩ [] else none := by
+  dsimp only [assemble, assembleExcept]
+  split
+  · cases (layout f 0).emit ⟨⟩ [] <;> rfl
+  · rfl
+
+theorem assembleExcept_iff {f : Fragment pre post ⟨[], []⟩} {code : List Opcode} :
+    assembleExcept f = .ok code ↔ assemble f = some code := by
+  unfold assemble
+  cases assembleExcept f with
+  | error e => exact ⟨fun h => (nomatch h), fun h => (nomatch h)⟩
+  | ok xs =>
+    constructor
+    · intro h; cases h; rfl
+    · intro h; change some xs = some code at h; cases h; rfl
+
+theorem assembleExcept_ok {f : Fragment pre post ⟨[], []⟩} {code : List Opcode}
+    (h : assembleExcept f = .ok code) : assemble f = some code := assembleExcept_iff.mp h
 
 private theorem peakAssoc (x y z : Nat) :
     Nat.max (Nat.max x y) z = Nat.max x (Nat.max y z) := by
@@ -404,16 +452,24 @@ theorem assemble_seqAssoc (x : Fragment pre (some h) X) (w : Comp X Y U)
     (y : Fragment h (some k) Y) (t : Comp U Z ⟨[], []⟩) (z : Fragment k post Z) :
     assemble ((x.seq w y).seq t z) = assemble (x.seqAssoc w y t z) := by
   have p := layoutAssoc x w y t z 0
-  dsimp only [assemble]
-  rw [p.2.1, p.2.2.2]
+  rw [assemble_eq, assemble_eq, p.2.1, p.2.2.2]
 
 /-- Byte address of a genuine instruction boundary, relative to the block's base. -/
 private def Marks (pc : Nat) (code : List Opcode) (a : Nat) : Prop :=
   ∃ k, nth? code k = some .jumpdest ∧ pc + offset code k = a
 
-/-- Every jump has its own preceding immediate, wide enough for a permitted address. -/
-private def Jumps (P : Nat → Prop) (code : List Opcode) : Prop :=
-  ∀ j, nth? code j = some .jump ∨ nth? code j = some .jumpi →
+set_option backward.match.sparseCases false in
+/-- A raw return jump needs a target supplied by the calling convention.
+All other transfers carry a statically resolved label. -/
+def Fragment.Direct : {pre : Nat} → {post : Option Nat} → {K : LabelIntf Nat} →
+    Fragment pre post K → Prop
+  | _, _, _, .jumpDyn => False
+  | _, _, _, .seq x _ y => x.Direct ∧ y.Direct
+  | _, _, _, .block x _ y => x.Direct ∧ y.Direct
+  | _, _, _, _ => True
+
+private def Jumps (P : Nat → Prop) (code : List Opcode) (direct : Prop := True) : Prop :=
+  ∀ j, (nth? code j = some .jump ∧ direct) ∨ nth? code j = some .jumpi →
     ∃ i w a, j = i + 1 ∧ nth? code i = some (.push w a) ∧ a < 256 ^ (w.val + 1) ∧ P a
 
 private theorem appendAssoc (xs ys zs : List Opcode) :
@@ -480,17 +536,18 @@ private theorem Marks.right {pc a : Nat} {xs ys : List Opcode}
   rw [p.2, ← Nat.add_assoc, ha]
 
 private theorem Jumps.append {P : Nat → Prop} {xs ys : List Opcode}
-    (h : Jumps P xs) (g : Jumps P ys) : Jumps P (xs ++ ys) := by
+    {A B D : Prop} (h : Jumps P xs A) (g : Jumps P ys B) (l : D → A) (r : D → B) :
+    Jumps P (xs ++ ys) D := by
   intro j hj
   cases Nat.lt_or_ge j xs.length with
   | inl lt =>
     rw [(earlier xs ys j lt).1] at hj
-    obtain ⟨i, w, a, hi, push, ok⟩ := h j hj
+    obtain ⟨i, w, a, hi, push, ok⟩ := h j (hj.imp_left fun e => ⟨e.1, l e.2⟩)
     exact ⟨i, w, a, hi, (earlier xs ys i (inBounds push)).1.trans push, ok⟩
   | inr le =>
     obtain ⟨k, rfl⟩ := Nat.le.dest le
     rw [(later xs ys k).1] at hj
-    obtain ⟨i, w, a, rfl, push, ok⟩ := g k hj
+    obtain ⟨i, w, a, rfl, push, ok⟩ := g k (hj.imp_left fun e => ⟨e.1, r e.2⟩)
     exact ⟨xs.length + i, w, a, rfl, (later xs ys i).1.trans push, ok⟩
 
 private theorem resolve {code : List Opcode} {a : Nat} (h : Marks 0 code a) :
@@ -506,12 +563,12 @@ private abbrev Good (P : Nat → Prop) (_ : Nat) (a : Nat) : Prop := P a
 /-- Exports must designate local instructions. A jump may instead use an
 import. Quantifying over the ambient set of valid targets lets each child
 use the other's exports in the very same composition, even in a cycle. -/
-private def Valid (pc : Nat) (p : Plan K) : Prop :=
+private def Valid (pc : Nat) (p : Plan K) (direct : Prop := True) : Prop :=
   ∀ i tail out, p.emit i tail = some out →
     ∃ code, out = code ++ tail ∧ codeSize code = p.size ∧
       AllHolds (Good (Marks pc code)) p.exports ∧
       ∀ P : Nat → Prop, (∀ a, Marks pc code a → P a) →
-        AllHolds (Good P) i → Jumps P code
+        AllHolds (Good P) i → Jumps P code direct
 
 private theorem noJump (P : Nat → Prop) (o : Opcode)
     (hn : o ≠ .jump) (hi : o ≠ .jumpi) : Jumps P [o] := by
@@ -519,9 +576,9 @@ private theorem noJump (P : Nat → Prop) (o : Opcode)
   cases j with
   | zero =>
     cases hj with
-    | inl e => exact False.elim (hn (Option.some.inj e))
+    | inl e => exact False.elim (hn (Option.some.inj e.1))
     | inr e => exact False.elim (hi (Option.some.inj e))
-  | succ j => cases hj <;> contradiction
+  | succ j => exact hj.elim (fun e => nomatch e.1) (fun e => nomatch e)
 
 private theorem plain_valid (pc peak : Nat) (o : Opcode)
     (hn : o ≠ .jump) (hi : o ≠ .jumpi) : Valid pc (plain peak o) := by
@@ -546,16 +603,17 @@ private theorem branch_valid (pc h peak : Nat) (w : Fin 32) (o : Opcode)
     intro P _ valid j hj
     cases j with
     | zero => cases hj with
-      | inl e => cases e
+      | inl e => cases e.1
       | inr e => cases e
     | succ j =>
       cases j with
       | zero => exact ⟨0, w, i.1, rfl, rfl, fits, valid.1⟩
-      | succ j => cases hj <;> contradiction
+      | succ j => exact hj.elim (fun e => nomatch e.1) (fun e => nomatch e)
   · cases e
 
 private theorem combine_valid {pc : Nat} {x : Plan X} {y : Plan Y} (w : Comp X Y K)
-    (hx : Valid pc x) (hy : Valid (pc + x.size) y) : Valid pc (combine x w y) := by
+    {A B D : Prop} (hx : Valid pc x A) (hy : Valid (pc + x.size) y B)
+    (l : D → A) (r : D → B) : Valid pc (combine x w y) D := by
   intro i tail out emitted
   let args := w.imports x.exports y.exports i
   rw [emit_combine] at emitted
@@ -577,29 +635,46 @@ private theorem combine_valid {pc : Nat} {x : Plan X} {y : Plan Y} (w : Comp X Y
     have routed := w.imports_ok (Good P) x.exports y.exports i
       (AllHolds.imp _ _ (fun _ => mark) left) (AllHolds.imp _ _ (fun _ => mark) right) hi
     exact Jumps.append (jx P (fun _ m => mark _ (Marks.left m)) routed.1)
-      (jy P (fun _ m => mark _ (Marks.right (by rw [sx]; exact m))) routed.2)
+      (jy P (fun _ m => mark _ (Marks.right (by rw [sx]; exact m))) routed.2) l r
 
-private theorem layout_valid (f : Fragment pre post K) (pc : Nat) : Valid pc (layout f pc) := by
+private theorem layout_valid (f : Fragment pre post K) (pc : Nat) : Valid pc (layout f pc) f.Direct := by
   induction f generalizing pc with
   | skip =>
     intro i tail out e
     refine ⟨[], (Option.some.inj e).symm, rfl, True.intro, ?_⟩
     intro P _ _ j hj
-    cases hj <;> contradiction
+    exact hj.elim (fun e => nomatch e.1) (fun e => nomatch e)
+  | pushLabel w _ =>
+    intro i tail out e
+    change (if i.1 < 256 ^ (w.val + 1) then some (.push w i.1 :: tail) else none) =
+      some out at e
+    split at e
+    · exact ⟨[.push w i.1], (Option.some.inj e).symm, codeSize_cons _ [], True.intro,
+        fun P _ _ => noJump P _ (fun h => nomatch h) (fun h => nomatch h)⟩
+    · cases e
+  | jumpDyn =>
+    intro i tail out e
+    refine ⟨[.jump], (Option.some.inj e).symm, rfl, True.intro, ?_⟩
+    intro P _ _ j hj
+    cases hj with
+    | inl e => exact False.elim e.2
+    | inr e => cases j <;> cases e
+  | callJump => exact branch_valid _ _ _ _ _ rfl
   | jumpdest => exact dest_valid _ _
   | jump | jumpi => exact branch_valid _ _ _ _ _ rfl
-  | seq _ w _ ih₁ ih₂ => rw [layout_seq]; exact combine_valid w (ih₁ pc) (ih₂ _)
+  | seq _ w _ ih₁ ih₂ => rw [layout_seq]; exact combine_valid w (ih₁ pc) (ih₂ _) And.left And.right
   | block _ w _ ih₁ ih₂ =>
     rw [layout_block, layout_seq]
-    exact combine_valid w (ih₁ pc) (combine_valid .label (dest_valid _ _) (ih₂ _))
+    exact combine_valid w (ih₁ pc)
+      (combine_valid .label (dest_valid _ _) (ih₂ _) (fun _ => True.intro) id)
+      And.left And.right
   | _ => exact plain_valid _ _ _ (fun e => nomatch e) (fun e => nomatch e)
 
 variable {f : Fragment pre post ⟨[], []⟩} {code : List Opcode}
 
 private theorem closed (h : assemble f = some code) :
-    f.maxStack ≤ 1024 ∧ codeSize code = f.byteSize ∧ Jumps (Marks 0 code) code := by
-  change (if (layout f 0).peak ≤ 1024 then (layout f 0).emit ⟨⟩ [] else none) =
-    some code at h
+    f.maxStack ≤ 1024 ∧ codeSize code = f.byteSize ∧ Jumps (Marks 0 code) code f.Direct := by
+  rw [assemble_eq] at h
   split at h
   · rename_i peak
     obtain ⟨xs, e, size, _, jumps⟩ := layout_valid f 0 ⟨⟩ [] code h
@@ -620,10 +695,10 @@ theorem assemble_codeSize (h : assemble f = some code) : codeSize code = f.byteS
 theorem assemble_length (h : assemble f = some code) : (encode code).length = f.byteSize :=
   (length_encode code).trans (assemble_codeSize h)
 
-/-- Every emitted JUMP or JUMPI is immediately preceded by a PUSH of an
+/-- Every JUMPI and every JUMP in a direct fragment follows a PUSH of an
 in-range byte address that the machine resolves to an actual JUMPDEST. -/
 theorem assemble_jumpTargets (h : assemble f = some code) (j : Nat)
-    (hj : nth? code j = some .jump ∨ nth? code j = some .jumpi) :
+    (hj : (nth? code j = some .jump ∧ f.Direct) ∨ nth? code j = some .jumpi) :
     ∃ i w a k, j = i + 1 ∧ nth? code i = some (.push w a) ∧ a < 256 ^ (w.val + 1) ∧
       jumpTarget code a = some k ∧ offset code k = a ∧ nth? code k = some .jumpdest := by
   obtain ⟨i, w, a, hi, push, fits, mark⟩ := (closed h).2.2 j hj
@@ -644,7 +719,7 @@ theorem immediate_exact {w : Fin 32} {a : Nat} (fits : a < 256 ^ (w.val + 1)) :
 
 private theorem pushTarget (h : assemble f = some code) (cd : CallData) (m : Machine)
     (room : m.stack.length < 1024)
-    (j : nth? code (m.pc + 1) = some .jump ∨ nth? code (m.pc + 1) = some .jumpi) :
+    (j : (nth? code (m.pc + 1) = some .jump ∧ f.Direct) ∨ nth? code (m.pc + 1) = some .jumpi) :
     ∃ w k, nth? code m.pc = some (.push w (offset code k)) ∧
       jumpTarget code (offset code k) = some k ∧
       Machine.Reaches cd code m 3 (pushed m (offset code k)) := by
@@ -661,14 +736,15 @@ private theorem pushTarget (h : assemble f = some code) (cd : CallData) (m : Mac
   rw [ha]
   exact path
 
-/-- Starting at the PUSH before any assembled JUMP, two steps reach the
+/-- Starting at the PUSH before a statically linked JUMP, two steps reach the
 resolved destination with the original stack, memory and storage. -/
 theorem assemble_jump (h : assemble f = some code) (cd : CallData) (m : Machine)
-    (room : m.stack.length < 1024) (j : nth? code (m.pc + 1) = some .jump) :
+    (room : m.stack.length < 1024) (j : nth? code (m.pc + 1) = some .jump)
+    (direct : f.Direct) :
     ∃ w k, nth? code m.pc = some (.push w (offset code k)) ∧
       jumpTarget code (offset code k) = some k ∧
       Machine.Reaches cd code m 11 {m with pc := k} := by
-  obtain ⟨w, k, immediate, target, push⟩ := pushTarget h cd m room (.inl j)
+  obtain ⟨w, k, immediate, target, push⟩ := pushTarget h cd m room (.inl ⟨j, direct⟩)
   let p := pushed m (offset code k)
   have op : nth? code p.pc = some .jump := j
   have step : p.step cd code = some (.next {m with pc := k}) := by
@@ -757,8 +833,7 @@ theorem assemble_placed (h : assemble f = some code) :
     Placed f code 0 code.length ⟨⟩ := by
   unfold Placed
   rw [offset_zero]
-  change (if (layout f 0).peak ≤ 1024 then (layout f 0).emit ⟨⟩ [] else none) =
-    some code at h
+  rw [assemble_eq] at h
   split at h
   · exact ⟨by assumption, [], code, [], rfl, rfl, rfl, h⟩
   · cases h
@@ -829,6 +904,28 @@ theorem Placed.jumpi (p : Placed (.jumpi (h := h) w) code pc stop (a, ⟨⟩)) :
     a < 256 ^ (w.val + 1) ∧ h + 2 ≤ 1024 ∧ stop = pc + 2 :=
   p.branchOp _ _ rfl
 
+theorem Placed.pushLabel {targetHeight : Nat}
+    (p : Placed (.pushLabel (h := h) w targetHeight) code pc stop (a, ⟨⟩)) :
+    nth? code pc = some (.push w a) ∧ a < 256 ^ (w.val + 1) ∧
+    h + 1 ≤ 1024 ∧ stop = pc + 1 := by
+  have fits : a < 256 ^ (w.val + 1) := by
+    obtain ⟨_, _, out, tail, _, _, _, em⟩ := p
+    change (if a < 256 ^ (w.val + 1) then some (.push w a :: tail) else none) =
+      some out at em
+    split at em
+    · assumption
+    · cases em
+  have q := p.localCode [.push w a] (fun _ => if_pos fits)
+  exact ⟨q.1 0 _ rfl, fits, p.1, q.2⟩
+
+theorem Placed.callJump {suffix peak : Nat}
+    (p : Placed (.callJump w h suffix peak) code pc stop (a, ⟨⟩)) :
+    nth? code pc = some (.push w a) ∧ nth? code (pc + 1) = some .jump ∧
+    a < 256 ^ (w.val + 1) ∧ h + suffix + 1 ≤ 1024 ∧ stop = pc + 2 := by
+  obtain ⟨push, jump, fit, bound, endPc⟩ :=
+    p.branchOp .jump (Nat.max (h + suffix + 1) (peak + suffix)) (w := w) rfl
+  exact ⟨push, jump, fit, Nat.le_trans (leMax _ _) bound, endPc⟩
+
 private theorem boundary (xs ys : List Opcode) :
     offset (xs ++ ys) xs.length = codeSize xs := by
   have h := (later xs ys 0).2
@@ -840,6 +937,31 @@ private theorem maxRight (a b : Nat) : b ≤ Nat.max a b := by
   split
   · exact Nat.le_refl _
   · exact Nat.le_of_not_le (by assumption)
+
+theorem Placed.callPeak {suffix peak : Nat}
+    (p : Placed (.callJump w h suffix peak) code pc stop (a, ⟨⟩)) : peak + suffix ≤ 1024 :=
+  Nat.le_trans (maxRight (h + suffix + 1) _) p.1
+
+theorem Placed.peak {x : Fragment pre post K} {i : Addresses K.imp}
+    (p : Placed x code pc stop i) : x.maxStack ≤ 1024 := by
+  rw [(estimates x (offset code pc)).2]
+  exact p.1
+
+/-- The emitted program suffix, including the supplied continuation of the
+code list. Closed code may still depend on its byte address through local labels. -/
+def Fragment.emitAt {n : Nat} (x : Fragment n none ⟨[], []⟩) (off : Nat) (tail : List Opcode) :
+    Option (List Opcode) :=
+  (layout x off).emit ⟨⟩ tail
+
+/-- Reuse placement at another entry height for the same code. The caller
+has to re-establish the peak bound including its own stack suffix. -/
+theorem Placed.changeHeight {n m : Nat} {x : Fragment n none ⟨[], []⟩}
+    {y : Fragment m none ⟨[], []⟩} (p : Placed x code pc stop ⟨⟩)
+    (agree : ∀ off tail, y.emitAt off tail = x.emitAt off tail)
+    (bound : y.maxStack ≤ 1024) : Placed y code pc stop ⟨⟩ := by
+  obtain ⟨_, before, out, tail, eq, first, last, em⟩ := p
+  rw [(estimates y (offset code pc)).2] at bound
+  exact ⟨bound, before, out, tail, eq, first, last, (agree _ tail).trans em⟩
 
 variable {i : Addresses K.imp}
 
@@ -960,7 +1082,7 @@ private theorem labelExports (ys : Addresses I) :
     Sep.splitFlip, passSplit]
   exact congrArg (a, ·) ((Split.mergeFlip (Split.allRight I) ⟨⟩ ys).symm.trans (passMerge ys))
 
-private theorem Placed.dest {mid : Nat}
+theorem Placed.dest {mid : Nat}
     (p : Placed (.jumpdest (h := h)) code pc mid ⟨⟩) :
     jumpTarget code (offset code pc) = some pc ∧ nth? code pc = some .jumpdest ∧
     mid = pc + 1 ∧ offset code (pc + 1) = offset code pc + 1 := by
@@ -973,6 +1095,17 @@ private theorem Placed.dest {mid : Nat}
     have e : .jumpdest :: tail = out := Option.some.inj em
     rw [eq, start, ← e, (later before _ 1).2, boundary, offset_cons_succ, offset_zero]
     rfl
+
+/-- The label immediately precedes the body and passes all imports to it. -/
+theorem Placed.label {body : Fragment h post Y} {i : Addresses Y.imp}
+    (p : Placed (.seq .jumpdest .label body) code pc stop i) :
+    jumpTarget code (offset code pc) = some pc ∧ nth? code pc = some .jumpdest ∧
+      Placed body code (pc + 1) stop i := by
+  obtain ⟨mid, _, q⟩ := p.seq
+  unfold Comp.label at q
+  rw [parallelImports, passSplit] at q
+  obtain ⟨target, d, rfl, _⟩ := q.1.dest
+  exact ⟨target, d, q.2⟩
 
 private theorem backImports (i : Addresses I) :
     (Comp.backward (h := h) (E := [])).imports (a, ⟨⟩) ⟨⟩ i = (⟨⟩, a, i) := by

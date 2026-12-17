@@ -92,6 +92,33 @@ def request {α : Type} (safe : SpillSafe rt 64) {op : L.Eff A B}
   | .abort body gas sound =>
     .more fun _ => done (abort (c := c) safe arg body gas sound)
 
+/-- A memory-resident join requires no handler compilation when its
+head has no predecessors. Here placement is already a simulation premise. -/
+def bypassJoin {d : Command L (A :: D) Γ} {k : Consumer L A D Δ}
+    (c : Cover Γ Δ Θ) (x : Cmd rt ops (ex.pin (c.split pl).2) n (c.split pl).1 d)
+    (y : {y // Bypasses x.block y}) : Cmd rt ops ex n pl (.join d c k) :=
+  ⟨x.slots,y.val,by
+    intro ρ sent Q tot v
+    cases v with
+    | join _ first _ =>
+      rintro cd out st data ⟨mid,path,rest⟩ ref ok held range a code pc stop placed hits _
+      obtain ⟨p,h,fall,gas⟩ := y.property placed hits
+      have step := x.sound _ first (data := data) path ref
+      rw [← gas]
+      cases mid with
+      | inl e =>
+        cases rest.down.down
+        exact step ok (held.split c).1 range p h (fun no => False.elim (no fall))
+      | inr z =>
+        obtain ⟨result,t⟩ := z
+        obtain ⟨dst,ch,keep,done⟩ := step True.intro (held.split c).1 range p h
+          (fun no => False.elim (no fall))
+        cases result with
+        | inr _ => cases rest.down.down; exact ⟨dst,ch,keep,done⟩
+        | inl _ =>
+          obtain ⟨_,_,run⟩ := done
+          exact False.elim (Nat.not_succ_le_self _ (reachedPC p run))⟩
+
 /-- Body and handler use the same frontier. They can reuse one another's
 temporary slots because their only shared bindings lie below that frontier. -/
 def joinCut {d : Command L (A :: D) Γ} {k : Consumer L A D Δ}
@@ -104,17 +131,17 @@ def joinCut {d : Command L (A :: D) Γ} {k : Consumer L A D Δ}
     cases v with
     | join Mid first next =>
       rintro cd out st data ⟨mid,path,rest⟩ ref ok held range a code pc stop placed hits adj
-      obtain ⟨b,_,l,hl,eq,le,_,handlerAt,hr,ha,resumeAt⟩ := y.property placed hits adj
+      obtain ⟨b,_,l,hl,eq,le,live⟩ := y.property placed hits adj
       have pair := held.split c
       cases mid with
       | inl e =>
         cases rest.down.down
-        obtain ⟨dst,ch,keep,done⟩ := x.sound _ first path ref ok pair.1 range l hl (fun _ => eq)
+        obtain ⟨dst,ch,keep,done⟩ := x.sound _ first path ref ok pair.1 range l hl eq
         exact ⟨dst,ch,keep.widen (Nat.le_refl _) (maxL _ _),done.weaken le⟩
       | inr z =>
         obtain ⟨item,s⟩ := z
         obtain ⟨w,ch,keep,body⟩ := x.sound _ first (data := data) path ref True.intro pair.1
-          range l hl (fun _ => eq)
+          range l hl eq
         have kept := keep.widen (Nat.le_refl n) (maxL x.slots handler.slots)
         cases item with
         | inr z =>
@@ -123,7 +150,8 @@ def joinCut {d : Command L (A :: D) Γ} {k : Consumer L A D Δ}
         | inl v =>
           obtain ⟨g,bound,run⟩ := body
           change Machine.ReachesIn _ _ _ _ _ ⟨b.2, enc A v ++ [], w⟩ at run
-          rw [eq,nilR] at run
+          obtain ⟨_,handlerAt,hr,ha,resumeAt⟩ := live (reachedPC l run)
+          rw [nilR] at run
           obtain ⟨dst,finish,high,done⟩ := handler.sound _ v (next v s (first.run rt.ev path))
             rest ch.1 ok (pair.2.keep keep (Nat.le_refl _)) (range.reachesIn run) handlerAt hr ha
           refine ⟨dst,changes.trans ch.2 finish,kept.trans (high.widen (Nat.le_refl _) (maxR _ _)),?_⟩
@@ -135,6 +163,7 @@ def joinCut {d : Command L (A :: D) Γ} {k : Consumer L A D Δ}
           cases r
           · exact run.ends last
           · exact run.trans last
-          · exact run.ends last⟩
+          · exact run.ends last
+          · exact fun k hit => run.trans (last k hit)⟩
 
 end Sonatina.Typed.Lower.Spill
