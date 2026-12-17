@@ -13,7 +13,7 @@ MOD = 1 << 256
 
 
 class Result(NamedTuple):
-    word: Optional[int]  # None denotes REVERT, with attempted accesses retained.
+    data: Optional[bytes]  # These clients return 32 bytes or revert with empty data.
     storage: dict[int, int]
     accesses: list[tuple[str, int, int]]
     peak: int
@@ -41,7 +41,7 @@ def execute(code: bytes, args: tuple[int, ...], initial: dict[int, int], *, roun
     accesses = []
     pc = peak = gas = 0
     stack = []
-    memory = None
+    memory = None  # Only the terminal word store is admitted by this ABI.
     # Each countdown traverses at most one back-edge per round.
     for _ in range(len(code) * (1 + rounds)):
         op = code[pc]
@@ -76,11 +76,11 @@ def execute(code: bytes, args: tuple[int, ...], initial: dict[int, int], *, roun
         elif op == 0x52:  # MSTORE
             if stack.pop() != 0 or memory is not None:
                 raise ValueError("expected one store at offset zero")
-            memory = stack.pop()
+            memory = stack.pop().to_bytes(32, "big")
             gas += 6  # Includes expansion to one word.
         elif op == 0x54:  # SLOAD
             key = stack.pop()
-            stack.append(storage.get(key, 0))
+            stack.append(storage.get(key, 0) % MOD)
             accesses.append(("read", key, stack[-1]))
             gas += 2100  # Fixed charges in the compiler's machine model.
         elif op == 0x55:  # SSTORE
@@ -130,7 +130,7 @@ def check_sharing(programs: list[bytes]) -> None:
             h = (x * x + x + 17) % MOD
             for flag in flags:
                 answer = ((h * 7 if flag else h + 9) * (2**56 + 1) + 6) % MOD
-                expected = Result(answer, {}, [], peak, gas1 if flag else gas0)
+                expected = Result(answer.to_bytes(32, "big"), {}, [], peak, gas1 if flag else gas0)
                 got = execute(code, (x, flag), {})
                 if got != expected:
                     raise ValueError(f"Sharing {len(code)} bytes, {x=}, {flag=}: {got} != {expected}")
@@ -151,8 +151,8 @@ def check_storage(programs: list[bytes]) -> None:
         tail = [("read", j, st[j]), ("write", i, 0)]
         final = {**st, i: 0}
         results = [
-            Result(st[j], final, [("write", i, 1)] + tail, 4, 46344),
-            Result(st[j], final, tail, 3, 24233),
+            Result(st[j].to_bytes(32, "big"), final, [("write", i, 1)] + tail, 4, 46344),
+            Result(st[j].to_bytes(32, "big"), final, tail, 3, 24233),
         ]
         for index, code in enumerate(programs):
             expected = results[index]
@@ -170,7 +170,7 @@ def check_triangle(original: bytes, unrolled: bytes) -> None:
             result = execute(code, (n, 0), st, rounds=n)
             # The first step of each pair falls through, saving PUSH/JUMP/JUMPDEST.
             expected = 76 + 56 * n - paired * 12 * ((n + 1) // 2)
-            if result != Result(n * (n + 1) // 2, st, [], 4, expected):
+            if result != Result((n * (n + 1) // 2).to_bytes(32, "big"), st, [], 4, expected):
                 raise ValueError(f"triangle {len(code)} bytes, {n=}: {result}")
             gas.append(result.gas)
         for n, flag in [(0, 1), (3, 1 << 255), (MOD - 1, MOD - 1)]:
@@ -189,11 +189,11 @@ def check_storage_loop(loop: bytes) -> None:
         trace = [("write", 0, k) for k in reversed(range(n))]
         for flag in (0, 1, MOD - 1):
             result = execute(loop, (n, flag), st, rounds=n)
-            word = None if flag else 0
+            data = None if flag else bytes(32)
             final = st if flag or not n else {**st, 0: 0}
             # Both layouts jump after every write, including within an unrolled pair.
             expected = (76 if flag else 86) + 22151 * n
-            if result != Result(word, final, trace, 4, expected):
+            if result != Result(data, final, trace, 4, expected):
                 raise ValueError(f"storage loop {n=}, {flag=}: {result}")
             if n in (0, 5, 10) and flag != MOD - 1:
                 gas.append(result.gas)

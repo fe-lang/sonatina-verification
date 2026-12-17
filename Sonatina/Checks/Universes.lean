@@ -173,6 +173,32 @@ def verifyFramed [PRSA R] {F : R → Type extra} {Bad : E → Type forbidden}
     Framed Q frame out :=
   (cert.frame (F := F) σ f).run (Evidence.frame F loc safe ev) path
 
+/-- Renaming stops may change both the error and bad-stop levels. Neither
+the index nor the new error level raises the admission or receipt level. -/
+def renamed [PRSA R] {ι : Type u} {F : ι → Container.{a,b}} {E' : Type extra}
+    {ms : (j : ι) → Machine (F j) R E}
+    {specs : (j : ι) → DepPoly.{_,_,pre,post} ((F j).runtime R E)}
+    {Bad : E → Type forbidden} {Bad' : E' → Type w}
+    (f : E → E') (keep : ∀ e, Bad e → Bad' (f e))
+    (loc : ∀ j, (ms j).Local Bad) (ev : ∀ j, Evidence (specs j) (ms j)) :
+    let provider := (Machine.copair ms).mapStop f
+    let spec : DepPoly.{_,_,pre,max stop post} ((Container.sigma F).runtime R E') :=
+      (DepPoly.sigmaRuntime specs).mapStop f
+    provider.Local Bad' × Evidence spec provider :=
+  ⟨Machine.Local.mapStop f keep (Machine.Local.copair loc), (Evidence.copair ev).mapStop f⟩
+
+def saturate [PRSA R] {frame whole : R} (σ : PRSA.Sep t frame whole)
+    (h : Command.Verify ops (S.frame (fun _ => PUnit.{extra+1})) Q d ρ t) :
+    Command.Verify ops (S.frame (fun _ => PUnit.{extra+1})) (Framed Q frame) d ρ whole :=
+  h.frameIn σ
+
+/-- The trivial contract imposes no requirement on which commands have
+finite runs. Receipts and both contract fields may have unrelated levels. -/
+def unrestricted (d : Command L D Γ) (ρ : Env V Γ) (t : R) (ops : PureOp L V) :
+    Command.Verify ops (DepPoly.trivial.{_,_,pre,post} ((Eff L V).runtime R E))
+      (fun _ => PUnit.{receipt+1}) d ρ t :=
+  Command.Verify.trivial ops d ρ t
+
 /-- A join may carry more data than the final receipt. The lifted interface
 keeps the receipt universe independent of every runtime and contract level. -/
 theorem embedReceipt (ops : PureOp L V) (d : Command L D Γ) (ha : d.isAcyclic)

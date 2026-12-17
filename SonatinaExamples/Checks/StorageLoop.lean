@@ -14,7 +14,7 @@ private def retained : Mem := PMap.single 1 (wordMod + 77)
 private def full : Mem := retained.set 0 9
 
 private def sample (n guard : Nat) : Input :=
-  ⟨⟨0,64,fun offset => if offset = 0 then n else guard⟩,9,retained,full,
+  ⟨.ofWords 0 0 [n, guard],9,retained,full,
     PMap.singleSep 0 9 retained rfl⟩
 
 private def state (q : Nat) := (full q).getD 33
@@ -56,16 +56,20 @@ theorem layouts :
     metrics (Candidate.choose Artifact.bytes loopPool).winner.term = (47,4,none) ∧
     metrics (Candidate.choose preferPair loopPool).winner.term = (70,4,none) := by decide +kernel
 
+set_option backward.match.sparseCases false in
 /-- The final two cells are the local counter and the raw, non-normalized
 value of the caller's slot. A reverted run returns neither. -/
 private def execute (code : List Opcode) (n b : Nat) := do
   let r ← Machine.run (sample n b).cd code (code.length*(n+1)) (entry state)
-  return (r.1, r.2.map fun (p : List Nat × (Nat → Nat)) => (p.1,p.2 0,p.2 1))
+  match r.2 with
+  | .returned data st [] => some (r.1, some (data, st 0, st 1))
+  | .reverted [] => some (r.1, none)
+  | _ => none
 
 theorem runLoop :
-    execute loopCode 0 0 = some (86,some ([0],9,wordMod + 77)) ∧
-    execute loopCode 5 0 = some (110841,some ([0],0,wordMod + 77)) ∧
-    execute loopCode 10 0 = some (221596,some ([0],0,wordMod + 77)) :=
+    execute loopCode 0 0 = some (86,some (beBytes 32 0,9,wordMod + 77)) ∧
+    execute loopCode 5 0 = some (110841,some (beBytes 32 0,0,wordMod + 77)) ∧
+    execute loopCode 10 0 = some (221596,some (beBytes 32 0,0,wordMod + 77)) :=
   ⟨by decide +kernel, by decide +kernel, by decide +kernel⟩
 
 theorem revertLoop :
@@ -74,7 +78,7 @@ theorem revertLoop :
     execute loopCode 10 1 = some (221586,none) := ⟨by decide +kernel, by decide +kernel, by decide +kernel⟩
 
 theorem pairedLoop :
-    execute twiceCode 3 0 = some (66539,some ([0],0,wordMod + 77)) ∧
+    execute twiceCode 3 0 = some (66539,some (beBytes 32 0,0,wordMod + 77)) ∧
     execute twiceCode 3 1 = some (66529,none) := by decide +kernel
 
 /-- A real returning run and a rollback after three writes. Both take
@@ -82,22 +86,22 @@ the certified two-round implementation. -/
 private def dst := Machine.store (Machine.store (Machine.store state 0 2) 0 1) 0 0
 
 private theorem returnedRun :
-    Machine.Ends (sample 3 0).cd twiceCode (entry state) 66539 (some ([0],dst)) :=
+    Machine.Ends (sample 3 0).cd twiceCode (entry state) 66539 (.returned (beBytes 32 0) dst []) :=
   Machine.run_sound (twiceCode.length*4) _ _ _ rfl
 
 private theorem revertedRun :
-    Machine.Ends (sample 3 1).cd twiceCode (entry state) 66529 none :=
+    Machine.Ends (sample 3 1).cd twiceCode (entry state) 66529 (.reverted []) :=
   Machine.run_sound (twiceCode.length*4) _ _ _ rfl
 
-def returnedTicket : Ticket (sample 3 0) state (some ([0],dst)) :=
+def returnedTicket : Ticket (sample 3 0) state (.returned (beBytes 32 0) dst []) :=
   receipt loopPool preferPair _ _ (ready 3 0) returnedRun
 
-def revertedTicket : Ticket (sample 3 1) state none :=
+def revertedTicket : Ticket (sample 3 1) state (.reverted []) :=
   receipt loopPool preferPair _ _ (ready 3 1) revertedRun
 
 /-- Revert exposes no storage. Its terminal postcondition alone cannot
 determine how many writes the source performed. -/
-theorem otherCount : ∃ r : Ticket (sample 3 1) state none, r.writes ≠ 3 :=
+theorem otherCount : ∃ r : Ticket (sample 3 1) state (.reverted []), r.writes ≠ 3 :=
   ⟨{ revertedTicket with writes := 4 }, by decide⟩
 
 theorem writeCounts : returnedTicket.writes = 3 ∧ revertedTicket.writes = 3 :=
@@ -107,11 +111,12 @@ theorem writeCounts : returnedTicket.writes = 3 ∧ revertedTicket.writes = 3 :=
 theorem deadStore :
     metrics rollbackReady.val = (7,2,some 22109) ∧
     metrics (Candidate.choose Artifact.bytes rollbackPool).winner.term = (3,2,some 4) ∧
-    execute rollbackCode 0 0 = some (22109,none) ∧ execute deadCode 0 0 = some (4,none) := by decide +kernel
+    execute rollbackCode 0 0 = some (22109,none) ∧ execute deadCode 0 0 = some (4,none) :=
+  ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
 
 theorem bothConfined (x : Input) (st : Nat → Nat) (ref : Storage.Refines x.whole st) :
-    (∃ g, Machine.EndsIn x.cd rollbackCode x.allowed (entry st) g none) ∧
-    (∃ g, Machine.EndsIn x.cd deadCode x.allowed (entry st) g none) := by
+    (∃ g, Machine.EndsIn x.cd rollbackCode x.allowed (entry st) g (.reverted [])) ∧
+    (∃ g, Machine.EndsIn x.cd deadCode x.allowed (entry st) g (.reverted [])) := by
   obtain ⟨_,g,_,owned⟩ := runRollback [] Artifact.bytes x st ref
   obtain ⟨_,h,_,dead⟩ := runRollback rollbackPool Artifact.bytes x st ref
   exact ⟨⟨g,owned⟩,⟨h,dead⟩⟩
@@ -127,20 +132,20 @@ theorem faultBeforeRollback :
 
 theorem unsafeReverts : execute unsafeCode 0 0 = some (22110,none) := by decide +kernel
 
-private def aboutToStore (st : Nat → Nat) : Machine := ⟨2,[1,1],[],0,st⟩
+private def aboutToStore (st : Nat → Nat) : Machine := ⟨2,[1,1],World.entry st⟩
 
 private theorem prefixPath (cd : CallData) (st : Nat → Nat) :
     Machine.Reaches cd unsafeCode (entry st) 6 (aboutToStore st) :=
-  .step (m' := ⟨1,[1],[],0,st⟩) (g := 3) rfl (.step (g := 0) rfl (.refl _))
+  .step (m' := ⟨1,[1],World.entry st⟩) (g := 3) rfl (.step (g := 0) rfl (.refl _))
 
 /-- The final rollback hides the mutation, but the prefix already
 names the caller's address. No amount of fuel can repair that access. -/
 theorem notConfined (x : Input) (st : Nat → Nat) (fuel : Nat) :
     ¬ Machine.Confined x.cd unsafeCode x.allowed fuel (entry st) :=
-  fun h => (h.atReach (prefixPath x.cd st) (k := 1) rfl).1 rfl
+  fun h => (h.atReach (prefixPath x.cd st) (k := .sstore 1) rfl).1 rfl
 
 theorem noEnd (x : Input) (st : Nat → Nat) (g : Nat) (out : Outcome) :
     ¬ Machine.EndsIn x.cd unsafeCode x.allowed (entry st) g out :=
-  fun h => (h.atReach (prefixPath x.cd st) (k := 1) rfl).1 rfl
+  fun h => (h.atReach (prefixPath x.cd st) (k := .sstore 1) rfl).1 rfl
 
 end Sonatina.Examples.Checks.StorageLoop

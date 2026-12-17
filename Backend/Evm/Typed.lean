@@ -41,14 +41,9 @@ inductive Fragment : Nat → Option Nat → LabelIntf Nat → Type where
   | skip {h} : Fragment h (some h) ⟨[], []⟩
   | push0 {h} : Fragment h (some (h + 1)) ⟨[], []⟩
   | push {h} (w : Fin 32) (v : Nat) : Fragment h (some (h + 1)) ⟨[], []⟩
-  | add {h} : Fragment (h + 2) (some (h + 1)) ⟨[], []⟩
-  | mul {h} : Fragment (h + 2) (some (h + 1)) ⟨[], []⟩
-  | sub {h} : Fragment (h + 2) (some (h + 1)) ⟨[], []⟩
-  | lt {h} : Fragment (h + 2) (some (h + 1)) ⟨[], []⟩
-  | eq {h} : Fragment (h + 2) (some (h + 1)) ⟨[], []⟩
-  | iszero {h} : Fragment (h + 1) (some (h + 1)) ⟨[], []⟩
-  | calldataload {h} : Fragment (h + 1) (some (h + 1)) ⟨[], []⟩
-  | pop {h} : Fragment (h + 1) (some h) ⟨[], []⟩
+  | plain {h} (op : PlainOp) : Fragment (h + op.pops) (some (h + op.pushes)) ⟨[], []⟩
+  | keccak256 {h} : Fragment (h + 2) (some (h + 1)) ⟨[], []⟩
+  | log {h} (n : Fin 5) : Fragment (h + n.val + 2) (some h) ⟨[], []⟩
   | dup {h} (n : Fin 16) (accessible : n.val < h) : Fragment h (some (h + 1)) ⟨[], []⟩
   | swap {h} (n : Fin 16) (accessible : n.val + 1 < h) : Fragment h (some h) ⟨[], []⟩
   | mload {h} : Fragment (h + 1) (some (h + 1)) ⟨[], []⟩
@@ -68,6 +63,17 @@ inductive Fragment : Nat → Option Nat → LabelIntf Nat → Type where
       Comp X ⟨h :: Y.exp, Y.imp⟩ K → Fragment h post Y → Fragment pre post K
 
 variable {pre h : Nat} {post : Option Nat} {X Y K : LabelIntf Nat}
+
+namespace Fragment
+
+abbrev add {h} : Fragment (h + 2) (some (h + 1)) ⟨[], []⟩ := .plain (h := h) .add
+abbrev mul {h} : Fragment (h + 2) (some (h + 1)) ⟨[], []⟩ := .plain (h := h) .mul
+abbrev sub {h} : Fragment (h + 2) (some (h + 1)) ⟨[], []⟩ := .plain (h := h) .sub
+abbrev iszero {h} : Fragment (h + 1) (some (h + 1)) ⟨[], []⟩ := .plain (h := h) .iszero
+abbrev calldataload {h} : Fragment (h + 1) (some (h + 1)) ⟨[], []⟩ := .plain (h := h) .calldataload
+abbrev pop {h} : Fragment (h + 1) (some h) ⟨[], []⟩ := .plain (h := h) .pop
+
+end Fragment
 
 /-- Fall through to a fragment with no open labels. -/
 def Fragment.next (x : Fragment pre (some h) K) (y : Fragment h post ⟨[], []⟩) :
@@ -165,14 +171,9 @@ private def planAt {α : Type} : {pre : Nat} → {post : Option Nat} → {K : La
   | h, _, _, .skip, _, k => k ⟨0, h, ⟨⟩, .skip⟩
   | h, _, _, .push0, _, k => k (plain (h + 1) .push0)
   | h, _, _, .push w v, _, k => k (plain (h + 1) (.push w v))
-  | _, _, _, .add (h := h), _, k => k (plain (h + 2) .add)
-  | _, _, _, .mul (h := h), _, k => k (plain (h + 2) .mul)
-  | _, _, _, .sub (h := h), _, k => k (plain (h + 2) .sub)
-  | _, _, _, .lt (h := h), _, k => k (plain (h + 2) .lt)
-  | _, _, _, .eq (h := h), _, k => k (plain (h + 2) .eq)
-  | _, _, _, .iszero (h := h), _, k => k (plain (h + 1) .iszero)
-  | _, _, _, .calldataload (h := h), _, k => k (plain (h + 1) .calldataload)
-  | _, _, _, .pop (h := h), _, k => k (plain (h + 1) .pop)
+  | _, _, _, .plain (h := h) op, _, k => k (plain (h + Nat.max op.pops op.pushes) (.plain op))
+  | _, _, _, .keccak256 (h := h), _, k => k (plain (h + 2) .keccak256)
+  | _, _, _, .log (h := h) n, _, k => k (plain (h + n.val + 2) (.log n))
   | h, _, _, .dup n _, _, k => k (plain (h + 1) (.dup n))
   | h, _, _, .swap n _, _, k => k (plain h (.swap n))
   | _, _, _, .mload (h := h), _, k => k (plain (h + 1) .mload)
@@ -247,11 +248,11 @@ private def metric (m : Metric) : {pre : Nat} → {post : Option Nat} → {K : L
     .more fun _ => metric m x fun l =>
     .more fun _ => metric m y fun r =>
     .more fun _ => k (m.pick (l + (1 + r)) (Nat.max l (Nat.max h r)))
-  | h+2, _, _, .add, k | h+2, _, _, .mul, k | h+2, _, _, .sub, k
-  | h+2, _, _, .lt, k | h+2, _, _, .eq, k | h+2, _, _, .mstore, k
+  | _, _, _, .plain (h := h) op, k => k (m.pick 1 (h + Nat.max op.pops op.pushes))
+  | _, _, _, .log (h := h) n, k => k (m.pick 1 (h + n.val + 2))
+  | h+2, _, _, .keccak256, k | h+2, _, _, .mstore, k
   | h+2, _, _, .sstore, k | h+2, _, _, .ret, k | h+2, _, _, .revert, k => k (m.pick 1 (h+2))
-  | h+1, _, _, .iszero, k | h+1, _, _, .calldataload, k
-  | h+1, _, _, .pop, k | h+1, _, _, .mload, k | h+1, _, _, .sload, k => k (m.pick 1 (h+1))
+  | h+1, _, _, .mload, k | h+1, _, _, .sload, k => k (m.pick 1 (h+1))
   | h, _, _, .stop, k | h, _, _, .swap _ _, k | h, _, _, .jumpdest, k => k (m.pick 1 h)
 
 private theorem metric_correct (m : Metric) (f : Fragment pre post K) (pc : Nat)
@@ -294,6 +295,7 @@ theorem Fragment.entry_le_maxStack (f : Fragment pre post K) : pre ≤ f.maxStac
     rw [(estimates _ 0).2, layout_block]
     rw [(estimates _ 0).2] at ih
     exact Nat.le_trans ih (leMax _ _)
+  | plain op => exact Nat.add_le_add_left (leMax op.pops op.pushes) _
   | push0 | push | dup | jump | jumpi => exact Nat.le_succ _
   | _ => exact Nat.le_refl _
 
@@ -776,6 +778,13 @@ theorem Placed.skip (p : Placed (.skip (h := h)) code pc stop ⟨⟩) : pc = sto
 /-- A single ordinary instruction with the given peak, at every base address. -/
 def Single (x : Fragment pre post ⟨[], []⟩) (o : Opcode) (peak : Nat) : Prop :=
   layout x = fun _ => plain peak o
+
+theorem Single.plain (op : PlainOp) :
+    Single (.plain (h := h) op) (.plain op) (h + Nat.max op.pops op.pushes) := rfl
+
+theorem Single.keccak256 : Single (.keccak256 (h := h)) .keccak256 (h + 2) := rfl
+
+theorem Single.log (n : Fin 5) : Single (.log (h := h) n) (.log n) (h + n.val + 2) := rfl
 
 theorem Single.sload : Single (.sload (h := h)) .sload (h + 1) := rfl
 

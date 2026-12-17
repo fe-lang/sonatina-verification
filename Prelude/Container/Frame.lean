@@ -12,7 +12,7 @@ separation algebra, has a frame for each condition `F` of the runtime (`t.frame 
 set_option autoImplicit false
 set_option genInjectivity false
 
-universe s p s' p' rr e b u v w z w' z' f₁ f₂
+universe s p s' p' rr e b u v w z w' z' f₁ f₂ e' b' i
 
 namespace Prelude.Container
 
@@ -209,9 +209,28 @@ the response on the whole. -/
 def Machine.Local (m : Machine C R E) (Bad : E → Type b) : Type (max s rr b) :=
   {s₁ s₂ s : R} → Sep s₁ s₂ s → (a : C.Shape) → LocalAt Bad s₂ (m (a, s₁)) (m (a, s))
 
+/-- A fault on the part may cease to fault on the whole. Its image must
+remain classified as bad for this freedom to survive renaming. -/
+def localAtMapStop {E' : Type e'} {Bad : E → Type b} {Bad' : E' → Type b'}
+    (f : E → E') (keep : ∀ x, Bad x → Bad' (f x)) {frame : R} :
+    (small big : E ⊕ (α × R)) → LocalAt Bad frame small big →
+      LocalAt Bad' frame (Sum.map f id small) (Sum.map f id big)
+  | .inl x, _, .inl bad => .inl (keep x bad)
+  | .inl _, _, .inr same => .inr ⟨⟨congrArg (Sum.map f id) same.down.down⟩⟩
+  | .inr _, _, ⟨⟨whole, σ, same⟩⟩ => ⟨⟨whole, σ, congrArg (Sum.map f id) same⟩⟩
+
 namespace Machine.Local
 
 variable {m : Machine C R E} {Bad : E → Type b} {β : Type v}
+
+def mapStop {E' : Type e'} {Bad' : E' → Type b'}
+    (f : E → E') (keep : ∀ x, Bad x → Bad' (f x)) (loc : m.Local Bad) :
+    (m.mapStop f).Local Bad' :=
+  fun σ a => localAtMapStop f keep _ _ (loc σ a)
+
+def copair {ι : Type i} {F : ι → Container.{s,p}} {ms : (j : ι) → Machine (F j) R E}
+    (loc : (j : ι) → (ms j).Local Bad) : (Machine.copair ms).Local Bad :=
+  fun σ a => loc a.1 σ a.2
 
 /-- The rest of a run keeps the relation of the two responses. -/
 def resume {f : β → Free C α}

@@ -16,10 +16,14 @@ open Sonatina.Examples.Triangle
 
 private def twice : Artifact := ((prepare alternative.term).get (by decide +kernel)).val
 
-private def execute (a : Artifact) (n flag : Nat) : Option (Nat × Option (List Nat)) := do
-  let cd : CallData := ⟨0, 64, fun i => if i = 0 then n else flag⟩
-  let out ← Machine.run cd a.code 400 ⟨0, [], [], 0, fun _ => 0⟩
-  return (out.1, out.2.map Prod.fst)
+set_option backward.match.sparseCases false in
+private def execute (a : Artifact) (n flag : Nat) : Option (Nat × Option Bytes) := do
+  let cd : CallData := .ofWords 0 0 [n, flag]
+  let out ← Machine.run cd a.code 400 ⟨0, [], World.entry (fun _ => 0)⟩
+  match out.2 with
+  | .returned data _ [] => some (out.1, some data)
+  | .reverted [] => some (out.1, none)
+  | _ => none
 
 private def sample (a : Artifact) : Option Nat := do
   let out ← execute a 10 0
@@ -34,20 +38,20 @@ theorem sizes :
     (baseline.bytes, baseline.peak, twice.bytes, twice.peak) = (44, 4, 66, 4) := by decide +kernel
 
 theorem zero :
-    execute baseline 0 0 = some (76, some [0]) ∧
-    execute twice 0 0 = some (76, some [0]) := by decide +kernel
+    execute baseline 0 0 = some (76, some (beBytes 32 0)) ∧
+    execute twice 0 0 = some (76, some (beBytes 32 0)) := by decide +kernel
 
 theorem three :
-    execute baseline 3 0 = some (244, some [6]) ∧
-    execute twice 3 0 = some (220, some [6]) := by decide +kernel
+    execute baseline 3 0 = some (244, some (beBytes 32 6)) ∧
+    execute twice 3 0 = some (220, some (beBytes 32 6)) := by decide +kernel
 
 theorem five :
-    execute baseline 5 0 = some (356, some [15]) ∧
-    execute twice 5 0 = some (320, some [15]) := by decide +kernel
+    execute baseline 5 0 = some (356, some (beBytes 32 15)) ∧
+    execute twice 5 0 = some (320, some (beBytes 32 15)) := by decide +kernel
 
 theorem ten :
-    execute baseline 10 0 = some (636, some [55]) ∧
-    execute twice 10 0 = some (576, some [55]) := by decide +kernel
+    execute baseline 10 0 = some (636, some (beBytes 32 55)) ∧
+    execute twice 10 0 = some (576, some (beBytes 32 55)) := by decide +kernel
 
 theorem invalid :
     execute baseline 10 1 = some (40, none) ∧

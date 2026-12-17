@@ -100,10 +100,10 @@ theorem rejects (cd : CallData) (bad : i cd = j cd ∨ i cd ≠ k cd) :
 def source (c : Eligible) : Candidate tests baseline :=
   ⟨c.term.source, fun t => (congrArg (tests.observe t) firstSource.symm).trans (c.correct t)⟩
 
-abbrev entry (st : Nat → Nat) : Machine := ⟨0, [], [], 0, st⟩
+abbrev entry (st : Nat → Nat) : Machine := ⟨0, [], World.entry st⟩
 
 /-- Permission is checked on every intermediate storage instruction. -/
-def allowed (x : Input) (q : Nat) : Prop := x.sent q ≠ none ∧ x.frame q = none
+def allowed (x : Input) := permits fun q => x.sent q ≠ none ∧ x.frame q = none
 
 /-- A proof along the actual provider indexed by the returned word and
 the caller's admission. Each request carries a retained-frame check. -/
@@ -129,7 +129,7 @@ theorem executes (c : Eligible) (x : Input) (a : Admission x)
     (st : Nat → Nat) (ref : Refines x.whole st) :
     let r := (success (source c) x a).val
     ∃ g st' whole', g ≤ c.term.gas ∧
-      Machine.EndsIn x.cd c.term.code (allowed x) (entry st) g (some ([r.1.get], st')) ∧
+      Machine.EndsIn x.cd c.term.code (allowed x) (entry st) g (.returned (beBytes 32 r.1.get) st' []) ∧
       Refines r.2 st' ∧ Refines whole' st' ∧ wrap256 (st' (i x.cd)) = 0 ∧
       (∀ q, x.sent q = none → st' q = st q) ∧
       machine.run (eval c.term.source.val x.cd) x.whole = .inr (r.1, whole') := by
@@ -139,41 +139,42 @@ theorem executes (c : Eligible) (x : Input) (a : Admission x)
   have written := finalCell (source c) x a (i x.cd)
   rw [← a.same, PMap.set_same] at written
   exact ⟨g, st', whole', gas ▸ le,
-    path.mono (fun q own => ⟨own, PMap.frameFree (x.split q) own⟩),
+    path.mono (permitsFrame x.split),
     localRef, wholeRef, localRef _ _ written, kept, run⟩
 
 /-- An access at the end of any prefix, including a discarded read,
 requires ownership in the sent heap and absence from the caller's frame. -/
 theorem selectedAccess (x : Input) (a : Admission x)
-    (st : Nat → Nat) (ref : Refines x.whole st) {g slot : Nat} {m : Machine}
+    (st : Nat → Nat) (ref : Refines x.whole st) {g : Nat} {slot : Access} {m : Machine}
     (path : Machine.Reaches x.cd (compile pool cost) (entry st) g m)
     (access : m.access (compile pool cost) = some slot) : allowed x slot := by
   obtain ⟨_, _, _, _, run, _⟩ := executes (Candidate.choose cost pool).winner x a st ref
   exact run.atReach path access
 
 private theorem terminalWord (x : Input) (a : Admission x)
-    (st : Nat → Nat) (ref : Refines x.whole st) {g z : Nat} {st' : Nat → Nat}
-    (endRun : Machine.Ends x.cd (compile pool cost) (entry st) g (some ([z], st'))) :
-    (success (source (Candidate.choose cost pool).winner) x a).val.1.get = z := by
+    (st : Nat → Nat) (ref : Refines x.whole st) {g : Nat} {data : Bytes} {st' : Nat → Nat}
+    (endRun : Machine.Ends x.cd (compile pool cost) (entry st) g (.returned data st' [])) :
+    (success (source (Candidate.choose cost pool).winner) x a).val.1.get = readBE 32 data := by
   obtain ⟨_, _, _, _, run, _⟩ := executes (Candidate.choose cost pool).winner x a st ref
-  have same := Option.some.inj (run.toEnds.det endRun).2
-  exact (List.cons.inj (congrArg Prod.fst same)).1
+  have same := (run.toEnds.det endRun).2
+  cases same
+  rw [readBE_word, (winning _ x a).returned, wrap256_idempotent]
 
 /-- A terminal machine witness identifies the receipt's index. Only equality
 of the actual returned word can transport the proof-relevant ticket. -/
 def receipt (x : Input) (a : Admission x)
-    (st : Nat → Nat) (ref : Refines x.whole st) {g z : Nat} {st' : Nat → Nat}
-    (endRun : Machine.Ends x.cd (compile pool cost) (entry st) g (some ([z], st'))) :
-    Receipt a z :=
+    (st : Nat → Nat) (ref : Refines x.whole st) {g : Nat} {data : Bytes} {st' : Nat → Nat}
+    (endRun : Machine.Ends x.cd (compile pool cost) (entry st) g (.returned data st' [])) :
+    Receipt a (readBE 32 data) :=
   terminalWord pool cost x a st ref endRun ▸ winning (source (Candidate.choose cost pool).winner) x a
 
 theorem receiptTicket (x : Input) (a : Admission x)
-    (st : Nat → Nat) (ref : Refines x.whole st) {g z : Nat} {st' : Nat → Nat}
-    (endRun : Machine.Ends x.cd (compile pool cost) (entry st) g (some ([z], st'))) :
+    (st : Nat → Nat) (ref : Refines x.whole st) {g : Nat} {data : Bytes} {st' : Nat → Nat}
+    (endRun : Machine.Ends x.cd (compile pool cost) (entry st) g (.returned data st' [])) :
     (receipt pool cost x a st ref endRun).ticket = a.ticket := by
-  have h := terminalWord pool cost x a st ref endRun
-  subst z
-  exact winningTicket _ x a
+  have transfer {v z : Nat} (r : Receipt a v) (h : v = z) :
+      (h ▸ r : Receipt a z).ticket = r.ticket := by cases h; rfl
+  exact (transfer _ (terminalWord pool cost x a st ref endRun)).trans (winningTicket _ x a)
 
 /-- Every ranking executes its selected assembly under the same admission.
 Owned slots agree as words and all unowned slots are preserved literally.
@@ -191,7 +192,7 @@ theorem runSelected (x : Input) (a : Admission x)
       wrap256 (st' (i x.cd)) = 0 ∧
       (∀ q, x.sent q = none → st' q = st q) ∧
       ∃ done : Machine.EndsIn x.cd (compile pool cost) (allowed x) (entry st) g
-          (some ([wrap256 (st (j x.cd))], st')),
+          (.returned (beBytes 32 (wrap256 (st (j x.cd)))) st' []),
         (receipt pool cost x a st ref done.toEnds).ticket = a.ticket := by
   intro c r
   obtain ⟨g, st', whole', bound, path, localRef, wholeRef, wrote, kept, wholeRun⟩ :=
@@ -199,7 +200,7 @@ theorem runSelected (x : Input) (a : Admission x)
   have returned : r.1.get = wrap256 (st (j x.cd)) :=
     (winning (source c) x a).returned.trans (ref _ _ (wholeCell x a.ownJ)).symm
   change Machine.EndsIn x.cd (compile pool cost) (allowed x) (entry st) g
-    (some ([r.1.get], st')) at path
+    (.returned (beBytes 32 r.1.get) st' []) at path
   rw [returned] at path
   exact ⟨⟨selectedProof pool cost x a⟩, accepts pool cost x a, path.toConfined,
     g, st', whole', bound, localRef, wholeRef, wholeRun, wrote, kept, path,

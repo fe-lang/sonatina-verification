@@ -12,7 +12,7 @@ carrier and a stop outcome.
 set_option autoImplicit false
 set_option genInjectivity false
 
-universe s p s' p' s'' p'' u v r e w z w' z' w'' z'' v' v''
+universe s p s' p' s'' p'' u v r e w z w' z' w'' z'' v' v'' e' i
 
 namespace Prelude.Container
 
@@ -27,6 +27,53 @@ abbrev Machine (C : Container.{s, p}) (R : Type r) (E : Type e) : Type (max s p 
 
 variable {C : Container.{s, p}} {D : Container.{s', p'}} {G : Container.{s'', p''}}
   {R : Type r} {E : Type e} {α : Type u} {β : Type v}
+
+section Providers
+
+variable {E' : Type e'} {ι : Type i} {F : ι → Container.{s,p}}
+
+/-- Rename the stopping replies without changing any successful transition. -/
+def Machine.mapStop (f : E → E') (m : Machine C R E) : Machine C R E' :=
+  fun a => Sum.map f id (m a)
+
+/-- A renamed stop retains its origin and the receipt for that stop. Even a
+many-to-one renaming therefore preserves admission-dependent evidence. -/
+def DepPoly.mapStop (f : E → E') (t : DepPoly.{_,_,w,z} (C.runtime R E)) :
+    DepPoly.{_,_,w,max e z} (C.runtime R E') where
+  Pre := t.Pre
+  Post a h
+    | .inl y => (x : {x : E // f x = y}) × t.Post a h (.inl x.val)
+    | .inr b => ULift.{e} (t.Post a h (.inr b))
+
+def Evidence.mapStop {t : DepPoly.{_,_,w,z} (C.runtime R E)} {m : Machine C R E}
+    (f : E → E') (ev : Evidence t m) : Evidence (t.mapStop f) (m.mapStop f) := by
+  intro a h
+  have receipt := ev a h
+  unfold Machine.mapStop
+  generalize m a = out at receipt ⊢
+  cases out with
+  | inl x => exact ⟨⟨x, rfl⟩, receipt⟩
+  | inr b => exact ⟨receipt⟩
+
+/-- Dispatch a family of providers sharing one runtime. For binary sums
+this specializes the coproduct construction of Aberlé, arXiv:2604.01303v1,
+§6.1, Proposition 6.3, to an explicit shared state carrier. -/
+def Machine.copair (m : (j : ι) → Machine (F j) R E) : Machine (sigma F) R E :=
+  fun a => m a.1.1 (a.1.2, a.2)
+
+/-- The runtime belongs to the whole interface. The request tag selects
+both the admission and its dependent reply specification. -/
+def DepPoly.sigmaRuntime (t : (j : ι) → DepPoly.{_,_,w,z} ((F j).runtime R E)) :
+    DepPoly.{_,_,w,z} ((Container.sigma F).runtime R E) where
+  Pre a := (t a.1.1).Pre (a.1.2, a.2)
+  Post a := (t a.1.1).Post (a.1.2, a.2)
+
+def Evidence.copair {t : (j : ι) → DepPoly.{_,_,w,z} ((F j).runtime R E)}
+    {m : (j : ι) → Machine (F j) R E} (ev : (j : ι) → Evidence (t j) (m j)) :
+    Evidence (DepPoly.sigmaRuntime t) (Machine.copair m) :=
+  fun a h => ev a.1.1 (a.1.2, a.2) h
+
+end Providers
 
 /-- The computation with the runtime at each call. -/
 def Free.thread : Free C α → R → Free (C.runtime R E) (E ⊕ (α × R))

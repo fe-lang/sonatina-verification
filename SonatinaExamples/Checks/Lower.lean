@@ -30,13 +30,15 @@ def nested : Term :=
   ⟨.join (.join body (.left (.left .nil)) (applyAt .g)) (.left (.left .nil)) (applyAt .g'),
     ⟨⟨trivial, trivial⟩, trivial⟩, trivial⟩
 
-private def result (d : Term) (flag : Nat) : Option (List Nat) := do
+set_option backward.match.sparseCases false in
+private def result (d : Term) (flag : Nat) : Option Bytes := do
   let code ← emit d
-  let cd : CallData := ⟨0, 64, fun i => if i = 0 then 2 else flag⟩
-  let (_, result) ← Machine.run cd code 80 ⟨0, [], [], 0, fun _ => 0⟩
-  return (← result).1
+  let cd : CallData := .ofWords 0 0 [2, flag]
+  let (_, result) ← Machine.run cd code 80 ⟨0, [], World.entry (fun _ => 0)⟩
+  let .returned data _ [] := result | none
+  return data
 
-theorem bypass : result nested 0 = some [77] ∧ result nested 1 = some [14] := by decide +kernel
+theorem bypass : result nested 0 = some (beBytes 32 77) ∧ result nested 1 = some (beBytes 32 14) := by decide +kernel
 
 /-- Both injected alternatives use the same input. Exactly one arm runs,
 so the case cover shares the slot without any stack duplication. -/
@@ -47,8 +49,8 @@ def inject (tag : Producer L Flag []) : Term :=
     (.cut tag (.right .nil) (.caseSum (arm .g) (.both .nil) (arm .g')))), trivial, trivial⟩
 
 theorem injected :
-    result (inject (.inl .unit)) 1 = some [11] ∧
-    result (inject (.inr .unit)) 0 = some [14] := by decide +kernel
+    result (inject (.inl .unit)) 1 = some (beBytes 32 11) ∧
+    result (inject (.inr .unit)) 0 = some (beBytes 32 14) := by decide +kernel
 
 private def chain : Nat → Producer L T [T]
   | 0 => .var

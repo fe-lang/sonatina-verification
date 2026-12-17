@@ -41,30 +41,32 @@ private def address : Val V Bit → Bool
   | .inl _ => false
   | .inr _ => true
 
+open Container
+
+/-- The summed interface has ordinary heap requests and one explicit rollback. -/
+private def parts : Bool → Container
+  | false => Heap.container Bool Nat
+  | true => ⟨Unit, fun _ => PEmpty⟩
+
+private def providers : (tag : Bool) → Machine (parts tag) Mem Stop
+  | false => Heap.machine.mapStop Sum.inl
+  | true => fun _ => .inl (.inr ())
+
+private def locality : (tag : Bool) → (providers tag).Local Bad
+  | false => Heap.machineLocal.mapStop Sum.inl (fun _ _ => ())
+  | true => fun _ _ => .inr ⟨⟨rfl⟩⟩
+
 set_option backward.match.sparseCases false in
+private def calls : Impl (Eff Lang V) (Container.sigma parts)
+  | ⟨.store, x⟩ => Free.call (C := Container.sigma parts) ⟨false, Heap.Op.store (address x.1) x.2⟩
+  | ⟨.revert, _⟩ => Free.call (C := Container.sigma parts) ⟨true, ()⟩
+
 /-- A missing slot faults. Only the explicit abort produces a clean stop. -/
-def machine : Container.Machine (Eff Lang V) Mem Stop
-  | (⟨Op.store, x⟩, s) =>
-    Sum.map Sum.inl id (Heap.machine (.store (address x.1) x.2, s))
-  | (⟨Op.revert, _⟩, _) => .inl (.inr ())
+def machine : Machine (Eff Lang V) Mem Stop :=
+  (Machine.copair providers).impl calls
 
-private def liftStore {frame : Mem} (u v : Unit ⊕ (PUnit × Mem))
-    (h : Container.LocalAt (fun _ => Unit) frame u v) :
-    Container.LocalAt Bad frame (Sum.map Sum.inl id u) (Sum.map Sum.inl id v) := by
-  cases u with
-  | inl _ => exact .inl ()
-  | inr _ =>
-    obtain ⟨w,σ,e⟩ := h.down
-    cases e
-    exact ⟨⟨w,σ,rfl⟩⟩
-
-def localMachine : machine.Local Bad := by
-  intro s frame whole σ req
-  cases req with
-  | mk op x =>
-    cases op with
-    | store => exact liftStore _ _ (Heap.machineLocal σ (.store (address x.1) x.2))
-    | revert => exact .inr ⟨⟨rfl⟩⟩
+def localMachine : machine.Local Bad :=
+  Machine.Local.impl (m := Machine.copair providers) (Machine.Local.copair locality) calls
 
 abbrev relation := ElgotModel.rel machine ops
 abbrev executable := ElgotModel.fuel machine ops
@@ -92,11 +94,14 @@ theorem deadHandler :
 
 /-- The counter is decremented, written into the owned slot and sent back
 to the loop head. At zero control goes to the supplied exit. -/
-def count (finish : Command Lang [Word,.one] []) : Command Lang [.one] [Word] :=
-  .loop .var (.muTilde (.cut (.prim .predecessor .var) (.left .nil)
+private def round (finish : Command Lang [Word,.one] []) : Consumer Lang Word [Word,.one] [] :=
+  .muTilde (.cut (.prim .predecessor .var) (.left .nil)
     (.caseSum (.drop finish) .nil
       (.muTilde (.perform .store (.pair (bit false) (.right .nil) .var)
-        (.both .nil) (.drop (.cut .var (.left .nil) (.covar .here))))))))
+        (.both .nil) (.drop (.cut .var (.left .nil) (.covar .here)))))))
+
+def count (finish : Command Lang [Word,.one] []) : Command Lang [.one] [Word] :=
+  .loop .var (round finish)
 
 def sent : Mem := PMap.single false 9
 def frame : Mem := PMap.single true 77
@@ -122,10 +127,17 @@ theorem cleanWhole :
 
 private theorem storeStep {s : Mem} (k : Val V Bit) (own : s (address k) ≠ none) (n : Nat) :
     machine (⟨.store,(k,n)⟩,s) = .inr ((),s.set (address k) n) := by
-  change Sum.map Sum.inl id (Heap.storeOut (s (address k)) (s.set (address k) n)) = _
-  cases h : s (address k) with
-  | none => exact (own h).elim
-  | some _ => rfl
+  have step : Machine.copair providers (⟨false, Heap.Op.store (address k) n⟩, s) =
+      .inr ((),s.set (address k) n) := by
+    change Sum.map Sum.inl id (Heap.storeOut (s (address k)) (s.set (address k) n)) = _
+    cases h : s (address k) with
+    | none => exact (own h).elim
+    | some _ => rfl
+  change (Free.resume (C := Container.sigma parts) (E := Stop) Free.pure
+    (Machine.copair providers (⟨false, Heap.Op.store (address k) n⟩, s))).run
+      (Machine.copair providers) = _
+  rw [step]
+  rfl
 
 /-- Prepend the actual sequence of writes to either kind of exit. -/
 def rounds (finish : Command Lang [Word,.one] [])
@@ -191,7 +203,7 @@ theorem faultDiffers :
 
 /-! ## Checking a loop invariant against the primitive contract -/
 
-open Container Relational
+open Relational
 
 private def abortPost : Stop ⊕ (PEmpty × Mem) → Type
   | .inl (.inr ()) => Unit
@@ -209,19 +221,33 @@ def spec : DepPoly ((Eff Lang V).runtime Mem Stop) where
     | (⟨.store, _⟩, _), _, .inl _ => Empty
     | (⟨.revert, _⟩, _), _, o => abortPost o
 
-def evidence : Evidence spec machine := by
+private def contracts : (tag : Bool) → DepPoly ((parts tag).runtime Mem Stop)
+  | false => Heap.spec.mapStop Sum.inl
+  | true => ⟨fun _ => Unit, fun _ _ => abortPost⟩
+
+private def provided : (tag : Bool) → Evidence (contracts tag) (providers tag)
+  | false => Heap.evidence.mapStop Sum.inl
+  | true => fun _ _ => ()
+
+/-- The store contract rules out the original fault even after the two
+providers have acquired a shared stop type. -/
+private def verifiedCalls : ImplDep spec (DepPoly.sigmaRuntime contracts) calls.thread := by
   intro req pre
   obtain ⟨⟨op, arg⟩, s⟩ := req
   cases op with
-  | revert => exact ()
+  | revert =>
+    refine .request pre ?_
+    intro o post
+    cases o <;> exact .pure post
   | store =>
-    obtain ⟨k, n⟩ := arg
-    obtain ⟨v, h⟩ := pre
-    have owned : s (address k) ≠ none := by
-      rw [h.cell]
-      exact fun p => nomatch p
-    rw [storeStep k owned n]
-    exact h.set n
+    refine .request pre ?_
+    intro o post
+    cases o with
+    | inl => exact PEmpty.elim post.2
+    | inr => exact .pure post.down
+
+def evidence : Evidence spec machine :=
+  verifiedCalls.run (Evidence.copair (m := providers) (t := contracts) provided)
 
 def safe : ∀ req pre e, spec.Post req pre (.inl e) → Bad e → Empty := by
   intro req pre e post bad
@@ -294,6 +320,49 @@ def verifyRollback (n : Nat) :
   cases e with
   | inl => exact Empty.elim post
   | inr => exact ⟨h.writes, h.total⟩
+
+section Unroll
+
+private abbrev top : Mem → Type := fun _ => PUnit
+
+private def grouped (finish : Command Lang [Word,.one] []) : Command Lang [.one] [Word] :=
+  .loop .var (round finish).twice
+
+private def groupedProof {finish : Command Lang [Word,.one] []}
+    {Q : Out Mem Stop (ExitVal V [.one]) → Type} {ρ : Env V [Word]} :
+    Command.Verify ops spec Q (count finish) ρ sent →
+      Command.Verify ops spec Q (grouped finish) ρ sent
+  | .loop inv entry step => .loop inv entry (Consumer.Verify.twice (body := round finish) step)
+
+/-- Two steps share one invariant, and both disjoint extensions use the same
+provider contract. The inner empty frame and the outer caller remain distinct. -/
+private def groupReceipt {finish : Command Lang [Word,.one] []}
+    {Q : Out Mem Stop (ExitVal V [.one]) → Type} {ρ : Env V [Word]}
+    (proof : Command.Verify ops spec Q (count finish) ρ sent)
+    {out : Out Mem Stop (ExitVal V [.one])}
+    (path : (grouped finish).eval relation ρ whole out) :
+    Framed (Framed Q PRSA.unit) frame out := by
+  let saturated := (groupedProof proof).frame (F := top) (PRSA.idRight sent) ⟨⟩
+  exact (saturated.frameIn split).run (Evidence.frame top localMachine safe evidence) path
+
+/-- Two stores, then a successful exit in the first half of the last group. -/
+theorem doubleSuccess :
+    let run : (grouped done).eval relation ⟨(2 : Nat), ⟨⟩⟩ whole (.inr (.inl (), writes 2 whole)) :=
+      .next (a' := ((0 : Nat), writes 2 whole))
+        ⟨.inr (.inl (1 : Nat), whole.set false 1), ⟨⟨rfl⟩⟩, ⟨⟨rfl⟩⟩⟩
+        (.exit ⟨.inr (.inr (.inr (.inl ())), writes 2 whole), ⟨⟨rfl⟩⟩, ⟨⟨rfl⟩⟩⟩)
+    let receipt := groupReceipt (verifyDone 2) run
+    receipt.1 true = none ∧ receipt.2.2.1 false = some 0 ∧ receipt.2.2.2.2.writes = 2 :=
+  ⟨rfl, rfl, rfl⟩
+
+/-- A stop in the nested join of the second half preserves the write count. -/
+theorem doubleRollback :
+    let run : (grouped rollback).eval relation ⟨(1 : Nat), ⟨⟩⟩ whole (.inl (.inr ())) :=
+      .exit ⟨.inr (.inl (0 : Nat), writes 1 whole), ⟨⟨rfl⟩⟩,
+        ⟨.inl (.inr ()), ⟨⟨rfl⟩⟩, ⟨⟨rfl⟩⟩⟩⟩
+    (groupReceipt (verifyRollback 1) run).down.down.val = 1 := (rfl)
+
+end Unroll
 
 abbrev caller : Mem → Type := Heap.PointsTo true 77
 

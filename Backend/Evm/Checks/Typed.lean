@@ -39,7 +39,7 @@ theorem packedSub (args : Nat × Nat) (cd : CallData) (s : List Nat) :
 
 private abbrev w : Fin 32 := ⟨0, by decide⟩
 private abbrev Closed := Fragment 0 none ⟨[], []⟩
-private abbrev Result := Option (Nat × Option (List Nat × (Nat → Nat)))
+private abbrev Result := Option (Nat × Outcome)
 
 def runAt (p : Closed) (cd : CallData) (fuel : Nat) (m : Machine) : Result :=
   (assemble p).bind fun code => Machine.run cd code fuel m
@@ -85,19 +85,19 @@ theorem targets : (assemble shared).map (fun code =>
 private def layout (share : Bool) := if share then shared else duplicated
 
 def outcome (cd : CallData) (st : Nat → Nat) (n : Nat) :=
-  some ([wrap256 (wrap256 (cd.word 32) + n)], st)
+  Outcome.returned (beBytes 32 (wrap256 (wrap256 (cd.word 32) + n))) st []
 
 private def tailPC (share nz : Bool) := if share then 12 else if nz then 15 else 5
 
 private theorem runTail (share nz : Bool) (cd : CallData) (st : Nat → Nat) (fuel : Nat) :
-    runAt (layout share) cd (fuel + 8) ⟨tailPC share nz, [if nz then 2 else 1], [], 0, st⟩ =
+    runAt (layout share) cd (fuel + 8) ⟨tailPC share nz, [if nz then 2 else 1], World.entry st⟩ =
       some (22, outcome cd st (if nz then 2 else 1)) := by
   cases share <;> cases nz <;> with_unfolding_all rfl
 
 def gas (flag : Nat) := if flag = 0 then 43 else 44
 
 private theorem fromFlag (share : Bool) (cd : CallData) (st : Nat → Nat) (flag : Nat) :
-    charges [2, 3] (runAt (layout share) cd 15 ⟨2, [flag], [], 0, st⟩) =
+    charges [2, 3] (runAt (layout share) cd 15 ⟨2, [flag], World.entry st⟩) =
       some (gas flag + (if share then 12 else 0), outcome cd st (if flag = 0 then 1 else 2)) := by
   with_unfolding_all
     cases share <;> cases flag
@@ -111,8 +111,8 @@ saves three bytes and adds twelve units of gas on either path. -/
 theorem sameResult (cd : CallData) (st : Nat → Nat) :
     let flag := wrap256 (cd.word 0)
     let answer := outcome cd st (if flag = 0 then 1 else 2)
-    runAt shared cd 17 ⟨0, [], [], 0, st⟩ = some (gas flag + 12, answer) ∧
-    runAt duplicated cd 17 ⟨0, [], [], 0, st⟩ = some (gas flag, answer) := by
+    runAt shared cd 17 ⟨0, [], World.entry st⟩ = some (gas flag + 12, answer) ∧
+    runAt duplicated cd 17 ⟨0, [], World.entry st⟩ = some (gas flag, answer) := by
   with_unfolding_all
     exact ⟨fromFlag true cd st (wrap256 (cd.word 0)), fromFlag false cd st (wrap256 (cd.word 0))⟩
 
@@ -129,16 +129,16 @@ theorem backEdge : (assemble countdown).map (fun code =>
     (nth? code 6, jumpTarget code 2)) = some (some (.push w 2), some 1) := rfl
 
 private theorem finish (cd : CallData) (st : Nat → Nat) :
-    runAt countdown cd 5 ⟨8, [0], [], 0, st⟩ = some (13, some ([0], st)) := by
+    runAt countdown cd 5 ⟨8, [0], World.entry st⟩ = some (13, .returned (beBytes 32 0) st []) := by
   with_unfolding_all rfl
 
 private theorem lastIteration (cd : CallData) (st : Nat → Nat) :
-    runAt countdown cd 12 ⟨1, [1], [], 0, st⟩ = some (39, some ([0], st)) := by
+    runAt countdown cd 12 ⟨1, [1], World.entry st⟩ = some (39, .returned (beBytes 32 0) st []) := by
   with_unfolding_all exact congrArg (charges [1, 3, 3, 3, 3, 3, 10]) (finish cd st)
 
 /-- The first JUMPI takes the backward edge with one word. The second falls through. -/
 theorem twoIterations (cd : CallData) (st : Nat → Nat) :
-    runAt countdown cd 20 ⟨0, [], [], 0, st⟩ = some (68, some ([0], st)) := by
+    runAt countdown cd 20 ⟨0, [], World.entry st⟩ = some (68, .returned (beBytes 32 0) st []) := by
   with_unfolding_all exact congrArg (charges [3, 1, 3, 3, 3, 3, 3, 10]) (lastIteration cd st)
 
 /-! ## Byte and stack boundaries -/
@@ -167,13 +167,71 @@ theorem transientHeight :
     (edge 1024 w).maxStack = 1025 ∧ assemble (edge 1024 w) = none :=
   ⟨rfl, rfl, rfl, rfl⟩
 
-/-- This machine requires word alignment for MLOAD. The stack height alone
-cannot establish progress, even with arbitrary additional fuel. -/
-theorem unalignedLoad (cd : CallData) (st : Nat → Nat) (fuel : Nat) :
-    let p : Closed := .next (.push w 1) (.next .mload .stop)
-    assemble p = some [.push w 1, .mload, .stop] ∧
-    runAt p cd (fuel + 3) ⟨0, [], [], 0, st⟩ = none := by
-  constructor <;> with_unfolding_all rfl
+/-- The residual stack of DIV is the input to MOD, whose result is
+compared with the next word. The three environment reads grow the stack. -/
+private def plainCode : Fragment 4 (some 4) ⟨[], []⟩ :=
+  .before (.plain (h := 2) .div) (.before (.plain (h := 1) .mod)
+    (.before (.plain (h := 0) .gt) (.before (.plain (h := 1) .caller)
+      (.before (.plain (h := 2) .callvalue) (.plain (h := 3) .calldatasize)))))
+
+theorem plainTable (cd : CallData) :
+    (assemble plainCode).map encode = some [0x04, 0x06, 0x11, 0x33, 0x34, 0x36] ∧
+    Runs plainCode cd [20, 3, 4, 1]
+      [wrap256 cd.size, wrap256 cd.callvalue, wrap256 cd.caller, 1] 19 := by
+  refine ⟨rfl, ?_⟩
+  exact Runs.then (Runs.plain .div (h := 2) (t := [6, 4, 1]) rfl rfl rfl) <|
+    Runs.then (Runs.plain .mod (h := 1) (t := [2, 1]) rfl rfl rfl) <|
+    Runs.then (Runs.plain .gt (h := 0) (t := [1]) rfl rfl rfl) <|
+    Runs.then (Runs.plain .caller (h := 1) (t := [wrap256 cd.caller, 1]) rfl rfl rfl) <|
+    Runs.then (Runs.plain .callvalue (h := 2)
+      (t := [wrap256 cd.callvalue, wrap256 cd.caller, 1]) rfl rfl rfl)
+      (Runs.plain .calldatasize (h := 3) rfl rfl rfl)
+
+/-- The unaligned load reads back exactly the low 256 bits, including
+when the displaced last byte occupies a newly allocated second word. -/
+theorem unalignedLoad (cd : CallData) (base : World) (x : Nat) :
+    let after := { base.expand 1 32 with memory := memWriteWord base.memory 1 x }
+    RunsWith (.before (.mstore (h := 0)) (.before (.push w 1) .mload))
+      cd (fun _ => False) [1, x] base [wrap256 x] (after.expand 1 32) 21 := by
+  intro after
+  rw [← memReadWord_writeWord base.memory 1 x]
+  exact RunsWith.then (RunsWith.mstore (s := []) (x := 1) (y := x) rfl base)
+    (RunsWith.then (Runs.withWorld (Runs.push w 1 (s := []) rfl) after)
+      (RunsWith.mload (s := []) (x := 1) rfl after))
+
+/-- A source grows the stack. KECCAK256 and LOG3 peak at their
+entry heights, including all three topics. -/
+theorem operationHeights :
+    assemble (.plain (h := 1024) .caller) = none ∧
+    assemble (.plain (h := 1023) .caller) = some [.plain .caller] ∧
+    (assemble (.keccak256 (h := 1022))).map encode = some [0x20] ∧
+    (assemble (.log (h := 1019) ⟨3, by decide⟩)).map encode = some [0xa3] ∧
+    assemble (.log (h := 1020) ⟨3, by decide⟩) = none := by decide +kernel
+
+/-- Hash a 64-byte range without any event or storage permission. -/
+theorem hashScratch (cd : CallData) (base : World) :
+    RunsWith (.keccak256 (h := 0)) cd (fun _ => False) [0, 64] base
+      [wrap256 (cd.hash (memReadBytes base.memory 0 64))] (base.expand 0 64) 48 :=
+  RunsWith.keccak256 (allowed := fun _ => False) (cd := cd) (x := 0) (y := 64) (s := []) rfl base
+
+/-- LOG3 appends one event after the caller's existing log, with topics
+in stack order. Only logging is admitted. -/
+theorem threeTopics (cd : CallData) (base : World) (a b c : Nat) :
+    RunsWith (.log (h := 0) ⟨3, by decide⟩) cd (· = .log) [1, 32, a, b, c] base []
+      { base.expand 1 32 with logs := base.logs ++ [⟨[a, b, c], memReadBytes base.memory 1 32⟩] }
+      1762 :=
+  RunsWith.log ⟨3, by decide⟩ (x := 1) (y := 32) (cd := cd) (allowed := (· = .log))
+    (topics := [a,b,c]) (s := []) rfl rfl base rfl
+
+/-- Identical slices and expansion costs have distinct commit semantics. -/
+theorem sliceOutcomes (cd : CallData) (base : World) :
+    let data := memReadBytes base.memory 1 32
+    let cost := expansion base.activeWords 1 32
+    Machine.EndsIn cd [.ret] (fun _ => False) ⟨0, [1, 32], base⟩ cost
+      (.returned data base.storage base.logs) ∧
+    Machine.EndsIn cd [.revert] (fun _ => False) ⟨0, [1, 32], base⟩ cost (.reverted data) :=
+  ⟨runReturnSlice (assemble_placed (f := .ret (h := 0)) rfl) (s := []) rfl cd base 1 32,
+   runRevertSlice (assemble_placed (f := .revert (h := 0)) rfl) (s := []) rfl cd base 1 32⟩
 
 /-! ## Equal label types and unequal behavior -/
 
@@ -195,28 +253,31 @@ theorem bothAssemble :
     (assemble redirected).map (fun code => (nth? code 2, nth? code 4)) =
       some (some (.push w 8), some (.push w 17)) := ⟨rfl, rfl⟩
 
-private def zeroCall : CallData := ⟨0, 32, fun _ => 0⟩
+private def zeroCall : CallData := .ofWords 0 0 [0]
 
 private theorem runReturns (st : Nat → Nat) :
-    runAt intended zeroCall 5 ⟨8, [7], [], 0, st⟩ = some (13, some ([7], st)) ∧
-    runAt redirected zeroCall 5 ⟨15, [42], [], 0, st⟩ = some (13, some ([42], st)) := by
+    runAt intended zeroCall 5 ⟨8, [7], World.entry st⟩ = some (13, .returned (beBytes 32 7) st []) ∧
+    runAt redirected zeroCall 5 ⟨15, [42], World.entry st⟩ = some (13, .returned (beBytes 32 42) st []) := by
   constructor <;> with_unfolding_all rfl
 
 theorem differentWords (st : Nat → Nat) :
-    runAt intended zeroCall 13 ⟨0, [], [], 0, st⟩ = some (46, some ([7], st)) ∧
-    runAt redirected zeroCall 13 ⟨0, [], [], 0, st⟩ = some (46, some ([42], st)) := by
+    runAt intended zeroCall 13 ⟨0, [], World.entry st⟩ = some (46, .returned (beBytes 32 7) st []) ∧
+    runAt redirected zeroCall 13 ⟨0, [], World.entry st⟩ = some (46, .returned (beBytes 32 42) st []) := by
   let prefixGas := charges [2, 3, 3, 10, 3, 8, 1, 3]
   with_unfolding_all exact ⟨congrArg prefixGas (runReturns st).1, congrArg prefixGas (runReturns st).2⟩
 
+set_option backward.match.sparseCases false in
 theorem notEquivalent :
-    ¬ ∀ cd st, (runAt intended cd 13 ⟨0, [], [], 0, st⟩).map Prod.snd =
-        (runAt redirected cd 13 ⟨0, [], [], 0, st⟩).map Prod.snd := by
+    ¬ ∀ cd st, (runAt intended cd 13 ⟨0, [], World.entry st⟩).map Prod.snd =
+        (runAt redirected cd 13 ⟨0, [], World.entry st⟩).map Prod.snd := by
   intro same
   let st := fun _ : Nat => 0
   have h := same zeroCall st
   rw [(differentWords st).1, (differentWords st).2] at h
   have impossible : (7 : Nat) = 42 :=
-    congrArg (fun r => ((r.bind id).map (fun p => nthD p.1 0 0)).getD 0) h
+    congrArg (fun r => match r with
+      | some (.returned bytes _ _) => readBE 32 bytes
+      | _ => 0) h
   exact absurd impossible (by decide)
 
 /-! ## Two references to different destinations of height zero -/
@@ -280,10 +341,10 @@ rotation preserves their order, for every assignment of the three slots. -/
 theorem pickThird (cd : CallData) (st : Nat → Nat) (a b c : Nat) :
     let ops : List Opcode := [.swap ⟨0, by decide⟩, .swap ⟨1, by decide⟩]
     (pick (y := 0) (deepest 1)).bind (fun p => assemble p.code) = some ops ∧
-    Machine.ReachesIn cd ops (fun _ => False) ⟨0, [a, b, c], [], 0, st⟩ 6 ⟨2, [c, a, b], [], 0, st⟩ := by
+    Machine.ReachesIn cd ops (fun _ => False) ⟨0, [a, b, c], World.entry st⟩ 6 ⟨2, [c, a, b], World.entry st⟩ := by
   let p := (pick (y := 0) (deepest 1)).get rfl
   refine ⟨rfl, ?_⟩
-  exact p.sound cd (a, b, c, ⟨⟩) st (assemble_placed (f := p.code) rfl)
+  exact p.sound cd (a, b, c, ⟨⟩) (World.entry st) (assemble_placed (f := p.code) rfl)
 
 /-- SWAP16 can reach the seventeenth word. One position deeper requires
 a different allocation. -/
@@ -338,8 +399,8 @@ private def testZero (h : Nat) : Lower.Unary (L := L) semantics .isz h :=
   ⟨.iszero, 3, fun _ _ _ hs => Runs.iszero hs⟩
 
 theorem wordModZero (cd : CallData) (st : Nat → Nat) :
-    Machine.ReachesIn cd [.iszero] (fun _ => False) ⟨0, [wordMod], [], 0, st⟩ 3 ⟨1, [1], [], 0, st⟩ :=
-  (testZero 0).sound cd wordMod [] rfl st (assemble_placed (code := [.iszero]) (f := (testZero 0).code) rfl)
+    Machine.ReachesIn cd [.iszero] (fun _ => False) ⟨0, [wordMod], World.entry st⟩ 3 ⟨1, [1], World.entry st⟩ :=
+  (testZero 0).sound cd wordMod [] rfl (World.entry st) (assemble_placed (code := [.iszero]) (f := (testZero 0).code) rfl)
 
 private def compiler : Lower.Compiler (L := L) semantics
   | _, _, .isz, h => some (testZero h)
@@ -367,10 +428,10 @@ theorem sharedDepth (cd : CallData) (st : Nat → Nat) (x y : Nat) :
     let ref : Cover [T] [T] [T] := .both .nil
     (pick (y := T) ref).bind (fun p =>
       (assemble p.code).map fun ops => (ops, codeSize ops, p.gas)) = some (code, 1, 3) ∧
-    Machine.ReachesIn cd code (fun _ => False) ⟨0, [x, y], [], 0, st⟩ 3 ⟨1, [y, x, y], [], 0, st⟩ := by
+    Machine.ReachesIn cd code (fun _ => False) ⟨0, [x, y], World.entry st⟩ 3 ⟨1, [y, x, y], World.entry st⟩ := by
   let p := (pick (y := T) (.both .nil : Cover [T] [T] [T])).get rfl
   refine ⟨rfl, ?_⟩
-  exact p.sound cd (x, y, ⟨⟩) st (assemble_placed (f := p.code) rfl)
+  exact p.sound cd (x, y, ⟨⟩) (World.entry st) (assemble_placed (f := p.code) rfl)
 
 /-- The flag is both the discriminant and the right arm's argument.
 Only the left arm needs the word. -/
@@ -395,7 +456,7 @@ theorem asymmetric : (generated.bind fun p => assemble p.fragment) = some emitte
 /-- Even a discarded storage read would violate the pure compilation
 certificate. The prefix may end in either branch of the emitted code. -/
 theorem asymmetricNoStorage {cd : CallData} {st : Nat → Nat} {g : Nat} {m : Machine}
-    (path : Machine.Reaches cd emitted ⟨0, [], [], 0, st⟩ g m) :
+    (path : Machine.Reaches cd emitted ⟨0, [], World.entry st⟩ g m) :
     m.access emitted = none := by
   have asm := asymmetric
   cases e : generated with
@@ -408,12 +469,12 @@ theorem asymmetricNoStorage {cd : CallData} {st : Nat → Nat} {g : Nat} {m : Ma
     | some _ => exact (run.atReach path next).elim
 
 theorem asymmetricResult (cd : CallData) (st : Nat → Nat) :
-    ∃ g, g ≤ 52 ∧ Machine.Ends cd emitted ⟨0, [], [], 0, st⟩ g
-      (some ([if wrap256 (cd.word 32) = 0 then wrap256 (cd.word 0) else 0], st)) := by
+    ∃ g, g ≤ 52 ∧ Machine.Ends cd emitted ⟨0, [], World.entry st⟩ g
+      (.returned (beBytes 32 (if wrap256 (cd.word 32) = 0 then wrap256 (cd.word 0) else 0)) st []) := by
   have run := Lower.compileWith_sound (L := L) (ops := semantics) compiler w Lower.wordFlag
     select ⟨trivial, trivial⟩ asymmetric cd st
   change ∃ g, g ≤ 52 ∧ Machine.Ends cd emitted _ g
-    (some ([ExitVal.get (select.runPure Lower.V semantics _ (Lower.inputs cd))], st)) at run
+    (.returned (beBytes 32 (ExitVal.get (select.runPure Lower.V semantics _ (Lower.inputs cd)))) st []) at run
   unfold Lower.inputs at run
   by_cases h : wrap256 (cd.word 32) = 0
   · rw [if_pos h] at run ⊢
@@ -421,13 +482,15 @@ theorem asymmetricResult (cd : CallData) (st : Nat → Nat) :
   · rw [if_neg h] at run ⊢
     exact run
 
-private def runFlag (x flag : Nat) : Option (Nat × List Nat) := do
-  let (gas, result) ← Machine.run ⟨0, 64, fun i => if i = 0 then x else flag⟩
-    emitted 20 ⟨0, [], [], 0, fun _ => 0⟩
-  return (gas, (← result).1)
+set_option backward.match.sparseCases false in
+private def runFlag (x flag : Nat) : Option (Nat × Bytes) := do
+  let (gas, .returned bytes _ []) ← Machine.run (.ofWords 0 0 [x, flag])
+    emitted 20 ⟨0, [], World.entry (fun _ => 0)⟩ | none
+  return (gas, bytes)
 
 theorem asymmetricGas :
-    runFlag 41 0 = some (51, [41]) ∧ runFlag 0 1 = some (52, [0]) := by decide +kernel
+    runFlag 41 0 = some (51, beBytes 32 41) ∧
+    runFlag 0 1 = some (52, beBytes 32 0) := by decide +kernel
 
 end Modular
 
@@ -470,8 +533,8 @@ theorem sharedOperands : (program.bind fun p => assemble p.fragment) = some code
 
 theorem tripleResult (cd : CallData) (st : Nat → Nat) :
     let x := wrap256 (cd.word 0)
-    ∃ g, g ≤ 33 ∧ Machine.Ends cd code ⟨0, [], [], 0, st⟩ g
-      (some ([wrap256 (x + wrap256 (x + x))], st)) :=
+    ∃ g, g ≤ 33 ∧ Machine.Ends cd code ⟨0, [], World.entry st⟩ g
+      (.returned (beBytes 32 (wrap256 (x + wrap256 (x + x)))) st []) :=
   (program.get (by rfl)).sound (code := code) (by rfl) cd st
 
 end Binary
@@ -504,7 +567,7 @@ private def read (n : Nat) : Lower.EffectCode rt Event.read n where
     change Sum.inr (Sum.inl x, ()) = (Sum.inr (y,sent') : Unit ⊕ (Val V Payload × Unit)) at step
     cases step
     exact ⟨st, trivial, rfl, fun cd s hs =>
-      Runs.withStorage (Runs.then (Runs.pop hs) (Runs.push0 hs)) st⟩)
+      Runs.withWorld (Runs.then (Runs.pop hs) (Runs.push0 hs)) (World.entry st)⟩)
     (fun _ _ _ eq => nomatch eq)
 private def effects : Lower.EffectCompiler rt
   | _, _, .read, h => some (read h)

@@ -22,18 +22,33 @@ may initially have arbitrary values. -/
 def Refines (s : Mem) (st : Nat → Nat) : Prop :=
   ∀ a v, s a = some v → wrap256 (st a) = wrap256 v
 
+/-- These requests may read and write the owned slots. No request emits a log. -/
+def permits (owned : Nat → Prop) : Access → Prop
+  | .sload q | .sstore q => owned q
+  | .log => False
+
 def runtime : Lower.Runtime L Mem Unit where
   machine := machine
   Reverts _ := False
   Refines := Refines
   Change s t a b := ∀ slot, s slot = none → t slot = none ∧ b slot = a slot
-  Allowed s slot := s slot ≠ none
-  allowedMono change slot owned free := owned (change slot free).1
+  Allowed s := permits fun q => s q ≠ none
+  allowedMono change access owned := by
+    cases access with
+    | sload q | sstore q => exact fun free => owned (change q free).1
+    | log => exact owned
   refl _ h := ⟨h, rfl⟩
   trans ab bc slot h :=
     let x := ab slot h
     let y := bc slot x.1
     ⟨y.1, y.2.trans x.2⟩
+
+theorem permitsFrame {sent frame whole : Mem} (σ : PRSA.Sep sent frame whole)
+    (access : Access) (owns : runtime.Allowed sent access) :
+    permits (fun q => sent q ≠ none ∧ frame q = none) access := by
+  cases access with
+  | sload q | sstore q => exact ⟨owns, PMap.frameFree (σ q) owns⟩
+  | log => exact owns
 
 def framing : Lower.Framing runtime (fun _ => Unit) where
   revertsSafe _ bad := bad.elim
@@ -88,9 +103,9 @@ private def load (h : Nat) : Lower.EffectCode runtime Req.load h :=
       cases step
       refine ⟨st, ref, runtime.refl, ?_⟩
       intro cd s hs
-      change RunsWith _ cd (runtime.Allowed sent) (x :: s) st (wrap256 v :: s) st 2100
+      change RunsWith _ cd (runtime.Allowed sent) (x :: s) (World.entry st) (wrap256 v :: s) (World.entry st) 2100
       rw [← ref _ _ own]
-      exact RunsWith.sload hs st (fun bad => nomatch own.symm.trans bad))
+      exact RunsWith.sload hs (World.entry st) (fun bad => nomatch own.symm.trans bad))
     (fun _ _ _ _ no => no.elim)⟩
 
 theorem storeRefines {sent : Mem} {st : Nat → Nat} (ref : Refines sent st) (key v : Nat) :
@@ -116,7 +131,7 @@ private def store (h : Nat) : Lower.EffectCode runtime Req.store h :=
       rw [own] at step
       cases step
       refine ⟨Machine.store st key v, storeRefines ref key v, ?_,
-        fun _ _ hs => RunsWith.sstore hs st (fun bad => nomatch own.symm.trans bad)⟩
+        fun _ _ hs => RunsWith.sstore hs (World.entry st) (fun bad => nomatch own.symm.trans bad)⟩
       intro slot free
       have ne : slot ≠ wrap256 key := fun e => by subst slot; exact nomatch free.symm.trans own
       exact ⟨(PMap.set_other sent ne _).trans free, Machine.store_other st ne v⟩)
@@ -189,7 +204,8 @@ theorem execute {d : Term} {p} {code} (_ok : lower d = some p)
     (σ : PRSA.Sep sent frame whole) (st : Nat → Nat) (ref : Refines whole st)
     {z : ExitVal V [T]} (run : machine.run (eval d cd) sent = .inr (z, sent')) :
     ∃ g st' whole', g ≤ p.gas ∧
-      Machine.EndsIn cd code (runtime.Allowed sent) ⟨0, [], [], 0, st⟩ g (some ([ExitVal.get z], st')) ∧
+      Machine.EndsIn cd code (runtime.Allowed sent) ⟨0, [], World.entry st⟩ g
+        (.returned (beBytes 32 (ExitVal.get z)) st' []) ∧
       Refines sent' st' ∧ Refines whole' st' ∧
       (∀ q, sent q = none → st' q = st q) ∧
       machine.run (eval d cd) whole = .inr (z, whole') := by

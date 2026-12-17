@@ -15,10 +15,11 @@ namespace Sonatina.Examples.Checks.Sharing
 
 open Sonatina.Examples.Sharing
 
+set_option backward.match.sparseCases false in
 private def pathCharge (a : Artifact) (flag : Nat) : Option Nat := do
-  let cd : CallData := ⟨0, 64, fun i => if i = 0 then 41 else flag⟩
-  let result ← Machine.run cd a.code 64 ⟨0, [], [], 0, fun _ => 0⟩
-  let _ ← result.2
+  let cd : CallData := .ofWords 0 0 [41, flag]
+  let result ← Machine.run cd a.code 64 ⟨0, [], World.entry (fun _ => 0)⟩
+  let .returned _ _ [] := result.2 | none
   return result.1
 
 /-- Encoded byte count, peak stack, gas bound and two execution witnesses. -/

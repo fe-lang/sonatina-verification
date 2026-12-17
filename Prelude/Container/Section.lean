@@ -129,6 +129,11 @@ def DepPoly.noCall (C : Container.{s, p}) : DepPoly.{s, p, w, z} C where
   Pre _ := PEmpty
   Post _ pre _ := nomatch pre
 
+/-- Every request and every reply are admitted. -/
+def DepPoly.trivial (C : Container.{s, p}) : DepPoly.{s, p, w, z} C where
+  Pre _ := PUnit
+  Post _ _ _ := PUnit
+
 /-- Each specification of the polynomial with no shape has evidence. -/
 def Evidence.zero (r : DepPoly.{s, p, w, z} Container.zero) : Evidence r Section.zero :=
   fun a => nomatch a

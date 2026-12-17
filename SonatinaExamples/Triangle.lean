@@ -308,14 +308,16 @@ def feasible := (admit baselineSource alternative).toList
 
 def select (cost : Artifact → Nat) := Candidate.choose cost feasible
 
-def expected (cd : CallData) (st : Nat → Nat) : Option (List Nat × (Nat → Nat)) :=
-  if wrap256 (cd.word 32) = 0 then some ([triangle (wrap256 (cd.word 0))], st) else none
+def expected (cd : CallData) (st : Nat → Nat) : Outcome :=
+  if wrap256 (cd.word 32) = 0 then
+    .returned (beBytes 32 (triangle (wrap256 (cd.word 0)))) st []
+  else .reverted []
 
 /-- Arbitrary cost and pool. The ABI guard, the returned word and the
 absence of storage accesses hold for the exact selected bytecode. -/
 theorem runSelected (pool : List Eligible) (cost : Artifact → Nat) (cd : CallData) (st : Nat → Nat) :
     ∃ gas, Machine.EndsIn cd (Candidate.choose cost pool).winner.term.code (fun _ => False)
-      ⟨0, [], [], 0, st⟩ gas (expected cd st) := by
+      ⟨0, [], World.entry st⟩ gas (expected cd st) := by
   let c := (Candidate.choose cost pool).winner
   obtain ⟨p, _, asm, _⟩ := c.term.valid
   have same : result cd = c.term.program.output cd :=

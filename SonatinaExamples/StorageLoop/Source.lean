@@ -52,25 +52,17 @@ def Bad : Stop → Type
 set_option backward.match.sparseCases false in
 def machine : Container.Machine (Eff L V) Mem Stop
   | (⟨Op.store, x⟩, s) =>
-    Sum.map Sum.inl id (Heap.machine (.store (wrap256 x.1) (wrap256 x.2), s))
+    Heap.machine.mapStop Sum.inl (.store (wrap256 x.1) (wrap256 x.2), s)
   | (⟨Op.revert, _⟩, _) => .inl (.inr ())
-
-private def liftStore {frame : Mem} (u v : Unit ⊕ (PUnit × Mem))
-    (h : Container.LocalAt (fun _ => Unit) frame u v) :
-    Container.LocalAt Bad frame (Sum.map Sum.inl id u) (Sum.map Sum.inl id v) := by
-  cases u with
-  | inl _ => exact .inl ()
-  | inr _ =>
-    obtain ⟨w,σ,e⟩ := h.down
-    cases e
-    exact ⟨⟨w,σ,rfl⟩⟩
 
 def localMachine : machine.Local Bad := by
   intro s frame whole σ req
   cases req with
   | mk op x =>
     cases op with
-    | store => exact liftStore _ _ (Heap.machineLocal σ (.store (wrap256 x.1) (wrap256 x.2)))
+    | store =>
+      exact Container.Machine.Local.mapStop (Bad' := Bad) Sum.inl (fun _ _ => ())
+        Heap.machineLocal σ (.store (wrap256 x.1) (wrap256 x.2))
     | revert => exact .inr ⟨⟨rfl⟩⟩
 
 abbrev relation := ElgotModel.rel machine ops

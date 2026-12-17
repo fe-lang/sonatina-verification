@@ -55,8 +55,6 @@ abbrev Compiler (ops : PureOp L V) :=
 
 /-! ## Interfaces of primitive instructions -/
 
-abbrev Storage := Nat → Nat
-
 /-- The change relation composes through sequencing. For empty effects it
 is literal equality, which lets the pure API preserve arbitrary functions
 without appealing to function extensionality. Allowed bounds all accesses
@@ -67,7 +65,7 @@ structure Runtime (L : Sig) (R : Type r) (E : Type err) where
   Refines : R → Storage → Prop
   Change : R → R → Storage → Storage → Prop
   Reverts : E → Prop
-  Allowed : R → Nat → Prop
+  Allowed : R → Access → Prop
   allowedMono : ∀ {s t a b}, Change s t a b → ∀ q, Allowed t q → Allowed s q
   refl : ∀ {s st}, Change s s st st
   trans : ∀ {s t u a b c}, Change s t a b → Change t u b c → Change s u a c
@@ -131,14 +129,16 @@ abbrev PureCompiler (ops : PureOp L V) :=
   {A B : Ty L.Base} → (op : L.Pure A B) → (h : Nat) → Option (PureCode ops op h)
 
 /-- A returning primitive implements the source reply and change to the
-sent state at every placement and stack tail. -/
+sent state at every placement and stack tail. This storage ABI requires
+entry memory and empty logs at each primitive boundary. -/
 def Returns (rt : Runtime L R E) (op : L.Eff A B) (h : Nat) (args : Flat A) (reply : Flat B)
     (code : Closed (h + args.width) (h + reply.width)) (gas : Nat) : Prop :=
   ∀ (x : Val V A) {sent y sent' st},
     rt.machine (⟨op, x⟩, sent) = .inr (y, sent') → rt.Refines sent st →
     ∃ st', rt.Refines sent' st' ∧ rt.Change sent sent' st st' ∧
       ∀ (cd : CallData) (s : List Nat), s.length = h →
-        RunsWith code cd (rt.Allowed sent) (args.push x s) st (reply.push y s) st' gas
+        RunsWith code cd (rt.Allowed sent) (args.push x s) (World.entry st)
+          (reply.push y s) (World.entry st') gas
 
 /-- Returning code must exclude clean stops. A zero reply discharges
 the continuation by impossibility and emits a terminal revert. -/
@@ -342,20 +342,20 @@ private def pushTarget (a : Nat × Nat) (t : Targets) : Targets
   | 0 => a
   | n+1 => t n
 
-private def Finishes (cd : CallData) (code : List Opcode) (allowed : Nat → Prop) (m : Machine)
+private def Finishes (cd : CallData) (code : List Opcode) (allowed : Access → Prop) (m : Machine)
     (bound : Option Nat) (r : Result) (final : Storage) : Prop :=
   ∃ g, Within bound g ∧ match r with
-    | .ret x => Machine.EndsIn cd code allowed m g (some ([x], final))
-    | .jump k xs => Machine.ReachesIn cd code allowed m g ⟨k, xs, [], 0, final⟩
-    | .abort => Machine.EndsIn cd code allowed m g none
+    | .ret x => Machine.EndsIn cd code allowed m g (.returned (beBytes 32 x) final [])
+    | .jump k xs => Machine.ReachesIn cd code allowed m g ⟨k, xs, World.entry final⟩
+    | .abort => Machine.EndsIn cd code allowed m g (.reverted [])
 
 variable {code : List Opcode} {cd : CallData} {pc stop n m g h : Nat} {b : Option Nat}
-  {allowed : Nat → Prop} {st midSt dst : Storage} {s t : List Nat} {r : Result}
+  {allowed : Access → Prop} {st midSt dst : Storage} {s t : List Nat} {r : Result}
 
 private theorem Finishes.prepend
-    (path : Machine.ReachesIn cd code allowed ⟨pc,s,[],0,st⟩ g ⟨stop,t,[],0,midSt⟩)
-    (done : Finishes cd code allowed ⟨stop,t,[],0,midSt⟩ b r dst) :
-    Finishes cd code allowed ⟨pc,s,[],0,st⟩ (plus (some g) b) r dst := by
+    (path : Machine.ReachesIn cd code allowed ⟨pc,s,World.entry st⟩ g ⟨stop,t,World.entry midSt⟩)
+    (done : Finishes cd code allowed ⟨stop,t,World.entry midSt⟩ b r dst) :
+    Finishes cd code allowed ⟨pc,s,World.entry st⟩ (plus (some g) b) r dst := by
   cases r <;> obtain ⟨a, le, run⟩ := done <;>
     refine ⟨g+a, addBound (x := some g) (Nat.le_refl _) le, ?_⟩
   · exact path.ends run
@@ -368,7 +368,7 @@ private theorem Finishes.weaken {a : Option Nat} {state : Machine}
   obtain ⟨g, h, run⟩ := done
   exact ⟨g, le h, run⟩
 
-private theorem Finishes.mono {state : Machine} {more : Nat → Prop}
+private theorem Finishes.mono {state : Machine} {more : Access → Prop}
     (done : Finishes cd code allowed state b r dst) (incl : ∀ j, allowed j → more j) :
     Finishes cd code more state b r dst := by
   cases r <;> obtain ⟨g, h, run⟩ := done <;> exact ⟨g, h, run.mono incl⟩
@@ -379,13 +379,13 @@ private structure Block (n : Nat) where
   body : Fragment n falls ⟨[], ports live⟩
   gas : Option Nat
 
-private def Block.Valid (x : Block n) (allowed : Nat → Prop) (s : List Nat)
+private def Block.Valid (x : Block n) (allowed : Access → Prop) (s : List Nat)
     (t : Targets) (r : Result) (st final : Storage) : Prop :=
   ∀ {code pc stop}, Placed x.body code pc stop (project x.live t) →
     Hits code x.live t → (x.falls ≠ none → (t 0).2 = stop) →
-    ∀ (cd : CallData), Finishes cd code allowed ⟨pc,s,[],0,st⟩ x.gas r final
+    ∀ (cd : CallData), Finishes cd code allowed ⟨pc,s,World.entry st⟩ x.gas r final
 
-private theorem Block.Valid.mono {x : Block n} {a : Targets} {more : Nat → Prop}
+private theorem Block.Valid.mono {x : Block n} {a : Targets} {more : Access → Prop}
     (ok : x.Valid allowed s a r st dst) (incl : ∀ j, allowed j → more j) :
     x.Valid more s a r st dst := by
   intro code pc stop p hits adj cd
@@ -395,16 +395,22 @@ private def Block.before (p : Closed m n) (g : Nat) (x : Block n) : Block m :=
   ⟨x.live, x.falls, p.before x.body, plus (some g) x.gas⟩
 
 private theorem Block.Valid.step {x : Block n} {p : Closed m n} {a : Targets}
-    (ok : x.Valid allowed t a r midSt dst) (run : ∀ cd, RunsWith p cd allowed s st t midSt g) :
+    (ok : x.Valid allowed t a r midSt dst)
+    (run : ∀ cd, RunsWith p cd allowed s (World.entry st) t (World.entry midSt) g) :
     (x.before p g).Valid allowed s a r st dst := by
   intro code pc stop atPc hits adj cd
   obtain ⟨_, first, next⟩ := Placed.before atPc
-  exact Finishes.prepend (run cd first) (ok next hits adj cd)
+  obtain ⟨cost, le, path⟩ := run cd first
+  refine (Finishes.prepend path (ok next hits adj cd)).weaken ?_
+  change ∀ {a}, Within (plus (some cost) x.gas) a → Within (plus (some g) x.gas) a
+  cases x.gas with
+  | none => exact fun _ => True.intro
+  | some b => exact fun h => Nat.le_trans h (Nat.add_le_add_right le b)
 
 private theorem Block.Valid.before {x : Block n} {p : Closed m n} {a : Targets}
     (ok : x.Valid allowed t a r st dst) (run : ∀ cd, Runs p cd s t g) :
     (x.before p g).Valid allowed s a r st dst :=
-  ok.step (fun cd => Runs.withStorage (run cd) st)
+  ok.step (fun cd => Runs.withWorld (run cd) (World.entry st))
 
 private def Block.stopAt {l : Block n} (h : l.falls = none) :
     Fragment n none ⟨[], ports l.live⟩ :=
@@ -450,7 +456,7 @@ private theorem Block.Valid.left {l r : Block n} {a : Targets} {z : Result}
   obtain ⟨_, _, _, _, _, test, arm, _⟩ := paths p
   have left := u.hits hits
   have path := ok arm left.1 (by rw [closed]; intro no; exact False.elim (no rfl)) cd
-  exact Finishes.prepend (test.runJumpiZero hs cd st) (path.weaken worstLeft)
+  exact Finishes.prepend (test.runJumpiZero hs cd (World.entry st)) (path.weaken worstLeft)
 
 private theorem Block.Valid.right {l r : Block n} {a : Targets} {z : Result}
     (ok : r.Valid allowed s a z st dst) (hs : s.length = n) (w : Fin 32) (closed : l.falls = none)
@@ -458,8 +464,8 @@ private theorem Block.Valid.right {l r : Block n} {a : Targets} {z : Result}
     (branch w l r closed u).Valid allowed (1 :: s) a z st dst := by
   intro code pc stop p hits adj cd
   obtain ⟨_, _, _, hit, mark, test, _, arm⟩ := paths p
-  have path := test.runJumpiNonzero (allowed := allowed) hs hit (x := 1) (by decide) cd st
-  have step := runDest (allowed := allowed) (s := s) mark (hs.symm ▸ arm.entry) cd st
+  have path := test.runJumpiNonzero (allowed := allowed) hs hit (x := 1) (by decide) cd (World.entry st)
+  have step := runDest (allowed := allowed) (s := s) mark (hs.symm ▸ arm.entry) cd (World.entry st)
   have right := ok arm (u.hits hits).2 adj cd
   exact Finishes.prepend path ((Finishes.prepend step right).weaken worstRight)
 
@@ -507,7 +513,7 @@ private def Links (x : Block n) (k : Block h) (y : Block n) : Prop :=
       (∀ {g}, Within x.gas g → Within y.gas g) ∧
       ∀ {cd allowed st} {s : List Nat} {r dst g}, s.length = h → Within x.gas g →
         k.Valid allowed s a r st dst →
-        ∃ bound, Finishes cd code allowed ⟨mid,s,[],0,st⟩ bound r dst ∧
+        ∃ bound, Finishes cd code allowed ⟨mid,s,World.entry st⟩ bound r dst ∧
           ∀ {a}, Within bound a → Within y.gas (g+a)
 
 private theorem Block.bindValid {l : List (Option Nat)} {fall : Bool}
@@ -523,7 +529,7 @@ private theorem Block.bindValid {l : List (Option Nat)} {fall : Bool}
   obtain ⟨hl, hr⟩ := u.hits hits
   refine ⟨(b,mid), mid, left, ⟨hit, hl⟩, rfl, fun le => skipBound le, ?_⟩
   intro cd allowed st s r dst g len le next
-  have step := runDest (allowed := allowed) (s := s) mark (len.symm ▸ right.entry) cd st
+  have step := runDest (allowed := allowed) (s := s) mark (len.symm ▸ right.entry) cd (World.entry st)
   exact ⟨_, Finishes.prepend step (next right hr adj cd), fun h => addBound le h⟩
 
 private theorem Block.inlineValid {l : List (Option Nat)}
@@ -813,14 +819,14 @@ private def outer (rt : Runtime L R E) (w : Fin 32) {A : Ty L.Base} :
       rw [eq]
       refine some ⟨⟨⟨[], none, returnWord, some 13⟩, ?_⟩, rfl⟩
       intro x; apply Implements.pure; intro a st allowed code pc stop p hits adj cd
-      exact ⟨13, Nat.le_refl _, runReturn p cd st _⟩
+      exact runReturn p cd (World.entry st) _
     cases A with
     | tensor => exact none
     | _ => exact one rfl
   | _ :: _ :: _, .here =>
     some ⟨⟨⟨[some (arity A)], none, .jump w, some 11⟩, by
       intro x; apply Implements.pure; intro a st allowed code pc stop p h adj cd
-      exact ⟨11, Nat.le_refl _, p.runJump (slots_length A x) h.1 cd st⟩⟩, rfl⟩
+      exact ⟨11, Nat.le_refl _, p.runJump (slots_length A x) h.1 cd (World.entry st)⟩⟩, rfl⟩
   | [_], .there i => i.ofNil
   | _ :: _ :: _, .there i =>
     (outer rt w i).map fun sub =>
@@ -845,7 +851,7 @@ private def transfer (rt : Runtime L R E) (w : Fin 32) {A : Ty L.Base} :
       intro a st allowed code pc stop p _ adj cd
       have eq : (a 0).2 = pc := (adj (fun h => nomatch h)).trans (Placed.skip p).symm
       refine ⟨0, Nat.le_refl _, ?_⟩
-      change Machine.ReachesIn _ _ allowed _ _ ⟨(a 0).2, slots A x, [], 0, st⟩
+      change Machine.ReachesIn _ _ allowed _ _ ⟨(a 0).2, slots A x, World.entry st⟩
       rw [eq]
       exact .refl _⟩
   | _, i, _ => (outer rt w i).map Subtype.val
@@ -881,7 +887,7 @@ private theorem Implements.bind {d : Tree rt (A :: B :: D)}
       intro a code pc stop p hits adj cd
       obtain ⟨b, midPC, l, hl, eq, _, resume⟩ := glue p hits adj
       obtain ⟨g, le, run⟩ := first (pushTarget b a) l hl (fun _ => eq) cd
-      change Machine.ReachesIn _ _ _ _ _ ⟨b.2, slots A v, [], 0, m⟩ at run
+      change Machine.ReachesIn _ _ _ _ _ ⟨b.2, slots A v, World.entry m⟩ at run
       rw [eq] at run
       obtain ⟨_, done', lift⟩ := resume (cd := cd) (slots_length A v) le
         (Block.Valid.mono (done a) (rt.allowedMono ch.2))
@@ -927,7 +933,7 @@ private def Feedback {l t : List (Option Nat)}
     ∃ addr mid, Placed body code mid stop (project l (pushTarget (addr,pc) a)) ∧
       Hits code l (pushTarget (addr,pc) a) ∧
       ∀ {s : List Nat}, s.length = n → ∀ cd st allowed,
-        ∃ g, Machine.ReachesIn cd code allowed ⟨pc,s,[],0,st⟩ g ⟨mid,s,[],0,st⟩
+        ∃ g, Machine.ReachesIn cd code allowed ⟨pc,s,World.entry st⟩ g ⟨mid,s,World.entry st⟩
 
 /-- Bind the head import when used. If all paths exit or abort, the
 body needs neither a destination marker nor a jump target. -/
@@ -950,7 +956,7 @@ private def feedback {l : List (Option Nat)} (body : Fragment n none ⟨[], port
         intro code pc stop a p hits
         obtain ⟨addr, hit, mark, here⟩ := Placed.backLink p
         exact ⟨addr, pc+1, here, ⟨hit,hits⟩, fun hs cd st _ =>
-          ⟨1, runDest mark (hs.symm ▸ here.entry) cd st⟩⟩
+          ⟨1, runDest mark (hs.symm ▸ here.entry) cd (World.entry st)⟩⟩
       · exact none
 
 /-- Induct on the supplied finite run. Each re-entry crosses the head,
@@ -996,7 +1002,7 @@ private theorem Implements.iter {l t : List (Option Nat)} {gas : Option Nat}
     obtain ⟨_, enter⟩ := enter (slots_length A v) cd src (rt.Allowed s)
     obtain ⟨g, _, back⟩ := first (pushTarget (addr,pc) t) here targets
       (fun h => False.elim (h rfl)) cd
-    change Machine.ReachesIn _ _ _ _ _ ⟨pc, slots A w, [], 0, store⟩ at back
+    change Machine.ReachesIn _ _ _ _ _ ⟨pc, slots A w, World.entry store⟩ at back
     have rest := (done t p hits adj cd).mono (rt.allowedMono ch.2)
     exact (Finishes.prepend (enter.trans back) rest).weaken (fun _ => True.intro)
 
@@ -1140,7 +1146,7 @@ private theorem Implements.abort {op : L.Eff A .zero}
     cases run.down.down
     refine ⟨st, True.intro, ?_⟩
     intro a code pc stop p _ _ cd
-    exact ⟨4, Nat.le_refl _, runRevert p len cd st⟩
+    exact ⟨4, Nat.le_refl _, runRevert p len cd (World.entry st)⟩
   | inr y => exact PEmpty.elim y.1
 
 private def feed {p : Producer L A Γ} {w : Cover Γ Δ Θ} {args : Flat A}
@@ -1272,13 +1278,14 @@ structure Program (answer : CallData → Nat) where
   fragment : Fragment 0 none ⟨[], []⟩
   gas : Nat
   confined : ∀ {code}, assemble fragment = some code → ∀ cd st,
-    ∃ g, g ≤ gas ∧ Machine.EndsIn cd code (fun _ => False) ⟨0, [], [], 0, st⟩ g
-      (some ([answer cd], st))
+    ∃ g, g ≤ gas ∧ Machine.EndsIn cd code (fun _ => False) ⟨0, [], World.entry st⟩ g
+      (.returned (beBytes 32 (answer cd)) st [])
 
 /-- Forget the empty access bound when only the returned word and store matter. -/
 theorem Program.sound {answer : CallData → Nat} (p : Program answer)
     (ok : assemble p.fragment = some code) (cd : CallData) (st : Storage) :
-    ∃ g, g ≤ p.gas ∧ Machine.Ends cd code ⟨0, [], [], 0, st⟩ g (some ([answer cd], st)) := by
+    ∃ g, g ≤ p.gas ∧ Machine.Ends cd code ⟨0, [], World.entry st⟩ g
+      (.returned (beBytes 32 (answer cd)) st []) := by
   obtain ⟨g, le, run⟩ := p.confined ok cd st
   exact ⟨g, le, run.toEnds⟩
 
@@ -1290,12 +1297,12 @@ structure StateProgram (rt : Runtime L R E)
   gas : Option Nat
   sound : ∀ {code}, assemble fragment = some code → ∀ cd {sent z sent' st},
     f cd sent (.inr (z, sent')) → rt.Refines sent st →
-    ∃ g st', Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], [], 0, st⟩ g
-      (some ([Sum.elim id PEmpty.elim z], st')) ∧
+    ∃ g st', Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], World.entry st⟩ g
+      (.returned (beBytes 32 (Sum.elim id PEmpty.elim z)) st' []) ∧
       rt.Refines sent' st' ∧ rt.Change sent sent' st st'
   abort : ∀ {code}, assemble fragment = some code → ∀ cd {sent e st},
     f cd sent (.inl e) → rt.Reverts e → rt.Refines sent st →
-    ∃ g, Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], [], 0, st⟩ g none
+    ∃ g, Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], World.entry st⟩ g (.reverted [])
 
 theorem StateProgram.framed [PRSA R] {Bad : E → Type b}
     {f : CallData → Relational.Comp R E (Nat ⊕ PEmpty.{1})}
@@ -1303,8 +1310,8 @@ theorem StateProgram.framed [PRSA R] {Bad : E → Type b}
     (cd : CallData) {sent frame whole sent' : R} (σ : PRSA.Sep sent frame whole)
     (st : Storage) (ref : rt.Refines whole st) (loc : Relational.Local Bad (f cd)) {z}
     (run : f cd sent (.inr (z, sent'))) :
-    ∃ g st' whole', Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], [], 0, st⟩ g
-      (some ([Sum.elim id PEmpty.elim z], st')) ∧ rt.Refines sent' st' ∧
+    ∃ g st' whole', Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], World.entry st⟩ g
+      (.returned (beBytes 32 (Sum.elim id PEmpty.elim z)) st' []) ∧ rt.Refines sent' st' ∧
       rt.Refines whole' st' ∧ (∀ j, law.Untouched sent j → st' j = st j) ∧
       Nonempty (f cd whole (.inr (z, whole'))) ∧ Nonempty (PRSA.Sep sent' frame whole') := by
   obtain ⟨g, dst, le, ends, ref', ch⟩ := p.sound asm cd run (law.restrict σ ref)
@@ -1318,7 +1325,7 @@ theorem StateProgram.framedAbort [PRSA R] {Bad : E → Type b}
     (cd : CallData) {sent frame whole : R} (σ : PRSA.Sep sent frame whole)
     (st : Storage) (ref : rt.Refines whole st) (loc : Relational.Local Bad (f cd)) {e}
     (run : f cd sent (.inl e)) (clean : rt.Reverts e) :
-    ∃ g, Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], [], 0, st⟩ g none ∧
+    ∃ g, Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], World.entry st⟩ g (.reverted []) ∧
       Nonempty (f cd whole (.inl e)) := by
   obtain ⟨g, le, ends⟩ := p.abort asm cd run clean (law.restrict σ ref)
   exact ⟨g, le, ends, ⟨loc σ run (law.revertsSafe e clean)⟩⟩
@@ -1331,8 +1338,8 @@ structure AcyclicProgram (rt : Runtime L R E)
   gas : Nat
   sound : ∀ {code}, assemble fragment = some code → ∀ cd {sent z sent' st},
     rt.machine.run (f cd) sent = .inr (z, sent') → rt.Refines sent st →
-    ∃ g st', g ≤ gas ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], [], 0, st⟩ g
-      (some ([Sum.elim id PEmpty.elim z], st')) ∧
+    ∃ g st', g ≤ gas ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], World.entry st⟩ g
+      (.returned (beBytes 32 (Sum.elim id PEmpty.elim z)) st' []) ∧
       rt.Refines sent' st' ∧ rt.Change sent sent' st st'
 
 /-- Lift local simulation over the original caller frame. The final whole
@@ -1343,8 +1350,8 @@ theorem AcyclicProgram.framed [PRSA R] {Bad : E → Type b}
     (cd : CallData) {sent frame whole sent' : R} (σ : PRSA.Sep sent frame whole)
     (st : Storage) (ref : rt.Refines whole st) {z}
     (run : rt.machine.run (f cd) sent = .inr (z, sent')) :
-    ∃ g st' whole', g ≤ p.gas ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], [], 0, st⟩ g
-      (some ([Sum.elim id PEmpty.elim z], st')) ∧ rt.Refines sent' st' ∧
+    ∃ g st' whole', g ≤ p.gas ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], World.entry st⟩ g
+      (.returned (beBytes 32 (Sum.elim id PEmpty.elim z)) st' []) ∧ rt.Refines sent' st' ∧
       rt.Refines whole' st' ∧ (∀ j, law.Untouched sent j → st' j = st j) ∧
       rt.machine.run (f cd) whole = .inr (z, whole') ∧ Nonempty (PRSA.Sep sent' frame whole') := by
   obtain ⟨g, dst, le, ends, ref', ch⟩ := p.sound asm cd run (law.restrict σ ref)
@@ -1368,13 +1375,15 @@ private def close {a : L.Base} (input : Input Γ) (b : Block Γ.length) (f : Cal
       · intro code asm cd sent z sent' st run ref
         obtain ⟨dst, changed, done⟩ := sound cd run ref True.intro
         obtain ⟨_, start, p⟩ := Placed.before (assemble_placed asm)
-        obtain ⟨g, le, path⟩ := Finishes.prepend (Runs.withStorage (input.sound cd) st start)
+        obtain ⟨g, le, path⟩ := Finishes.prepend
+          ((input.sound cd (World.entry st) start).mono (fun _ h => h.elim))
           (done (fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl)) cd)
         exact ⟨g, dst, le, path, changed⟩
       · intro code asm cd sent e st run clean ref
         obtain ⟨_, _, done⟩ := sound cd run ref clean
         obtain ⟨_, start, p⟩ := Placed.before (assemble_placed asm)
-        exact Finishes.prepend (Runs.withStorage (input.sound cd) st start)
+        exact Finishes.prepend
+          ((input.sound cd (World.entry st) start).mono (fun _ h => h.elim))
           (done (fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl)) cd)
 
 /-- Compile one word-returning command. Successful assembly simulates every
@@ -1444,8 +1453,8 @@ theorem compileWith_sound (compiler : Compiler (L := L) ops) (width : Fin 32) (i
     (ok : (compileWith compiler width input d hd).bind (fun p => assemble p.fragment) = some code)
     (cd : CallData) (st : Nat → Nat) :
     ∃ g, g ≤ ((compileWith compiler width input d hd).map Program.gas).getD 0 ∧
-      Machine.Ends cd code ⟨0, [], [], 0, st⟩ g
-        (some ([ExitVal.get (d.runPure V ops hd (input.read cd))], st)) := by
+      Machine.Ends cd code ⟨0, [], World.entry st⟩ g
+        (.returned (beBytes 32 (ExitVal.get (d.runPure V ops hd (input.read cd)))) st []) := by
   cases h : compileWith compiler width input d hd with
   | none => rw [h] at ok; cases ok
   | some p =>
@@ -1469,7 +1478,7 @@ def wordFlag {S : Type u} {a : S} : Input [.base a, .sum .one .one] where
           (Runs.then (Runs.push0 (s := [_]) rfl) (Runs.calldataload rfl))))) st p
     change Machine.ReachesIn cd code (fun _ => False) _ 17
       ⟨stop,[wrap256 (cd.word 0), if wrap256 (if wrap256 (wrap256 (cd.word 32)) = 0 then 1 else 0) = 0
-        then 1 else 0],[],0,st⟩ at run
+        then 1 else 0],st⟩ at run
     rw [wrap256_idempotent] at run
     unfold inputs
     split <;> rename_i flag

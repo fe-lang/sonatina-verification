@@ -276,6 +276,73 @@ def bumpLocalAt (v w : Nat) :
 
 theorem bumpLocalWhole (v w : Nat) : (bumpLocalAt v w).whole false = some w := rfl
 
+namespace Providers
+
+private def parts : Bool → Container
+  | false => Store
+  | true => Bump
+
+private def machines : (i : Bool) → Machine (parts i) Cells Unit
+  | false => store
+  | true => store.impl bump
+
+private def specs : (i : Bool) → DepPoly ((parts i).runtime Cells Unit)
+  | false => owns
+  | true => bumps
+
+private def proofs : (i : Bool) → Evidence (specs i) (machines i)
+  | false => ownsEvidence
+  | true => bumpDep.run ownsEvidence
+
+private def locality : (i : Bool) → (machines i).Local (fun _ => Unit)
+  | false => storeLocal
+  | true => bumpLocal
+
+private def server := Machine.copair machines
+private def contract := DepPoly.sigmaRuntime specs
+
+private def checked : Evidence contract server := Evidence.copair proofs
+private def loc : server.Local (fun _ => Unit) := Machine.Local.copair locality
+
+/-- The update from one summand is visible to the next request in the other. -/
+theorem shared (v : Nat) :
+    let program : Free (Container.sigma parts) Nat :=
+      .request ⟨true, ()⟩ fun _ => .call (C := Container.sigma parts) ⟨false, Op.get true⟩
+    server.run program (first v) = .inr (v+1, write (first v) true (v+1)) := rfl
+
+theorem renamedFault :
+    server.mapStop (fun _ => false) (⟨false, Op.get false⟩, first 0) = .inl false := rfl
+
+theorem retained (v w : Nat) :
+    let preserved : (server.mapStop (fun _ => false)).Local (fun b => PLift (b = false)) :=
+      loc.mapStop _ (fun _ _ => ⟨rfl⟩)
+    (preserved (bothSep v w) ⟨true, ()⟩).down.whole false = some w := rfl
+
+def readAfterRename (v : Nat) : GetPost true v (.inr (v, first v)) :=
+  (checked.mapStop (fun _ => false) (⟨false, Op.get true⟩, first v) ⟨v, rfl⟩).down
+
+/-- Even if two stop tags collapse to one, the original tag and the ticket
+chosen at admission remain available. -/
+theorem stopReceipt (b : Bool) (ticket : Nat) :
+    let m : Machine Bump Cells Bool := fun _ => .inl b
+    let t : DepPoly (Bump.runtime Cells Bool) := ⟨fun _ => Nat, fun _ n _ => { k : Nat // k = n }⟩
+    let ev : Evidence t m := fun _ n => ⟨n, rfl⟩
+    let receipt := ev.mapStop (fun _ => ()) ((), first 0) ticket
+    receipt.1.val = b ∧ receipt.2.val = ticket := ⟨rfl, rfl⟩
+
+/-- Pass two separate frame witnesses to one saturated provider, and
+decompose its reply back into the original nested receipts. -/
+theorem associated (v w : Nat) :
+    let top := fun _ : Cells => PUnit.{1}
+    let toOne := (owns.frameAssoc top (Second w)).trans
+      (DepPoly.frameMap (DepPoly.Map.id owns) (F' := top) (fun _ => ⟨⟩))
+    let proof := Evidence.map toOne (ownsFramed top) (.put true 8, both v w)
+      { px := { px := ⟨v, rfl⟩, sep := PRSA.idRight (first v), qx := ⟨⟩ },
+        sep := bothSep v w, qx := ⟨rfl⟩ }
+    proof.1 false = none ∧ proof.2.2.1 true = some 8 := ⟨rfl,rfl⟩
+
+end Providers
+
 theorem bumpLocalSame (v w : Nat) :
     store.impl bump ((), both v w) = .inr (v, (bumpLocalAt v w).whole) :=
   (bumpLocalAt v w).eq

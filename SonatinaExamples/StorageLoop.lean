@@ -29,9 +29,9 @@ def Input.flag (x : Input) : Flag := if wrap256 (x.cd.word 32) = 0 then .inl () 
 theorem Input.bound (x : Input) : x.n < wordMod := Nat.mod_lt _ (by decide : 0 < wordMod)
 theorem Input.owns (x : Input) : x.sent 0 ≠ none := fun eq => nomatch eq
 
-def Input.allowed (x : Input) (q : Nat) := x.sent q ≠ none ∧ x.frame q = none
+def Input.allowed (x : Input) := Storage.permits fun q => x.sent q ≠ none ∧ x.frame q = none
 
-abbrev entry (st : Nat → Nat) : Machine := ⟨0,[],[],0,st⟩
+abbrev entry (st : Nat → Nat) : Machine := ⟨0, [], World.entry st⟩
 
 structure Program where
   Γ : Ctx Unit
@@ -92,7 +92,7 @@ private theorem selectedPath {base : Artifact} (c : Eligible base) (x : Input) {
 private theorem success {base : Artifact} (c : Eligible base) (x : Input)
     (st : Nat → Nat) (ref : Storage.Refines x.whole st) {s : Mem}
     (eq : base.source.observe x = .inr (.inl (0 : Nat),s)) :
-    ∃ g st' whole', Machine.EndsIn x.cd c.term.code x.allowed (entry st) g (some ([0],st')) ∧
+    ∃ g st' whole', Machine.EndsIn x.cd c.term.code x.allowed (entry st) g (.returned (beBytes 32 0) st' []) ∧
       Storage.Refines s st' ∧ Storage.Refines whole' st' ∧ Nonempty (PRSA.Sep s x.frame whole') ∧
       (∀ q, x.sent q = none → st' q = st q) := by
   obtain ⟨p,_,asm,_⟩ := c.term.valid
@@ -100,17 +100,17 @@ private theorem success {base : Artifact} (c : Eligible base) (x : Input)
   obtain ⟨g,st',whole',_,ends,small,big,kept,_,sep⟩ :=
     p.framed framing asm x.cd x.split st ref
       (c.term.source.term.localEval localMachine ops _) run
-  exact ⟨g,st',whole',ends.mono (fun q h => ⟨h,PMap.frameFree (x.split q) h⟩),small,big,sep,kept⟩
+  exact ⟨g,st',whole',ends.mono (Storage.permitsFrame x.split),small,big,sep,kept⟩
 
 private theorem reverted {base : Artifact} (c : Eligible base) (x : Input)
     (st : Nat → Nat) (ref : Storage.Refines x.whole st)
     (eq : base.source.observe x = .inl (.inr ())) :
-    ∃ g, Lower.Within c.term.gas g ∧ Machine.EndsIn x.cd c.term.code x.allowed (entry st) g none := by
+    ∃ g, Lower.Within c.term.gas g ∧ Machine.EndsIn x.cd c.term.code x.allowed (entry st) g (.reverted []) := by
   obtain ⟨p,_,asm,_,_,gas⟩ := c.term.valid
   obtain ⟨run⟩ := selectedPath c x eq
   obtain ⟨g,le,ends,_⟩ := p.framedAbort framing asm x.cd x.split st ref
     (c.term.source.term.localEval localMachine ops _) run rfl
-  exact ⟨g,gas ▸ le,ends.mono (fun q h => ⟨h,PMap.frameFree (x.split q) h⟩)⟩
+  exact ⟨g,gas ▸ le,ends.mono (Storage.permitsFrame x.split)⟩
 
 private abbrev caller (x : Input) (f : Mem) := PLift (f = x.frame)
 
@@ -146,13 +146,11 @@ private def rolled (x : Input) (bad : x.flag = .inr ()) :
   let big := count.localEval localMachine ops _ x.split localPath (fun e => nomatch e)
   exact ((certificate x).run (provider x) big).down
 
-abbrev Outcome := Option (List Nat × (Nat → Nat))
-
 /-- A clean stop exposes no post-state. On return, even slots outside
 both the local heap and the caller frame must retain their raw values. -/
 def Expected (x : Input) (st : Nat → Nat) : Outcome → Prop
-  | none => x.flag = .inr ()
-  | some (bytes,st') => x.flag = .inl () ∧ bytes = [0] ∧
+  | .reverted bytes => x.flag = .inr () ∧ bytes = []
+  | .returned bytes st' logs => x.flag = .inl () ∧ bytes = beBytes 32 0 ∧ logs = [] ∧
     wrap256 (st' 0) = wrap256 (finalWord x.old x.n) ∧
     (∀ q, x.sent q = none → st' q = st q) ∧
     ∃ whole', Storage.Refines whole' st' ∧ Nonempty (PRSA.Sep (writes x.n x.sent) x.frame whole')
@@ -183,12 +181,12 @@ private theorem executes :
     rw [h] at obs
     obtain ⟨g,dst,w,ends,localRef,wholeRef,sep,kept⟩ :=
       success c x st ref (s := writes x.n x.sent) obs
-    exact ⟨g,some ([0],dst),ends,h,rfl,localRef _ _ (completed x h).2.2.down,
+    exact ⟨g,.returned (beBytes 32 0) dst [],ends,h,rfl,rfl,localRef _ _ (completed x h).2.2.down,
       kept,w,wholeRef,sep⟩
   | inr =>
     rw [h] at obs
     obtain ⟨g,_,ends⟩ := reverted c x st ref obs
-    exact ⟨g,none,ends,h⟩
+    exact ⟨g,.reverted [],ends,h,rfl⟩
 
 /-- Determinism transports the framed source receipt to any derivation of
 the winner's terminal observation, independently of its gas or layout. -/
@@ -198,8 +196,8 @@ def receipt {g : Nat} {out : Outcome}
     obtain ⟨_,_,ends,h⟩ := executes pool cost x st ref
     exact (ends.toEnds.det run).2 ▸ h
   cases out with
-  | none => exact ⟨(rolled x post).val,post⟩
-  | some _ => exact ⟨(completed x post.1).2.1.writes,post⟩
+  | reverted => exact ⟨(rolled x post.1).val,post⟩
+  | returned => exact ⟨(completed x post.1).2.1.writes,post⟩
 
 /-- At either terminal observation the source loop exhausted the counter.
 Its invariant records the sum of remaining iterations and completed writes. -/
@@ -207,10 +205,10 @@ theorem receiptWrites {g : Nat} {out : Outcome}
     (run : Machine.Ends x.cd (compile pool cost) (entry st) g out) :
     (receipt pool cost x st ref run).writes = x.n := by
   cases out with
-  | none =>
+  | reverted =>
     have h := (receipt pool cost x st ref run).post
-    exact (Nat.zero_add _).symm.trans (rolled x h).property.1
-  | some _ =>
+    exact (Nat.zero_add _).symm.trans (rolled x h.1).property.1
+  | returned =>
     have h := (receipt pool cost x st ref run).post
     exact (Nat.zero_add _).symm.trans (completed x h.1).2.1.total
 
@@ -238,7 +236,7 @@ theorem runRollback (pool : List (Eligible rollbackReady.val)) (cost : Artifact 
     (x : Input) (st : Nat → Nat) (ref : Storage.Refines x.whole st) :
     let c := (Candidate.choose cost pool).winner
     Nonempty (Container.Framed Rolled x.frame (.inl (.inr ()))) ∧
-    ∃ g, Lower.Within c.term.gas g ∧ Machine.EndsIn x.cd c.term.code x.allowed (entry st) g none :=
+    ∃ g, Lower.Within c.term.gas g ∧ Machine.EndsIn x.cd c.term.code x.allowed (entry st) g (.reverted []) :=
   ⟨⟨rollbackReceipt x⟩,reverted _ x st ref
     (congrArg (fun p => p.observe x) rollbackReady.property)⟩
 

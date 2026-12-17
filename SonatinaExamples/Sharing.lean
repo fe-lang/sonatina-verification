@@ -246,8 +246,8 @@ theorem selectedWord (cost : Artifact → Nat) (ρ : Env V [T, Flag]) :
 
 theorem runCandidate (c : Eligible) (cd : CallData) (st : Nat → Nat) :
     ∃ g, g ≤ worst c.term ∧
-      Machine.Ends cd c.term.code ⟨0, [], [], 0, st⟩ g
-        (some ([run unshared (Lower.inputs cd)], st)) := by
+      Machine.Ends cd c.term.code ⟨0, [], World.entry st⟩ g
+        (.returned (beBytes 32 (run unshared (Lower.inputs cd))) st []) := by
   obtain ⟨p, _, e, _, _, gas⟩ := c.term.valid
   have same : run unshared (Lower.inputs cd) = run c.term.source (Lower.inputs cd) :=
     sourceCorrect c (Lower.inputs cd)
@@ -258,8 +258,8 @@ theorem runCandidate (c : Eligible) (cd : CallData) (st : Nat → Nat) :
 The upper bound is that of the selected layout. -/
 theorem runSelected (cost : Artifact → Nat) (cd : CallData) (st : Nat → Nat) :
     ∃ g, g ≤ worst (select cost).winner.term ∧
-      Machine.Ends cd (compile cost) ⟨0, [], [], 0, st⟩ g
-        (some ([run unshared (Lower.inputs cd)], st)) :=
+      Machine.Ends cd (compile cost) ⟨0, [], World.entry st⟩ g
+        (.returned (beBytes 32 (run unshared (Lower.inputs cd))) st []) :=
   runCandidate (select cost).winner cd st
 
 end Sonatina.Examples.Sharing

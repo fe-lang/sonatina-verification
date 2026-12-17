@@ -13,6 +13,7 @@ The kernel compares the two sides of each equality.
 -/
 
 set_option autoImplicit false
+set_option genInjectivity false
 
 namespace Sonatina.Checks.EvmMachine
 
@@ -98,17 +99,18 @@ theorem encode_push2_jumpdest :
 /-- Yellow Paper H.2 tags for all fixed opcodes. This checks byte assignments
 independently of the round trip, which recovers `o.byte`. -/
 theorem fixedTags :
-    ([.stop, .add, .mul, .sub, .div, .mod, .lt, .gt, .eq, .iszero, .callvalue,
+    ([.stop, .add, .mul, .sub, .div, .mod, .lt, .gt, .eq, .iszero, .keccak256, .plain .caller, .callvalue,
       .calldataload, .calldatasize, .pop, .mload, .mstore, .sload, .sstore, .jump,
       .jumpi, .jumpdest, .push0, .ret, .revert] : List Opcode).map Opcode.byte =
-    [0x00, 0x01, 0x02, 0x03, 0x04, 0x06, 0x10, 0x11, 0x14, 0x15, 0x34, 0x35,
+    [0x00, 0x01, 0x02, 0x03, 0x04, 0x06, 0x10, 0x11, 0x14, 0x15, 0x20, 0x33, 0x34, 0x35,
       0x36, 0x50, 0x51, 0x52, 0x54, 0x55, 0x56, 0x57, 0x5b, 0x5f, 0xf3, 0xfd] := by
   decide +kernel
 
 theorem indexedTags :
     (∀ w : Fin 32, (Opcode.push w 0).byte.toNat = 0x60 + w.val) ∧
     (∀ n : Fin 16, (Opcode.dup n).byte.toNat = 0x80 + n.val) ∧
-    (∀ n : Fin 16, (Opcode.swap n).byte.toNat = 0x90 + n.val) := by
+    (∀ n : Fin 16, (Opcode.swap n).byte.toNat = 0x90 + n.val) ∧
+    (∀ n : Fin 5, (Opcode.log n).byte.toNat = 0xa0 + n.val) := by
   decide +kernel
 
 /-- PUSH2 truncates the high byte and consumes both low bytes, even if
@@ -141,23 +143,22 @@ theorem jumpTarget_push_after_data : jumpTarget [.push p2 0x5b5b, .jumpdest, .ad
 /-! ### Runs of the machine -/
 
 /-- A call with the value `cv` and the argument words `args` after four bytes. -/
-def call (cv : Nat) (args : List Nat) : CallData where
-  callvalue := cv
-  size := 4 + 32 * args.length
-  word := fun a =>
-    if a < 4 then 0 else if (a - 4) % 32 = 0 then (nth? args ((a - 4) / 32)).getD 0 else 0
+def call (cv : Nat) (args : List Nat) : CallData :=
+  let cd := CallData.ofWords 0 cv args
+  { cd with bytes := [0,0,0,0] ++ cd.bytes }
 
-/-- The run of a program from its first opcode, with the words `slots` in the first storage
-slots: the bound of the gas, with the returned words and the first storage slots, or with
-`none` for a revert. -/
+set_option backward.match.sparseCases false in
+/-- Compare raw return bytes and the original slots. The programs below
+emit no logs and use empty revert data. -/
 def machineRun (code : List Opcode) (fuel : Nat) (cd : CallData) (slots : List Nat) :
-    Option (Nat × Option (List Nat × List Nat)) :=
-  (Machine.run cd code fuel
-      { pc := 0, stack := [], memory := [], activeWords := 0,
-        storage := fun k => (nth? slots k).getD 0 }).map
-    fun p => (p.1, p.2.map fun r => (r.1, (List.range slots.length).map r.2))
+    Option (Nat × Option (Bytes × List Nat)) := do
+  let (g, out) ← Machine.run cd code fuel ⟨0, [], World.entry (fun k => nthD slots k 0)⟩
+  match out with
+  | .returned data st [] => some (g, some (data, (List.range slots.length).map st))
+  | .reverted [] => some (g, none)
+  | _ => none
 
-theorem run_sum : machineRun sum 8 (call 0 []) [] = some (22, some ([12], [])) := by decide +kernel
+theorem run_sum : machineRun sum 8 (call 0 []) [] = some (22, some (beBytes 32 12, [])) := by decide +kernel
 theorem run_sum_outOfFuel : machineRun sum 7 (call 0 []) [] = none := by decide +kernel
 
 theorem run_increment : machineRun increment 8 (call 0 [5]) [10] = some (24213, some ([], [15])) := by
@@ -167,29 +168,29 @@ theorem run_increment_wrap : machineRun increment 8 (call 0 [2]) [2 ^ 256 - 1, 7
 
 theorem run_refuse : machineRun refuse 3 (call 0 []) [] = some (4, none) := by decide +kernel
 
-theorem run_triangle_0 : machineRun triangle 100 (call 0 [0]) [] = some (59, some ([0], [])) := by
+theorem run_triangle_0 : machineRun triangle 100 (call 0 [0]) [] = some (59, some (beBytes 32 0, [])) := by
   decide +kernel
-theorem run_triangle_3 : machineRun triangle 100 (call 0 [3]) [] = some (215, some ([6], [])) := by
+theorem run_triangle_3 : machineRun triangle 100 (call 0 [3]) [] = some (215, some (beBytes 32 6, [])) := by
   decide +kernel
 theorem run_triangle_nonzero_value :
     machineRun triangle 100 (call 1 [3]) [] = some (20, none) := by decide +kernel
 
 theorem run_arithmetic : machineRun arithmetic 100 (call 0 [3]) [] =
-    some (148, some ([5, 2, 0, 0, 2 ^ 256 - 1, 2 ^ 256 - 2, 36, 1], [])) := by decide +kernel
+    some (148, some ([5, 2, 0, 0, 2 ^ 256 - 1, 2 ^ 256 - 2, 36, 1].flatMap (beBytes 32), [])) := by decide +kernel
 
-theorem run_memorySlice : machineRun memorySlice 100 (call 0 []) [] = some (55, some ([11, 22], [])) := by
+theorem run_memorySlice : machineRun memorySlice 100 (call 0 []) [] = some (55, some (beBytes 32 11 ++ beBytes 32 22, [])) := by
   decide +kernel
 
 /-- Observe the stack immediately after executing a straight-line prefix. -/
 private def stackAfter (ops : List Opcode) (s : List Nat := []) : Option (List Nat) :=
-  go ops.length ⟨0, s, [], 0, fun _ => wordMod⟩
+  go ops.length ⟨0, s, World.entry (fun _ => wordMod)⟩
 where
   go : Nat → Machine → Option (List Nat)
     | 0, m => some m.stack
     | n+1, m =>
       match m.step (call 0 []) ops with
       | some (.next next) => go n next
-      | some (.returned _ _) | some .reverted | none => none
+      | some (.halt _) | none => none
 
 theorem sloadWord : stackAfter [.push0, .sload] = some [0] := rfl
 
@@ -199,22 +200,24 @@ theorem sloadZero : stackAfter [.push0, .sload, .iszero] = some [1] := rfl
 natural numbers so a missed normalization changes the loaded result. -/
 theorem sloadWrappedKey :
     let st := fun j => if j = 1 then wordMod + 9 else 5
-    Machine.step (call 0 []) [.sload] ⟨0, [wordMod + 1], [], 0, st⟩ =
-      some (.next ⟨1, [9], [], 0, st⟩) := rfl
+    Machine.step (call 0 []) [.sload] ⟨0, [wordMod + 1], World.entry st⟩ =
+      some (.next ⟨1, [9], World.entry st⟩) := rfl
 
+set_option backward.match.sparseCases false in
 theorem sstoreWrappedOperands :
     let st := fun j => wordMod + j
-    let start : Machine := ⟨0, [wordMod + 1, wordMod + 7], [], 0, st⟩
+    let start : Machine := ⟨0, [wordMod + 1, wordMod + 7], World.entry st⟩
     let result := Machine.run (call 0 []) [.sstore, .stop] 2 start
-    result.map (fun p => (p.1, p.2.map fun r => (r.2 1, r.2 2, r.2 (wordMod + 1)))) =
-      some (22100, some (7, wordMod + 2, st (wordMod + 1))) := rfl
+    (result.bind fun
+      | (g, .returned [] dst []) => some (g, dst 1, dst 2, dst (wordMod+1))
+      | _ => none) = some (22100, 7, wordMod + 2, st (wordMod + 1)) := rfl
 
 /-- A discarded load touches slot 1 even when its raw operand exceeds
 the word modulus. A step budget ending before STOP cannot certify a run. -/
 theorem confinedRead :
-    let start : Machine := ⟨0, [wordMod + 1], [], 0, fun _ => 0⟩
+    let start : Machine := ⟨0, [wordMod + 1], World.entry (fun _ => 0)⟩
     let checked := Machine.Confined (call 0 []) [.sload, .pop, .stop]
-    checked (· = 1) 3 start ∧ ¬checked (· ≠ 1) 3 start ∧ ¬checked (· = 1) 2 start :=
+    checked (· = .sload 1) 3 start ∧ ¬checked (· ≠ .sload 1) 3 start ∧ ¬checked (· = .sload 1) 2 start :=
   ⟨⟨rfl, True.intro⟩, fun h => h.1 rfl, fun h => h.2⟩
 
 theorem oversizedOperands :
@@ -227,13 +230,13 @@ theorem oversizedOperands :
 
 theorem check_sub_oversized (st : Nat → Nat) :
     Machine.exec (call 0 []) []
-      { pc := 0, stack := [5, wordMod + 1], memory := [], activeWords := 0, storage := st } .sub =
-      some (.next { pc := 1, stack := [4], memory := [], activeWords := 0, storage := st }) := rfl
+      { pc := 0, stack := [5, wordMod + 1], world := World.entry st } .sub =
+      some (.next { pc := 1, stack := [4], world := World.entry st }) := rfl
 
-theorem check_ret_zero_unaligned (st : Nat → Nat) (mem : List Nat) :
+theorem check_ret_zero_unaligned (st : Nat → Nat) (mem : Memory) :
     Machine.exec (call 0 []) []
-      { pc := 0, stack := [1, 0], memory := mem, activeWords := 1, storage := st } .ret =
-      some (.returned [] st) := rfl
+      { pc := 0, stack := [1, 0], world := ⟨mem, 1, st, []⟩ } .ret =
+      some (.halt (.returned [] st [])) := rfl
 
 theorem check_ret_zero_gasBound :
     Opcode.gasBound 5 [1, 0] .ret = 0 := rfl
@@ -259,51 +262,143 @@ theorem check_wellFormed_step_open (cd : CallData) (code : List Opcode) (m m' : 
 
 /-- An arbitrary storage value goes through SLOAD, memory and RETURN.
 The stack and memory theorem needs no storage-range assumption. -/
-theorem storageReturnWord (cd : CallData) (st : Nat → Nat) : wrap256 (st 0) < wordMod := by
+theorem storageReturnWord (cd : CallData) (st : Storage) : wrap256 (st 0) < wordMod := by
   let code : List Opcode := [.push0, .sload, .push0, .mstore, .push p1 32, .push0, .ret]
-  have run : Machine.Ends cd code ⟨0, [], [], 0, st⟩ 2115 (some ([wrap256 (st 0)], st)) :=
+  have run : Machine.Ends cd code ⟨0, [], World.entry st⟩ 2115
+      (.returned (memReadBytes (memWriteWord (fun _ => 0) 0 (wrap256 (st 0))) 0 32) st []) :=
     Machine.run_sound 7 _ _ _ (by with_unfolding_all rfl)
-  exact Machine.entry_words run _ (.head _)
+  rw [memReadBytes_writeWord] at run
+  have range := Machine.entry_words run 0
+  change readBE 32 (beBytes 32 (wrap256 (st 0))) < wordMod at range
+  rw [readBE_word,wrap256_idempotent] at range
+  exact range
 
 theorem check_ends_complete_det (cd : CallData) (code : List Opcode) (m : Machine)
-    (g₁ g₂ : Nat) (r₁ r₂ : Option (List Nat × (Nat → Nat)))
+    (g₁ g₂ : Nat) (r₁ r₂ : Outcome)
     (h₁ : Machine.Ends cd code m g₁ r₁) (h₂ : Machine.Ends cd code m g₂ r₂) :
     (∃ n, Machine.run cd code n m = some (g₁, r₁)) ∧ g₁ = g₂ ∧ r₁ = r₂ :=
   ⟨h₁.complete, h₁.det h₂⟩
 
-theorem check_symbolic_add_step (cd : CallData) (a b : Nat) (t mem : List Nat) (aw : Nat)
-    (st : Nat → Nat) (hlen : t.length + 2 ≤ 1024) :
-    Machine.step cd [.add]
-      { pc := 0, stack := a :: b :: t, memory := mem, activeWords := aw, storage := st } =
-      some (.next
-        { pc := 1, stack := wrap256 (a + b) :: t, memory := mem, activeWords := aw,
-          storage := st }) := by
-  simp only [Machine.step, nth?, Option.bind_some, Machine.exec, Machine.binary, Machine.advance,
-    Machine.bounded, List.length_cons]
-  rw [if_pos hlen, if_pos (Nat.le_of_succ_le hlen)]
+theorem check_symbolic_add_step (cd : CallData) (a b : Nat) (t : List Nat)
+    (w : World) (hlen : t.length + 2 ≤ 1024) :
+    Machine.step cd [.plain .add] ⟨0, a :: b :: t, w⟩ =
+      some (.next ⟨1, wrap256 (a+b) :: t, w⟩) := by
+  rw [Machine.step, if_pos (show (a :: b :: t).length ≤ 1024 from hlen)]
+  change Machine.bounded (.next ⟨1, wrap256 (a+b) :: t, w⟩) = _
+  rw [Machine.bounded]
+  exact if_pos (Nat.le_of_succ_le hlen)
 
 /-! ### Entry and successor stack bounds -/
 
+private theorem height (n : Nat) : (List.replicate n (0 : Nat)).length = n := by
+  induction n with
+  | zero => rfl
+  | succ n ih => exact congrArg Nat.succ ih
+
 theorem run_stop_oversized_entry (cd : CallData) (st : Nat → Nat) :
-    Machine.run cd [.stop] 1 ⟨0, List.replicate 1025 0, [], 0, st⟩ = none :=
-  Machine.run_oversized_entry _ (by simp only [List.length_replicate]; decide)
+    Machine.run cd [.stop] 1 ⟨0, List.replicate 1025 0, World.entry st⟩ = none :=
+  Machine.run_oversized_entry _ (show 1024 < (List.replicate 1025 (0 : Nat)).length by
+    rw [height]; exact Nat.lt_succ_self _)
 
 /-- A reducing opcode would bring the stack back within bounds if allowed to run. -/
 theorem run_pop_oversized_entry (cd : CallData) (st : Nat → Nat) :
-    Machine.run cd [.pop, .stop] 2 ⟨0, List.replicate 1025 0, [], 0, st⟩ = none :=
-  Machine.run_oversized_entry _ (by simp only [List.length_replicate]; decide)
+    Machine.run cd [.pop, .stop] 2 ⟨0, List.replicate 1025 0, World.entry st⟩ = none :=
+  Machine.run_oversized_entry _ (show 1024 < (List.replicate 1025 (0 : Nat)).length by
+    rw [height]; exact Nat.lt_succ_self _)
 
 theorem run_stop_full_stack (cd : CallData) (st : Nat → Nat) :
-    Machine.run cd [.stop] 1 ⟨0, List.replicate 1024 0, [], 0, st⟩ =
-      some (0, some ([], st)) := by
-  simp only [Machine.run, Machine.step, List.length_replicate, if_pos (Nat.le_refl _)]
+    Machine.run cd [.stop] 1 ⟨0, List.replicate 1024 0, World.entry st⟩ =
+      some (0, .returned [] st []) := by
+  have fits : (List.replicate 1024 (0 : Nat)).length ≤ 1024 := Nat.le_of_eq (height _)
+  rw [Machine.run, Machine.step]
+  dsimp only
+  rw [if_pos fits]
   rfl
 
 theorem step_push0_full_stack (cd : CallData) (st : Nat → Nat) :
-    Machine.step cd [.push0] ⟨0, List.replicate 1024 0, [], 0, st⟩ = none := by
-  simp only [Machine.step, nth?, Option.bind_some, Machine.exec, Machine.advance,
-    Machine.bounded, List.length_cons, List.length_replicate, if_pos (Nat.le_refl _)]
-  rfl
+    Machine.step cd [.push0] ⟨0, List.replicate 1024 0, World.entry st⟩ = none := by
+  have full := height 1024
+  generalize List.replicate 1024 (0 : Nat) = s at full ⊢
+  rw [Machine.step, if_pos (show s.length ≤ 1024 from Nat.le_of_eq full)]
+  change Machine.bounded (.next ⟨1, 0 :: s, World.entry st⟩) = none
+  rw [Machine.bounded]
+  apply if_neg
+  change ¬ s.length + 1 ≤ 1024
+  rw [full]
+  exact Nat.not_succ_le_self _
+
+/-! ### Byte addressing, execution environment and permissions -/
+
+private def env : CallData := ⟨wordMod + 13, 0, [0xde,0xad,0xbe,0xef],
+  fun bs => if bs = [0xaa,0xbb,0] then wordMod + 19 else 0⟩
+
+theorem environment :
+    env.word 1 = 0xadbeef * 256 ^ 29 ∧ env.word 4 = 0 ∧
+    Machine.run env [.plain .caller, .push0, .mstore, .push p1 32, .push0, .ret] 6
+      ⟨0, [], World.entry id⟩ = some (15, .returned (beBytes 32 13) id []) := by
+  exact ⟨rfl,rfl,rfl⟩
+
+theorem wordABI (n : Nat) :
+    (CallData.ofWords 0 0 [5,n]).word 32 = wrap256 n :=
+  CallData.ofWords_word 0 0 [5,n] 1
+
+/-- A store at 2 crosses the first word boundary. Reloading at 3 shifts both low bytes. -/
+private def twoBytes : World :=
+  ⟨memWriteWord (fun _ => 0) 2 0xaabb, 2, id, []⟩
+
+theorem overlappingWord :
+    Machine.step env [.mstore] ⟨0, [2,0xaabb], World.entry id⟩ = some (.next ⟨1,[],twoBytes⟩) ∧
+    Machine.step env [.mload] ⟨0, [3], twoBytes⟩ = some (.next ⟨1,[0xaabb00],twoBytes⟩) ∧
+    memReadBytes twoBytes.memory 31 4 = [0,0xaa,0xbb,0] :=
+  ⟨rfl,rfl,rfl⟩
+
+theorem terminalSlices :
+    Machine.run env [.ret] 1 ⟨0,[31,3],twoBytes⟩ =
+      some (0,.returned [0,0xaa,0xbb] id []) ∧
+    Machine.run env [.revert] 1 ⟨0,[33,32],twoBytes⟩ =
+      some (3,.reverted (0xbb :: List.replicate 31 0)) ∧
+    Machine.run env [.revert] 1 ⟨0,[wordMod-1,0],twoBytes⟩ = some (0,.reverted []) :=
+  ⟨rfl,rfl,rfl⟩
+
+theorem hashBytes :
+    Machine.step env [.keccak256] ⟨0,[32,3],twoBytes⟩ = some (.next ⟨1,[19],twoBytes⟩) ∧
+    Opcode.gasBound 0 [1,33] .keccak256 = 48 ∧
+    Opcode.gasBound 2 [1,33] .keccak256 = 42 := ⟨rfl,rfl,rfl⟩
+
+private abbrev log3 : Opcode := .log ⟨3, by decide⟩
+
+theorem orderedLog :
+    Machine.run env [log3,.stop] 2 ⟨0,[32,3,9,8,7],twoBytes⟩ =
+      some (1524,.returned [] id [⟨[9,8,7],[0xaa,0xbb,0]⟩]) ∧
+    Machine.run env [log3,.stop] 2 ⟨0,[32,3,9,8],twoBytes⟩ = none ∧
+    Machine.run env [log3,.revert] 2 ⟨0,[32,3,9,8,7,32,1],twoBytes⟩ =
+      some (1524,.reverted [0xaa]) := ⟨rfl,rfl,rfl⟩
+
+theorem logCosts :
+    ∀ n : Fin 5, Opcode.gasBound 0 [31,2] (.log n) = 397 + 375 * n.val := by
+  decide +kernel
+
+private def readOnly : Access → Prop
+  | .sload _ => True
+  | .sstore _ | .log => False
+
+/-- The same storage key may be read but cannot be written, even when the
+write would leave the stored value unchanged. LOG0 still requires permission. -/
+theorem staticMode :
+    Machine.Confined env [.sload,.stop] readOnly 2 ⟨0,[7],twoBytes⟩ ∧
+    ¬ Machine.Confined env [.sstore,.stop] readOnly 2 ⟨0,[7,7],twoBytes⟩ ∧
+    ¬ Machine.Confined env [.log ⟨0,by decide⟩,.stop] readOnly 2 ⟨0,[0,0],twoBytes⟩ :=
+  ⟨⟨trivial,trivial⟩,fun h => h.1,fun h => h.1⟩
+
+theorem staticFrame {cd : CallData} {code : List Opcode} {m n : Machine} {g : Nat}
+    (run : Machine.ReachesIn cd code readOnly m g n) :
+    (∀ j, n.world.storage j = m.world.storage j) ∧ n.world.logs = m.world.logs :=
+  ⟨fun j => run.frame.1 j (fun h => h),run.frame.2 (fun h => h)⟩
+
+theorem cleanAbove {cd : CallData} {code : List Opcode} {m : Machine} {st : Storage} {g : Nat}
+    (run : Machine.Reaches cd code ⟨0,[],World.entry st⟩ g m) :
+    ∀ i, 32 * m.world.activeWords ≤ i → m.world.memory i = 0 :=
+  (Machine.entry_range run).clean
 
 /-! ### Axiom audit -/
 
@@ -400,21 +495,21 @@ theorem step_push0_full_stack (cd : CallData) (st : Nat → Nat) :
 #guard_msgs in
 #print axioms Sonatina.exchange
 
-/-- info: 'Sonatina.memRead' does not depend on any axioms -/
+/-- info: 'Sonatina.memReadBytes' does not depend on any axioms -/
 #guard_msgs in
-#print axioms Sonatina.memRead
+#print axioms Sonatina.memReadBytes
 
-/-- info: 'Sonatina.memWrite' does not depend on any axioms -/
+/-- info: 'Sonatina.memWriteBytes' does not depend on any axioms -/
 #guard_msgs in
-#print axioms Sonatina.memWrite
+#print axioms Sonatina.memWriteBytes
 
-/-- info: 'Sonatina.memSlice' does not depend on any axioms -/
+/-- info: 'Sonatina.memReadWord_writeWord' does not depend on any axioms -/
 #guard_msgs in
-#print axioms Sonatina.memSlice
+#print axioms Sonatina.memReadWord_writeWord
 
-/-- info: 'Sonatina.takePadAux' does not depend on any axioms -/
+/-- info: 'Sonatina.memReadWord_disjoint' does not depend on any axioms -/
 #guard_msgs in
-#print axioms Sonatina.takePadAux
+#print axioms Sonatina.memReadWord_disjoint
 
 /-- info: 'Sonatina.memoryGas' does not depend on any axioms -/
 #guard_msgs in
@@ -428,13 +523,13 @@ theorem step_push0_full_stack (cd : CallData) (st : Nat → Nat) :
 #guard_msgs in
 #print axioms Sonatina.Machine.advance
 
-/-- info: 'Sonatina.Machine.unary' does not depend on any axioms -/
+/-- info: 'Sonatina.Machine.ReachesIn.frame' does not depend on any axioms -/
 #guard_msgs in
-#print axioms Sonatina.Machine.unary
+#print axioms Sonatina.Machine.ReachesIn.frame
 
-/-- info: 'Sonatina.Machine.binary' does not depend on any axioms -/
+/-- info: 'Sonatina.Machine.entry_range' does not depend on any axioms -/
 #guard_msgs in
-#print axioms Sonatina.Machine.binary
+#print axioms Sonatina.Machine.entry_range
 
 /-- info: 'Sonatina.Machine.jumpTo' does not depend on any axioms -/
 #guard_msgs in
@@ -498,7 +593,7 @@ theorem step_push0_full_stack (cd : CallData) (st : Nat → Nat) :
 #guard_msgs in
 #print axioms Sonatina.Machine.WellFormed.reaches
 
-/-- info: 'Sonatina.Machine.Ends.complete' depends on axioms: [propext] -/
+/-- info: 'Sonatina.Machine.Ends.complete' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.Machine.Ends.complete
 

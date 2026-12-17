@@ -87,7 +87,7 @@ private def store (h : Nat) : Lower.EffectCode runtime Op.store h :=
     rw [storeStep k v own] at step
     cases step
     refine ⟨Machine.store st k v,Storage.storeRefines ref k v,?_,
-      fun _ _ hs => RunsWith.sstore (x := k) (y := v) hs st own⟩
+      fun _ _ hs => RunsWith.sstore (x := k) (y := v) hs (World.entry st) own⟩
     intro slot free
     have ne : slot ≠ wrap256 k := fun eq => own (eq ▸ free)
     exact ⟨(PMap.set_other sent ne _).trans free,Machine.store_other st ne v⟩) (by

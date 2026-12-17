@@ -1,4 +1,4 @@
-import Init
+import Backend.Evm.Word
 
 /-!
 # EVM opcodes and their bytes
@@ -20,6 +20,7 @@ target is the Cancun semantics of EVMLean pinned in CITATIONS.md.
 -/
 
 set_option autoImplicit false
+set_option genInjectivity false
 
 namespace Sonatina
 
@@ -46,23 +47,114 @@ def nthD {α : Type u} (xs : List α) (n : Nat) (d : α) : α :=
     | zero => rfl
     | succ k => simpa [nth?] using ih k
 
+abbrev Bytes := List UInt8
+
+/-- Accumulator helper for big-endian byte encoding (tail-recursive, O(w)). -/
+def beBytesAux : Nat → Nat → List UInt8 → List UInt8
+  | 0, _, acc => acc
+  | w + 1, v, acc => beBytesAux w (v / 256) (UInt8.ofNat (v % 256) :: acc)
+
+/-- The `w` bytes of `v` modulo `256 ^ w`, the most significant byte first. -/
+def beBytes (w v : Nat) : List UInt8 :=
+  beBytesAux w v []
+
+/-- Big-endian immediate, with missing trailing bytes read as zeros. -/
+def readBE : Nat → List UInt8 → Nat
+  | 0, _ => 0
+  | _ + 1, [] => 0
+  | n + 1, b :: bs => b.toNat * 256 ^ n + readBE n bs
+
+/-- Environment inputs to a call. The supplied hash interprets KECCAK256. -/
+structure CallData where
+  caller : Nat
+  callvalue : Nat
+  bytes : Bytes
+  hash : Bytes → Nat
+
+namespace CallData
+
+def size (cd : CallData) : Nat := cd.bytes.length
+
+/-- Big-endian read at a byte offset. Missing low bytes are zero. -/
+def word (cd : CallData) (off : Nat) : Nat := readBE 32 (cd.bytes.drop off)
+
+def ofWords (caller callvalue : Nat) (words : List Nat) (hash : Bytes → Nat := fun _ => 0) :
+    CallData :=
+  ⟨caller, callvalue, words.flatMap (beBytes 32), hash⟩
+
+end CallData
+
+/-- Fixed-cost stack and call-environment instructions. -/
+inductive PlainOp where
+  | add | mul | sub | div | mod | lt | gt | eq | iszero
+  | caller | callvalue | calldataload | calldatasize | pop
+  deriving DecidableEq
+
+namespace PlainOp
+
+/-- Arity determines both the stack effect and the evaluator's argument list. -/
+inductive Action where
+  | source (f : CallData → Nat)
+  | unary (f : CallData → Nat → Nat)
+  | binary (f : Nat → Nat → Nat)
+  | discard
+
+structure Entry where
+  byte : UInt8
+  gas : Nat
+  action : Action
+
+def table : PlainOp → Entry
+  | .add => ⟨0x01, 3, .binary fun a b => wrap256 (a + b)⟩
+  | .mul => ⟨0x02, 5, .binary fun a b => wrap256 (a * b)⟩
+  | .sub => ⟨0x03, 3, .binary fun a b => wrap256 (wordMod + wrap256 a - wrap256 b)⟩
+  | .div => ⟨0x04, 5, .binary fun a b => wrap256 a / wrap256 b⟩
+  | .mod => ⟨0x06, 5, .binary fun a b => if wrap256 b = 0 then 0 else wrap256 a % wrap256 b⟩
+  | .lt => ⟨0x10, 3, .binary fun a b => if wrap256 a < wrap256 b then 1 else 0⟩
+  | .gt => ⟨0x11, 3, .binary fun a b => if wrap256 b < wrap256 a then 1 else 0⟩
+  | .eq => ⟨0x14, 3, .binary fun a b => if wrap256 a = wrap256 b then 1 else 0⟩
+  | .iszero => ⟨0x15, 3, .unary fun _ a => if wrap256 a = 0 then 1 else 0⟩
+  | .caller => ⟨0x33, 2, .source fun cd => wrap256 cd.caller⟩
+  | .callvalue => ⟨0x34, 2, .source fun cd => wrap256 cd.callvalue⟩
+  | .calldataload => ⟨0x35, 3, .unary fun cd a => wrap256 (cd.word a)⟩
+  | .calldatasize => ⟨0x36, 2, .source fun cd => wrap256 cd.size⟩
+  | .pop => ⟨0x50, 2, .discard⟩
+
+def byte (op : PlainOp) : UInt8 := op.table.byte
+def gas (op : PlainOp) : Nat := op.table.gas
+def pops (op : PlainOp) : Nat :=
+  match op.table.action with
+  | .source _ => 0
+  | .unary _ | .discard => 1
+  | .binary _ => 2
+
+def pushes (op : PlainOp) : Nat :=
+  match op.table.action with
+  | .source _ | .unary _ | .binary _ => 1
+  | .discard => 0
+
+def eval (op : PlainOp) (cd : CallData) (s : List Nat) : Option (List Nat) :=
+  match op.table.action with
+  | .source f => some (f cd :: s)
+  | .unary f => match s with
+    | x :: t => some (f cd x :: t)
+    | [] => none
+  | .binary f => match s with
+    | x :: y :: t => some (f x y :: t)
+    | [_] | [] => none
+  | .discard => match s with
+    | _ :: t => some t
+    | [] => none
+
+end PlainOp
+
 /-- The EVM opcodes of the backend. `push w v` is `PUSH(w + 1)` with the value `v` modulo
 `256 ^ (w + 1)`, `dup n` is `DUP(n + 1)`, and `swap n` is `SWAP(n + 1)`. -/
 inductive Opcode where
   | stop
-  | add
-  | mul
-  | sub
-  | div
-  | mod
-  | lt
-  | gt
-  | eq
-  | iszero
-  | callvalue
-  | calldataload
-  | calldatasize
-  | pop
+  | plain (op : PlainOp)
+  | keccak256
+  | log (topics : Fin 5)
   | mload
   | mstore
   | sload
@@ -78,33 +170,28 @@ inductive Opcode where
   | revert
   deriving DecidableEq
 
-/-- Accumulator helper for big-endian byte encoding (tail-recursive, O(w)). -/
-def beBytesAux : Nat → Nat → List UInt8 → List UInt8
-  | 0, _, acc => acc
-  | w + 1, v, acc => beBytesAux w (v / 256) (UInt8.ofNat (v % 256) :: acc)
-
-/-- The `w` bytes of `v` modulo `256 ^ w`, the most significant byte first. -/
-def beBytes (w v : Nat) : List UInt8 :=
-  beBytesAux w v []
-
 namespace Opcode
+
+abbrev add : Opcode := .plain .add
+abbrev mul : Opcode := .plain .mul
+abbrev sub : Opcode := .plain .sub
+abbrev div : Opcode := .plain .div
+abbrev mod : Opcode := .plain .mod
+abbrev lt : Opcode := .plain .lt
+abbrev gt : Opcode := .plain .gt
+abbrev eq : Opcode := .plain .eq
+abbrev iszero : Opcode := .plain .iszero
+abbrev callvalue : Opcode := .plain .callvalue
+abbrev calldataload : Opcode := .plain .calldataload
+abbrev calldatasize : Opcode := .plain .calldatasize
+abbrev pop : Opcode := .plain .pop
 
 /-- The byte of an opcode. -/
 def byte : Opcode → UInt8
   | .stop => 0x00
-  | .add => 0x01
-  | .mul => 0x02
-  | .sub => 0x03
-  | .div => 0x04
-  | .mod => 0x06
-  | .lt => 0x10
-  | .gt => 0x11
-  | .eq => 0x14
-  | .iszero => 0x15
-  | .callvalue => 0x34
-  | .calldataload => 0x35
-  | .calldatasize => 0x36
-  | .pop => 0x50
+  | .plain op => op.byte
+  | .keccak256 => 0x20
+  | .log n => UInt8.ofNat (0xa0 + n.val)
   | .mload => 0x51
   | .mstore => 0x52
   | .sload => 0x54
@@ -119,65 +206,17 @@ def byte : Opcode → UInt8
   | .ret => 0xf3
   | .revert => 0xfd
 
+set_option backward.match.sparseCases false in
 /-- The number of the bytes of the value of an opcode after its byte. -/
 def width : Opcode → Nat
-  | .stop => 0
-  | .add => 0
-  | .mul => 0
-  | .sub => 0
-  | .div => 0
-  | .mod => 0
-  | .lt => 0
-  | .gt => 0
-  | .eq => 0
-  | .iszero => 0
-  | .callvalue => 0
-  | .calldataload => 0
-  | .calldatasize => 0
-  | .pop => 0
-  | .mload => 0
-  | .mstore => 0
-  | .sload => 0
-  | .sstore => 0
-  | .jump => 0
-  | .jumpi => 0
-  | .jumpdest => 0
-  | .push0 => 0
   | .push w _ => w.val + 1
-  | .dup _ => 0
-  | .swap _ => 0
-  | .ret => 0
-  | .revert => 0
+  | _ => 0
 
-/-- The value of an opcode: the value of a `PUSH`, and `0` for each other opcode. -/
+set_option backward.match.sparseCases false in
+/-- The value of a PUSH and zero for each other opcode. -/
 def value : Opcode → Nat
-  | .stop => 0
-  | .add => 0
-  | .mul => 0
-  | .sub => 0
-  | .div => 0
-  | .mod => 0
-  | .lt => 0
-  | .gt => 0
-  | .eq => 0
-  | .iszero => 0
-  | .callvalue => 0
-  | .calldataload => 0
-  | .calldatasize => 0
-  | .pop => 0
-  | .mload => 0
-  | .mstore => 0
-  | .sload => 0
-  | .sstore => 0
-  | .jump => 0
-  | .jumpi => 0
-  | .jumpdest => 0
-  | .push0 => 0
   | .push _ v => v
-  | .dup _ => 0
-  | .swap _ => 0
-  | .ret => 0
-  | .revert => 0
+  | _ => 0
 
 /-- The bytes of an opcode: its byte, and the bytes of its value. -/
 def bytes (o : Opcode) : List UInt8 := o.byte :: beBytes o.width o.value
@@ -428,7 +467,7 @@ theorem jumpTarget_spec {code : List Opcode} {a k : Nat} (h : jumpTarget code a 
 The division and remainder recursors subtract the same divisor at each step.
 Using them together keeps the round trip axiom-free. -/
 
-private theorem divMod (n d : Nat) (hd : 0 < d) : n = d * (n / d) + n % d := by
+theorem divMod (n d : Nat) (hd : 0 < d) : n = d * (n / d) + n % d := by
   have go (fuel x : Nat) (h : x < fuel) :
       x = d * Nat.div.go d hd fuel x h + Nat.modCore.go d hd fuel x h := by
     induction fuel generalizing x with
@@ -489,17 +528,13 @@ def immWidth (b : UInt8) : Nat :=
 
 private theorem immWidth_byte (o : Opcode) : immWidth o.byte = o.width := by
   cases o with
+  | plain op => cases op <;> rfl
+  | log n => exact (show ∀ i : Fin 5, immWidth (UInt8.ofNat (0xa0 + i.val)) = 0 by decide +kernel) n
   | push w _ =>
     exact (show ∀ i : Fin 32, immWidth (UInt8.ofNat (0x60 + i.val)) = i.val + 1 by decide +kernel) w
   | dup n => exact (show ∀ i : Fin 16, immWidth (UInt8.ofNat (0x80 + i.val)) = 0 by decide +kernel) n
   | swap n => exact (show ∀ i : Fin 16, immWidth (UInt8.ofNat (0x90 + i.val)) = 0 by decide +kernel) n
   | _ => rfl
-
-/-- Big-endian immediate, with missing trailing bytes read as zeros. -/
-private def readBE : Nat → List UInt8 → Nat
-  | 0, _ => 0
-  | _ + 1, [] => 0
-  | n + 1, b :: bs => b.toNat * 256 ^ n + readBE n bs
 
 /-- Fetch a tag and its immediate at a byte position. This operation does
 not check instruction boundaries. A jump target needs that additional check. -/
@@ -526,6 +561,58 @@ private theorem readBE_aux (w v n : Nat) (acc : List UInt8) :
         Nat.mul_comm (256 ^ n) (v % 256), Nat.add_comm (_ * (256 ^ n * 256)),
         ← mulAssoc (256 ^ n) 256, Nat.mul_comm (256 ^ n * 256)]
 
+theorem readBE_lt (w : Nat) (xs : Bytes) : readBE w xs < 256 ^ w := by
+  induction w generalizing xs with
+  | zero => exact Nat.succ_pos _
+  | succ w ih =>
+    cases xs with
+    | nil => exact Nat.pow_pos (by decide)
+    | cons b xs =>
+      rw [readBE, Nat.pow_succ']
+      apply Nat.lt_of_lt_of_le (Nat.add_lt_add_left (ih xs) _)
+      rw [← Nat.succ_mul]
+      exact Nat.mul_le_mul_right _ b.toNat_lt
+
+private theorem readBE_prefix (w v : Nat) (tail : Bytes) :
+    readBE w (beBytesAux w v tail) = v % 256 ^ w := by
+  have h := readBE_aux w v 0 tail
+  rw [Nat.pow_zero, Nat.mul_one, readBE, Nat.add_zero] at h
+  exact h
+
+theorem readBE_beBytes_append (w v : Nat) (tail : Bytes) :
+    readBE w (beBytes w v ++ tail) = v % 256 ^ w := by
+  unfold beBytes
+  rw [← beBytesAux_append]
+  exact readBE_prefix w v tail
+
+theorem readBE_beBytes (w v : Nat) : readBE w (beBytes w v) = v % 256 ^ w :=
+  readBE_prefix w v []
+
+theorem readBE_word (v : Nat) : readBE 32 (beBytes 32 v) = wrap256 v :=
+  readBE_beBytes 32 v
+
+/-- An aligned load from encoded arguments reads the corresponding word,
+including zero padding for an index beyond the supplied list. -/
+theorem CallData.ofWords_word (caller callvalue : Nat) (words : List Nat) (k : Nat)
+    (hash : Bytes → Nat := fun _ => 0) :
+    (ofWords caller callvalue words hash).word (32 * k) = wrap256 (nthD words k 0) := by
+  have skip (xs ys : Bytes) (n : Nat) : (xs ++ ys).drop (xs.length + n) = ys.drop n := by
+    induction xs with
+    | nil => rw [List.nil_append, List.length_nil, Nat.zero_add]
+    | cons x xs ih => rw [List.length_cons, Nat.succ_add, List.cons_append, List.drop_succ_cons, ih]
+  change readBE 32 ((words.flatMap (beBytes 32)).drop (32 * k)) = _
+  induction words generalizing k with
+  | nil => rw [show ([] : List Nat).flatMap (beBytes 32) = [] from rfl, List.drop_nil]; rfl
+  | cons x xs ih =>
+    rw [show (x :: xs).flatMap (beBytes 32) = beBytes 32 x ++ xs.flatMap (beBytes 32) from rfl]
+    cases k with
+    | zero => exact readBE_beBytes_append 32 x _
+    | succ k =>
+      have h := skip (beBytes 32 x) (xs.flatMap (beBytes 32)) (32 * k)
+      rw [length_beBytes] at h
+      rw [Nat.mul_succ, Nat.add_comm, h]
+      exact ih k
+
 /-- At each opcode boundary the decoder recovers the tag and the immediate
 truncated to the declared width, independently of the following program. -/
 theorem decode_encode (code : List Opcode) (k : Nat) (o : Opcode) (h : nth? code k = some o) :
@@ -533,10 +620,7 @@ theorem decode_encode (code : List Opcode) (k : Nat) (o : Opcode) (h : nth? code
   unfold decodeAt
   rw [drop_offset_encode code k o h, Opcode.bytes, List.cons_append]
   dsimp only
-  rw [immWidth_byte, beBytes, ← beBytesAux_append]
-  erw [readBE_aux o.width o.value 0]
-  rw [Nat.pow_zero, Nat.mul_one]
-  rfl
+  rw [immWidth_byte, readBE_beBytes_append]
 
 /-! ## Valid jump destinations -/
 
@@ -583,6 +667,10 @@ private theorem dests_cons (o : Opcode) (code : List Opcode) (pos : Nat) :
 
 private theorem byte_jumpdest (o : Opcode) : o.byte = 0x5b ↔ o = .jumpdest := by
   cases o with
+  | plain op => cases op <;> exact ⟨fun h => absurd h (by decide), fun h => by cases h⟩
+  | log n =>
+    exact ⟨fun h => absurd h ((show ∀ i : Fin 5, UInt8.ofNat (0xa0 + i.val) ≠ 0x5b
+      by decide +kernel) n), fun h => by cases h⟩
   | push w _ =>
     exact ⟨fun h => absurd h ((show ∀ i : Fin 32, UInt8.ofNat (0x60 + i.val) ≠ 0x5b
       by decide +kernel) w), fun h => by cases h⟩

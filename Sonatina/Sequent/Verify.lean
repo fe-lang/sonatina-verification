@@ -85,6 +85,56 @@ variable {ops : PureOp L V} {r : DepPoly.{_,_,w,z} ((Eff L V).runtime R E)}
 def Consumer.Verify.absurd {x : Val V (.zero : Ty L.Base)} :
     Consumer.Verify ops r Q .absurd ⟨⟩ x t := PEmpty.elim x
 
+section Trivial
+
+private def StepPost.any {X Y : Type v} {Q : Out R E Y → Type q} (give : ∀ o, Q o) :
+    ∀ o, StepPost (fun _ : X => fun _ => PUnit) Q o
+  | .inl e => give (.inl e)
+  | .inr (.inl _, _) => ⟨⟩
+  | .inr (.inr y, t) => give (.inr (y, t))
+
+mutual
+  private def Consumer.Verify.any (ops : PureOp L V) :
+      {A : Ty L.Base} → {D Γ : Ctx L.Base} → {Q : Out R E (ExitVal V D) → Type q} →
+      (∀ o, Q o) → (k : Consumer L A D Γ) → (ρ : Env V Γ) → (x : Val V A) → (t : R) →
+      Consumer.Verify ops (DepPoly.trivial.{_,_,w,z} _) Q k ρ x t
+    | _, _, _, _, _, .absurd, _, x, _ => PEmpty.elim x
+    | _, _, _, _, give, .covar _, ⟨⟩, _, _ => .covar (give _)
+    | _, _, _, _, give, .muTilde d, ρ, x, t => .muTilde (Command.Verify.any ops give d ⟨x,ρ⟩ t)
+    | _, _, _, _, give, .drop d, ρ, _, t => .drop (Command.Verify.any ops give d ρ t)
+    | _, _, _, _, give, .split d, ρ, x, t => .split (Command.Verify.any ops give d ⟨x.1,x.2,ρ⟩ t)
+    | _, _, _, _, give, .caseSum l c k, ρ, x, t => by
+      cases x with
+      | inl a => exact .inl (Consumer.Verify.any ops give l (c.split ρ).1 a t)
+      | inr b => exact .inr (Consumer.Verify.any ops give k (c.split ρ).2 b t)
+
+  private def Command.Verify.any (ops : PureOp L V) :
+      {D Γ : Ctx L.Base} → {Q : Out R E (ExitVal V D) → Type q} → (∀ o, Q o) →
+      (d : Command L D Γ) → (ρ : Env V Γ) → (t : R) →
+      Command.Verify ops (DepPoly.trivial.{_,_,w,z} _) Q d ρ t
+    | _, _, _, give, .cut p c k, ρ, t =>
+      .cut (Consumer.Verify.any ops give k (c.split ρ).2 (p.evalVal V ops (c.split ρ).1) t)
+    | _, _, _, give, .perform _ _ c k, ρ, _ =>
+      .perform ⟨⟩ (fun _ _ => give _)
+        (fun b t _ => Consumer.Verify.any ops give k (c.split ρ).2 b t)
+    | D, _, _, give, .join d c k, ρ, t =>
+      .join (fun _ _ => PUnit)
+        (Command.Verify.any ops (D := _ :: D) (StepPost.any give) d (c.split ρ).1 t)
+        (fun b s _ => Consumer.Verify.any ops give k (c.split ρ).2 b s)
+    | D, _, _, give, .loop _ k, _, _ =>
+      .loop (fun _ _ => PUnit) ⟨⟩
+        (fun b s _ => Consumer.Verify.any ops (D := _ :: D) (StepPost.any give) k ⟨⟩ b s)
+end
+
+/-- Admit all requests and require no information about any outcome.
+This supplies neither a finite run nor a permission to frame an unsafe stop. -/
+def Command.Verify.trivial (ops : PureOp L V) (d : Command L D Γ) (ρ : Env V Γ) (t : R) :
+    Command.Verify ops (DepPoly.trivial.{_,_,w,z} ((Eff L V).runtime R E))
+      (fun _ => PUnit.{q+1}) d ρ t :=
+  Command.Verify.any ops (fun _ => ⟨⟩) d ρ t
+
+end Trivial
+
 variable {k : Consumer L A D Γ} {d : Command L D Γ} {x : Val V A}
   {r' : DepPoly.{_,_,w',z'} ((Eff L V).runtime R E)}
   {Q' : Out R E (ExitVal V D) → Type q}
@@ -134,6 +184,70 @@ def Command.Verify.mapSpec (h : Command.Verify ops r Q d ρ t) (m : r.Map r') :
 
 def Command.Verify.mapQ (h : Command.Verify ops r Q d ρ t) (f : ∀ o, Q o → Q' o) :
     Command.Verify ops r Q' d ρ t := h.transport (DepPoly.Map.id r) f
+
+section Unroll
+
+variable {D' : Ctx L.Base}
+
+/-- A handler may move to a new exit with an adapted payload. An unhandled
+stop must still establish the new postcondition without calling the adapter. -/
+private structure Routed (ops : PureOp L V) (f : Route L D D')
+    (Q : Out R E (ExitVal V D) → Type q) (T : Out R E (ExitVal V D') → Type q) where
+  stop : ∀ e, Q (.inl e) → T (.inl e)
+  send : ∀ {B} (i : Elem B D) (b : Val V B) s, Q (.inr (ExitVal.inject i b,s)) →
+    T (.inr (ExitVal.inject (f B i).2.2 ((f B i).2.1.evalVal V ops ⟨b,⟨⟩⟩),s))
+
+private def Routed.lift {f : Route L D D'} {T : Out R E (ExitVal V D') → Type q}
+    (g : Routed ops f Q T) (Mid : Val V A → R → Type q) :
+    Routed ops (f.lift A) (StepPost Mid Q) (StepPost Mid T) where
+  stop := g.stop
+  send := by
+    intro B i
+    cases i with
+    | here => exact fun _ _ => id
+    | there i => exact g.send i
+
+mutual
+  private def Consumer.Verify.route {A D Γ} {k : Consumer L A D Γ} {ρ : Env V Γ}
+      {x : Val V A} {t : R} {Q : Out R E (ExitVal V D) → Type q}
+      (h : Consumer.Verify ops r Q k ρ x t) {D'} {f : Route L D D'}
+      {T : Out R E (ExitVal V D') → Type q} (g : Routed ops f Q T) :
+      Consumer.Verify ops r T (k.route f) ρ x t :=
+    match h with
+    | .covar (i := i) receipt => .muTilde (.cut (.covar (g.send i _ _ receipt)))
+    | .muTilde b => .muTilde (b.route g)
+    | .drop b => .drop (b.route g)
+    | .split b => .split (b.route g)
+    | .inl b => .inl (b.route g)
+    | .inr b => .inr (b.route g)
+  termination_by structural h
+
+  private def Command.Verify.route {D Γ} {d : Command L D Γ} {ρ : Env V Γ} {t : R}
+      {Q : Out R E (ExitVal V D) → Type q} (h : Command.Verify ops r Q d ρ t)
+      {D'} {f : Route L D D'} {T : Out R E (ExitVal V D') → Type q} (g : Routed ops f Q T) :
+      Command.Verify ops r T (d.route f) ρ t :=
+    match h with
+    | .cut b => .cut (b.route g)
+    | .perform pre stop next =>
+      .perform pre (fun e post => g.stop e (stop e post)) (fun b s z => (next b s z).route g)
+    | .join Mid first next =>
+      .join Mid (first.route (g.lift Mid)) (fun a s z => (next a s z).route g)
+    | .loop Inv entry step =>
+      .loop Inv entry (fun a s z => (step a s z).route (g.lift Inv))
+  termination_by structural h
+end
+
+/-- Reuse the step invariant for two rounds. A stop or outer exit from
+the first copy bypasses the second with its original receipt. -/
+def Consumer.Verify.twice {body : Consumer L A (A :: D) []}
+    {Inv : Val V A → R → Type q}
+    (step : ∀ a t, Inv a t → Consumer.Verify ops r (D := A :: D) (StepPost Inv Q) body ⟨⟩ a t) :
+    ∀ a t, Inv a t → Consumer.Verify ops r (D := A :: D) (StepPost Inv Q) body.twice ⟨⟩ a t :=
+  let g : Routed ops (Route.weaken A D) Q (StepPost Inv Q) :=
+    ⟨fun _ => id, fun _ _ _ => id⟩
+  fun a s h => .muTilde (.join Inv (.cut ((step a s h).route (g.lift Inv))) step)
+
+end Unroll
 
 section Run
 
@@ -265,6 +379,16 @@ def Command.Verify.frame (h : Command.Verify ops r Q d ρ t)
     {frame whole : R} (σ : PRSA.Sep t frame whole) (f : F frame) :
     Command.Verify ops (r.frame F) (Framed Q frame) d ρ whole :=
   h.frameTo σ f (fun _ => id)
+
+/-- A saturated specification already admits arbitrary disjoint extensions.
+Fuse the two frames at each request, retaining the exact caller frame in the receipt. -/
+def Command.Verify.frameIn
+    (h : Command.Verify ops (r.frame (fun _ => PUnit.{u+1})) Q d ρ t)
+    {frame whole : R} (σ : PRSA.Sep t frame whole) :
+    Command.Verify ops (r.frame (fun _ => PUnit.{u+1})) (Framed Q frame) d ρ whole :=
+  let top := fun _ : R => PUnit.{u+1}
+  (h.frame (F := top) σ ⟨⟩).mapSpec ((r.frameAssoc top top).trans
+    (DepPoly.frameMap (DepPoly.Map.id r) (fun _ => ⟨⟩)))
 
 end Frame
 

@@ -1,63 +1,60 @@
 import Backend.Evm.EvmCode
-import Backend.Evm.Word
 
 /-!
-# A machine for the opcodes of the backend
+# EVM execution and confined access
 
-`Machine` is a configuration of a run of a program of opcodes: the number of the next opcode,
-the stack of words, the words of the memory, and the storage of the contract. `Machine.step`
-is one step of the run. The step has no result at a configuration with no rule: an opcode
-number outside the program, a stack with too few words, a stack of more than 1024 words, a
-jump to a position that is not a `JUMPDEST`, or a use of the memory outside the rules below.
+Memory and call data are byte addressed. A word uses 32 bytes in big-endian order.
+A successful halt commits the storage map and ordered log. A revert exposes only
+its payload. An absent step denotes an unsupported or exceptional transition.
+The cost model uses cold upper bounds for storage, and charges memory expansion
+on every nonempty range, including terminal reads. The hash function is supplied
+by the environment.
 
-- The memory is a list of words paired with an active-word count `activeWords` (`memory.length ≤
-  activeWords`). `MLOAD` and `MSTORE` operate at word-aligned byte offsets (`32 * i`), zero-reading
-  past the end of `memory`, zero-padding gaps on write, and updating `activeWords` to
-  `maxNat activeWords (i + 1)`.
-- `RETURN` ends the run with the word-aligned slice `[a / 32 .. a / 32 + b / 32)` of memory
-  (zero-padded past `memory.length`). `STOP` ends the run with no words.
-- `REVERT` ends the run with no data: its length is `0`.
-- Both storage operations address the low 256 bits of the key. A load returns the low
-  256 bits of the stored word. A store normalizes only the value at the addressed slot.
-
-`Machine.gasBound` is a bound of the gas of the next opcode. It is the gas of the opcode, with
-the exception of `SLOAD` and `SSTORE`: their gas depends on the history of the accesses of the
-transaction, and the bound is their largest gas.
-
-`Machine.Reaches` and `Machine.Ends` are the runs of the machine, each with the sum of the
-bounds of its steps. `Machine.run` is the run with a bound on the number of its steps.
-
-The minimum fork for this subset is Shanghai because of `PUSH0`. See Wood,
-*Ethereum Yellow Paper*, Shanghai edition `efc5f9a` (2025-02-04), §9 and Appendices
-G–H, and Buterin and Swende, EIP-2929 (2020), for cold storage costs. The
-refinement target is the Cancun semantics of EVMLean pinned in CITATIONS.md.
+The minimum fork is Shanghai (PUSH0). See Wood, *Ethereum Yellow Paper*,
+Shanghai edition efc5f9a (2025-02-04), §9 and Appendices G–H, and Buterin and
+Swende, EIP-2929 (2020). The refinement target is Cancun EVMLean pinned in
+CITATIONS.md. This machine does not model transaction gas exhaustion or refunds.
 -/
 
 set_option autoImplicit false
+set_option genInjectivity false
 
 namespace Sonatina
 
-/-- The data of a call that a program reads: the value of the call, the number of the bytes of
-its data, and for each position the word of the 32 bytes of the data from this position. -/
-structure CallData where
-  callvalue : Nat
-  size : Nat
-  word : Nat → Nat
+abbrev Memory := Nat → UInt8
+abbrev Storage := Nat → Nat
 
-/-- A configuration of a run. -/
+structure Log where
+  topics : List Nat
+  data : Bytes
+  deriving DecidableEq
+
+structure World where
+  memory : Memory
+  activeWords : Nat
+  storage : Storage
+  logs : List Log
+
+def World.entry (st : Storage) : World := ⟨fun _ => 0, 0, st, []⟩
+
 structure Machine where
   pc : Nat
   stack : List Nat
-  memory : List Nat
-  activeWords : Nat
-  storage : Nat → Nat
+  world : World
 
-/-- The result of a step: the next configuration, the end of the run with returned words and
-the storage, or the end of the run with a revert. -/
+inductive Outcome where
+  | returned (data : Bytes) (storage : Storage) (logs : List Log)
+  | reverted (data : Bytes)
+
 inductive Step where
   | next (m : Machine)
-  | returned (data : List Nat) (storage : Nat → Nat)
-  | reverted
+  | halt (out : Outcome)
+
+inductive Access where
+  | sload (key : Nat)
+  | sstore (key : Nat)
+  | log
+  deriving DecidableEq
 
 /-- Maximum of two natural numbers. -/
 def maxNat (a b : Nat) : Nat :=
@@ -68,53 +65,126 @@ def exchange : List Nat → Nat → Option (List Nat)
   | [], _ => none
   | a :: t, n => (nth? t n).map fun v => v :: t.set n a
 
-/-- Word `i` of memory `mem`, returning `0` beyond its end. -/
-def memRead (mem : List Nat) (i : Nat) : Nat :=
-  nthD mem i 0
+def memReadBytes (m : Memory) (off len : Nat) : Bytes :=
+  (List.range' off len).map m
 
-/-- Write word `v` at slot `i` of memory `mem`, zero-padding any gap. -/
-def memWrite (mem : List Nat) (i v : Nat) : List Nat :=
-  if i < mem.length then mem.set i v
-  else mem ++ (List.replicate (i - mem.length) 0 ++ [v])
+def memWriteBytes (m : Memory) (off : Nat) (data : Bytes) : Memory :=
+  fun i => if off ≤ i then
+    match nth? data (i - off) with
+    | some b => b
+    | none => m i
+  else m i
 
-/-- Take `len` words from a list, zero-padding past its end (tail-recursive). -/
-def takePadAux : List Nat → Nat → List Nat → List Nat
-  | _, 0, acc => acc.reverse
-  | [], len + 1, acc => takePadAux [] len (0 :: acc)
-  | x :: xs, len + 1, acc => takePadAux xs len (x :: acc)
+def memReadWord (m : Memory) (off : Nat) : Nat := readBE 32 (memReadBytes m off 32)
 
-/-- Slice of `len` words starting at word offset `off`, zero-padded past `mem.length`. -/
-def memSlice (mem : List Nat) (off len : Nat) : List Nat :=
-  takePadAux (mem.drop off) len []
+def memWriteWord (m : Memory) (off word : Nat) : Memory :=
+  memWriteBytes m off (beBytes 32 word)
 
-/-- The gas of a memory of `n` words. -/
+private theorem subStart (a k : Nat) : a + k - a = k := by
+  induction a with
+  | zero => rw [Nat.zero_add, Nat.sub_zero]
+  | succ a ih => rw [Nat.succ_add, Nat.succ_sub_succ, ih]
+
+private theorem readBytes_eq (m : Memory) (off : Nat) (data : Bytes)
+    (same : ∀ i b, nth? data i = some b → m (off + i) = b) :
+    memReadBytes m off data.length = data := by
+  induction data generalizing off with
+  | nil => rfl
+  | cons b bs ih =>
+    change m off :: memReadBytes m (off + 1) bs.length = b :: bs
+    refine congr (congrArg List.cons (same 0 b rfl)) (ih (off+1) ?_)
+    intro i x hx
+    rw [Nat.add_assoc, Nat.add_comm 1]
+    exact same (i+1) x hx
+
+theorem memReadBytes_write (m : Memory) (off : Nat) (data : Bytes) :
+    memReadBytes (memWriteBytes m off data) off data.length = data := by
+  apply readBytes_eq
+  intro i b e
+  rw [memWriteBytes, if_pos (Nat.le_add_right _ _), subStart, e]
+
+theorem memReadBytes_writeWord (m : Memory) (off v : Nat) :
+    memReadBytes (memWriteWord m off v) off 32 = beBytes 32 v := by
+  have h := memReadBytes_write m off (beBytes 32 v)
+  rw [length_beBytes] at h
+  exact h
+
+theorem memReadWord_writeWord (m : Memory) (off v : Nat) :
+    memReadWord (memWriteWord m off v) off = wrap256 v := by
+  rw [memReadWord, memReadBytes_writeWord, readBE_word]
+
+theorem memWriteBytes_outside (m : Memory) (a : Nat) (data : Bytes) {i : Nat}
+    (outside : i < a ∨ a + data.length ≤ i) : memWriteBytes m a data i = m i := by
+  unfold memWriteBytes
+  split
+  · rename_i h
+    obtain ⟨k,rfl⟩ := Nat.le.dest h
+    have hk : data.length ≤ k := by
+      cases outside with
+      | inl lt => exact False.elim (Nat.not_le_of_lt lt h)
+      | inr le => exact Nat.le_of_not_gt fun lt =>
+          Nat.not_le_of_lt (Nat.add_lt_add_left lt a) le
+    have miss : ∀ (bs : Bytes) (n : Nat), bs.length ≤ n → nth? bs n = none := by
+      intro bs
+      induction bs with
+      | nil => intro n _; rfl
+      | cons _ bs ih =>
+        intro n le
+        cases n with
+        | zero => exact False.elim (Nat.not_succ_le_zero _ le)
+        | succ n => exact ih n (Nat.le_of_succ_le_succ le)
+    rw [subStart, miss data k hk]
+  · rfl
+
+theorem memReadBytes_disjoint (m : Memory) (a : Nat) (data : Bytes) (b len : Nat)
+    (disj : b + len ≤ a ∨ a + data.length ≤ b) :
+    memReadBytes (memWriteBytes m a data) b len = memReadBytes m b len := by
+  induction len generalizing b with
+  | zero => rfl
+  | succ n ih =>
+    have h : b + 1 + n = b + (n + 1) := by rw [Nat.add_assoc, Nat.add_comm 1]
+    change memWriteBytes m a data b :: memReadBytes _ (b + 1) n = m b :: memReadBytes m (b + 1) n
+    have next := ih (b+1) (by
+      rw [h]
+      exact disj.imp_right (fun e => Nat.le_succ_of_le e))
+    rw [next, memWriteBytes_outside m a data (i := b)
+      (disj.imp_left (fun e => Nat.lt_of_le_of_lt (Nat.le_add_right b n) e))]
+
+theorem memReadWord_disjoint (m : Memory) (a v b : Nat)
+    (disj : b + 32 ≤ a ∨ a + 32 ≤ b) :
+    memReadWord (memWriteWord m a v) b = memReadWord m b := by
+  unfold memReadWord memWriteWord
+  rw [memReadBytes_disjoint m a _ b 32 (by rw [length_beBytes]; exact disj)]
+
+/-- A zero-length slice never expands memory, regardless of offset. -/
+def memWords (off len : Nat) : Nat := if len = 0 then 0 else (off + len + 31) / 32
+
+def World.expand (w : World) (off len : Nat) : World :=
+  { w with activeWords := maxNat w.activeWords (memWords off len) }
+
 def memoryGas (n : Nat) : Nat := 3 * n + n * n / 512
 
-/-- A bound of the gas of an opcode at `words` active memory words and stack `st`. -/
-def Opcode.gasBound (words : Nat) (st : List Nat) : Opcode → Nat
+def expansion (aw off len : Nat) : Nat :=
+  memoryGas (maxNat aw (memWords off len)) - memoryGas aw
+
+def Opcode.gasBound (aw : Nat) (s : List Nat) : Opcode → Nat
   | .stop => 0
-  | .add => 3
-  | .mul => 5
-  | .sub => 3
-  | .div => 5
-  | .mod => 5
-  | .lt => 3
-  | .gt => 3
-  | .eq => 3
-  | .iszero => 3
-  | .callvalue => 2
-  | .calldataload => 3
-  | .calldatasize => 2
-  | .pop => 2
-  | .mload =>
-      match st with
-      | a :: _ => 3 + (memoryGas (maxNat words ((a + 63) / 32)) - memoryGas words)
-      | [] => 0
-  | .mstore =>
-      match st with
-      | a :: _ :: _ => 3 + (memoryGas (maxNat words ((a + 63) / 32)) - memoryGas words)
-      | [_] => 0
-      | [] => 0
+  | .plain op => op.gas
+  | .mload => match s with
+    | a :: _ => 3 + expansion aw a 32
+    | [] => 0
+  | .mstore => match s with
+    | a :: _ :: _ => 3 + expansion aw a 32
+    | [_] | [] => 0
+  | .keccak256 => match s with
+    | a :: n :: _ => 30 + 6 * ((n + 31) / 32) + expansion aw a n
+    | [_] | [] => 0
+  | .log topics => match s with
+    | a :: n :: _ => 375 + 375 * topics.val + 8 * n + expansion aw a n
+    | [_] | [] => 0
+  | .ret | .revert => match s with
+    | a :: n :: _ => expansion aw a n
+    | [_] | [] => 0
   | .sload => 2100
   | .sstore => 22100
   | .jump => 8
@@ -124,33 +194,12 @@ def Opcode.gasBound (words : Nat) (st : List Nat) : Opcode → Nat
   | .push _ _ => 3
   | .dup _ => 3
   | .swap _ => 3
-  | .ret =>
-      match st with
-      | a :: b :: _ =>
-          if b = 0 then 0
-          else memoryGas (maxNat words ((a + b + 31) / 32)) - memoryGas words
-      | [_] => 0
-      | [] => 0
-  | .revert => 0
 
 namespace Machine
 
 /-- The next configuration after an opcode with no jump: the next opcode and a new stack. -/
 def advance (m : Machine) (stack : List Nat) : Step :=
   .next { m with pc := m.pc + 1, stack := stack }
-
-/-- An opcode from one word to one word. -/
-def unary (m : Machine) (f : Nat → Nat) : Option Step :=
-  match m.stack with
-  | a :: t => some (m.advance (f a :: t))
-  | [] => none
-
-/-- An opcode from two words to one word. The first word of the stack is the first argument. -/
-def binary (m : Machine) (f : Nat → Nat → Nat) : Option Step :=
-  match m.stack with
-  | a :: b :: t => some (m.advance (f a b :: t))
-  | [_] => none
-  | [] => none
 
 /-- A jump to the position `a`, with the stack `t` after it. -/
 def jumpTo (m : Machine) (code : List Opcode) (a : Nat) (t : List Nat) : Option Step :=
@@ -170,54 +219,35 @@ theorem store_other (st : Nat → Nat) {k j : Nat} (ne : j ≠ wrap256 k) (v : N
     store st k v j = st j :=
   if_neg ne
 
-/-- The step of an opcode. -/
 def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option Step
-  | .stop => some (.returned [] m.storage)
-  | .add => m.binary fun a b => wrap256 (a + b)
-  | .mul => m.binary fun a b => wrap256 (a * b)
-  | .sub => m.binary fun a b => wrap256 (wordMod + wrap256 a - wrap256 b)
-  | .div => m.binary fun a b => wrap256 a / wrap256 b
-  | .mod => m.binary fun a b => if wrap256 b = 0 then 0 else wrap256 a % wrap256 b
-  | .lt => m.binary fun a b => if wrap256 a < wrap256 b then 1 else 0
-  | .gt => m.binary fun a b => if wrap256 b < wrap256 a then 1 else 0
-  | .eq => m.binary fun a b => if wrap256 a = wrap256 b then 1 else 0
-  | .iszero => m.unary fun a => if wrap256 a = 0 then 1 else 0
-  | .callvalue => some (m.advance (wrap256 cd.callvalue :: m.stack))
-  | .calldataload => m.unary fun a => wrap256 (cd.word a)
-  | .calldatasize => some (m.advance (wrap256 cd.size :: m.stack))
-  | .pop =>
-      match m.stack with
-      | _ :: t => some (m.advance t)
-      | [] => none
-  | .mload =>
-      match m.stack with
-      | a :: t =>
-          if a % 32 = 0 then
-            let i := a / 32
-            some (.next { m with
-              pc := m.pc + 1, stack := memRead m.memory i :: t,
-              activeWords := maxNat m.activeWords (i + 1) })
-          else none
-      | [] => none
-  | .mstore =>
-      match m.stack with
-      | a :: b :: t =>
-          if a % 32 = 0 then
-            let i := a / 32
-            some (.next { m with
-              pc := m.pc + 1, stack := t, memory := memWrite m.memory i b,
-              activeWords := maxNat m.activeWords (i + 1) })
-          else none
-      | [_] => none
-      | [] => none
-  | .sload => m.unary fun k => wrap256 (m.storage (wrap256 k))
-  | .sstore =>
-      match m.stack with
-      | k :: v :: t =>
-          some (.next { m with
-            pc := m.pc + 1, stack := t, storage := store m.storage k v })
-      | [_] => none
-      | [] => none
+  | .stop => some (.halt (.returned [] m.world.storage m.world.logs))
+  | .plain op => (op.eval cd m.stack).map m.advance
+  | .mload => match m.stack with
+    | a :: t => some (.next ⟨m.pc+1, memReadWord m.world.memory a :: t, m.world.expand a 32⟩)
+    | [] => none
+  | .mstore => match m.stack with
+    | a :: v :: t => some (.next ⟨m.pc+1, t,
+        { m.world.expand a 32 with memory := memWriteWord m.world.memory a v }⟩)
+    | [_] | [] => none
+  | .keccak256 => match m.stack with
+    | a :: n :: t => some (.next ⟨m.pc+1, wrap256 (cd.hash (memReadBytes m.world.memory a n)) :: t,
+        m.world.expand a n⟩)
+    | [_] | [] => none
+  | .log topics => match m.stack with
+    | a :: n :: t =>
+      if topics.val ≤ t.length then
+        let evt : Log := ⟨t.take topics.val, memReadBytes m.world.memory a n⟩
+        some (.next ⟨m.pc+1, t.drop topics.val,
+          { m.world.expand a n with logs := m.world.logs ++ [evt] }⟩)
+      else none
+    | [_] | [] => none
+  | .sload => match m.stack with
+    | k :: t => some (m.advance (wrap256 (m.world.storage (wrap256 k)) :: t))
+    | [] => none
+  | .sstore => match m.stack with
+    | k :: v :: t => some (.next ⟨m.pc+1, t,
+        { m.world with storage := store m.world.storage k v }⟩)
+    | [_] | [] => none
   | .jump =>
       match m.stack with
       | a :: t => m.jumpTo code a t
@@ -232,29 +262,17 @@ def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option 
   | .push w v => some (m.advance (v % 256 ^ (w.val + 1) :: m.stack))
   | .dup n => (nth? m.stack n.val).map fun v => m.advance (v :: m.stack)
   | .swap n => (exchange m.stack n.val).map m.advance
-  | .ret =>
-      match m.stack with
-      | a :: b :: _ =>
-          if b = 0 then some (.returned [] m.storage)
-          else if a % 32 = 0 then
-            if b % 32 = 0 then
-              some (.returned (memSlice m.memory (a / 32) (b / 32)) m.storage)
-            else none
-          else none
-      | [_] => none
-      | [] => none
-  | .revert =>
-      match m.stack with
-      | _ :: b :: _ => if b = 0 then some .reverted else none
-      | [_] => none
-      | [] => none
 
-/-- A step is in the bound of the stack: the stack of a next configuration has at most 1024
-words. -/
+  | .ret => match m.stack with
+    | a :: n :: _ => some (.halt (.returned (memReadBytes m.world.memory a n) m.world.storage m.world.logs))
+    | [_] | [] => none
+  | .revert => match m.stack with
+    | a :: n :: _ => some (.halt (.reverted (memReadBytes m.world.memory a n)))
+    | [_] | [] => none
+
 def bounded : Step → Option Step
   | .next m => if m.stack.length ≤ 1024 then some (.next m) else none
-  | .returned data storage => some (.returned data storage)
-  | .reverted => some .reverted
+  | .halt out => some (.halt out)
 
 /-- Check the entry stack before dispatch, including instructions that halt
 or reduce the stack height. `bounded` checks the successor. -/
@@ -266,7 +284,7 @@ def step (cd : CallData) (code : List Opcode) (m : Machine) : Option Step :=
 /-- A bound of the gas of the next opcode. -/
 def gasBound (code : List Opcode) (m : Machine) : Nat :=
   match nth? code m.pc with
-  | some o => o.gasBound m.activeWords m.stack
+  | some o => o.gasBound m.world.activeWords m.stack
   | none => 0
 
 /-- `Reaches cd code m g m'`: the program goes from `m` to `m'`, and `g` is the sum of the
@@ -277,17 +295,10 @@ inductive Reaches (cd : CallData) (code : List Opcode) : Machine → Nat → Mac
       m.step cd code = some (.next m') → Reaches cd code m' g m'' →
       Reaches cd code m (m.gasBound code + g) m''
 
-/-- `Ends cd code m g r`: the run of the program from `m` ends, and `g` is the sum of the
-bounds of the gas of the steps. The end `some (data, storage)` has returned words and the
-storage of the contract, and the end `none` is a revert. -/
-inductive Ends (cd : CallData) (code : List Opcode) :
-    Machine → Nat → Option (List Nat × (Nat → Nat)) → Prop where
-  | returned {m : Machine} {data : List Nat} {storage : Nat → Nat} :
-      m.step cd code = some (.returned data storage) →
-      Ends cd code m (m.gasBound code) (some (data, storage))
-  | reverted {m : Machine} :
-      m.step cd code = some .reverted → Ends cd code m (m.gasBound code) none
-  | step {m m' : Machine} {g : Nat} {r : Option (List Nat × (Nat → Nat))} :
+inductive Ends (cd : CallData) (code : List Opcode) : Machine → Nat → Outcome → Prop where
+  | halt {m : Machine} {out : Outcome} :
+      m.step cd code = some (.halt out) → Ends cd code m (m.gasBound code) out
+  | step {m m' : Machine} {g : Nat} {r : Outcome} :
       m.step cd code = some (.next m') → Ends cd code m' g r →
       Ends cd code m (m.gasBound code + g) r
 
@@ -299,7 +310,7 @@ theorem Reaches.trans {cd : CallData} {code : List Opcode} {m m' m'' : Machine} 
   | step hs _ ih => rw [Nat.add_assoc]; exact .step hs (ih h')
 
 theorem Reaches.ends {cd : CallData} {code : List Opcode} {m m' : Machine} {g g' : Nat}
-    {r : Option (List Nat × (Nat → Nat))}
+    {r : Outcome}
     (h : Reaches cd code m g m') (h' : Ends cd code m' g' r) : Ends cd code m (g + g') r := by
   induction h with
   | refl m => rw [Nat.zero_add]; exact h'
@@ -308,13 +319,12 @@ theorem Reaches.ends {cd : CallData} {code : List Opcode} {m m' : Machine} {g g'
 /-- The run of a program with at most `n` steps: the sum of the bounds of the gas, and the
 end of the run. -/
 def run (cd : CallData) (code : List Opcode) :
-    Nat → Machine → Option (Nat × Option (List Nat × (Nat → Nat)))
+    Nat → Machine → Option (Nat × Outcome)
   | 0, _ => none
   | n + 1, m =>
       match m.step cd code with
       | some (.next m') => (run cd code n m').map fun p => (m.gasBound code + p.1, p.2)
-      | some (.returned data storage) => some (m.gasBound code, some (data, storage))
-      | some .reverted => some (m.gasBound code, none)
+      | some (.halt out) => some (m.gasBound code, out)
       | none => none
 
 theorem run_oversized_entry {cd : CallData} {code : List Opcode} {m : Machine}
@@ -324,7 +334,7 @@ theorem run_oversized_entry {cd : CallData} {code : List Opcode} {m : Machine}
   | succ n => rw [run, step, if_neg (Nat.not_le_of_lt over)]
 
 theorem run_sound {cd : CallData} {code : List Opcode} :
-    ∀ (n : Nat) (m : Machine) (g : Nat) (r : Option (List Nat × (Nat → Nat))),
+    ∀ (n : Nat) (m : Machine) (g : Nat) (r : Outcome),
       run cd code n m = some (g, r) → Ends cd code m g r
   | 0, _, _, _, h => by cases h
   | n + 1, m, g, r, h => by
@@ -339,32 +349,32 @@ theorem run_sound {cd : CallData} {code : List Opcode} :
                   simp only [run, hs, hr] at h
                   cases h
                   exact .step hs (run_sound n m' p.1 p.2 hr)
-          | returned data storage => simp only [run, hs] at h; cases h; exact .returned hs
-          | reverted => simp only [run, hs] at h; cases h; exact .reverted hs
+          | halt out => simp only [run, hs] at h; cases h; exact .halt hs
 
-/-! ## Intermediate storage accesses -/
+/-! ## Intermediate accesses -/
 
 set_option backward.match.sparseCases false in
-/-- Only SLOAD and SSTORE use the head word as a storage address. -/
-def storageKey (o : Opcode) (s : List Nat) : Option Nat :=
+/-- Classify access before execution, including reads whose results are discarded. -/
+def storageKey (o : Opcode) (s : List Nat) : Option Access :=
   match o with
-  | .sload | .sstore => s.head?.map wrap256
+  | .sload => s.head?.map (fun k => .sload (wrap256 k))
+  | .sstore => s.head?.map (fun k => .sstore (wrap256 k))
+  | .log _ => some .log
   | _ => none
 
-/-- The normalized storage address at the current instruction and stack. -/
-def access (code : List Opcode) (m : Machine) : Option Nat :=
+def access (code : List Opcode) (m : Machine) : Option Access :=
   (nth? code m.pc).bind fun o => storageKey o m.stack
 
 /-- Termination within the step budget with every storage access allowed.
 On straight-line code this reduces to one conjunct per load or store.
 In particular a discarded read or restored write still requires permission. -/
-def Confined (cd : CallData) (code : List Opcode) (allowed : Nat → Prop) :
+def Confined (cd : CallData) (code : List Opcode) (allowed : Access → Prop) :
     Nat → Machine → Prop
   | 0, _ => False
   | fuel + 1, m =>
     let tail := match m.step cd code with
       | some (.next n) => Confined cd code allowed fuel n
-      | some (.returned _ _) | some .reverted => True
+      | some (.halt _) => True
       | none => False
     match m.access code with
     | some k => allowed k ∧ tail
@@ -372,8 +382,8 @@ def Confined (cd : CallData) (code : List Opcode) (allowed : Nat → Prop) :
 
 /-- Every actual prefix, even one ending before a temporary change is
 undone, has permission for the next accessed address. -/
-theorem Confined.atReach {cd : CallData} {code : List Opcode} {allowed : Nat → Prop}
-    {fuel g k : Nat} {m n : Machine} (safe : Confined cd code allowed fuel m)
+theorem Confined.atReach {cd : CallData} {code : List Opcode} {allowed : Access → Prop}
+    {fuel g : Nat} {k : Access} {m n : Machine} (safe : Confined cd code allowed fuel m)
     (path : Reaches cd code m g n) (next : n.access code = some k) : allowed k := by
   induction path generalizing fuel with
   | refl m =>
@@ -398,7 +408,7 @@ set_option genInjectivity false
 
 /-- A prefix checks permission on the stack before each executed instruction.
 The instruction at the endpoint belongs to the continuation. -/
-inductive ReachesIn (cd : CallData) (code : List Opcode) (allowed : Nat → Prop) :
+inductive ReachesIn (cd : CallData) (code : List Opcode) (allowed : Access → Prop) :
     Machine → Nat → Machine → Prop where
   | refl (m : Machine) : ReachesIn cd code allowed m 0 m
   | step {m m' m'' : Machine} {g : Nat} :
@@ -408,24 +418,20 @@ inductive ReachesIn (cd : CallData) (code : List Opcode) (allowed : Nat → Prop
       ReachesIn cd code allowed m (m.gasBound code + g) m''
 
 /-- A terminating run checks all instructions, including the terminal step. -/
-inductive EndsIn (cd : CallData) (code : List Opcode) (allowed : Nat → Prop) :
-    Machine → Nat → Option (List Nat × (Nat → Nat)) → Prop where
-  | returned {m : Machine} {data : List Nat} {storage : Nat → Nat} :
-      m.step cd code = some (.returned data storage) →
+inductive EndsIn (cd : CallData) (code : List Opcode) (allowed : Access → Prop) :
+    Machine → Nat → Outcome → Prop where
+  | halt {m : Machine} {out : Outcome} :
+      m.step cd code = some (.halt out) →
       (∀ k, m.access code = some k → allowed k) →
-      EndsIn cd code allowed m (m.gasBound code) (some (data, storage))
-  | reverted {m : Machine} :
-      m.step cd code = some .reverted →
-      (∀ k, m.access code = some k → allowed k) →
-      EndsIn cd code allowed m (m.gasBound code) none
-  | step {m m' : Machine} {g : Nat} {r : Option (List Nat × (Nat → Nat))} :
+      EndsIn cd code allowed m (m.gasBound code) out
+  | step {m m' : Machine} {g : Nat} {r : Outcome} :
       m.step cd code = some (.next m') →
       (∀ k, m.access code = some k → allowed k) →
       EndsIn cd code allowed m' g r →
       EndsIn cd code allowed m (m.gasBound code + g) r
 
-variable {cd : CallData} {code : List Opcode} {allowed larger : Nat → Prop}
-  {m n p : Machine} {g g' k : Nat} {r : Option (List Nat × (Nat → Nat))}
+variable {cd : CallData} {code : List Opcode} {allowed larger : Access → Prop}
+  {m n p : Machine} {g g' : Nat} {k : Access} {r : Outcome}
 
 theorem ReachesIn.toReaches (h : ReachesIn cd code allowed m g n) : Reaches cd code m g n := by
   induction h with
@@ -434,8 +440,7 @@ theorem ReachesIn.toReaches (h : ReachesIn cd code allowed m g n) : Reaches cd c
 
 theorem EndsIn.toEnds (h : EndsIn cd code allowed m g r) : Ends cd code m g r := by
   induction h with
-  | returned hs _ => exact .returned hs
-  | reverted hs _ => exact .reverted hs
+  | halt hs _ => exact .halt hs
   | step hs _ _ ih => exact .step hs ih
 
 theorem ReachesIn.trans (h : ReachesIn cd code allowed m g n)
@@ -459,8 +464,7 @@ theorem ReachesIn.mono (h : ReachesIn cd code allowed m g n)
 theorem EndsIn.mono (h : EndsIn cd code allowed m g r)
     (incl : ∀ j, allowed j → larger j) : EndsIn cd code larger m g r := by
   induction h with
-  | returned hs ok => exact .returned hs (fun j hj => incl j (ok j hj))
-  | reverted hs ok => exact .reverted hs (fun j hj => incl j (ok j hj))
+  | halt hs ok => exact .halt hs (fun j hj => incl j (ok j hj))
   | step hs ok _ ih => exact .step hs (fun j hj => incl j (ok j hj)) ih
 
 /-- Determinism identifies the next instruction after any ordinary prefix,
@@ -470,10 +474,10 @@ theorem EndsIn.atReach (h : EndsIn cd code allowed m g r) (path : Reaches cd cod
   induction path generalizing g with
   | refl =>
     cases h with
-    | returned _ ok | reverted _ ok | step _ ok _ => exact ok k next
+    | halt _ ok | step _ ok _ => exact ok k next
   | step hs _ ih =>
     cases h with
-    | returned he _ | reverted he _ => rw [hs] at he; cases he
+    | halt he _ => rw [hs] at he; cases he
     | step he _ tail =>
       rw [hs] at he
       cases he
@@ -483,7 +487,7 @@ theorem EndsIn.atReach (h : EndsIn cd code allowed m g r) (path : Reaches cd cod
 theorem EndsIn.toConfined (h : EndsIn cd code allowed m g r) :
     ∃ fuel, Confined cd code allowed fuel m := by
   induction h with
-  | @returned m _ _ hs ok | @reverted m hs ok =>
+  | @halt m _ hs ok =>
     refine ⟨1, ?_⟩
     rw [Confined, hs]
     cases e : m.access code with
@@ -523,98 +527,7 @@ theorem bounded_next {st : Step} {m' : Machine} (h : bounded st = some (.next m'
       by_cases hl : m''.stack.length ≤ 1024
       · rw [bounded, if_pos hl] at h; cases h; exact ⟨rfl, hl⟩
       · rw [bounded, if_neg hl] at h; cases h
-  | returned d σ => cases h
-  | reverted => cases h
-
-theorem bounded_returned {st : Step} {d : List Nat} {σ : Nat → Nat}
-    (h : bounded st = some (.returned d σ)) : st = .returned d σ := by
-  cases st with
-  | next m'' =>
-      by_cases hl : m''.stack.length ≤ 1024
-      · rw [bounded, if_pos hl] at h; cases h
-      · rw [bounded, if_neg hl] at h; cases h
-  | returned d σ => cases h; rfl
-  | reverted => cases h
-
-theorem bounded_reverted {st : Step} (h : bounded st = some .reverted) : st = .reverted := by
-  cases st with
-  | next m'' =>
-      by_cases hl : m''.stack.length ≤ 1024
-      · rw [bounded, if_pos hl] at h; cases h
-      · rw [bounded, if_neg hl] at h; cases h
-  | returned d σ => cases h
-  | reverted => rfl
-
-theorem binary_eq_some {m : Machine} {f : Nat → Nat → Nat} {st : Step}
-    (h : m.binary f = some st) :
-    ∃ a b t, m.stack = a :: b :: t ∧ st = m.advance (f a b :: t) := by
-  unfold binary at h
-  split at h
-  · rename_i a b t hs; cases h; exact ⟨a, b, t, hs, rfl⟩
-  · cases h
-  · cases h
-
-theorem unary_eq_some {m : Machine} {f : Nat → Nat} {st : Step} (h : m.unary f = some st) :
-    ∃ a t, m.stack = a :: t ∧ st = m.advance (f a :: t) := by
-  unfold unary at h
-  split at h
-  · rename_i a t hs; cases h; exact ⟨a, t, hs, rfl⟩
-  · cases h
-
-theorem pop_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : Step}
-    (h : m.exec cd code .pop = some st) : ∃ a t, m.stack = a :: t ∧ st = m.advance t := by
-  simp only [exec] at h
-  split at h
-  · rename_i a t hs; cases h; exact ⟨a, t, hs, rfl⟩
-  · cases h
-
-theorem mload_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : Step}
-    (h : m.exec cd code .mload = some st) :
-    ∃ a t, m.stack = a :: t ∧ a % 32 = 0 ∧
-      st = .next { m with
-        pc := m.pc + 1, stack := memRead m.memory (a / 32) :: t,
-        activeWords := maxNat m.activeWords (a / 32 + 1) } := by
-  rw [exec] at h
-  cases hs : m.stack with
-  | nil => rw [hs] at h; cases h
-  | cons a t =>
-    rw [hs] at h
-    dsimp only at h
-    by_cases ha : a % 32 = 0
-    · rw [if_pos ha] at h; cases h; exact ⟨a, t, rfl, ha, rfl⟩
-    · rw [if_neg ha] at h; cases h
-
-theorem mstore_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : Step}
-    (h : m.exec cd code .mstore = some st) :
-    ∃ a b t, m.stack = a :: b :: t ∧ a % 32 = 0 ∧
-      st = .next { m with
-        pc := m.pc + 1, stack := t, memory := memWrite m.memory (a / 32) b,
-        activeWords := maxNat m.activeWords (a / 32 + 1) } := by
-  rw [exec] at h
-  cases hs : m.stack with
-  | nil => rw [hs] at h; cases h
-  | cons a rest =>
-    cases rest with
-    | nil => rw [hs] at h; cases h
-    | cons b t =>
-      rw [hs] at h
-      dsimp only at h
-      by_cases ha : a % 32 = 0
-      · rw [if_pos ha] at h; cases h; exact ⟨a, b, t, rfl, ha, rfl⟩
-      · rw [if_neg ha] at h; cases h
-
-theorem sstore_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : Step}
-    (h : m.exec cd code .sstore = some st) :
-    ∃ k v t, m.stack = k :: v :: t ∧
-      st = .next { m with
-        pc := m.pc + 1, stack := t, storage := store m.storage k v } := by
-  rw [exec] at h
-  cases hs : m.stack with
-  | nil => rw [hs] at h; cases h
-  | cons k rest =>
-    cases rest with
-    | nil => rw [hs] at h; cases h
-    | cons v t => rw [hs] at h; cases h; exact ⟨k, v, t, rfl, rfl⟩
+  | halt _ => cases h
 
 theorem jumpTo_eq_some {code : List Opcode} {m : Machine} {a : Nat} {t : List Nat} {st : Step}
     (h : m.jumpTo code a t = some st) :
@@ -651,112 +564,124 @@ theorem jumpi_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : S
   · cases h
   · cases h
 
-theorem ret_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : Step}
-    (h : m.exec cd code .ret = some st) :
-    ∃ a b t, m.stack = a :: b :: t ∧
-      ((b = 0 ∧ st = .returned [] m.storage) ∨
-       (b ≠ 0 ∧ a % 32 = 0 ∧ b % 32 = 0 ∧
-         st = .returned (memSlice m.memory (a / 32) (b / 32)) m.storage)) := by
-  simp only [exec] at h
-  split at h
-  · rename_i a b t hs
-    split at h
-    · rename_i hb0; cases h; exact ⟨a, b, t, hs, .inl ⟨hb0, rfl⟩⟩
-    · rename_i hb0
-      split at h
-      · rename_i ha
-        split at h
-        · rename_i hb; cases h; exact ⟨a, b, t, hs, .inr ⟨hb0, ha, hb, rfl⟩⟩
-        · cases h
-      · cases h
-  · cases h
-  · cases h
+/-! ## Frame laws for machine execution -/
 
-theorem revert_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : Step}
-    (h : m.exec cd code .revert = some st) :
-    ∃ a b t, m.stack = a :: b :: t ∧ b = 0 ∧ st = .reverted := by
-  simp only [exec] at h
-  split at h
-  · rename_i a b t hs
+private theorem exec_halt {cd : CallData} {code : List Opcode} {m : Machine} {o : Opcode}
+    {out : Outcome} (h : m.exec cd code o = some (.halt out)) :
+    match out with
+    | .returned .. => o = .stop ∨ o = .ret
+    | .reverted .. => o = .revert := by
+  cases o with
+  | stop => cases h; exact .inl rfl
+  | ret => rw [exec] at h; split at h <;> cases h; exact .inr rfl
+  | revert => rw [exec] at h; split at h <;> cases h; rfl
+  | jump => obtain ⟨_, _, _, _, _, hx⟩ := jump_eq_some h; cases hx
+  | jumpi =>
+    obtain ⟨_, _, _, _, hx⟩ := jumpi_eq_some h
+    rcases hx with ⟨_, hx⟩ | ⟨_, _, _, hx⟩ <;> cases hx
+  | jumpdest | push0 | push => cases h
+  | plain op => rw [exec] at h; cases e : op.eval cd m.stack <;> rw [e] at h <;> cases h
+  | swap n => rw [exec] at h; cases e : exchange m.stack n.val <;> rw [e] at h <;> cases h
+  | dup n => rw [exec] at h; cases e : nth? m.stack n.val <;> rw [e] at h <;> cases h
+  | log =>
+    rw [exec] at h
     split at h
-    · rename_i hb; cases h; exact ⟨a, b, t, hs, hb, rfl⟩
+    · split at h <;> cases h
     · cases h
-  · cases h
-  · cases h
+    · cases h
+  | sload | sstore | mload | mstore | keccak256 => rw [exec] at h; split at h <;> cases h
 
 theorem exec_returned {cd : CallData} {code : List Opcode} {m : Machine} {o : Opcode}
-    {data : List Nat} {σ : Nat → Nat} (h : m.exec cd code o = some (.returned data σ)) :
-    o = .stop ∨ o = .ret := by
-  cases o with
-  | stop => exact .inl rfl
-  | ret => exact .inr rfl
-  | add | mul | sub | div | mod | lt | gt | eq =>
-      obtain ⟨_, _, _, _, h'⟩ := binary_eq_some h; cases h'
-  | iszero | calldataload | sload => obtain ⟨_, _, _, h'⟩ := unary_eq_some h; cases h'
-  | callvalue | calldatasize | jumpdest | push0 | push _ _ => cases h
-  | pop => obtain ⟨_, _, _, h'⟩ := pop_eq_some h; cases h'
-  | mload => obtain ⟨_, _, _, _, h'⟩ := mload_eq_some h; cases h'
-  | mstore => obtain ⟨_, _, _, _, _, h'⟩ := mstore_eq_some h; cases h'
-  | sstore => obtain ⟨_, _, _, _, h'⟩ := sstore_eq_some h; cases h'
-  | jump => obtain ⟨_, _, _, _, _, h'⟩ := jump_eq_some h; cases h'
-  | jumpi =>
-      obtain ⟨_, _, _, _, h'⟩ := jumpi_eq_some h
-      rcases h' with ⟨_, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h'
-  | dup n =>
-      simp only [exec] at h
-      cases hv : nth? m.stack n.val <;> rw [hv] at h <;> cases h
-  | swap n =>
-      simp only [exec] at h
-      cases hv : exchange m.stack n.val <;> rw [hv] at h <;> cases h
-  | revert => obtain ⟨_, _, _, _, _, h'⟩ := revert_eq_some h; cases h'
+    {data : Bytes} {σ : Storage} {logs : List Log}
+    (h : m.exec cd code o = some (.halt (.returned data σ logs))) :
+    o = .stop ∨ o = .ret := exec_halt h
 
 theorem exec_reverted {cd : CallData} {code : List Opcode} {m : Machine} {o : Opcode}
-    (h : m.exec cd code o = some .reverted) : o = .revert := by
-  cases o with
-  | revert => rfl
-  | stop => cases h
-  | ret =>
-      obtain ⟨_, _, _, _, h'⟩ := ret_eq_some h
-      rcases h' with ⟨_, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h'
-  | add | mul | sub | div | mod | lt | gt | eq =>
-      obtain ⟨_, _, _, _, h'⟩ := binary_eq_some h; cases h'
-  | iszero | calldataload | sload => obtain ⟨_, _, _, h'⟩ := unary_eq_some h; cases h'
-  | callvalue | calldatasize | jumpdest | push0 | push _ _ => cases h
-  | pop => obtain ⟨_, _, _, h'⟩ := pop_eq_some h; cases h'
-  | mload => obtain ⟨_, _, _, _, h'⟩ := mload_eq_some h; cases h'
-  | mstore => obtain ⟨_, _, _, _, _, h'⟩ := mstore_eq_some h; cases h'
-  | sstore => obtain ⟨_, _, _, _, h'⟩ := sstore_eq_some h; cases h'
-  | jump => obtain ⟨_, _, _, _, _, h'⟩ := jump_eq_some h; cases h'
+    {data : Bytes} (h : m.exec cd code o = some (.halt (.reverted data))) :
+    o = .revert := exec_halt h
+
+section Frame
+
+variable {cd : CallData} {code : List Opcode} {m n : Machine} {P : Access → Prop} {g : Nat}
+
+/-- No assumptions about well-formedness, storage range, or the entry PC are needed. -/
+private theorem step_frame (hs : m.step cd code = some (.next n))
+    (ok : ∀ a, m.access code = some a → P a) :
+    (∀ k, ¬ P (.sstore (wrap256 k)) → n.world.storage k = m.world.storage k) ∧
+    (¬ P .log → n.world.logs = m.world.logs) := by
+  obtain ⟨op, _, atPC, he, hb⟩ := step_eq_some hs
+  obtain ⟨rfl,_⟩ := bounded_next hb
+  unfold access at ok
+  rw [atPC] at ok
+  cases op with
+  | stop => cases he
+  | ret | revert => rw [exec] at he; split at he <;> cases he
+  | jump =>
+    obtain ⟨_,_,_,_,_,e⟩ := jump_eq_some he
+    cases e
+    exact ⟨fun _ _ => rfl,fun _ => rfl⟩
   | jumpi =>
-      obtain ⟨_, _, _, _, h'⟩ := jumpi_eq_some h
-      rcases h' with ⟨_, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h'
-  | dup n =>
-      simp only [exec] at h
-      cases hv : nth? m.stack n.val <;> rw [hv] at h <;> cases h
-  | swap n =>
-      simp only [exec] at h
-      cases hv : exchange m.stack n.val <;> rw [hv] at h <;> cases h
+    obtain ⟨_,_,_,_,e⟩ := jumpi_eq_some he
+    rcases e with ⟨_,e⟩ | ⟨_,_,_,e⟩ <;> cases e <;> exact ⟨fun _ _ => rfl,fun _ => rfl⟩
+  | jumpdest | push0 | push => cases he; exact ⟨fun _ _ => rfl,fun _ => rfl⟩
+  | plain op =>
+    rw [exec] at he
+    cases e : op.eval cd m.stack <;> rw [e] at he <;> cases he
+    exact ⟨fun _ _ => rfl,fun _ => rfl⟩
+  | swap i =>
+    rw [exec] at he
+    cases e : exchange m.stack i.val <;> rw [e] at he <;> cases he
+    exact ⟨fun _ _ => rfl,fun _ => rfl⟩
+  | dup i =>
+    rw [exec] at he
+    cases e : nth? m.stack i.val <;> rw [e] at he <;> cases he
+    exact ⟨fun _ _ => rfl,fun _ => rfl⟩
+  | sload | mload | mstore | keccak256 =>
+    rw [exec] at he
+    split at he <;> cases he
+    exact ⟨fun _ _ => rfl,fun _ => rfl⟩
+  | sstore =>
+    rw [exec] at he
+    split at he <;> cases he
+    rename_i key v t eq _
+    rw [eq] at ok
+    refine ⟨fun k denied => store_other _ ?_ _, fun _ => rfl⟩
+    intro hk
+    rw [hk, wrap256_idempotent] at denied
+    exact denied (ok _ rfl)
+  | log =>
+    rw [exec] at he
+    split at he
+    · split at he <;> cases he
+      exact ⟨fun _ _ => rfl, fun denied => False.elim (denied (ok _ rfl))⟩
+    · cases he
+    · cases he
 
-/-! ## Well-formedness and run completeness/determinism -/
+/-- Arbitrary prefixes preserve every protected key verbatim, including raw
+backing values above the modulus, and preserve all logs if logging is denied. -/
+theorem ReachesIn.frame (run : ReachesIn cd code P m g n) :
+    (∀ k, ¬ P (.sstore (wrap256 k)) → n.world.storage k = m.world.storage k) ∧
+    (¬ P .log → n.world.logs = m.world.logs) := by
+  induction run with
+  | refl => exact ⟨fun _ _ => rfl, fun _ => rfl⟩
+  | step hs ok _ ih =>
+    obtain ⟨slots,logs⟩ := step_frame hs ok
+    exact ⟨fun k h => (ih.1 k h).trans (slots k h), fun h => (ih.2 h).trans (logs h)⟩
 
-/-- Stack and memory stay within their representation bounds even when the
-backing map contains arbitrary naturals. SLOAD normalizes every read. -/
+end Frame
+
+/-! ## Stack and memory bounds -/
+
+def WorldClean (w : World) : Prop :=
+  ∀ i, 32 * w.activeWords ≤ i → w.memory i = 0
+
 structure Ranged (m : Machine) : Prop where
   stack_len : m.stack.length ≤ 1024
-  mem_len : m.memory.length ≤ m.activeWords
   stack_lt : ∀ x ∈ m.stack, x < wordMod
-  mem_lt : ∀ x ∈ m.memory, x < wordMod
+  clean : WorldClean m.world
 
-/-- Full well-formedness also bounds the backing map at every slot. -/
-structure WellFormed (m : Machine) : Prop where
-  stack_len : m.stack.length ≤ 1024
-  mem_len : m.memory.length ≤ m.activeWords
-  stack_lt : ∀ x ∈ m.stack, x < wordMod
-  mem_lt : ∀ x ∈ m.memory, x < wordMod
-  storage_lt : ∀ k, m.storage k < wordMod
-
-theorem WellFormed.toRanged {m : Machine} (h : m.WellFormed) : m.Ranged :=
-  ⟨h.stack_len, h.mem_len, h.stack_lt, h.mem_lt⟩
+structure WellFormed (m : Machine) : Prop extends Ranged m where
+  storage_lt : ∀ k, m.world.storage k < wordMod
 
 private theorem one_lt_wordMod : 1 < wordMod := by decide +kernel
 
@@ -799,11 +724,6 @@ private theorem mem_set_or : ∀ (xs : List Nat) (i v x : Nat), x ∈ xs.set i v
       | head => exact .inr (.head _)
       | tail _ hm => rcases mem_set_or ys n v x hm with rfl | hy <;> first | exact .inl rfl | exact .inr (.tail _ hy)
 
-private theorem length_set : ∀ (xs : List Nat) (i v : Nat), (xs.set i v).length = xs.length
-  | [], _, _ => rfl
-  | _ :: _, 0, _ => rfl
-  | _ :: ys, n + 1, v => congrArg Nat.succ (length_set ys n v)
-
 private theorem exchange_lt {xs : List Nat} {n : Nat} {st : List Nat}
     (h : exchange xs n = some st) (hx : ∀ x ∈ xs, x < wordMod) :
     ∀ x ∈ st, x < wordMod := by
@@ -823,44 +743,11 @@ private theorem exchange_lt {xs : List Nat} {n : Nat} {st : List Nat}
               · exact hx x (.head _)
               · exact hx x (.tail _ ht)
 
-private theorem memRead_lt {mem : List Nat} {i : Nat}
-    (hm : ∀ x ∈ mem, x < wordMod) : memRead mem i < wordMod := by
-  unfold memRead nthD
-  cases hn : nth? mem i with
-  | none => exact zero_lt_wordMod
-  | some x => exact hm x (nth?_mem hn)
-
 private theorem le_maxNat (a b : Nat) : a ≤ maxNat a b := by
   unfold maxNat
   split
   · assumption
   · exact Nat.le_refl _
-
-private theorem memWrite_len {mem : List Nat} {aw i v : Nat} (hlen : mem.length ≤ aw) :
-    (memWrite mem i v).length ≤ maxNat aw (i + 1) := by
-  have appendLen (xs ys : List Nat) : (xs ++ ys).length = xs.length + ys.length := by
-    induction xs with
-    | nil => exact (Nat.zero_add _).symm
-    | cons x xs ih => rw [List.cons_append, List.length_cons, ih, List.length_cons, Nat.succ_add]
-  have repLen (n : Nat) : (List.replicate n 0).length = n := by
-    induction n with
-    | zero => rfl
-    | succ n ih => rw [List.replicate_succ, List.length_cons, ih]
-  have sub (n k : Nat) : n + k - n = k := by
-    induction n with
-    | zero => rw [Nat.zero_add, Nat.sub_zero]
-    | succ n ih => rw [Nat.succ_add, Nat.succ_sub_succ, ih]
-  unfold memWrite
-  split
-  · rw [length_set]
-    exact Nat.le_trans hlen (le_maxNat _ _)
-  · rename_i h
-    obtain ⟨k, rfl⟩ := Nat.le.dest (Nat.le_of_not_lt h)
-    rw [appendLen, appendLen, repLen, sub, ← Nat.add_assoc]
-    unfold maxNat
-    split
-    · exact Nat.le_refl _
-    · exact Nat.le_of_lt (Nat.lt_of_not_le (by assumption))
 
 private abbrev Words (xs : List Nat) : Prop := ∀ x ∈ xs, x < wordMod
 
@@ -871,135 +758,172 @@ private theorem consWords {x : Nat} {xs : List Nat} (hx : x < wordMod) (ht : Wor
   | head => exact hx
   | tail _ h => exact ht y h
 
-private theorem memWrite_lt {mem : List Nat} {i v : Nat}
-    (hm : Words mem) (hv : v < wordMod) : Words (memWrite mem i v) := by
-  have appendWords {xs ys : List Nat} (hx : Words xs) (hy : Words ys) : Words (xs ++ ys) := by
-    induction xs with
-    | nil => exact hy
-    | cons x xs ih =>
-      exact consWords (hx _ (.head _)) (ih fun y h => hx _ (.tail _ h))
-  have padding (n : Nat) : Words (List.replicate n 0) := by
-    induction n with
-    | zero => exact fun _ h => nomatch h
-    | succ n ih => rw [List.replicate_succ]; exact consWords zero_lt_wordMod ih
-  unfold memWrite
-  split
-  · intro x hx
-    rcases mem_set_or mem i v x hx with rfl | hmem
-    · exact hv
-    · exact hm x hmem
-  · exact appendWords hm (appendWords (padding _) (consWords hv fun _ h => nomatch h))
+private theorem tailWords {x : Nat} {xs : List Nat} (h : Words (x :: xs)) : Words xs :=
+  fun _ hx => h _ (.tail _ hx)
 
-/-- Execution preserves word bounds unconditionally in memory and on the stack,
-and pointwise on previously bounded storage slots. `bounded` checks stack height. -/
-private abbrev WfRest (m m' : Machine) : Prop :=
-  m'.memory.length ≤ m'.activeWords ∧ Words m'.stack ∧ Words m'.memory ∧
-    (∀ k, m.storage k < wordMod → m'.storage k < wordMod)
+private theorem dropWords (n : Nat) {xs : List Nat} (h : Words xs) : Words (xs.drop n) := by
+  induction n generalizing xs with
+  | zero => exact h
+  | succ n ih =>
+    cases xs with
+    | nil => exact fun _ hx => nomatch hx
+    | cons _ xs => exact ih (tailWords h)
 
-private theorem unary_wf {m m' : Machine} {f : Nat → Nat} (hwf : m.Ranged)
-    (hx : m.unary f = some (.next m')) (hf : ∀ a, a < wordMod → f a < wordMod) : WfRest m m' := by
-  obtain ⟨a, t, hs, hne⟩ := unary_eq_some hx; cases hne
-  exact ⟨hwf.mem_len, consWords (hf a (hwf.stack_lt a (hs ▸ .head _)))
-    (fun x ht => hwf.stack_lt x (hs ▸ .tail _ ht)), hwf.mem_lt, fun _ h => h⟩
+private theorem plain_words {cd : CallData} {op : PlainOp} {s t : List Nat}
+    (hs : Words s) (eval : op.eval cd s = some t) : Words t := by
+  cases op with
+  | caller | callvalue | calldatasize =>
+    cases eval
+    exact consWords (wrap256_lt _) hs
+  | pop =>
+    cases s with
+    | nil => cases eval
+    | cons => cases eval; exact tailWords hs
+  | iszero | calldataload =>
+    cases s with
+    | nil => cases eval
+    | cons a s =>
+      cases eval
+      refine consWords ?_ (tailWords hs)
+      first
+      | exact wrap256_lt _
+      | change (if wrap256 a = 0 then 1 else 0) < wordMod
+        split <;> first | exact one_lt_wordMod | exact zero_lt_wordMod
+  | add | mul | sub | div | mod | lt | gt | eq =>
+    cases s with
+    | nil => cases eval
+    | cons a s =>
+      cases s with
+      | nil => cases eval
+      | cons b s =>
+        cases eval
+        refine consWords ?_ (tailWords (tailWords hs))
+        first
+        | exact wrap256_lt _
+        | exact Nat.lt_of_le_of_lt (div_le _ _) (wrap256_lt _)
+        | change (if wrap256 b = 0 then 0 else wrap256 a % wrap256 b) < wordMod
+          split
+          · exact zero_lt_wordMod
+          · rename_i ne
+            exact Nat.lt_trans (Nat.mod_lt _ (Nat.pos_of_ne_zero ne)) (wrap256_lt _)
+        | dsimp only [PlainOp.eval, PlainOp.table]
+          split <;> first | exact one_lt_wordMod | exact zero_lt_wordMod
 
-private theorem binary_wf {m m' : Machine} {f : Nat → Nat → Nat} (hwf : m.Ranged)
-    (hx : m.binary f = some (.next m')) (hf : ∀ a b, a < wordMod → b < wordMod → f a b < wordMod) :
-    WfRest m m' := by
-  obtain ⟨a, b, t, hs, hne⟩ := binary_eq_some hx; cases hne
-  have lt := hf a b (hwf.stack_lt a (hs ▸ .head _)) (hwf.stack_lt b (hs ▸ .tail _ (.head _)))
-  exact ⟨hwf.mem_len, consWords lt (fun x ht => hwf.stack_lt x (hs ▸ .tail _ (.tail _ ht))),
-    hwf.mem_lt, fun _ h => h⟩
+private theorem cleanExpand {w : World} (h : WorldClean w) (a n : Nat) :
+    WorldClean (w.expand a n) :=
+  fun i hi => h i (Nat.le_trans (Nat.mul_le_mul_left 32 (le_maxNat _ _)) hi)
+
+private theorem coverWord (a : Nat) : a + 32 ≤ 32 * memWords a 32 := by
+  let n := a + 32 + 31
+  have h : n < 32 * (n / 32) + 32 := by
+    exact Nat.lt_of_le_of_lt (Nat.le_of_eq (divMod n 32 (by decide)))
+      (Nat.add_lt_add_left (Nat.mod_lt _ (by decide : 0 < 32)) _)
+  exact Nat.le_of_lt_succ (Nat.lt_of_add_lt_add_right
+    (show a + 32 + 31 < (32 * (n / 32) + 1) + 31 from h))
+
+private theorem cleanWrite {w : World} (h : WorldClean w) (a v : Nat) :
+    WorldClean { w.expand a 32 with memory := memWriteWord w.memory a v } := by
+  intro i hi
+  have hw : memWords a 32 ≤ maxNat w.activeWords (memWords a 32) := by
+    unfold maxNat
+    split
+    · exact Nat.le_refl _
+    · exact Nat.le_of_lt (Nat.lt_of_not_ge (by assumption))
+  change memWriteBytes w.memory a (beBytes 32 v) i = _
+  rw [memWriteBytes_outside _ _ _ (.inr (by
+    rw [length_beBytes]
+    exact Nat.le_trans (coverWord a) (Nat.le_trans (Nat.mul_le_mul_left 32 hw) hi)))]
+  exact cleanExpand h a 32 i hi
 
 private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o : Opcode}
-    (hwf : m.Ranged) (hx : m.exec cd code o = some (.next m')) : WfRest m m' := by
+    (hwf : m.Ranged) (hx : m.exec cd code o = some (.next m')) :
+    WorldClean m'.world ∧ Words m'.stack ∧
+      (∀ k, m.world.storage k < wordMod → m'.world.storage k < wordMod) := by
+  have hs := hwf.stack_lt
   cases o with
   | stop => cases hx
-  | ret =>
-      obtain ⟨_, _, _, _, h'⟩ := ret_eq_some hx
-      rcases h' with ⟨_, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h'
-  | revert => obtain ⟨_, _, _, _, _, h'⟩ := revert_eq_some hx; cases h'
-  | add | mul | sub => exact binary_wf hwf hx fun _ _ _ _ => wrap256_lt _
-  | div => exact binary_wf hwf hx fun _ _ _ _ =>
-      Nat.lt_of_le_of_lt (div_le _ _) (wrap256_lt _)
-  | mod =>
-      exact binary_wf hwf hx fun _ _ _ _ => by
-        split
-        · exact zero_lt_wordMod
-        · rename_i ne
-          exact Nat.lt_trans (Nat.mod_lt _ (Nat.pos_of_ne_zero ne)) (wrap256_lt _)
-  | lt | gt | eq =>
-      exact binary_wf hwf hx fun _ _ _ _ => by
-        split <;> first | exact one_lt_wordMod | exact zero_lt_wordMod
-  | iszero =>
-      exact unary_wf hwf hx fun _ _ => by
-        split <;> first | exact one_lt_wordMod | exact zero_lt_wordMod
-  | callvalue | calldatasize =>
-      cases hx
-      exact ⟨hwf.mem_len, consWords (wrap256_lt _) hwf.stack_lt, hwf.mem_lt, fun _ h => h⟩
-  | calldataload => exact unary_wf hwf hx fun _ _ => wrap256_lt _
-  | pop =>
-      obtain ⟨_, _, hs, hne⟩ := pop_eq_some hx; cases hne
-      exact ⟨hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ ht), hwf.mem_lt, fun _ h => h⟩
+  | ret | revert => rw [exec] at hx; split at hx <;> cases hx
+  | plain op =>
+    rw [exec] at hx
+    cases e : op.eval cd m.stack <;> rw [e] at hx <;> cases hx
+    exact ⟨hwf.clean, plain_words hs e,fun _ h => h⟩
   | mload =>
-      obtain ⟨a, t, hs, _, hne⟩ := mload_eq_some hx; cases hne
-      have hle : m.memory.length ≤ maxNat m.activeWords (a / 32 + 1) :=
-        Nat.le_trans hwf.mem_len (le_maxNat _ _)
-      exact ⟨hle, consWords (memRead_lt hwf.mem_lt) (fun x ht => hwf.stack_lt x (hs ▸ .tail _ ht)),
-        hwf.mem_lt, fun _ h => h⟩
+    rw [exec] at hx
+    split at hx <;> cases hx
+    rename_i a t eq
+    rw [eq] at hs
+    exact ⟨cleanExpand hwf.clean a 32, consWords (readBE_lt 32 _) (tailWords hs),fun _ h => h⟩
   | mstore =>
-      obtain ⟨_, b, _, hs, _, hne⟩ := mstore_eq_some hx; cases hne
-      have hb : b < wordMod := hwf.stack_lt b (hs ▸ .tail _ (.head _))
-      exact ⟨memWrite_len hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ (.tail _ ht)),
-        memWrite_lt hwf.mem_lt hb, fun _ h => h⟩
-  | sload => exact unary_wf hwf hx fun _ _ => wrap256_lt _
+    rw [exec] at hx
+    split at hx <;> cases hx
+    rename_i a v t eq
+    rw [eq] at hs
+    exact ⟨cleanWrite hwf.clean a v,tailWords (tailWords hs),fun _ h => h⟩
+  | keccak256 =>
+    rw [exec] at hx
+    split at hx <;> cases hx
+    rename_i a n t eq
+    rw [eq] at hs
+    exact ⟨cleanExpand hwf.clean a n, consWords (wrap256_lt _) (tailWords (tailWords hs)),fun _ h => h⟩
+  | log topics =>
+    rw [exec] at hx
+    split at hx
+    · rename_i a n t eq
+      rw [eq] at hs
+      split at hx <;> cases hx
+      exact ⟨cleanExpand hwf.clean a n,dropWords _ (tailWords (tailWords hs)),fun _ h => h⟩
+    · cases hx
+    · cases hx
+  | sload =>
+    rw [exec] at hx
+    split at hx <;> cases hx
+    rename_i a t eq
+    rw [eq] at hs
+    exact ⟨hwf.clean, consWords (wrap256_lt _) (tailWords hs),fun _ h => h⟩
   | sstore =>
-      obtain ⟨k, v, _, hs, hne⟩ := sstore_eq_some hx; cases hne
-      refine ⟨hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ (.tail _ ht)), hwf.mem_lt, ?_⟩
-      intro j hjlt
-      change store m.storage k v j < wordMod
-      by_cases hj : j = wrap256 k
-      · rw [hj, store_same]; exact wrap256_lt _
-      · rw [store_other _ hj]; exact hjlt
+    rw [exec] at hx
+    split at hx <;> cases hx
+    rename_i k v t eq
+    rw [eq] at hs
+    refine ⟨hwf.clean,tailWords (tailWords hs),?_⟩
+    intro j hjlt
+    change store m.world.storage k v j < wordMod
+    by_cases hj : j = wrap256 k
+    · rw [hj, store_same]; exact wrap256_lt _
+    · rw [store_other _ hj]; exact hjlt
   | jump =>
-      obtain ⟨_, _, _, hs, _, hne⟩ := jump_eq_some hx; cases hne
-      exact ⟨hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ ht), hwf.mem_lt, fun _ h => h⟩
+    obtain ⟨_,_,_,eq,_,e⟩ := jump_eq_some hx
+    cases e
+    rw [eq] at hs
+    exact ⟨hwf.clean,tailWords hs,fun _ h => h⟩
   | jumpi =>
-      obtain ⟨_, _, _, hs, hne⟩ := jumpi_eq_some hx
-      rcases hne with ⟨_, hnext⟩ | ⟨_, _, _, hnext⟩ <;> cases hnext <;>
-        exact ⟨hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ (.tail _ ht)),
-          hwf.mem_lt, fun _ h => h⟩
-  | jumpdest => cases hx; exact ⟨hwf.mem_len, hwf.stack_lt, hwf.mem_lt, fun _ h => h⟩
-  | push0 =>
-      cases hx
-      exact ⟨hwf.mem_len, consWords zero_lt_wordMod hwf.stack_lt, hwf.mem_lt, fun _ h => h⟩
+    obtain ⟨_,_,_,eq,e⟩ := jumpi_eq_some hx
+    rw [eq] at hs
+    rcases e with ⟨_,e⟩ | ⟨_,_,_,e⟩ <;> cases e <;>
+      exact ⟨hwf.clean,tailWords (tailWords hs),fun _ h => h⟩
+  | jumpdest => cases hx; exact ⟨hwf.clean,hs,fun _ h => h⟩
+  | push0 => cases hx; exact ⟨hwf.clean,consWords zero_lt_wordMod hs,fun _ h => h⟩
   | push w v =>
-      cases hx
-      have hpv : v % 256 ^ (w.val + 1) < wordMod :=
-        Nat.lt_of_lt_of_le (Nat.mod_lt v (Nat.pow_pos (by decide : 0 < 256))) (pow_256_le_wordMod w)
-      exact ⟨hwf.mem_len, consWords hpv hwf.stack_lt, hwf.mem_lt, fun _ h => h⟩
+    cases hx
+    have hpv : v % 256 ^ (w.val + 1) < wordMod :=
+      Nat.lt_of_lt_of_le (Nat.mod_lt v (Nat.pow_pos (by decide : 0 < 256))) (pow_256_le_wordMod w)
+    exact ⟨hwf.clean,consWords hpv hs,fun _ h => h⟩
   | dup n =>
-      simp only [exec] at hx
-      cases hv : nth? m.stack n.val with
-      | none => rw [hv] at hx; cases hx
-      | some v =>
-          rw [hv] at hx; cases hx
-          exact ⟨hwf.mem_len, consWords (hwf.stack_lt v (nth?_mem hv)) hwf.stack_lt,
-            hwf.mem_lt, fun _ h => h⟩
+    rw [exec] at hx
+    cases hv : nth? m.stack n.val <;> rw [hv] at hx <;> cases hx
+    exact ⟨hwf.clean,consWords (hs _ (nth?_mem hv)) hs,fun _ h => h⟩
   | swap n =>
-      simp only [exec] at hx
-      cases hs : exchange m.stack n.val with
-      | none => rw [hs] at hx; cases hx
-      | some st =>
-          rw [hs] at hx; cases hx
-          exact ⟨hwf.mem_len, exchange_lt hs hwf.stack_lt, hwf.mem_lt, fun _ h => h⟩
+    rw [exec] at hx
+    cases e : exchange m.stack n.val <;> rw [e] at hx <;> cases hx
+    exact ⟨hwf.clean,exchange_lt e hs,fun _ h => h⟩
 
 private theorem step_range {cd : CallData} {code : List Opcode} {m m' : Machine}
     (hwf : m.Ranged) (hs : m.step cd code = some (.next m')) :
-    m'.Ranged ∧ ∀ k, m.storage k < wordMod → m'.storage k < wordMod := by
+    m'.Ranged ∧ ∀ k, m.world.storage k < wordMod → m'.world.storage k < wordMod := by
   obtain ⟨_, _, _, hx, hb⟩ := step_eq_some hs
   obtain ⟨rfl, hlen⟩ := bounded_next hb
-  obtain ⟨hmem, hstk, hmlt, hstlt⟩ := exec_wf hwf hx
-  exact ⟨⟨hlen, hmem, hstk, hmlt⟩, hstlt⟩
+  obtain ⟨clean, stack, st⟩ := exec_wf hwf hx
+  exact ⟨⟨hlen, stack, clean⟩, st⟩
 
 theorem Ranged.step {cd : CallData} {code : List Opcode} {m m' : Machine}
     (hwf : m.Ranged) (hs : m.step cd code = some (.next m')) : m'.Ranged :=
@@ -1015,7 +939,7 @@ theorem Ranged.reaches {cd : CallData} {code : List Opcode} {m m' : Machine} {g 
 theorem WellFormed.step {cd : CallData} {code : List Opcode} {m m' : Machine}
     (hwf : m.WellFormed) (hs : m.step cd code = some (.next m')) : m'.WellFormed :=
   let ⟨r, store⟩ := step_range hwf.toRanged hs
-  ⟨r.stack_len, r.mem_len, r.stack_lt, r.mem_lt, fun k => store k (hwf.storage_lt k)⟩
+  ⟨r, fun k => store k (hwf.storage_lt k)⟩
 
 /-- `Machine.WellFormed` is preserved along `Machine.Reaches`. -/
 theorem WellFormed.reaches {cd : CallData} {code : List Opcode} {m m' : Machine} {g : Nat}
@@ -1024,91 +948,78 @@ theorem WellFormed.reaches {cd : CallData} {code : List Opcode} {m m' : Machine}
   | refl _ => exact hwf
   | step hs _ ih => exact ih (hwf.step hs)
 
-private theorem slice_words {mem : List Nat} (hm : Words mem) (off len : Nat) :
-    Words (memSlice mem off len) := by
-  have dropWords (n : Nat) {xs : List Nat} (h : Words xs) : Words (xs.drop n) := by
-    induction n generalizing xs with
-    | zero => exact h
-    | succ n ih =>
-      cases xs with
-      | nil => exact fun _ h => nomatch h
-      | cons x xs => exact ih (xs := xs) (fun _ hx => h _ (.tail _ hx))
-  have revWords {xs ys : List Nat} (hx : Words xs) (hy : Words ys) :
-      Words (xs.reverseAux ys) := by
-    induction xs generalizing ys with
-    | nil => exact hy
-    | cons x xs ih =>
-      exact ih (fun _ h => hx _ (.tail _ h)) (consWords (hx _ (.head _)) hy)
-  have pad {xs ys : List Nat} (hx : Words xs) (hy : Words ys) : Words (takePadAux xs len ys) := by
-    induction len generalizing xs ys with
-    | zero => exact revWords hy (fun _ h => nomatch h)
-    | succ len ih =>
-      cases xs with
-      | nil => exact ih hx (consWords zero_lt_wordMod hy)
-      | cons x xs =>
-        exact ih (xs := xs) (fun _ h => hx _ (.tail _ h)) (consWords (hx _ (.head _)) hy)
-  exact pad (dropWords off hm) (fun _ h => nomatch h)
+theorem Ranged.entry (st : Storage) : Ranged ⟨0, [], World.entry st⟩ :=
+  ⟨Nat.zero_le _, (fun _ h => nomatch h), (fun _ _ => rfl)⟩
 
-/-- STOP returns no words. Every RETURN takes its data from memory,
-including the zero padding beyond the allocated region. -/
+/-- All reachable stacks contain words. Bytes above the active region
+remain zero, even if the initial storage contains arbitrary naturals. -/
+theorem entry_range {cd : CallData} {code : List Opcode} {st : Storage} {m : Machine} {g : Nat}
+    (path : Reaches cd code ⟨0, [], World.entry st⟩ g m) : m.Ranged :=
+  (Ranged.entry st).reaches path
+
+/-- A normal halt exposes a slice of the actual terminal memory, plus the
+terminal storage and log. This includes STOP's empty slice. -/
 theorem Ranged.ends {cd : CallData} {code : List Opcode} {m : Machine} {g : Nat}
-    {data : List Nat} {st : Nat → Nat} (wf : m.Ranged)
-    (run : Ends cd code m g (some (data, st))) : ∀ x ∈ data, x < wordMod := by
-  generalize hr : some (data, st) = r at run
+    {data : Bytes} {st : Storage} {logs : List Log} (wf : Ranged m)
+    (run : Ends cd code m g (.returned data st logs)) :
+    ∃ last gas a len, Reaches cd code m gas last ∧ last.Ranged ∧
+      last.step cd code = some (.halt (.returned data st logs)) ∧
+      data = memReadBytes last.world.memory a len ∧
+      st = last.world.storage ∧ logs = last.world.logs := by
+  generalize eq : Outcome.returned data st logs = out at run
   induction run with
-  | reverted _ => cases hr
-  | step hs _ ih => exact ih (wf.step hs) hr
-  | returned hs =>
-    cases hr
-    obtain ⟨o, _, _, hx, hb⟩ := step_eq_some hs
-    cases bounded_returned hb
-    rcases exec_returned hx with rfl | rfl
-    · cases hx; exact fun _ h => nomatch h
-    · obtain ⟨_, _, _, _, h⟩ := ret_eq_some hx
-      rcases h with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
-      · exact fun _ h => nomatch h
-      · exact slice_words wf.mem_lt _ _
+  | @step m m' _ _ hs _ ih =>
+    obtain ⟨last, gas, a, len, path, ok⟩ := ih (wf.step hs) eq
+    exact ⟨last, _, a, len, .step hs path, ok⟩
+  | @halt last _ hs =>
+    cases eq
+    refine ⟨last, 0, ?_⟩
+    obtain ⟨o, raw, _, he, hb⟩ := step_eq_some hs
+    cases raw with
+    | next => rw [bounded] at hb; split at hb <;> cases hb
+    | halt =>
+      cases hb
+      rcases exec_returned he with rfl | rfl
+      · cases he
+        exact ⟨0,0,.refl _,wf,hs,rfl,rfl,rfl⟩
+      · rw [exec] at he
+        split at he <;> cases he
+        rename_i a n _ _
+        exact ⟨a,n,.refl _,wf,hs,rfl,rfl,rfl⟩
 
-/-- The compiler's empty entry state satisfies the bounds for any storage. -/
-theorem Ranged.entry (st : Nat → Nat) : Ranged ⟨0, [], [], 0, st⟩ :=
-  ⟨Nat.zero_le _, Nat.le_refl _, (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+/-- Word range at arbitrary offsets, also for partial words padded on the right. -/
+theorem entry_words {cd : CallData} {code : List Opcode} {st st' : Storage} {g : Nat}
+    {data : Bytes} {logs : List Log}
+    (run : Ends cd code ⟨0, [], World.entry st⟩ g (.returned data st' logs)) :
+    ∀ off, readBE 32 (data.drop off) < wordMod := by
+  obtain ⟨_,_,_,_,_,_,_,rfl,_⟩ := (Ranged.entry st).ends run
+  exact fun _ => readBE_lt 32 _
 
-/-- Every word returned from the empty entry state fits in 256 bits,
-independently of the original contents of storage. -/
-theorem entry_words {cd : CallData} {code : List Opcode} {st st' : Nat → Nat} {g : Nat}
-    {data : List Nat} (run : Ends cd code ⟨0, [], [], 0, st⟩ g (some (data, st'))) :
-    ∀ x ∈ data, x < wordMod :=
-  (Ranged.entry st).ends run
-
-/-- `Machine.Ends` is complete with respect to bounded-fuel `Machine.run`. -/
+/-- Executable and relational termination agree at a sufficient step bound. -/
 theorem Ends.complete {cd : CallData} {code : List Opcode} {m : Machine} {g : Nat}
-    {r : Option (List Nat × (Nat → Nat))} (h : Ends cd code m g r) :
-    ∃ n, run cd code n m = some (g, r) := by
+    {r : Outcome} (h : Ends cd code m g r) : ∃ n, run cd code n m = some (g, r) := by
   induction h with
-  | returned hs | reverted hs => exact ⟨1, by simp [run, hs]⟩
-  | step hs _ ih => obtain ⟨n, hn⟩ := ih; exact ⟨n + 1, by simp [run, hs, hn]⟩
+  | halt hs => exact ⟨1, by rw [run, hs]⟩
+  | step hs _ ih =>
+    obtain ⟨n,hn⟩ := ih
+    exact ⟨n+1, by rw [run, hs]; exact congrArg (Option.map _) hn⟩
 
-/-- `Machine.Ends` is deterministic in both accumulated gas and terminal outcome. -/
+/-- Both accumulated gas and terminal outcome are determined by the entry. -/
 theorem Ends.det {cd : CallData} {code : List Opcode} {m : Machine} {g₁ g₂ : Nat}
-    {r₁ r₂ : Option (List Nat × (Nat → Nat))}
-    (h₁ : Ends cd code m g₁ r₁) (h₂ : Ends cd code m g₂ r₂) :
+    {r₁ r₂ : Outcome} (h₁ : Ends cd code m g₁ r₁) (h₂ : Ends cd code m g₂ r₂) :
     g₁ = g₂ ∧ r₁ = r₂ := by
   induction h₁ generalizing g₂ r₂ with
-  | returned hs =>
-      cases h₂ with
-      | returned hs' => rw [hs] at hs'; cases hs'; exact ⟨rfl, rfl⟩
-      | reverted hs' | step hs' _ => rw [hs] at hs'; cases hs'
-  | reverted hs =>
-      cases h₂ with
-      | reverted hs' => rw [hs] at hs'; cases hs'; exact ⟨rfl, rfl⟩
-      | returned hs' | step hs' _ => rw [hs] at hs'; cases hs'
+  | halt hs =>
+    cases h₂ with
+    | halt hs' => rw [hs] at hs'; cases hs'; exact ⟨rfl, rfl⟩
+    | step hs' _ => rw [hs] at hs'; cases hs'
   | step hs _ ih =>
-      cases h₂ with
-      | returned hs' | reverted hs' => rw [hs] at hs'; cases hs'
-      | step hs' htail =>
-          rw [hs] at hs'; cases hs'
-          obtain ⟨hg, hr⟩ := ih htail; exact ⟨congrArg _ hg, hr⟩
+    cases h₂ with
+    | halt hs' => rw [hs] at hs'; cases hs'
+    | step hs' htail =>
+      rw [hs] at hs'; cases hs'
+      obtain ⟨hg,hr⟩ := ih htail
+      exact ⟨congrArg _ hg,hr⟩
 
 end Machine
-
 end Sonatina

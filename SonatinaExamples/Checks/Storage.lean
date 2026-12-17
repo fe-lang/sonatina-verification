@@ -22,7 +22,7 @@ theorem storageAcyclic :
     check original = (false, true) ∧ check eliminated = (false, true) := by decide +kernel
 
 private def calldata (a b c : Nat) : CallData :=
-  ⟨0, 96, fun q => if q = 0 then a else if q = 32 then b else c⟩
+  .ofWords 0 0 [a, b, c]
 
 private def frame : Mem := PMap.single 2 19
 private def sent : Mem := (PMap.single (A := fun _ : Nat => Nat) 0 13).set 1 (wordMod + 37)
@@ -50,7 +50,7 @@ the lowering bound. The final three entries count reads and writes, then gas. -/
 private def metrics (d : Program) := do
   let a ← prepare d
   let out ← Machine.run sample.cd a.val.code a.val.code.length (entry state)
-  let _ ← out.2
+  let .returned _ _ [] := out.2 | none
   let reads := a.val.code.filter fun op => match op with | Opcode.sload => true | _ => false
   let writes := a.val.code.filter fun op => match op with | Opcode.sstore => true | _ => false
   return ((encode a.val.code).length, a.val.peak, a.val.gas, reads.length, writes.length, out.1)
@@ -66,18 +66,19 @@ theorem gasChoice : (select Artifact.gas).winner.term.source.val = eliminated :=
 theorem bytesChoice : (select Artifact.bytes).winner.term.source.val = eliminated := (rfl)
 theorem keepSource : (select (fun _ => 0)).winner.term.source.val = original := (rfl)
 
+set_option backward.match.sparseCases false in
 /-- Gas, returned words, two owned slots, and one retained slot. -/
 private def path (cd : CallData) (d : Term) := do
   let code ← emit d
   let execution ← Machine.run cd code code.length (entry state)
-  let out ← execution.2
-  return (execution.1, out.1, out.2 0, out.2 1, out.2 2)
+  let .returned data st [] := execution.2 | none
+  return (execution.1, data, st 0, st 1, st 2)
 
 theorem originalRun :
-    path sample.cd original = some (46344, [37], 0, wordMod + 37, 19) := by decide +kernel
+    path sample.cd original = some (46344, beBytes 32 37, 0, wordMod + 37, 19) := by decide +kernel
 
 theorem eliminatedExec :
-    path sample.cd eliminated = some (24233, [37], 0, wordMod + 37, 19) := by decide +kernel
+    path sample.cd eliminated = some (24233, beBytes 32 37, 0, wordMod + 37, 19) := by decide +kernel
 
 private def aliasLoad := calldata 0 wordMod 0
 private def noOverwrite := calldata 0 1 1
@@ -93,16 +94,16 @@ theorem rejectAlias (pool : List Eligible) (cost : Artifact → Nat) :
   ⟨rfl, rfl⟩
 
 theorem aliasDiverges :
-    path aliasLoad original = some (46344, [1], 0, wordMod + 37, 19) ∧
-    path aliasLoad eliminated = some (24233, [13], 0, wordMod + 37, 19) := by decide +kernel
+    path aliasLoad original = some (46344, beBytes 32 1, 0, wordMod + 37, 19) ∧
+    path aliasLoad eliminated = some (24233, beBytes 32 13, 0, wordMod + 37, 19) := by decide +kernel
 
 theorem overwriteDiverges :
-    path noOverwrite original = some (46344, [37], 1, 0, 19) ∧
-    path noOverwrite eliminated = some (24233, [37], 13, 0, 19) := by decide +kernel
+    path noOverwrite original = some (46344, beBytes 32 37, 1, 0, 19) ∧
+    path noOverwrite eliminated = some (24233, beBytes 32 37, 13, 0, 19) := by decide +kernel
 
 private theorem chosenRun :
     Machine.Ends sample.cd (select Artifact.gas).winner.term.code (entry state)
-      24233 (some ([37], Machine.store state 0 0)) :=
+      24233 (.returned (beBytes 32 37) (Machine.store state 0 0) []) :=
   Machine.run_sound (select Artifact.gas).winner.term.code.length _ _ _ rfl
 
 /-- Vary the admission while keeping the complete EVM run fixed. -/
@@ -136,7 +137,7 @@ theorem sharedKeyValue :
       .push0, .mstore, .push ⟨0, by decide⟩ 32, .push0, .ret] := by decide +kernel
 
 theorem writeThenRead :
-    path (calldata 1 0 0) resumed = some (24224, [1], 13, 1, 19) := by decide +kernel
+    path (calldata 1 0 0) resumed = some (24224, beBytes 32 1, 13, 1, 19) := by decide +kernel
 
 /-- Both arms return through a local handler. The right arm jumps over
 the first copy of the storage computation. -/
@@ -157,7 +158,7 @@ theorem branchWins :
     (Candidate.choose favorBranch expanded).winner.term.source.val = branched := (rfl)
 
 theorem branchAccess (x : Input) (a : Admission x) (st : Nat → Nat) (ref : Refines x.whole st)
-    {g slot : Nat} {m : Machine}
+    {g : Nat} {slot : Access} {m : Machine}
     (path : Machine.Reaches x.cd (compile expanded favorBranch) (entry st) g m)
     (access : m.access (compile expanded favorBranch) = some slot) :
     allowed x slot :=
@@ -201,10 +202,10 @@ theorem sameWholeResults : SameFinal readFrame ∧ SameFinal flipRestore := by
   exact congrArg (fun cell => Sum.inr (37, cell)) eq
 
 theorem hiddenRead :
-    path sample.cd readFrame = some (48449, [37], 0, wordMod + 37, 19) := by decide +kernel
+    path sample.cd readFrame = some (48449, beBytes 32 37, 0, wordMod + 37, 19) := by decide +kernel
 
 theorem hiddenWrite :
-    path sample.cd flipRestore = some (90555, [37], 0, wordMod + 37, 19) := by decide +kernel
+    path sample.cd flipRestore = some (90555, beBytes 32 37, 0, wordMod + 37, 19) := by decide +kernel
 
 private def confined (d : Term) (ok : (emit d).isSome) : Prop :=
   let code := (emit d).get ok
