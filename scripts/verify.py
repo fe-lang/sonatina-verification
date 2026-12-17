@@ -295,6 +295,31 @@ def _strip_artifact_stem(rel: Path) -> str | None:
     return None
 
 
+def prune_stale_artifacts() -> None:
+    """Remove only recognized artifacts of deleted workspace modules from restored caches."""
+    removed = 0
+    for root in (ROOT / ".lake/build/lib/lean", ROOT / ".lake/build/ir"):
+        if root.resolve() != root:
+            raise SystemExit(f"FAIL [prune-stale] refusing redirected build directory: {root}")
+        parents: set[Path] = set()
+        for artifact in root.rglob("*"):
+            if artifact.is_symlink() or not artifact.is_file():
+                continue
+            stem = _strip_artifact_stem(artifact.relative_to(root))
+            if stem is None or (ROOT / f"{stem}.lean").is_file():
+                continue
+            artifact.unlink()
+            removed += 1
+            parent = artifact.parent
+            while parent != root:
+                parents.add(parent)
+                parent = parent.parent
+        for folder in sorted(parents, key=lambda p: len(p.parts), reverse=True):
+            if not any(folder.iterdir()):
+                folder.rmdir()
+    print(f"OK   [prune-stale] removed {removed} orphaned workspace artifacts")
+
+
 def check_stale_oleans() -> int:
     orphaned: list[str] = []
     for scan_root in (ROOT / ".lake" / "build" / "lib" / "lean", ROOT / ".lake" / "build" / "ir"):
@@ -640,6 +665,7 @@ def main() -> int:
     parser.add_argument("--file", metavar="PATH", help="Run fast checks plus `lake lean PATH` with strict repo flags.")
     parser.add_argument("--leanchecker-only", action="store_true", help="Replay all built workspace modules once.")
     parser.add_argument("--skip-leanchecker", action="store_true", help="Skip kernel replay in full mode.")
+    parser.add_argument("--prune-stale", action="store_true", help="Remove orphaned workspace build artifacts before building.")
     args = parser.parse_args()
 
     if sum([args.fast, args.file is not None, args.leanchecker_only]) > 1:
@@ -650,6 +676,9 @@ def main() -> int:
     libs, exes = check_lakefile() if args.leanchecker_only else run_fast_checks()
     if args.fast:
         return 0
+
+    if args.prune_stale:
+        prune_stale_artifacts()
 
     if args.file is not None:
         if not args.file.strip():
