@@ -8,7 +8,7 @@ Type-valued relations: execution paths, accessibility, computations, and loops.
 `Steps R a b` is a path of steps of a relation. `Accessible R x` is accessibility with its
 evidence in `Type`. `Rel A B` is a computation from `A` to `B`: an element of `F a b` is a run
 from the input `a` with the result `b`. `Loop F` is the loop of a body `F : Rel A (B ⊕ A)`: the
-family of its finite runs. The loop has its initial property, the agreement with paths, the
+family of its finite runs. The loop has an eliminator, agreement with paths, the
 fixpoint law, the unrolling, and the maps of strength, naturality, uniformity, and the
 codiagonal. The loop of a function body has its domain evidence and its function with fuel.
 -/
@@ -56,11 +56,6 @@ def map {β : Type w} {S : β → β → Type z} {a b : α} (f : α → β)
   | .refl => .refl
   | .cons step rest => .cons (onStep step) (rest.map f onStep)
 
-theorem appendRefl {a b : α} (p : Steps R a b) : p.append .refl = p := by
-  induction p with
-  | refl => rfl
-  | cons step _ ih => exact congrArg (Steps.cons step) ih
-
 theorem appendAssoc {a b : α} (p : Steps R a b) :
     {c d : α} → (q : Steps R b c) → (r : Steps R c d) →
     (p.append q).append r = p.append (q.append r)
@@ -87,10 +82,6 @@ namespace Accessible
 
 variable {α : Type u} {R : α → α → Type v}
 
-def inv {x y : α} (acc : Accessible R x) (step : R y x) : Accessible R y :=
-  match acc with
-  | .intro next => next y step
-
 /-- Recursion on a supplied accessibility witness. -/
 def fold {P : α → Sort w}
     (step : (x : α) → ((y : α) → R y x → P y) → P x)
@@ -99,10 +90,6 @@ def fold {P : α → Sort w}
   | .intro next => step x (fun y r => fold step y (next y r))
 
 end Accessible
-
-/-- A relation is well-founded when each element is accessible. -/
-abbrev TypeWellFounded {α : Type u} (R : α → α → Type v) :=
-  (x : α) → Accessible R x
 
 /-! ### Computations -/
 
@@ -212,7 +199,7 @@ def length {F : Rel A (B ⊕ A)} : {a : A} → {b : B} → Loop F a b → Nat
   | _, _, .exit _ => 1
   | _, _, .next _ r => r.length + 1
 
-/-! #### The initial property -/
+/-! #### Elimination -/
 
 /-- The map from the loop to a family that the exit rule and the continue rule close. -/
 def elim {F : Rel A (B ⊕ A)} {R : A → B → Type w}
@@ -221,20 +208,6 @@ def elim {F : Rel A (B ⊕ A)} {R : A → B → Type w}
     {a : A} → {b : B} → Loop F a b → R a b
   | _, _, .exit p => base _ _ p
   | _, _, .next p r => step _ _ _ p (elim base step r)
-
-/-- A map that commutes with the two rules is `elim`, at each run. -/
-theorem elimUnique {F : Rel A (B ⊕ A)} {R : A → B → Type w}
-    (base : (a : A) → (b : B) → F a (.inl b) → R a b)
-    (step : (a a' : A) → (b : B) → F a (.inr a') → R a' b → R a b)
-    (h : {a : A} → {b : B} → Loop F a b → R a b)
-    (onExit : ∀ (a : A) (b : B) (p : F a (.inl b)), h (.exit p) = base a b p)
-    (onNext : ∀ (a a' : A) (b : B) (p : F a (.inr a')) (r : Loop F a' b),
-      h (.next p r) = step a a' b p (h r)) :
-    {a : A} → {b : B} → (r : Loop F a b) → h r = elim base step r
-  | _, _, .exit p => onExit _ _ p
-  | _, _, .next p r =>
-    (onNext _ _ _ p r).trans
-      (congrArg (step _ _ _ p) (elimUnique base step h onExit onNext r))
 
 /-! #### Agreement of bodies -/
 
@@ -400,16 +373,6 @@ def strengthFrom {F : Rel A (B ⊕ A)} (c : C) :
   | a, _, .next (a' := a') p r =>
     .next (a' := (c, a')) (show Rel.WithEq c c (F a (.inr a')) from ⟨rfl, p⟩) (strengthFrom c r)
 
-/-- A run beside a context gives the same run after the two strength maps. -/
-theorem strengthToFrom {F : Rel A (B ⊕ A)} (c : C) : {a : A} → {b : B} → (r : Loop F a b) →
-    strengthTo (strengthFrom c r) = ⟨rfl, r⟩
-  | _, _, .exit _ => rfl
-  | _, b, .next (a' := a') p r =>
-    congrArg
-      (fun z : Rel.WithEq c c (Loop F a' b) =>
-        (⟨rfl.trans z.eq, Loop.next p z.run⟩ : Rel.WithEq c c (Loop F _ b)))
-      (strengthToFrom c r)
-
 /-! #### Naturality -/
 
 def naturalExit {F : Rel A (B ⊕ A)} {K : Rel B C} {a : A} {c : C} :
@@ -532,20 +495,10 @@ def eval {f : A → B ⊕ A} : {a : A} → Domain f a → B
   | _, .exit (b := b) _ => b
   | _, .next _ d => d.eval
 
-/-- The run of the loop that the domain evidence gives, with the result `d.eval`. -/
-def run {f : A → B ⊕ A} : {a : A} → (d : Domain f a) → Loop (Rel.graph f) a d.eval
-  | _, .exit p => .exit ⟨p⟩
-  | _, .next p d => .next ⟨p⟩ d.run
-
 def step (f : A → B ⊕ A) {a : A} (rest : (a' : A) → f a = .inr a' → Domain f a') :
     (s : B ⊕ A) → f a = s → Domain f a
   | .inl _, e => .exit e
   | .inr a', e => .next e (rest a' e)
-
-/-- Accessibility for the continue steps gives the domain evidence. -/
-def ofAccessible (f : A → B ⊕ A) :
-    {a : A} → Accessible (fun a' a => PLift (f a = .inr a')) a → Domain f a
-  | a, .intro earlier => step f (fun a' e => ofAccessible f (earlier a' ⟨e⟩)) (f a) rfl
 
 /-- A measure that each continue step decreases gives the domain evidence. -/
 def ofMeasure (f : A → B ⊕ A) (measure : A → Nat)
@@ -573,12 +526,6 @@ end Domain
 def domain {f : A → B ⊕ A} : {a : A} → {b : B} → Loop (Rel.graph f) a b → Domain f a
   | _, _, .exit p => .exit p.down
   | _, _, .next p r => .next p.down r.domain
-
-/-- The result from the domain evidence of a run is the result of the run. -/
-theorem domainEval {f : A → B ⊕ A} :
-    {a : A} → {b : B} → (r : Loop (Rel.graph f) a b) → r.domain.eval = b
-  | _, _, .exit _ => rfl
-  | _, _, .next _ r => r.domainEval
 
 /-- The loop of a function has one result at each input. -/
 theorem resultUnique {f : A → B ⊕ A} :

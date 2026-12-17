@@ -27,10 +27,10 @@ transaction, and the bound is their largest gas.
 `Machine.Reaches` and `Machine.Ends` are the runs of the machine, each with the sum of the
 bounds of its steps. `Machine.run` is the run with a bound on the number of its steps.
 
-References: Wood, "Ethereum: A Secure Decentralised Generalised Transaction Ledger" (the
-Ethereum Yellow Paper), Section 9 (the execution model) and Appendix G (the fee schedule).
-The gas of `SLOAD` and `SSTORE`: Buterin and Swende, "EIP-2929: Gas cost increases for state
-access opcodes", 2020.
+The minimum fork for this subset is Shanghai because of `PUSH0`. See Wood,
+*Ethereum Yellow Paper*, Shanghai edition `efc5f9a` (2025-02-04), §9 and Appendices
+G–H, and Buterin and Swende, EIP-2929 (2020), for cold storage costs. The
+refinement target is the Cancun semantics of EVMLean pinned in CITATIONS.md.
 -/
 
 set_option autoImplicit false
@@ -175,7 +175,7 @@ def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option 
   | .stop => some (.returned [] m.storage)
   | .add => m.binary fun a b => wrap256 (a + b)
   | .mul => m.binary fun a b => wrap256 (a * b)
-  | .sub => m.binary fun a b => wrap256 (wrap256 a + wordMod - wrap256 b)
+  | .sub => m.binary fun a b => wrap256 (wordMod + wrap256 a - wrap256 b)
   | .div => m.binary fun a b => wrap256 a / wrap256 b
   | .mod => m.binary fun a b => if wrap256 b = 0 then 0 else wrap256 a % wrap256 b
   | .lt => m.binary fun a b => if wrap256 a < wrap256 b then 1 else 0
@@ -574,13 +574,15 @@ theorem mload_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : S
       st = .next { m with
         pc := m.pc + 1, stack := memRead m.memory (a / 32) :: t,
         activeWords := maxNat m.activeWords (a / 32 + 1) } := by
-  simp only [exec] at h
-  split at h
-  · rename_i a t hs
-    split at h
-    · rename_i ha; cases h; exact ⟨a, t, hs, ha, rfl⟩
-    · cases h
-  · cases h
+  rw [exec] at h
+  cases hs : m.stack with
+  | nil => rw [hs] at h; cases h
+  | cons a t =>
+    rw [hs] at h
+    dsimp only at h
+    by_cases ha : a % 32 = 0
+    · rw [if_pos ha] at h; cases h; exact ⟨a, t, rfl, ha, rfl⟩
+    · rw [if_neg ha] at h; cases h
 
 theorem mstore_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : Step}
     (h : m.exec cd code .mstore = some st) :
@@ -588,14 +590,18 @@ theorem mstore_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : 
       st = .next { m with
         pc := m.pc + 1, stack := t, memory := memWrite m.memory (a / 32) b,
         activeWords := maxNat m.activeWords (a / 32 + 1) } := by
-  simp only [exec] at h
-  split at h
-  · rename_i a b t hs
-    split at h
-    · rename_i ha; cases h; exact ⟨a, b, t, hs, ha, rfl⟩
-    · cases h
-  · cases h
-  · cases h
+  rw [exec] at h
+  cases hs : m.stack with
+  | nil => rw [hs] at h; cases h
+  | cons a rest =>
+    cases rest with
+    | nil => rw [hs] at h; cases h
+    | cons b t =>
+      rw [hs] at h
+      dsimp only at h
+      by_cases ha : a % 32 = 0
+      · rw [if_pos ha] at h; cases h; exact ⟨a, b, t, rfl, ha, rfl⟩
+      · rw [if_neg ha] at h; cases h
 
 theorem sstore_eq_some {cd : CallData} {code : List Opcode} {m : Machine} {st : Step}
     (h : m.exec cd code .sstore = some st) :
@@ -733,8 +739,15 @@ theorem exec_reverted {cd : CallData} {code : List Opcode} {m : Machine} {o : Op
 
 /-! ## Well-formedness and run completeness/determinism -/
 
-/-- Structural machine well-formedness invariant: bounded stack, active-word memory bound,
-and 256-bit words throughout stack, memory, and storage. -/
+/-- Stack and memory stay within their representation bounds even when the
+backing map contains arbitrary naturals. SLOAD normalizes every read. -/
+structure Ranged (m : Machine) : Prop where
+  stack_len : m.stack.length ≤ 1024
+  mem_len : m.memory.length ≤ m.activeWords
+  stack_lt : ∀ x ∈ m.stack, x < wordMod
+  mem_lt : ∀ x ∈ m.memory, x < wordMod
+
+/-- Full well-formedness also bounds the backing map at every slot. -/
 structure WellFormed (m : Machine) : Prop where
   stack_len : m.stack.length ≤ 1024
   mem_len : m.memory.length ≤ m.activeWords
@@ -742,8 +755,10 @@ structure WellFormed (m : Machine) : Prop where
   mem_lt : ∀ x ∈ m.memory, x < wordMod
   storage_lt : ∀ k, m.storage k < wordMod
 
-private theorem one_lt_wordMod : 1 < wordMod :=
-  Nat.lt_of_lt_of_le Nat.one_lt_two (by unfold wordMod; exact Nat.le_self_pow (by decide : 256 ≠ 0) 2)
+theorem WellFormed.toRanged {m : Machine} (h : m.WellFormed) : m.Ranged :=
+  ⟨h.stack_len, h.mem_len, h.stack_lt, h.mem_lt⟩
+
+private theorem one_lt_wordMod : 1 < wordMod := by decide +kernel
 
 private theorem zero_lt_wordMod : 0 < wordMod :=
   Nat.lt_trans (Nat.zero_lt_succ 0) one_lt_wordMod
@@ -751,12 +766,25 @@ private theorem zero_lt_wordMod : 0 < wordMod :=
 private theorem wrap256_lt (n : Nat) : wrap256 n < wordMod :=
   Nat.mod_lt n zero_lt_wordMod
 
-private theorem pow_256_le_wordMod (w : Fin 32) : 256 ^ (w.val + 1) ≤ wordMod := by
-  have h256 : (256 : Nat) = 2 ^ 8 := by decide
-  have hmul : 256 ^ (w.val + 1) = 2 ^ (8 * (w.val + 1)) := by
-    rw [h256, ← Nat.pow_mul]
-  rw [hmul, wordMod]
-  exact Nat.pow_le_pow_right (Nat.succ_pos 1) (by have := w.isLt; omega)
+private theorem pow_256_le_wordMod : ∀ w : Fin 32, 256 ^ (w.val + 1) ≤ wordMod := by
+  decide +kernel
+
+private theorem div_le (x d : Nat) : x / d ≤ x := by
+  change Nat.div x d ≤ x
+  unfold Nat.div
+  split
+  · rename_i hd
+    have bound (fuel n : Nat) (h : n < fuel) : Nat.div.go d hd fuel n h ≤ n := by
+      induction fuel generalizing n with
+      | zero => exact (Nat.not_lt_zero _ h).elim
+      | succ fuel ih =>
+        rw [Nat.div.go]
+        split
+        · rename_i le
+          exact Nat.succ_le_of_lt (Nat.lt_of_le_of_lt (ih _ _) (Nat.div_rec_lemma ⟨hd, le⟩))
+        · exact Nat.zero_le _
+    exact bound _ _ _
+  · exact Nat.zero_le _
 
 private theorem nth?_mem : ∀ {xs : List Nat} {n v : Nat}, nth? xs n = some v → v ∈ xs
   | [], _, _, h => by cases h
@@ -802,70 +830,88 @@ private theorem memRead_lt {mem : List Nat} {i : Nat}
   | none => exact zero_lt_wordMod
   | some x => exact hm x (nth?_mem hn)
 
+private theorem le_maxNat (a b : Nat) : a ≤ maxNat a b := by
+  unfold maxNat
+  split
+  · assumption
+  · exact Nat.le_refl _
+
 private theorem memWrite_len {mem : List Nat} {aw i v : Nat} (hlen : mem.length ≤ aw) :
     (memWrite mem i v).length ≤ maxNat aw (i + 1) := by
-  unfold memWrite maxNat
-  by_cases h : i < mem.length
-  · rw [if_pos h, length_set]; split <;> omega
-  · rw [if_neg h, List.length_append, List.length_append, List.length_replicate,
-      List.length_singleton]
-    split <;> omega
+  have appendLen (xs ys : List Nat) : (xs ++ ys).length = xs.length + ys.length := by
+    induction xs with
+    | nil => exact (Nat.zero_add _).symm
+    | cons x xs ih => rw [List.cons_append, List.length_cons, ih, List.length_cons, Nat.succ_add]
+  have repLen (n : Nat) : (List.replicate n 0).length = n := by
+    induction n with
+    | zero => rfl
+    | succ n ih => rw [List.replicate_succ, List.length_cons, ih]
+  have sub (n k : Nat) : n + k - n = k := by
+    induction n with
+    | zero => rw [Nat.zero_add, Nat.sub_zero]
+    | succ n ih => rw [Nat.succ_add, Nat.succ_sub_succ, ih]
+  unfold memWrite
+  split
+  · rw [length_set]
+    exact Nat.le_trans hlen (le_maxNat _ _)
+  · rename_i h
+    obtain ⟨k, rfl⟩ := Nat.le.dest (Nat.le_of_not_lt h)
+    rw [appendLen, appendLen, repLen, sub, ← Nat.add_assoc]
+    unfold maxNat
+    split
+    · exact Nat.le_refl _
+    · exact Nat.le_of_lt (Nat.lt_of_not_le (by assumption))
+
+private abbrev Words (xs : List Nat) : Prop := ∀ x ∈ xs, x < wordMod
+
+private theorem consWords {x : Nat} {xs : List Nat} (hx : x < wordMod) (ht : Words xs) :
+    Words (x :: xs) := by
+  intro y h
+  cases h with
+  | head => exact hx
+  | tail _ h => exact ht y h
 
 private theorem memWrite_lt {mem : List Nat} {i v : Nat}
-    (hm : ∀ x ∈ mem, x < wordMod) (hv : v < wordMod) :
-    ∀ x ∈ memWrite mem i v, x < wordMod := by
+    (hm : Words mem) (hv : v < wordMod) : Words (memWrite mem i v) := by
+  have appendWords {xs ys : List Nat} (hx : Words xs) (hy : Words ys) : Words (xs ++ ys) := by
+    induction xs with
+    | nil => exact hy
+    | cons x xs ih =>
+      exact consWords (hx _ (.head _)) (ih fun y h => hx _ (.tail _ h))
+  have padding (n : Nat) : Words (List.replicate n 0) := by
+    induction n with
+    | zero => exact fun _ h => nomatch h
+    | succ n ih => rw [List.replicate_succ]; exact consWords zero_lt_wordMod ih
   unfold memWrite
-  by_cases h : i < mem.length
-  · rw [if_pos h]
-    intro x hx
+  split
+  · intro x hx
     rcases mem_set_or mem i v x hx with rfl | hmem
     · exact hv
     · exact hm x hmem
-  · rw [if_neg h]
-    intro x hx
-    rcases List.mem_append.mp hx with hm' | htail
-    · exact hm x hm'
-    · rcases List.mem_append.mp htail with hrep | hsing
-      · rw [List.eq_of_mem_replicate hrep]; exact zero_lt_wordMod
-      · cases hsing with
-        | head => exact hv
-        | tail _ hb => cases hb
+  · exact appendWords hm (appendWords (padding _) (consWords hv fun _ h => nomatch h))
 
-private abbrev WfRest (m' : Machine) : Prop :=
-  m'.memory.length ≤ m'.activeWords ∧
-    (∀ x ∈ m'.stack, x < wordMod) ∧
-    (∀ x ∈ m'.memory, x < wordMod) ∧
-    (∀ k, m'.storage k < wordMod)
+/-- Execution preserves word bounds unconditionally in memory and on the stack,
+and pointwise on previously bounded storage slots. `bounded` checks stack height. -/
+private abbrev WfRest (m m' : Machine) : Prop :=
+  m'.memory.length ≤ m'.activeWords ∧ Words m'.stack ∧ Words m'.memory ∧
+    (∀ k, m.storage k < wordMod → m'.storage k < wordMod)
 
-private theorem unary_wf {m m' : Machine} {f : Nat → Nat} (hwf : m.WellFormed)
-    (hx : m.unary f = some (.next m')) (hf : ∀ a, a < wordMod → f a < wordMod) : WfRest m' := by
+private theorem unary_wf {m m' : Machine} {f : Nat → Nat} (hwf : m.Ranged)
+    (hx : m.unary f = some (.next m')) (hf : ∀ a, a < wordMod → f a < wordMod) : WfRest m m' := by
   obtain ⟨a, t, hs, hne⟩ := unary_eq_some hx; cases hne
-  refine ⟨hwf.mem_len, ?_, hwf.mem_lt, hwf.storage_lt⟩
-  intro x hm
-  cases hm with
-  | head => exact hf a (hwf.stack_lt a (hs ▸ .head _))
-  | tail _ ht => exact hwf.stack_lt x (hs ▸ .tail _ ht)
+  exact ⟨hwf.mem_len, consWords (hf a (hwf.stack_lt a (hs ▸ .head _)))
+    (fun x ht => hwf.stack_lt x (hs ▸ .tail _ ht)), hwf.mem_lt, fun _ h => h⟩
 
-private theorem binary_wf {m m' : Machine} {f : Nat → Nat → Nat} (hwf : m.WellFormed)
+private theorem binary_wf {m m' : Machine} {f : Nat → Nat → Nat} (hwf : m.Ranged)
     (hx : m.binary f = some (.next m')) (hf : ∀ a b, a < wordMod → b < wordMod → f a b < wordMod) :
-    WfRest m' := by
+    WfRest m m' := by
   obtain ⟨a, b, t, hs, hne⟩ := binary_eq_some hx; cases hne
-  refine ⟨hwf.mem_len, ?_, hwf.mem_lt, hwf.storage_lt⟩
-  intro x hm
-  cases hm with
-  | head =>
-      exact hf a b (hwf.stack_lt a (hs ▸ .head _)) (hwf.stack_lt b (hs ▸ .tail _ (.head _)))
-  | tail _ ht => exact hwf.stack_lt x (hs ▸ .tail _ (.tail _ ht))
-
-private theorem push_wf {m : Machine} {v : Nat} (hwf : m.WellFormed) (hv : v < wordMod) :
-    ∀ x ∈ v :: m.stack, x < wordMod := by
-  intro x hm
-  cases hm with
-  | head => exact hv
-  | tail _ ht => exact hwf.stack_lt x ht
+  have lt := hf a b (hwf.stack_lt a (hs ▸ .head _)) (hwf.stack_lt b (hs ▸ .tail _ (.head _)))
+  exact ⟨hwf.mem_len, consWords lt (fun x ht => hwf.stack_lt x (hs ▸ .tail _ (.tail _ ht))),
+    hwf.mem_lt, fun _ h => h⟩
 
 private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o : Opcode}
-    (hwf : m.WellFormed) (hx : m.exec cd code o = some (.next m')) : WfRest m' := by
+    (hwf : m.Ranged) (hx : m.exec cd code o = some (.next m')) : WfRest m m' := by
   cases o with
   | stop => cases hx
   | ret =>
@@ -874,79 +920,102 @@ private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o
   | revert => obtain ⟨_, _, _, _, _, h'⟩ := revert_eq_some hx; cases h'
   | add | mul | sub => exact binary_wf hwf hx fun _ _ _ _ => wrap256_lt _
   | div => exact binary_wf hwf hx fun _ _ _ _ =>
-      Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (wrap256_lt _)
+      Nat.lt_of_le_of_lt (div_le _ _) (wrap256_lt _)
   | mod =>
       exact binary_wf hwf hx fun _ _ _ _ => by
-        split <;> first | exact zero_lt_wordMod | exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (wrap256_lt _)
+        split
+        · exact zero_lt_wordMod
+        · rename_i ne
+          exact Nat.lt_trans (Nat.mod_lt _ (Nat.pos_of_ne_zero ne)) (wrap256_lt _)
   | lt | gt | eq =>
       exact binary_wf hwf hx fun _ _ _ _ => by
         split <;> first | exact one_lt_wordMod | exact zero_lt_wordMod
   | iszero =>
       exact unary_wf hwf hx fun _ _ => by
         split <;> first | exact one_lt_wordMod | exact zero_lt_wordMod
-  | callvalue | calldatasize => cases hx; exact ⟨hwf.mem_len, push_wf hwf (wrap256_lt _), hwf.mem_lt, hwf.storage_lt⟩
+  | callvalue | calldatasize =>
+      cases hx
+      exact ⟨hwf.mem_len, consWords (wrap256_lt _) hwf.stack_lt, hwf.mem_lt, fun _ h => h⟩
   | calldataload => exact unary_wf hwf hx fun _ _ => wrap256_lt _
   | pop =>
       obtain ⟨_, _, hs, hne⟩ := pop_eq_some hx; cases hne
-      exact ⟨hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ ht), hwf.mem_lt, hwf.storage_lt⟩
+      exact ⟨hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ ht), hwf.mem_lt, fun _ h => h⟩
   | mload =>
       obtain ⟨a, t, hs, _, hne⟩ := mload_eq_some hx; cases hne
-      have hle : m.memory.length ≤ maxNat m.activeWords (a / 32 + 1) := by
-        have := hwf.mem_len; unfold maxNat; split <;> omega
-      refine ⟨hle, ?_, hwf.mem_lt, hwf.storage_lt⟩
-      intro x hm
-      cases hm with
-      | head => exact memRead_lt hwf.mem_lt
-      | tail _ ht => exact hwf.stack_lt x (hs ▸ .tail _ ht)
+      have hle : m.memory.length ≤ maxNat m.activeWords (a / 32 + 1) :=
+        Nat.le_trans hwf.mem_len (le_maxNat _ _)
+      exact ⟨hle, consWords (memRead_lt hwf.mem_lt) (fun x ht => hwf.stack_lt x (hs ▸ .tail _ ht)),
+        hwf.mem_lt, fun _ h => h⟩
   | mstore =>
       obtain ⟨_, b, _, hs, _, hne⟩ := mstore_eq_some hx; cases hne
       have hb : b < wordMod := hwf.stack_lt b (hs ▸ .tail _ (.head _))
       exact ⟨memWrite_len hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ (.tail _ ht)),
-        memWrite_lt hwf.mem_lt hb, hwf.storage_lt⟩
+        memWrite_lt hwf.mem_lt hb, fun _ h => h⟩
   | sload => exact unary_wf hwf hx fun _ _ => wrap256_lt _
   | sstore =>
       obtain ⟨k, v, _, hs, hne⟩ := sstore_eq_some hx; cases hne
       refine ⟨hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ (.tail _ ht)), hwf.mem_lt, ?_⟩
-      intro j
+      intro j hjlt
       change store m.storage k v j < wordMod
       by_cases hj : j = wrap256 k
       · rw [hj, store_same]; exact wrap256_lt _
-      · rw [store_other _ hj]; exact hwf.storage_lt j
+      · rw [store_other _ hj]; exact hjlt
   | jump =>
       obtain ⟨_, _, _, hs, _, hne⟩ := jump_eq_some hx; cases hne
-      exact ⟨hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ ht), hwf.mem_lt, hwf.storage_lt⟩
+      exact ⟨hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ ht), hwf.mem_lt, fun _ h => h⟩
   | jumpi =>
       obtain ⟨_, _, _, hs, hne⟩ := jumpi_eq_some hx
       rcases hne with ⟨_, hnext⟩ | ⟨_, _, _, hnext⟩ <;> cases hnext <;>
         exact ⟨hwf.mem_len, fun x ht => hwf.stack_lt x (hs ▸ .tail _ (.tail _ ht)),
-          hwf.mem_lt, hwf.storage_lt⟩
-  | jumpdest => cases hx; exact ⟨hwf.mem_len, hwf.stack_lt, hwf.mem_lt, hwf.storage_lt⟩
-  | push0 => cases hx; exact ⟨hwf.mem_len, push_wf hwf zero_lt_wordMod, hwf.mem_lt, hwf.storage_lt⟩
+          hwf.mem_lt, fun _ h => h⟩
+  | jumpdest => cases hx; exact ⟨hwf.mem_len, hwf.stack_lt, hwf.mem_lt, fun _ h => h⟩
+  | push0 =>
+      cases hx
+      exact ⟨hwf.mem_len, consWords zero_lt_wordMod hwf.stack_lt, hwf.mem_lt, fun _ h => h⟩
   | push w v =>
       cases hx
       have hpv : v % 256 ^ (w.val + 1) < wordMod :=
         Nat.lt_of_lt_of_le (Nat.mod_lt v (Nat.pow_pos (by decide : 0 < 256))) (pow_256_le_wordMod w)
-      exact ⟨hwf.mem_len, push_wf hwf hpv, hwf.mem_lt, hwf.storage_lt⟩
+      exact ⟨hwf.mem_len, consWords hpv hwf.stack_lt, hwf.mem_lt, fun _ h => h⟩
   | dup n =>
       simp only [exec] at hx
       cases hv : nth? m.stack n.val with
       | none => rw [hv] at hx; cases hx
       | some v =>
           rw [hv] at hx; cases hx
-          exact ⟨hwf.mem_len, push_wf hwf (hwf.stack_lt v (nth?_mem hv)), hwf.mem_lt, hwf.storage_lt⟩
+          exact ⟨hwf.mem_len, consWords (hwf.stack_lt v (nth?_mem hv)) hwf.stack_lt,
+            hwf.mem_lt, fun _ h => h⟩
   | swap n =>
       simp only [exec] at hx
       cases hs : exchange m.stack n.val with
       | none => rw [hs] at hx; cases hx
-      | some st => rw [hs] at hx; cases hx; exact ⟨hwf.mem_len, exchange_lt hs hwf.stack_lt, hwf.mem_lt, hwf.storage_lt⟩
+      | some st =>
+          rw [hs] at hx; cases hx
+          exact ⟨hwf.mem_len, exchange_lt hs hwf.stack_lt, hwf.mem_lt, fun _ h => h⟩
 
-/-- `Machine.WellFormed` is preserved across every `Machine.step`. -/
-theorem WellFormed.step {cd : CallData} {code : List Opcode} {m m' : Machine}
-    (hwf : m.WellFormed) (hs : m.step cd code = some (.next m')) : m'.WellFormed := by
+private theorem step_range {cd : CallData} {code : List Opcode} {m m' : Machine}
+    (hwf : m.Ranged) (hs : m.step cd code = some (.next m')) :
+    m'.Ranged ∧ ∀ k, m.storage k < wordMod → m'.storage k < wordMod := by
   obtain ⟨_, _, _, hx, hb⟩ := step_eq_some hs
   obtain ⟨rfl, hlen⟩ := bounded_next hb
   obtain ⟨hmem, hstk, hmlt, hstlt⟩ := exec_wf hwf hx
-  exact ⟨hlen, hmem, hstk, hmlt, hstlt⟩
+  exact ⟨⟨hlen, hmem, hstk, hmlt⟩, hstlt⟩
+
+theorem Ranged.step {cd : CallData} {code : List Opcode} {m m' : Machine}
+    (hwf : m.Ranged) (hs : m.step cd code = some (.next m')) : m'.Ranged :=
+  (step_range hwf hs).1
+
+theorem Ranged.reaches {cd : CallData} {code : List Opcode} {m m' : Machine} {g : Nat}
+    (hwf : m.Ranged) (hr : Reaches cd code m g m') : m'.Ranged := by
+  induction hr with
+  | refl _ => exact hwf
+  | step hs _ ih => exact ih (hwf.step hs)
+
+/-- `Machine.WellFormed` is preserved across every `Machine.step`. -/
+theorem WellFormed.step {cd : CallData} {code : List Opcode} {m m' : Machine}
+    (hwf : m.WellFormed) (hs : m.step cd code = some (.next m')) : m'.WellFormed :=
+  let ⟨r, store⟩ := step_range hwf.toRanged hs
+  ⟨r.stack_len, r.mem_len, r.stack_lt, r.mem_lt, fun k => store k (hwf.storage_lt k)⟩
 
 /-- `Machine.WellFormed` is preserved along `Machine.Reaches`. -/
 theorem WellFormed.reaches {cd : CallData} {code : List Opcode} {m m' : Machine} {g : Nat}
@@ -954,6 +1023,62 @@ theorem WellFormed.reaches {cd : CallData} {code : List Opcode} {m m' : Machine}
   induction hr with
   | refl _ => exact hwf
   | step hs _ ih => exact ih (hwf.step hs)
+
+private theorem slice_words {mem : List Nat} (hm : Words mem) (off len : Nat) :
+    Words (memSlice mem off len) := by
+  have dropWords (n : Nat) {xs : List Nat} (h : Words xs) : Words (xs.drop n) := by
+    induction n generalizing xs with
+    | zero => exact h
+    | succ n ih =>
+      cases xs with
+      | nil => exact fun _ h => nomatch h
+      | cons x xs => exact ih (xs := xs) (fun _ hx => h _ (.tail _ hx))
+  have revWords {xs ys : List Nat} (hx : Words xs) (hy : Words ys) :
+      Words (xs.reverseAux ys) := by
+    induction xs generalizing ys with
+    | nil => exact hy
+    | cons x xs ih =>
+      exact ih (fun _ h => hx _ (.tail _ h)) (consWords (hx _ (.head _)) hy)
+  have pad {xs ys : List Nat} (hx : Words xs) (hy : Words ys) : Words (takePadAux xs len ys) := by
+    induction len generalizing xs ys with
+    | zero => exact revWords hy (fun _ h => nomatch h)
+    | succ len ih =>
+      cases xs with
+      | nil => exact ih hx (consWords zero_lt_wordMod hy)
+      | cons x xs =>
+        exact ih (xs := xs) (fun _ h => hx _ (.tail _ h)) (consWords (hx _ (.head _)) hy)
+  exact pad (dropWords off hm) (fun _ h => nomatch h)
+
+/-- STOP returns no words. Every RETURN takes its data from memory,
+including the zero padding beyond the allocated region. -/
+theorem Ranged.ends {cd : CallData} {code : List Opcode} {m : Machine} {g : Nat}
+    {data : List Nat} {st : Nat → Nat} (wf : m.Ranged)
+    (run : Ends cd code m g (some (data, st))) : ∀ x ∈ data, x < wordMod := by
+  generalize hr : some (data, st) = r at run
+  induction run with
+  | reverted _ => cases hr
+  | step hs _ ih => exact ih (wf.step hs) hr
+  | returned hs =>
+    cases hr
+    obtain ⟨o, _, _, hx, hb⟩ := step_eq_some hs
+    cases bounded_returned hb
+    rcases exec_returned hx with rfl | rfl
+    · cases hx; exact fun _ h => nomatch h
+    · obtain ⟨_, _, _, _, h⟩ := ret_eq_some hx
+      rcases h with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+      · exact fun _ h => nomatch h
+      · exact slice_words wf.mem_lt _ _
+
+/-- The compiler's empty entry state satisfies the bounds for any storage. -/
+theorem Ranged.entry (st : Nat → Nat) : Ranged ⟨0, [], [], 0, st⟩ :=
+  ⟨Nat.zero_le _, Nat.le_refl _, (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+
+/-- Every word returned from the empty entry state fits in 256 bits,
+independently of the original contents of storage. -/
+theorem entry_words {cd : CallData} {code : List Opcode} {st st' : Nat → Nat} {g : Nat}
+    {data : List Nat} (run : Ends cd code ⟨0, [], [], 0, st⟩ g (some (data, st'))) :
+    ∀ x ∈ data, x < wordMod :=
+  (Ranged.entry st).ends run
 
 /-- `Machine.Ends` is complete with respect to bounded-fuel `Machine.run`. -/
 theorem Ends.complete {cd : CallData} {code : List Opcode} {m : Machine} {g : Nat}

@@ -206,10 +206,6 @@ theorem codiagonalLength (s : Nat) : (Loop.codiagonalTo (merged3 s)).length = 3 
 theorem codiagonalCheck (s : Nat) :
     Loop.codiagonalFrom (Loop.codiagonalTo (merged3 s)) = merged3 s := rfl
 
-/-- info: 'Prelude.Loop.elimUnique' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Loop.elimUnique
-
 /-- info: 'Prelude.Loop.fixpoint' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Loop.fixpoint

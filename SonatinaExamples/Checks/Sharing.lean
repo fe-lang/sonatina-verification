@@ -9,6 +9,7 @@ The bound and refinement for arbitrary calldata come from the lowering.
 
 set_option autoImplicit false
 set_option genInjectivity false
+set_option Elab.async false
 
 namespace Sonatina.Examples.Checks.Sharing
 
@@ -24,23 +25,23 @@ private def pathCharge (a : Artifact) (flag : Nat) : Option Nat := do
 def metrics (d : Term) :=
   (prepare d).map fun ⟨a, _⟩ => (bytes a, peak a, worst a, pathCharge a 0, pathCharge a 1)
 
-theorem unsharedCosts : metrics unshared = some (70, 3, 89, some 86, some 89) := rfl
-theorem reuseCosts : metrics reuseOnly = some (63, 4, 89, some 86, some 89) := rfl
-theorem tailCosts : metrics tailOnly = some (55, 3, 98, some 98, some 90) := rfl
-theorem sharedCosts : metrics shared = some (48, 4, 98, some 98, some 90) := rfl
+theorem unsharedCosts : metrics unshared = some (70, 3, 89, some 86, some 89) := by decide +kernel
+theorem reuseCosts : metrics reuseOnly = some (63, 4, 89, some 86, some 89) := by decide +kernel
+theorem tailCosts : metrics tailOnly = some (55, 3, 98, some 98, some 90) := by decide +kernel
+theorem sharedCosts : metrics shared = some (48, 4, 98, some 98, some 90) := by decide +kernel
 
 /-- Ties keep the first candidate, including the source. -/
-theorem gasChoice : (select worst).winner.term.source = unshared := rfl
-theorem byteChoice : (select bytes).winner.term.source = shared := rfl
-theorem peakChoice : (select peak).winner.term.source = unshared := rfl
+theorem gasChoice : (select worst).winner.term.source = unshared := (rfl)
+theorem byteChoice : (select bytes).winner.term.source = shared := (rfl)
+theorem peakChoice : (select peak).winner.term.source = unshared := (rfl)
 
 /-- Synthetic tradeoffs. Scaling each gas unit by two favors avoiding
 an extra jump. Charging eight bytes per peak slot favors the smaller stack. -/
 theorem sizeGasChoice :
-    (select (fun d => bytes d + 2 * worst d)).winner.term.source = reuseOnly := rfl
+    (select (fun d => bytes d + 2 * worst d)).winner.term.source = reuseOnly := (rfl)
 
 theorem sizeStackChoice :
-    (select (fun d => bytes d + 8 * peak d)).winner.term.source = tailOnly := rfl
+    (select (fun d => bytes d + 8 * peak d)).winner.term.source = tailOnly := (rfl)
 
 /-- Duplicating the left arm in place of the right loses the nonzero path. -/
 def wrongArm : Term :=
@@ -49,7 +50,7 @@ def wrongArm : Term :=
   ⟨.cut .var (.right (.left .nil)) (.caseSum arm (.diag _) arm), trivial, trivial⟩
 
 /-- The bad term passes the independent stack and address checks. -/
-theorem wrongArmAssembles : (emit wrongArm).isSome = true := rfl
+theorem wrongArmAssembles : (emit wrongArm).isSome = true := by decide +kernel
 
 theorem wrongArmRejected : ¬ Contextual.Equivalent tests unshared wrongArm := by
   intro ok
@@ -59,7 +60,7 @@ theorem wrongArmRejected : ¬ Contextual.Equivalent tests unshared wrongArm := b
 theorem wrongArmUnselectable (cost : Artifact → Nat) : (select cost).winner.term.source ≠ wrongArm := by
   intro eq
   have ok : Contextual.Equivalent tests unshared (select cost).winner.term.source :=
-    (select cost).winner.correct
+    sourceCorrect (select cost).winner
   exact wrongArmRejected (eq ▸ ok)
 
 /-- The command jumps past the new handler on both arms. Its return
@@ -71,14 +72,14 @@ def unusedJoin : Term :=
 def unused : Candidate tests unshared :=
   ⟨unusedJoin, by rintro ⟨x, (_ | _), _⟩ <;> rfl⟩
 
-theorem unusedUnsupported : lower unusedJoin = none := rfl
+theorem unusedUnsupported : lower unusedJoin = none := by decide +kernel
 
 theorem unusedNoCost (cost : Artifact → Nat) :
-    (admit unused).map (fun c => cost c.term) = none := rfl
+    (admit baselineSource unused).map (fun c => cost c.term) = none := (rfl)
 
 /-- Even when explicitly submitted, no cost policy can select the dead join. -/
 theorem unusedExcluded (cost : Artifact → Nat) :
-    (Candidate.choose cost ((unused :: alternatives).filterMap admit)).winner.term.source ≠
+    (Candidate.choose cost ((unused :: alternatives).filterMap (admit baselineSource))).winner.term.source ≠
       unusedJoin :=
   failedUnselectable cost unusedJoin rfl
 

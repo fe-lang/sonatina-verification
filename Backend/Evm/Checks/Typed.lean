@@ -15,6 +15,28 @@ namespace Sonatina.Checks.Typed
 
 open Sonatina.Binding Sonatina.Typed
 
+/-! ## Kernel reduction under wrappers -/
+
+private def difference (args : Nat × Nat) : Nat :=
+  wrap256 (wordMod + wrap256 args.1 - wrap256 args.2)
+
+private def conditionalWord : Bool → Nat → Nat
+  | true, x => x
+  | false, _ => 0
+
+/-- Both a simple wrapper and the compiler's word layout reduce by conversion
+with open operands. No arithmetic rewriting is needed. -/
+theorem subWrappers (args : Nat × Nat) (P : Nat → Prop)
+    (h : P (wrap256 (wordMod + wrap256 args.1 - wrap256 args.2))) :
+    P (conditionalWord true (difference args)) ∧
+    P (Lower.pack (B := Unit) (.base ()) (difference args)) :=
+  ⟨h, h⟩
+
+theorem packedSub (args : Nat × Nat) (cd : CallData) (s : List Nat) :
+    Runs (.sub (h := s.length)) cd (args.1 :: args.2 :: s)
+      (Lower.pack (B := Unit) (.base ()) (difference args) :: s) 3 :=
+  Runs.sub (x := args.1) (y := args.2) rfl
+
 private abbrev w : Fin 32 := ⟨0, by decide⟩
 private abbrev Closed := Fragment 0 none ⟨[], []⟩
 private abbrev Result := Option (Nat × Option (List Nat × (Nat → Nat)))

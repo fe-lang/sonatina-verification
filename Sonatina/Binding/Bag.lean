@@ -255,10 +255,6 @@ def inv : {X Y : List L} → Perm X Y → Perm Y X
   | _, _, .nil => .nil
   | _, _, .cons t p => insert t p.inv
 
-theorem inv_refl : (X : List L) → (refl X).inv = refl X
-  | [] => rfl
-  | _ :: xs => congrArg Perm.skip (inv_refl xs)
-
 theorem inv_apply : {X Y : List L} → (p : Perm X Y) → (ρ : All F Y) →
     p.inv.apply ρ = p.applyInv ρ
   | _, _, .nil, _ => rfl
@@ -425,11 +421,6 @@ def emptyLeftInv : BagSplit [] X Y → Perm X Y
     cases Split.emptyLeftInv w
     exact q.inv.trans r
 
-theorem mergeFlip (s : BagSplit X Y Z) (x : All F X) (y : All F Y) :
-    s.flip.merge y x = s.merge x y := by
-  cases s with
-  | mk p q r w => exact congrArg r.apply (w.mergeFlip _ _)
-
 end BagSplit
 
 namespace BagCover
@@ -444,12 +435,6 @@ theorem mk_matches (p : Perm U X) (q : Perm V Y) (r : Perm W Z) (w : Cover U V W
     Matches (.mk p q r w) (p.apply x) (q.apply y) (r.apply z) := by
   dsimp only [Matches, split]
   rw [Perm.applyInv_left, h]
-
-theorem ordered_matches (w : Cover X Y Z) {x : All F X} {y : All F Y} {z : All F Z}
-    (h : w.split z = (x, y)) : Matches (.ordered w) x y z := by
-  have k := mk_matches (.refl X) (.refl Y) (.refl Z) w h
-  rw [Perm.apply_refl, Perm.apply_refl, Perm.apply_refl] at k
-  exact k
 
 theorem resp_matches (a : Perm X X') (b : Perm Y Y') (c : Perm Z Z') (s : BagCover X Y Z)
     {x : All F X} {y : All F Y} {z : All F Z} (h : s.Matches x y z) :

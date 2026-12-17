@@ -4,8 +4,9 @@ import Prelude.Container.Section
 # Computations and implementations
 
 Computations that call a container interface, and implementations of one interface by
-calls to another. This is Aberlé's `Free` and `def:implementation`. Structural agreement
-(`Agreement`) and congruences (`Congruence`) live in `Prop` with zero axioms.
+calls to another. See Aberlé, arXiv:2604.01303v1, §2, Definition 2.1 on implementations
+using `Free`. Structural agreement (`Agreement`) and congruences (`Congruence`) live
+in `Prop` with zero axioms.
 -/
 
 set_option autoImplicit false
@@ -37,9 +38,6 @@ def bind : Free C α → (α → Free C β) → Free C β
   | .pure a, f => f a
   | .request a k, f => .request a (fun i => (k i).bind f)
 
-/-- Relabel the returned value. -/
-def map (f : α → β) (x : Free C α) : Free C β := x.bind (fun a => .pure (f a))
-
 /-- Interpret each call by a closed provider. -/
 def run (provider : Section C) : Free C α → α
   | .pure a => a
@@ -57,9 +55,6 @@ namespace Agreement
 theorem refl : (x : Free C α) → Agreement x x
   | .pure _ => .pure rfl
   | .request a k => .request a (fun i => refl (k i))
-
-theorem ofEq {x y : Free C α} (same : x = y) : Agreement x y :=
-  same ▸ refl x
 
 theorem symm {x y : Free C α} (h : Agreement x y) : Agreement y x := by
   induction h with
@@ -106,9 +101,6 @@ theorem run {f g : Section C} {x y : Free C α} (h : Agreement x y) (same : Homo
       exact (ih (f a)).trans (congrArg (fun i => (k₂ i).run g) (same a))
 
 end Agreement
-
-/-- The left unit law of `bind`. It holds by computation. -/
-theorem pureBind (a : α) (f : α → Free C β) : (Free.pure a).bind f = f a := rfl
 
 /-- The right unit law of `bind`, as an agreement. -/
 theorem bindPure : (x : Free C α) → Agreement (x.bind .pure) x
@@ -168,13 +160,6 @@ def run (f : Impl C D) (provider : Section D) : Section C := fun a => (f a).run 
 def copair {ι : Type z} {F : ι → Container.{s, p}} (f : (i : ι) → Impl (F i) D) :
     Impl (sigma F) D := fun a => f a.1 a.2
 
-/-- The implementation that returns the response of a closed provider without a call. -/
-def ofSection (f : Section C) : Impl C D := fun a => .pure (f a)
-
-/-- The implementation without a call gives its closed provider. -/
-theorem ofSectionRun (f : Section C) (provider : Section D) :
-    Homotopy ((ofSection f).run provider) f := fun _ => rfl
-
 /-- Agreement of two implementations: agreement of their computations at each shape. -/
 def Agreement (f g : Impl C D) : Prop := ∀ a : C.Shape, Free.Agreement (f a) (g a)
 
@@ -201,11 +186,6 @@ theorem substBind (g : Impl C D) (f : α → Free C β) :
       ((Agreement.refl (g a)).bind (fun i => substBind g f (k i))).trans
         (bindAssoc _ _ (g a)).symm
 
-/-- The substitution of the implementation with one call agrees with the computation. -/
-theorem substId : (x : Free C α) → Agreement (x.subst (Impl.id C)) x
-  | .pure _ => .pure rfl
-  | .request a k => .request a (fun i => substId (k i))
-
 /-- Two substitutions agree with one substitution of the composite. -/
 theorem substTrans (g : Impl C D) (h : Impl D E) :
     (x : Free C α) → Agreement ((x.subst g).subst h) (x.subst (g.trans h))
@@ -222,12 +202,6 @@ theorem runSubst (g : Impl C D) (provider : Section D) :
   | .request a k =>
       (runBind provider _ (g a)).trans (runSubst g provider (k ((g a).run provider)))
 
-/-- A computation whose calls are all pure makes no call: it returns the value of its run. -/
-theorem substOfSection (f : Section C) :
-    (x : Free C α) → Agreement (x.subst (Impl.ofSection (D := D) f)) (.pure (x.run f))
-  | .pure _ => .pure rfl
-  | .request a k => substOfSection f (k (f a))
-
 end Free
 
 namespace Impl
@@ -239,41 +213,12 @@ namespace Agreement
 
 theorem refl (f : Impl C D) : Agreement f f := fun a => .refl (f a)
 
-theorem symm {f g : Impl C D} (h : Agreement f g) : Agreement g f := fun a => (h a).symm
-
-theorem trans {f g k : Impl C D} (h : Agreement f g) (j : Agreement g k) : Agreement f k :=
-  fun a => (h a).trans (j a)
-
 end Agreement
-
-/-- The implementation with one call is a left unit of composition. -/
-theorem idTrans (f : Impl C D) : Agreement ((id C).trans f) f := fun a => Free.bindPure (f a)
-
-/-- The implementation with one call is a right unit of composition. -/
-theorem transId (f : Impl C D) : Agreement (f.trans (id D)) f := fun a => Free.substId (f a)
-
-/-- Composition of implementations is associative. -/
-theorem transAssoc (f : Impl C D) (g : Impl D E) (h : Impl E G) :
-    Agreement ((f.trans g).trans h) (f.trans (g.trans h)) :=
-  fun a => Free.substTrans g h (f a)
-
-/-- Composition respects agreement of the two implementations. -/
-theorem transCongr {f f' : Impl C D} {g g' : Impl D E} (h : Agreement f f') (k : Agreement g g') :
-    Agreement (f.trans g) (f'.trans g') := fun a => (h a).subst k
 
 /-- The interpretation of a composite. -/
 theorem runTrans (f : Impl C D) (g : Impl D E) (provider : Section E) :
     Homotopy ((f.trans g).run provider) (f.run (g.run provider)) :=
   fun a => Free.runSubst g provider (f a)
-
-/-- The implementation with one call gives the supplied provider. -/
-theorem runId (provider : Section C) : Homotopy ((id C).run provider) provider :=
-  fun _ => rfl
-
-/-- Implementations that agree give providers that agree pointwise. -/
-theorem runCongr {f g : Impl C D} {provider provider' : Section D} (h : Agreement f g)
-    (k : Homotopy provider provider') : Homotopy (f.run provider) (g.run provider') :=
-  fun a => (h a).run k
 
 end Impl
 
@@ -323,22 +268,5 @@ def subst (g : Impl C D) : Congruence.{s, p, u} C α := (agreement D α).along g
 end Congruence
 
 end Free
-
-namespace Hom
-
-variable {C : Container.{s, p}} {D : Container.{s', p'}} {E : Container.{s'', p''}}
-
-/-- `toImpl` preserves the identity. -/
-theorem toImplId (C : Container.{s, p}) : (Hom.id C).toImpl = Impl.id C := rfl
-
-/-- `toImpl` preserves composition. -/
-theorem toImplTrans (f : Hom C D) (g : Hom D E) :
-    (f.trans g).toImpl = f.toImpl.trans g.toImpl := rfl
-
-/-- `toImpl` preserves interpretation. -/
-theorem toImplRun (f : Hom C D) (provider : Section D) : f.toImpl.run provider = f.run provider :=
-  rfl
-
-end Hom
 
 end Prelude.Container

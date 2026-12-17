@@ -9,19 +9,18 @@ condition `P x` at each element `x` of a list: the unit condition at the empty l
 the position `i`.
 
 - `Stars.focus` gives the condition at a position and the conditions at the other positions,
-  and `Stars.unfocus` gives the conjunction over the list from them (round-tripping definitionally
-  at `.here` via `Stars.unfocusFocus_here` and `Stars.focusUnfocus_here`; `.there`
-  round-trips preserve element values on concrete algebras while general equality would require
-  associativity/commutativity coherence laws not assumed by minimal `PRSA`).
+  and `Stars.unfocus` rebuilds the conjunction. Focusing and rebuilding at `.here` is
+  definitionally the identity (`Stars.unfocusFocus_here`). For `.there`, equality of
+  the witnesses would require coherence laws beyond those assumed by `PRSA`.
 - `Stars.mapWith` and `Others.mapWith` map the condition at each element. The map of an element
   has a composition of the part of that element with a fixed part `l` that composes with the
   whole. A condition at `l` and the composition refute a condition of the element that does
   not separate from it.
 
 The separating conjunction of the algebra is of Rouvoet, Krebbers, Visser, "Intrinsically Typed
-Compilation with Nameless Labels", Proc. ACM Program. Lang. 5 (POPL), 2021, and the iterated
+Compilation with Nameless Labels", Proc. ACM Program. Lang. 5 (POPL), 2021, §4, and the iterated
 conjunction is of Reynolds, "Separation Logic: A Logic for Shared Mutable Data Structures",
-LICS 2002.
+LICS 2002, §7.
 -/
 
 set_option autoImplicit false
@@ -94,12 +93,6 @@ def Stars.unfocus (P : X → R → Type w) : (xs : List X) → {x : X} → (i : 
 theorem Stars.unfocusFocus_here (P : X → R → Type w) (x : X) (xs : List X) {a : R}
     (h : Stars P (x :: xs) a) :
     Stars.unfocus P (x :: xs) .here (Stars.focus P (x :: xs) .here h) = h :=
-  rfl
-
-/-- Refocusing and immediately focusing the head element is the identity. -/
-theorem Stars.focusUnfocus_here (P : X → R → Type w) (x : X) (xs : List X) {a : R}
-    (h : PRSA.Star (P x) (Others P (x :: xs) .here) a) :
-    Stars.focus P (x :: xs) .here (Stars.unfocus P (x :: xs) .here h) = h :=
   rfl
 
 /-- A map of the condition at each element, with a composition of its part and a fixed

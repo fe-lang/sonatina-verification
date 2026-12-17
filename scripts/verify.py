@@ -4,7 +4,7 @@
 Modes:
   python3 scripts/verify.py --fast          # git hygiene + lakefile + doc links + elaborator flags (<2s)
   python3 scripts/verify.py --file PATH     # fast checks + `lake lean PATH` (strict repo flags)
-  python3 scripts/verify.py                 # full gate: fast + `lake build` + `check_axioms` + `leanchecker`
+  python3 scripts/verify.py                 # build, audit, replay, native/byte and stack checks
 """
 
 from __future__ import annotations
@@ -13,9 +13,18 @@ import argparse
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # macOS system Python < 3.11
+    try:
+        import tomli as tomllib
+    except ModuleNotFoundError:
+        from pip._vendor import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -32,15 +41,6 @@ ARTIFACT_SUFFIXES = (
     ".olean",
     ".ilean",
     ".trace",
-    ".ir",
-    ".c",
-)
-
-STALE_MTIME_SUFFIXES = (
-    ".olean.private",
-    ".olean.server",
-    ".olean",
-    ".ilean",
     ".ir",
     ".c",
 )
@@ -88,164 +88,54 @@ ELAB_FLAG_RES = [
 ]
 
 
-def _strip_toml_comments(raw: str) -> str:
-    out: list[str] = []
-    i, n = 0, len(raw)
-    in_s: str | None = None
-    while i < n:
-        ch = raw[i]
-        if in_s is not None:
-            if in_s in ('"', '"""') and ch == "\\" and i + 1 < n:
-                out.append(raw[i : i + 2])
-                i += 2
-                continue
-            if len(in_s) == 3 and raw.startswith(in_s, i):
-                out.append(in_s)
-                in_s = None
-                i += 3
-                continue
-            out.append(ch)
-            if len(in_s) == 1 and ch == in_s:
-                in_s = None
-            i += 1
-        elif raw.startswith('"""', i) or raw.startswith("'''", i):
-            in_s = raw[i : i + 3]
-            out.append(in_s)
-            i += 3
-        elif ch in ('"', "'"):
-            in_s = ch
-            out.append(ch)
-            i += 1
-        elif ch == "#":
-            while i < n and raw[i] != "\n":
-                i += 1
-        else:
-            out.append(ch)
-            i += 1
-    return "".join(out)
+def _lake_options(value, key=""):
+    """Inspect decoded TOML keys and argument values, including target overrides."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k in ("plugins", "dynlibs"):
+                raise ValueError(f"forbidden `{k}` field")
+            yield from _lake_options(v, f"{key}.{k}" if key else k)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _lake_options(item, key)
+    else:
+        yield f"{key}={str(value).lower() if isinstance(value, bool) else value}"
+        if isinstance(value, str):
+            yield value
 
 
-def check_lakefile() -> dict[str, list[str]]:
-    """Validate `lakefile.toml` options/flags/active libs and return library roots."""
+def check_lakefile() -> tuple[list[str], list[str]]:
+    """Check build policy. The compiled audit discovers its own module set."""
     if (ROOT / "lakefile.lean").is_file():
-        print("FAIL [lakefile] `lakefile.lean` shadows `lakefile.toml`", file=sys.stderr)
-        sys.exit(1)
-    lf = ROOT / "lakefile.toml"
-    if not lf.is_file():
-        print("FAIL [lakefile] missing `lakefile.toml`", file=sys.stderr)
-        sys.exit(1)
-
-    cleaned = _strip_toml_comments(lf.read_text(encoding="utf-8"))
-    errors: list[str] = []
-    for pat, label in FORBIDDEN_TOML_TEXT_RES:
-        if pat.search(cleaned):
-            errors.append(f"forbidden `{label}`")
-
-    if re.search(r"^\s*(?:plugins|dynlibs)\s*=", cleaned, re.MULTILINE):
-        errors.append("forbidden `plugins` or `dynlibs` field")
-
-    lines = cleaned.splitlines()
-    top_opts: dict[str, str] = {}
-    default_targets: list[str] = []
-    libs: list[dict[str, object]] = []
-    cur_sec = ""
-    cur_lib: dict[str, object] | None = None
-    idx = 0
-    while idx < len(lines):
-        s = lines[idx].strip()
-        idx += 1
-        if not s:
-            continue
-        if s.startswith("[[") and s.endswith("]]"):
-            cur_sec = s[2:-2].strip()
-            cur_lib = {"roots": []} if cur_sec == "lean_lib" else None
-            if cur_lib is not None:
-                libs.append(cur_lib)
-            continue
-        if s.startswith("[") and s.endswith("]"):
-            cur_sec = s[1:-1].strip()
-            cur_lib = None
-            continue
-        if "=" not in s:
-            continue
-        lhs, rhs = s.split("=", 1)
-        key = lhs.strip().strip('"').strip("'")
-        val = rhs.strip()
-
-        def _toml_bal(chunk: str) -> tuple[int, int]:
-            sq = br = 0
-            in_q: str | None = None
-            j = 0
-            while j < len(chunk):
-                ch = chunk[j]
-                if in_q is not None:
-                    if in_q == '"' and ch == "\\" and j + 1 < len(chunk):
-                        j += 2
-                        continue
-                    if ch == in_q:
-                        in_q = None
-                else:
-                    if ch in ('"', "'"):
-                        in_q = ch
-                    elif ch == "[":
-                        sq += 1
-                    elif ch == "]":
-                        sq -= 1
-                    elif ch == "{":
-                        br += 1
-                    elif ch == "}":
-                        br -= 1
-                j += 1
-            return sq, br
-
-        sq_bal, br_bal = _toml_bal(val)
-        while (sq_bal > 0 or br_bal > 0) and idx < len(lines):
-            nxt_line = lines[idx].strip()
-            val += " " + nxt_line
-            ds, db = _toml_bal(nxt_line)
-            sq_bal += ds
-            br_bal += db
-            idx += 1
-        strs = [a if b == "" and a != "" else b for a, b in re.findall(r'"((?:\\.|[^"\\])*)"|\'([^\']*)\'', val)]
-        if cur_sec == "" and key == "defaultTargets":
-            default_targets = strs
-        elif cur_sec in ("", "leanOptions") and key == "leanOptions":
-            for m in re.finditer(r'([A-Za-z0-9_.]+)\s*=\s*(true|false)', val):
-                top_opts[m.group(1)] = m.group(2)
-        elif cur_sec == "leanOptions":
-            top_opts[key] = val.lower()
-        elif cur_sec == "lean_lib" and cur_lib is not None:
-            if key == "name" and strs:
-                cur_lib["name"] = strs[0]
-            elif key == "roots":
-                cur_lib["roots"] = strs
-
-    for req_k, req_v in [("autoImplicit", "false"), ("relaxedAutoImplicit", "false"), ("warningAsError", "true")]:
-        if top_opts.get(req_k) != req_v:
-            errors.append(f"missing top-level `leanOptions.{req_k} = {req_v}`")
-
-    active_roots: dict[str, list[str]] = {}
-    if not libs:
-        errors.append("no `[[lean_lib]]` entries found")
-    for lib in libs:
-        name = str(lib.get("name") or "")
-        if not name:
-            errors.append("unnamed `[[lean_lib]]`")
-            continue
-        if name in active_roots:
-            errors.append(f"duplicate `[[lean_lib]]` `{name}`")
-            continue
-        roots = [str(r) for r in (lib.get("roots") or [])]
-        active_roots[name] = roots if roots else [name]
-        if name not in default_targets:
-            errors.append(f"missing `{name}` in `defaultTargets`")
-
-    if errors:
-        for e in errors:
-            print(f"FAIL [lakefile] {e}", file=sys.stderr)
-        sys.exit(1)
-    print("OK   [lakefile] options, flags, and active library roots valid")
-    return active_roots
+        sys.exit("FAIL [lakefile] `lakefile.lean` shadows `lakefile.toml`")
+    try:
+        with (ROOT / "lakefile.toml").open("rb") as stream:
+            cfg = tomllib.load(stream)
+        for option in _lake_options(cfg):
+            for pattern, label in FORBIDDEN_TOML_TEXT_RES:
+                if pattern.search(option):
+                    raise ValueError(f"forbidden `{label}` in {option}")
+        opts = cfg.get("leanOptions", {})
+        for key, value in (("autoImplicit", False), ("relaxedAutoImplicit", False), ("warningAsError", True)):
+            if opts.get(key) is not value:
+                raise ValueError(f"missing top-level `leanOptions.{key} = {str(value).lower()}`")
+        libs = [lib["name"] for lib in cfg.get("lean_lib", [])]
+        if not libs:
+            raise ValueError("no `[[lean_lib]]` entries found")
+        for name in libs:
+            if name not in cfg.get("defaultTargets", []):
+                raise ValueError(f"missing `{name}` in `defaultTargets`")
+        exes = [exe.get("root", exe["name"]) for exe in cfg.get("lean_exe", [])]
+        if len(set(libs)) != len(libs):
+            raise ValueError("duplicate library name")
+        # The artifact manifest and the source links are relative to these paths.
+        for key, expected in (("buildDir", ".lake/build"), ("leanLibDir", "lib/lean"), ("srcDir", ".")):
+            if Path(cfg.get(key, expected)) != Path(expected):
+                raise ValueError(f"workspace requires `{key} = {expected}`")
+    except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
+        sys.exit(f"FAIL [lakefile] {exc}")
+    print("OK   [lakefile] options, flags, and active targets valid")
+    return libs, exes
 
 
 def _strip_lean_comments_and_strings(text: str) -> str:
@@ -310,26 +200,15 @@ def _strip_lean_comments_and_strings(text: str) -> str:
     return "".join(out)
 
 
-def check_elab_options(active_roots: dict[str, list[str]]) -> int:
-    lean_files: list[Path] = []
-    seen_files: set[Path] = set()
-    scan_prefixes: list[str] = []
-    for lib_name, lib_roots in active_roots.items():
-        for cand in [lib_name.replace(".", "/"), *[r.split(".")[0] for r in lib_roots]]:
-            if cand and cand not in scan_prefixes:
-                scan_prefixes.append(cand)
-    for rel_dir in scan_prefixes:
-        rf = ROOT / f"{rel_dir}.lean"
-        if rf.is_file() and rf not in seen_files:
-            seen_files.add(rf)
-            lean_files.append(rf)
-        ld = ROOT / rel_dir
-        if ld.is_dir():
-            for path in sorted(ld.rglob("*.lean")):
-                if path not in seen_files:
-                    seen_files.add(path)
-                    lean_files.append(path)
+def library_sources() -> list[Path]:
+    # Include off-prefix globs, new targets and untracked additions.
+    return sorted(path for item in ROOT.iterdir()
+                  if not item.name.startswith(".") and item.name not in ("resources", "scripts")
+                  for path in ([item] if item.is_file() else item.rglob("*.lean"))
+                  if path.suffix == ".lean")
 
+
+def check_elab_options(lean_files: list[Path]) -> int:
     hits: list[str] = []
     for path in lean_files:
         cleaned = _strip_lean_comments_and_strings(path.read_text(encoding="utf-8"))
@@ -344,38 +223,6 @@ def check_elab_options(active_roots: dict[str, list[str]]) -> int:
         return 1
     print(f"OK   [elab-flags] 0 forbidden elaborator options across {len(lean_files)} Lean files")
     return 0
-
-
-def compute_dynamic_groups_and_roots(active_roots: dict[str, list[str]]) -> tuple[list[tuple[str, list[str]]], list[str]]:
-    groups: list[tuple[str, list[str]]] = []
-    all_roots: list[str] = []
-
-    if "Prelude" in active_roots or "PreludeTests" in active_roots:
-        prelude_mods: list[str] = []
-        if "Prelude" in active_roots:
-            prelude_mods.extend(active_roots["Prelude"])
-            for opt_in in ("Prelude.Axiom",):
-                if (ROOT / (opt_in.replace(".", "/") + ".lean")).is_file() and opt_in not in prelude_mods:
-                    prelude_mods.append(opt_in)
-        if "PreludeTests" in active_roots:
-            for m in active_roots["PreludeTests"]:
-                if m not in prelude_mods:
-                    prelude_mods.append(m)
-        if prelude_mods:
-            groups.append(("leanchecker-prelude", prelude_mods))
-            for m in prelude_mods:
-                if m not in all_roots:
-                    all_roots.append(m)
-
-    for lib_name, lib_roots in active_roots.items():
-        if lib_name in ("Prelude", "PreludeTests") or not lib_roots:
-            continue
-        groups.append((f"leanchecker-{lib_name.lower()}", list(lib_roots)))
-        for m in lib_roots:
-            if m not in all_roots:
-                all_roots.append(m)
-
-    return groups, all_roots
 
 
 def run_step(label: str, cmd: list[str]) -> int:
@@ -430,15 +277,17 @@ def check_git_hygiene() -> int:
 
 def _strip_artifact_stem(rel: Path) -> str | None:
     s = rel.as_posix()
+    # Native object variants such as Mod.c.o.export.trace belong to Mod.
+    if re.search(r"\.c\.o(?:\.|$)", rel.name):
+        return s.rsplit(".c.o", 1)[0]
     for suf in ARTIFACT_SUFFIXES:
         if s.endswith(suf):
             return s[: -len(suf)]
     return None
 
 
-def check_stale_oleans(*, check_mtime: bool = False, skip_files: set[Path] | None = None) -> int:
+def check_stale_oleans() -> int:
     orphaned: list[str] = []
-    stale_mtime: list[str] = []
     for scan_root in (ROOT / ".lake" / "build" / "lib" / "lean", ROOT / ".lake" / "build" / "ir"):
         if not scan_root.is_dir():
             continue
@@ -452,11 +301,6 @@ def check_stale_oleans(*, check_mtime: bool = False, skip_files: set[Path] | Non
             src = ROOT / f"{stem}.lean"
             if not src.is_file():
                 orphaned.append(rel.as_posix())
-            elif check_mtime and (skip_files is None or src.resolve() not in skip_files):
-                rel_s = rel.as_posix()
-                if any(rel_s.endswith(suf) for suf in STALE_MTIME_SUFFIXES):
-                    if art.stat().st_mtime + 1e-6 < src.stat().st_mtime:
-                        stale_mtime.append(rel_s)
     if orphaned:
         print(
             f"FAIL [stale-oleans] orphaned build artifacts without matching .lean source: {orphaned}. "
@@ -464,25 +308,6 @@ def check_stale_oleans(*, check_mtime: bool = False, skip_files: set[Path] | Non
             file=sys.stderr,
         )
         return 1
-    if stale_mtime:
-        print(
-            f"FAIL [stale-oleans] artifact older than .lean source: {stale_mtime}. "
-            "Run `lake build` before verifying.",
-            file=sys.stderr,
-        )
-        return 1
-    return 0
-
-
-def run_leanchecker_groups(active_roots: dict[str, list[str]]) -> int:
-    if rc := check_stale_oleans(check_mtime=True):
-        return rc
-    if rc := run_step("build-up-to-date", ["lake", "--no-build", "build"]):
-        return rc
-    groups, _ = compute_dynamic_groups_and_roots(active_roots)
-    for label, mods in groups:
-        if rc := run_step(label, ["lake", "env", "leanchecker", *mods]):
-            return rc
     return 0
 
 
@@ -497,7 +322,8 @@ def _iter_markdown_links(text: str) -> list[tuple[int, str, str]]:
     fence_len = 0
     ref_re = re.compile(r"^ {0,3}\[([^\]]+)\]:\s*(\S+)")
 
-    for lineno, line in enumerate(text.splitlines(), 1):
+    lines = text.splitlines()
+    for lineno, line in enumerate(lines, 1):
         stripped = line.lstrip(" ")
         indent = len(line) - len(stripped)
         if fence_char is not None:
@@ -520,6 +346,8 @@ def _iter_markdown_links(text: str) -> list[tuple[int, str, str]]:
             dest = rm.group(2).strip()
             if dest.startswith("<") and dest.endswith(">"):
                 dest = dest[1:-1]
+            if dest.partition("#")[0].endswith(".lean"):
+                raise ValueError(f"{lineno}: use an inline link for a Lean declaration")
             links.append((lineno, rm.group(1), dest))
             continue
 
@@ -552,6 +380,8 @@ def _iter_markdown_links(text: str) -> list[tuple[int, str, str]]:
                 if not closed:
                     i = j
                 continue
+            if c == "<" and re.match(r"""<a\s+[^>]*href\s*=\s*["']?[^>]*?\.lean\b""", line[i:], re.I):
+                raise ValueError(f"{lineno}: use Markdown for a Lean declaration link")
             if c == "[":
                 # Parse label up to matching ']', respecting inline code spans and escapes.
                 j = i + 1
@@ -586,6 +416,9 @@ def _iter_markdown_links(text: str) -> list[tuple[int, str, str]]:
                         if depth == 0:
                             break
                     j += 1
+                if (depth or j + 2 == n and line.endswith("](")) and lineno < len(lines):
+                    if re.search(r"\]\([^)]*\.lean\b", line[i:] + lines[lineno]):
+                        raise ValueError(f"{lineno}: keep Lean declaration links on one line")
                 if depth == 0 and j + 1 < n and line[j + 1] == "(":
                     label = line[i + 1 : j]
                     p = j + 2
@@ -693,9 +526,17 @@ def check_doc_links() -> int:
             continue
         rel_md = md_path.relative_to(ROOT).as_posix()
         text = md_path.read_text(encoding="utf-8")
-        for lineno, _label, raw_target in _iter_markdown_links(text):
+        try:
+            links = _iter_markdown_links(text)
+        except ValueError as exc:
+            errors.append(f"{rel_md}:{exc}")
+            continue
+        for lineno, _label, raw_target in links:
             if not raw_target:
                 errors.append(f"{rel_md}:{lineno}: empty link target")
+                continue
+            if re.search(r"#[Ll]\d+", raw_target):
+                errors.append(f"{rel_md}:{lineno}: forbidden line-pinned fragment in `{raw_target}`")
                 continue
             if _is_external_url(raw_target):
                 continue
@@ -703,13 +544,6 @@ def check_doc_links() -> int:
             path_part, has_hash, frag = raw_target.partition("#")
             decoded_path = urllib.parse.unquote(path_part)
             target_path = (md_path.parent / decoded_path).resolve() if decoded_path else md_path.resolve()
-
-            if has_hash:
-                if re.match(r"^L\d+", frag) or (target_path.suffix != ".md" and re.match(r"^[Ll]\d+", frag)):
-                    errors.append(
-                        f"{rel_md}:{lineno}: forbidden line-pinned fragment `#{frag}` in `{raw_target}`"
-                    )
-                    continue
 
             if not target_path.exists():
                 errors.append(f"{rel_md}:{lineno}: broken local link `{raw_target}`")
@@ -740,33 +574,67 @@ def check_doc_links() -> int:
     return 0
 
 
-def run_fast_checks() -> dict[str, list[str]]:
+def run_fast_checks() -> tuple[list[str], list[str]]:
     if rc := check_git_hygiene():
         sys.exit(rc)
-    active_roots = check_lakefile()
+    libs, exes = check_lakefile()
     if rc := check_doc_links():
         sys.exit(rc)
-    if rc := check_elab_options(active_roots):
+    if rc := check_elab_options(library_sources()):
         sys.exit(rc)
-    return active_roots
+    return libs, exes
+
+
+LEAN = ["lake", "env", "lean", "-DautoImplicit=false", "-DrelaxedAutoImplicit=false", "-DwarningAsError=true"]
+
+
+def check_membership(libs: list[str], exes: list[str]) -> int:
+    # A leftover .olean must not make a disconnected source look reachable.
+    # Query Lake's own import/glob resolution separately from the artifact audit.
+    active = set(subprocess.check_output(
+        ["lake", "--no-build", "query", "-q", *(f"{lib}:modules" for lib in libs)], cwd=ROOT, text=True,
+    ).splitlines())
+    active.update(exes)
+    for module in active:
+        if not (ROOT / ".lake/build/lib/lean" / (module.replace(".", "/") + ".olean")).is_file():
+            print(f"FAIL [missing-module] {module} has no audited .olean", file=sys.stderr)
+            return 1
+    for p in library_sources():
+        mod = ".".join(p.relative_to(ROOT).with_suffix("").parts)
+        if mod != "Prelude.Axiom" and mod not in active:
+            print(f"FAIL [orphan-module] {mod} is absent from Lake targets", file=sys.stderr)
+            return 1
+    return 0
+
+
+def native_probe(libs: list[str]) -> int:
+    """Link the probe to local archives without linking unrelated upstream FFIs."""
+    archives = subprocess.check_output(
+        ["lake", "query", "-q", *(f"{lib}:static" for lib in reversed(libs))], cwd=ROOT, text=True,
+    ).splitlines()
+    with tempfile.TemporaryDirectory() as tmp:
+        c, exe = Path(tmp) / "probe.c", Path(tmp) / "probe"
+        if rc := run_step("native-driver", [*LEAN, "-c", str(c), "scripts/prototype_audit.lean"]):
+            return rc
+        if rc := run_step("native-link", ["leanc", "-o", str(exe), str(c), *archives]):
+            return rc
+        return run_step("evm-bytes", [sys.executable, "scripts/check_evm_bytes.py", str(exe)])
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fast", action="store_true", help="Run git hygiene, lakefile, doc-link, and elaborator-flag checks only (<2s).")
     parser.add_argument("--file", metavar="PATH", help="Run fast checks plus `lake lean PATH` with strict repo flags.")
-    parser.add_argument("--leanchecker-only", action="store_true", help="Run only `lake env leanchecker` across all workspace libraries.")
-    parser.add_argument("--skip-leanchecker", action="store_true", help="Skip the final `leanchecker` pass in full mode.")
+    parser.add_argument("--leanchecker-only", action="store_true", help="Replay all built workspace modules once.")
+    parser.add_argument("--skip-leanchecker", action="store_true", help="Skip kernel replay in full mode.")
     args = parser.parse_args()
 
     if sum([args.fast, args.file is not None, args.leanchecker_only]) > 1:
         parser.error("choose at most one of --fast, --file, or --leanchecker-only")
 
-    if args.leanchecker_only:
-        active_roots = check_lakefile()
-        return run_leanchecker_groups(active_roots)
-
-    active_roots = run_fast_checks()
+    if args.skip_leanchecker and args.leanchecker_only:
+        parser.error("cannot both skip and require replay")
+    libs, exes = check_lakefile() if args.leanchecker_only else run_fast_checks()
     if args.fast:
         return 0
 
@@ -774,7 +642,7 @@ def main() -> int:
         if not args.file.strip():
             parser.error("--file requires a non-empty Lean file path")
         resolved_path = Path(args.file).resolve()
-        if rc := check_stale_oleans(check_mtime=True, skip_files={resolved_path}):
+        if rc := check_stale_oleans():
             return rc
         try:
             rel_posix = resolved_path.relative_to(ROOT.resolve()).as_posix()
@@ -796,34 +664,35 @@ def main() -> int:
             ],
         )
 
-    if rc := run_step("lake-build", ["lake", "build"]):
+    # Non-default executables also need an audited .olean, even when linking
+    # their native dependencies is unnecessary for the workspace checks.
+    builds: list[list[str]] = [[]]
+    if exes:
+        builds.append([f"+{m}:olean" for m in exes])
+    if not args.leanchecker_only:
+        for targets in builds:
+            if rc := run_step("lake-build", ["lake", "build", *targets]):
+                return rc
+    if rc := check_stale_oleans():
         return rc
-    if rc := check_stale_oleans(check_mtime=True):
-        return rc
-
-    _, dynamic_roots = compute_dynamic_groups_and_roots(active_roots)
-    ax_cmd = [
-        "lake",
-        "env",
-        "lean",
-        "-DautoImplicit=false",
-        "-DrelaxedAutoImplicit=false",
-        "-DwarningAsError=true",
-        "--run",
-        "scripts/check_axioms.lean",
-    ]
-    for rmod in dynamic_roots:
-        ax_cmd.extend(["--root", rmod])
-    if rc := run_step("check-axioms", ax_cmd):
-        return rc
-
+    for targets in builds:
+        if rc := run_step("build-up-to-date", ["lake", "--no-build", "build", *targets]):
+            return rc
+    checker = [*LEAN, "--run", "scripts/check_axioms.lean"]
+    if args.leanchecker_only:
+        return run_step("kernel-replay", [*checker, "--replay-only"])
     if args.skip_leanchecker:
-        print("VERIFICATION PASSED (leanchecker SKIPPED).")
-        return 0
-    if rc := run_leanchecker_groups(active_roots):
+        checker.append("--no-replay")
+    if rc := run_step("check-axioms", checker):
         return rc
-
-    print("ALL VERIFICATION GATES PASSED.")
+    if rc := check_membership(libs, exes):
+        return rc
+    for mode, size in (("rank", 1000), ("rank", 10000), ("lower", 9000), ("lower", 15000)):
+        if rc := run_step("stack", [*LEAN, "--run", "scripts/prototype_audit.lean", mode, str(size)]):
+            return rc
+    if rc := native_probe(libs):
+        return rc
+    print("VERIFICATION PASSED (kernel replay SKIPPED)." if args.skip_leanchecker else "ALL VERIFICATION GATES PASSED.")
     return 0
 
 

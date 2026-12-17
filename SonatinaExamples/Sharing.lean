@@ -198,20 +198,26 @@ theorem encodedBytes (a : Artifact) : (encode a.code).length = bytes a := by
   obtain ⟨p, _, e, size, _⟩ := a.valid
   exact (assemble_length (f := p.fragment) e).trans size
 
-def baseline : Artifact := ((prepare unshared).get (by rfl)).val
+private def prepared := (prepare unshared).get (by decide +kernel)
+
+def baseline : Artifact := prepared.val
+
+theorem baselineSource : baseline.source = unshared := by
+  unfold baseline
+  exact prepared.property
 
 abbrev Eligible := Candidate (tests.pull Artifact.source) baseline
 
 /-- Lowering feasibility and semantic equivalence are separate obligations. -/
-def admit (c : Candidate tests unshared) : Option Eligible := do
+def admit {base : Artifact} {d : Term} (h : base.source = d) (c : Candidate tests d) :
+    Option (Candidate (tests.pull Artifact.source) base) := do
   let a ← prepare c.term
-  return ⟨a.val, by
-    change Contextual.Equivalent tests unshared a.val.source
-    rw [a.property]
-    exact c.correct⟩
+  return ⟨a.val, fun t =>
+    (congrArg (tests.observe t) h).trans ((c.correct t).trans
+      (congrArg (tests.observe t) a.property.symm))⟩
 
 /-- Every cost policy sees the same assembled alternatives and source. -/
-def feasible : List Eligible := alternatives.filterMap admit
+def feasible : List Eligible := alternatives.filterMap (admit baselineSource)
 
 def select (cost : Artifact → Nat) := Candidate.choose cost feasible
 
@@ -228,10 +234,13 @@ theorem failedUnselectable (cost : Artifact → Nat) (d : Term) (h : emit d = no
   rw [bad, h] at ok
   cases ok
 
+theorem sourceCorrect (c : Eligible) : Contextual.Equivalent tests unshared c.term.source :=
+  fun ρ => (congrArg (tests.observe ρ) baselineSource.symm).trans (c.correct ρ)
+
 theorem selectedWord (cost : Artifact → Nat) (ρ : Env V [T, Flag]) :
     run (select cost).winner.term.source ρ < wordMod := by
   have same : run unshared ρ = run (select cost).winner.term.source ρ :=
-    (select cost).winner.correct ρ
+    sourceCorrect (select cost).winner ρ
   rw [← same]
   exact resultWord ρ
 
@@ -241,7 +250,7 @@ theorem runCandidate (c : Eligible) (cd : CallData) (st : Nat → Nat) :
         (some ([run unshared (Lower.inputs cd)], st)) := by
   obtain ⟨p, _, e, _, _, gas⟩ := c.term.valid
   have same : run unshared (Lower.inputs cd) = run c.term.source (Lower.inputs cd) :=
-    c.correct (Lower.inputs cd)
+    sourceCorrect c (Lower.inputs cd)
   rw [same, ← gas]
   exact p.sound e cd st
 

@@ -9,11 +9,12 @@ on arbitrary calldata follows from the finite source run.
 
 set_option autoImplicit false
 set_option genInjectivity false
+set_option Elab.async false
 
 namespace Sonatina.Examples.Checks.Triangle
 open Sonatina.Examples.Triangle
 
-private def twice : Artifact := ((prepare alternative.term).get (by rfl)).val
+private def twice : Artifact := ((prepare alternative.term).get (by decide +kernel)).val
 
 private def execute (a : Artifact) (n flag : Nat) : Option (Nat × Option (List Nat)) := do
   let cd : CallData := ⟨0, 64, fun i => if i = 0 then n else flag⟩

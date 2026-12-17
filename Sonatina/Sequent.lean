@@ -175,7 +175,6 @@ mutual
       .perform op (p.subst r.px) r.sep (c.subst r.qx)
 end
 
-
 /-! ## Data and computations -/
 
 def Val {Base : Type s} (V : Base → Type v) : Ty Base → Type v
@@ -404,9 +403,7 @@ mutual
 end
 
 abbrev Consumer.isPure (k : Consumer L A D Γ) : Prop := k.permits false true
-def Consumer.decidePure (k : Consumer L A D Γ) : Decidable k.isPure := k.decidePermits false true
 abbrev Consumer.isAcyclic (k : Consumer L A D Γ) : Prop := k.permits true false
-def Consumer.decideAcyclic (k : Consumer L A D Γ) : Decidable k.isAcyclic := k.decidePermits true false
 abbrev Consumer.isStraight (k : Consumer L A D Γ) : Prop := k.permits false false
 
 abbrev Command.isPure (d : Command L D Γ) : Prop := d.permits false true
@@ -441,20 +438,6 @@ mutual
   theorem Command.acyclicOfStraight : {D Γ : Ctx L.Base} → (d : Command L D Γ) → d.isStraight → d.isAcyclic
     | _, _, .cut _ _ k, h => k.acyclicOfStraight h
     | _, _, .join d _ k, h => ⟨d.acyclicOfStraight h.1, k.acyclicOfStraight h.2⟩
-    | _, _, .perform _ _ _ _, h => False.elim (h)
-    | _, _, .loop _ _, h => False.elim h
-end
-
-mutual
-  theorem Consumer.pureOfStraight : {A : Ty L.Base} → {D Γ : Ctx L.Base} →
-      (k : Consumer L A D Γ) → k.isStraight → k.isPure
-    | _, _, _, .absurd, _ | _, _, _, .covar _, _ => True.intro
-    | _, _, _, .muTilde d, h | _, _, _, .drop d, h | _, _, _, .split d, h => d.pureOfStraight h
-    | _, _, _, .caseSum l _ r, h => ⟨l.pureOfStraight h.1, r.pureOfStraight h.2⟩
-
-  theorem Command.pureOfStraight : {D Γ : Ctx L.Base} → (d : Command L D Γ) → d.isStraight → d.isPure
-    | _, _, .cut _ _ k, h => k.pureOfStraight h
-    | _, _, .join d _ k, h => ⟨d.pureOfStraight h.1, k.pureOfStraight h.2⟩
     | _, _, .perform _ _ _ _, h => False.elim (h)
     | _, _, .loop _ _, h => False.elim h
 end
@@ -1514,7 +1497,6 @@ theorem Command.performComm (op₁ : L.Eff A B) (p : Producer L A Γ) (w : Cover
   exact h
 
 end Rewrites
-
 
 section Iteration
 variable {L : Sig.{s,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}

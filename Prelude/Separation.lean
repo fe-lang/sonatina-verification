@@ -193,10 +193,6 @@ def map {P' : A → Type v'} {Q' : A → Type w'} (f : {b : A} → P b → P' b)
 def introEmpLeft (p : P a) : Star (Emp (A := A)) P a :=
   { px := eqvRefl unit, sep := idLeft a, qx := p }
 
-/-- Introduce `Emp` on the right of a predicate. -/
-def introEmpRight (p : P a) : Star P (Emp (A := A)) a :=
-  { px := p, sep := idRight a, qx := eqvRefl unit }
-
 /-- Eliminate `Emp` on the left when `P` respects `Eqv`. -/
 def elimEmpLeft (respP : RespectsEqv P) (s : Star (Emp (A := A)) P a) : P a :=
   respP (idLeftInv (PRSA.resp s.px (eqvRefl s.right) (eqvRefl a) s.sep)) s.qx
@@ -204,10 +200,6 @@ def elimEmpLeft (respP : RespectsEqv P) (s : Star (Emp (A := A)) P a) : P a :=
 /-- Eliminate `Emp` on the right when `P` respects `Eqv`. -/
 def elimEmpRight (respP : RespectsEqv P) (s : Star P (Emp (A := A)) a) : P a :=
   elimEmpLeft respP s.comm
-
-/-- `Star P Q` unconditionally respects the carrier equivalence `Eqv`. -/
-def resp : RespectsEqv (Star P Q) :=
-  fun e s => { px := s.px, sep := PRSA.resp (eqvRefl s.left) (eqvRefl s.right) e s.sep, qx := s.qx }
 
 end Star
 
@@ -218,10 +210,6 @@ abbrev Wand (P : A → Type v) (Q : A → Type w) (a : A) :=
 namespace Wand
 
 variable {P : A → Type v} {Q : A → Type w} {R : A → Type z}
-
-/-- Modus ponens for separating implication along a composition `Sep a b c`. -/
-def apply {a b c : A} (w : Wand P Q a) (σ : Sep a b c) (p : P b) : Q c :=
-  w σ p
 
 /-- Currying for `Star` into `Wand`. -/
 def curry (f : {c : A} → Star P Q c → R c) {a : A} (p : P a) : Wand Q R a :=

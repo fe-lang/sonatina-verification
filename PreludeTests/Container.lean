@@ -169,10 +169,6 @@ theorem composedRun (A : Type) (a : A) :
 #guard_msgs in
 #print axioms Container.FreeDep.runSubst
 
-/-- info: 'Prelude.Container.ImplDep.runTrans' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Container.ImplDep.runTrans
-
 /-- An implementation without a call, over the polynomial with no shape in `Type 1`. Its lift
 needs no evidence of a provider. -/
 def still (A : Type) : Container.Impl (each A) Container.zero.{1, 0} := fun a => .pure a
@@ -388,6 +384,28 @@ def linked (p : Section bits) (e : Evidence target p) :
     FreeDep (along target p) (fun b => PLift (b = false)) ((caller true).subst twice) :=
   lower implementation (fun _ good => FreeDep.mapSpec (specialize good) _ verified) p e
 
+/-- The second stage implements each permitted call by another pair
+of calls. Its result contract is weaker than the first stage's. -/
+private def expand : implements target target twice :=
+  fun _ e a h => FreeDep.mapSpec (specialize e) _ (separate a h).1
+
+private def tagged (tag : Nat) : FreeDep source (fun b => Nat × PLift (b = false))
+    (Free.call false) :=
+  .request () fun _ answer => .pure (tag, answer)
+
+/-- A single call expands to four calls to one fixed provider. Compare
+the recovered data at the original response after both substitutions. -/
+theorem composedTicket (tag : Nat) (p : Section bits) (e : Evidence target p) :
+    let ok := compose implementation expand
+    let callerProof := fun (q : Section bits) (h : Evidence source q) =>
+      FreeDep.mapSpec (specialize h) _ (tagged tag)
+    let result := (lower ok callerProof p e).run (actual target p)
+    (Eq.rec (motive := fun b _ => Nat × PLift (b = false)) result
+      (Free.runSubst (twice.trans twice) p (Free.call false))).1 = tag := by
+  intro ok callerProof result
+  exact congrArg Prod.fst ((runLower ok callerProof p e).trans
+    (runSpecialize (induced ok p e) _ (tagged tag)))
+
 /-- Reversing the guard preserves the answer and always reaches the forbidden request. -/
 theorem sameResult (p : Section bits) : ((caller false).subst twice).run p = false := by
   refine (Free.runSubst twice p (caller false)).trans ?_
@@ -562,9 +580,5 @@ end GuardedCall
 /-- info: 'PreludeTests.Containers.mapTransLift' does not depend on any axioms -/
 #guard_msgs in
 #print axioms mapTransLift
-
-/-- info: 'Prelude.Container.Hom.natural' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Container.Hom.natural
 
 end PreludeTests.Containers

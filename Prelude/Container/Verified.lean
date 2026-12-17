@@ -136,31 +136,11 @@ theorem runReindex {provider : Section C} (e : Evidence r provider) {x y : Free 
   | .pure _, .request _ _, agree => nomatch agree
   | .request _ _, .pure _, agree => nomatch agree
 
-private theorem recSymmRec {α : Type u} (P : α → Type v) {a b : α}
-    (p : a = b) {x : P a} {y : P b} (h : Eq.rec (motive := fun z _ => P z) x p = y) :
-    Eq.rec (motive := fun z _ => P z) y p.symm = x := by
-  cases p; exact h.symm
-
-/-- Read the witness of a reindexed proof back at its original result. -/
-theorem runReindexBack {provider : Section C} (e : Evidence r provider) {x y : Free C α}
-    (agree : Free.Agreement x y) (h : FreeDep r Q x) :
-    Eq.rec (motive := fun b _ => Q b) ((h.reindex agree).run e)
-      (agree.symm.run (Homotopy.refl provider)) = h.run e :=
-  recSymmRec Q (agree.run (Homotopy.refl provider)) (runReindex e agree h)
-
 /-- The runs of a computation along its evidence. -/
 def Runs : (x : Free C α) → FreeDep r Q x → α → Type (max p z)
   | .pure a, _, o => ULift.{max p z} (PLift (a = o))
   | .request s k, h, o =>
       (i : C.Pos s) × (post : r.Post s h.parts.1 i) × Runs (k i) (h.parts.2 i post) o
-
-/-- A run under the graph of a provider ends at the value of running the computation on it. -/
-theorem graphResult (f : Section C) : (x : Free C α) → (h : FreeDep f.graph Q x) →
-    {o : α} → Runs x h o → x.run f = o
-  | .pure _, _, _, run => run.down.down
-  | .request _ k, h, _, ⟨i, same, tail⟩ =>
-      (congrArg (fun v => (k v).run f) same.down).trans
-        (graphResult f (k i) (h.parts.2 i same) tail)
 
 /-- The condition at the result of a run along the evidence. -/
 def atRun : (x : Free C α) → (h : FreeDep r Q x) → {o : α} → Runs x h o → Q o
@@ -288,9 +268,6 @@ variable {C : Container.{s, p}} {D : Container.{s', p'}} {E : Container.{s'', p'
   {r : DepPoly.{s, p, w, z} C} {t : DepPoly.{s', p', w', z'} D}
   {v : DepPoly.{s'', p'', w'', z''} E}
 
-/-- The lift of the implementation with one call. -/
-def id (r : DepPoly.{s, p, w, z} C) : ImplDep r r (Impl.id C) := FreeDep.call
-
 /-- Composition in traversal order. -/
 def trans {f : Impl C D} {g : Impl D E} (ff : ImplDep r t f) (gg : ImplDep t v g) :
     ImplDep r v (f.trans g) := fun a pre => (ff a pre).subst gg
@@ -315,14 +292,6 @@ def postMap {t' : DepPoly.{s', p', w'', z''} D} (m : t.Map t') {f : Impl C D}
 /-- The evidence of the closed provider that a verified implementation gives. -/
 def run {f : Impl C D} (ff : ImplDep r t f) {provider : Section D} (e : Evidence t provider) :
     Evidence r (f.run provider) := fun a pre => (ff a pre).run e
-
-/-- A lift moves along an agreement of implementations. -/
-def reindex {f g : Impl C D} (agree : Impl.Agreement f g) (ff : ImplDep r t f) :
-    ImplDep r t g := fun a pre => (ff a pre).reindex (agree a)
-
-/-- A provider with evidence is a verified implementation without a call. -/
-def ofEvidence {f : Section C} (e : Evidence r f) : ImplDep r t (Impl.ofSection f) :=
-  fun a pre => .pure (e a pre)
 
 /-- An implementation is verified for the graph of the provider it gives. -/
 def graph (g : Impl C D) (f : Section D) : ImplDep (g.run f).graph f.graph g :=
@@ -365,13 +334,6 @@ namespace ImplDep
 variable {C : Container.{s, p}} {D : Container.{s', p'}} {E : Container.{s'', p''}}
   {r : DepPoly.{s, p, w, z} C} {t : DepPoly.{s', p', w', z'} D}
   {v : DepPoly.{s'', p'', w'', z''} E}
-
-/-- The evidence of a composite is the evidence of its two stages. -/
-theorem runTrans {f : Impl C D} {g : Impl D E} (ff : ImplDep r t f) (gg : ImplDep t v g)
-    {provider : Section E} (e : Evidence v provider) (a : C.Shape) (pre : r.Pre a) :
-    Evidence.reindex (Impl.runTrans f g provider) ((ff.trans gg).run e) a pre =
-      ff.run (gg.run e) a pre :=
-  FreeDep.runSubst gg e (ff a pre)
 
 end ImplDep
 
@@ -518,9 +480,6 @@ theorem runOfRun (p : Section C) (x : Free C α) (q : Q (x.run p)) :
 /-- Fix the target provider for the whole implementation, including repeated calls. -/
 abbrev implements (S : DepPoly.{s, p, w, z} C) (T : DepPoly.{s', p', w', z'} D) (f : Impl C D) :=
   (p : Section D) → Evidence T p → ImplDep S (along T p) f
-
-def specializeImpl (ok : ImplDep S T f) : implements S T f :=
-  fun _ e => ok.postMap (specialize e)
 
 def induced (ok : implements S T f) (p : Section D) (e : Evidence T p) :
     Evidence S (f.run p) := (ok p e).run (actual T p)

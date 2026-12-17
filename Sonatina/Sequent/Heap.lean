@@ -45,10 +45,6 @@ def Cell.read (A : Ty Unit) (x : Cell) : Val HeapVal (.sum A .one) :=
   if e : x.1 = A then Sum.inl (Eq.rec (motive := fun B _ => Val HeapVal B) x.2 e)
   else Sum.inr ()
 
-theorem Cell.read_same {A : Ty Unit} (x : Val HeapVal A) : Cell.read A ⟨A, x⟩ = Sum.inl x := by
-  unfold Cell.read
-  rw [dif_pos (Eq.refl A)]
-
 universe u
 
 set_option backward.match.sparseCases false in

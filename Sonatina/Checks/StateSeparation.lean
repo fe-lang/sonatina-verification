@@ -64,7 +64,7 @@ def checkLoadUnder {F : Heap Nat Nat → Type f} (k w : Nat) {p : Heap Nat Nat}
     Heap.LoadOk w (PRSA.Star (Heap.PointsTo k w) F) (Heap.machine (.load k, p)) :=
   Heap.loadUnder h id
 
-example (w : Nat) :
+theorem checkLoadEmptyFrame (w : Nat) :
     (Heap.loadUnder (k := 5) (w := w) (F := PRSA.Emp)
       { px := PRSA.eqvRefl _
         sep := PRSA.idRight (PMap.single (A := fun _ : Nat => Nat) 5 w)
@@ -93,7 +93,7 @@ theorem checkCommute {α : Type a} {i j v₁ v₂ : Nat} {p : Heap Nat Nat}
     (Heap.machine (K := Nat) (V := Nat)).congruence (α := α) |>.Commute (.store i v) (.load j) :=
   Heap.commuteOfStar h v
 
-example : Heap.machine (.load 7, PMap.single (A := fun _ : Nat => Nat) 5 42) = Sum.inl () :=
+theorem checkMissingKey : Heap.machine (.load 7, PMap.single (A := fun _ : Nat => Nat) 5 42) = Sum.inl () :=
   rfl
 
 def checkPointsToResp {k v : Nat} {a b : Heap Nat Nat}
@@ -279,10 +279,6 @@ end IteratedChecks
 #guard_msgs in
 #print axioms Sonatina.Heap.PointsTo.single
 
-/-- info: 'Sonatina.Heap.loadLoadCommute' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Sonatina.Heap.loadLoadCommute
-
 /-- info: 'Sonatina.PMap.set_same' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.PMap.set_same
@@ -361,6 +357,17 @@ def stillLocal (a b : Nat) :
 def onlyOwn (a b : Nat) :
     FreeDep (outside (kept b)) (fun _ => Unit) ((readDiscard false).thread (whole a b)) :=
   avoids (readDiscard false) (split a b) (allowed a)
+
+/-- A protected cell remains inaccessible even when the retained frame
+also contains another cell. -/
+def protectedSubheap (a b c : Nat) :
+    let shared : Heap Nat Nat := PMap.single 2 c
+    let frame := shared.set 1 b
+    let read : Free (Heap.container Nat Nat) Nat := .request (.load 0) .pure
+    FreeDep (outside shared) (fun _ => Unit) (read.thread (frame.set 0 a)) :=
+  Heap.protects (PMap.singleSep (A := fun _ : Nat => Nat) 0 a ((PMap.single 2 c).set 1 b) rfl)
+    ⟨PMap.single 1 b, PMap.singleSep (A := fun _ : Nat => Nat) 1 b (PMap.single 2 c) rfl⟩
+    (.request (.load 0) .pure) (out := (a, PMap.single 0 a)) rfl
 
 theorem cannotPeek (a b : Nat)
     (h : FreeDep (outside (kept b)) (fun _ => Unit) ((readDiscard true).thread (whole a b))) :

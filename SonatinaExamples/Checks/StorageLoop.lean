@@ -4,6 +4,7 @@ import SonatinaExamples.StorageLoop
 
 set_option autoImplicit false
 set_option genInjectivity false
+set_option Elab.async false
 
 namespace Sonatina.Examples.Checks.StorageLoop
 
@@ -40,7 +41,7 @@ theorem noBackEdge :
     withoutBackEdge (.covar (.there .here)) =
       some [.push ⟨0, by decide⟩ 1, .push0, .mstore, .push ⟨0, by decide⟩ 32, .push0, .ret] ∧
     withoutBackEdge (.drop (.perform .revert .unit .nil .absurd)) =
-      some [.push ⟨0, by decide⟩ 1, .pop, .push0, .push0, .revert] := ⟨rfl,rfl⟩
+      some [.push ⟨0, by decide⟩ 1, .pop, .push0, .push0, .revert] := by decide +kernel
 
 /-- Materialize the operand to exercise termination above a nonempty stack. -/
 private def withWord : Typed.Lower.EffectCompiler runtime
@@ -49,12 +50,11 @@ private def withWord : Typed.Lower.EffectCompiler runtime
 
 theorem noAbortCleanup :
     ((Typed.Lower.compileRel compilePure withWord ⟨0, by decide⟩ closed abort).bind
-      fun p => Typed.assemble p.fragment) = some [.push0,.push0,.push0,.revert] := rfl
+      fun p => Typed.assemble p.fragment) = some [.push0,.push0,.push0,.revert] := by decide +kernel
 
 theorem layouts :
     metrics (Candidate.choose Artifact.bytes loopPool).winner.term = (47,4,none) ∧
-    metrics (Candidate.choose preferPair loopPool).winner.term = (70,4,none) :=
-  ⟨rfl,rfl⟩
+    metrics (Candidate.choose preferPair loopPool).winner.term = (70,4,none) := by decide +kernel
 
 /-- The final two cells are the local counter and the raw, non-normalized
 value of the caller's slot. A reverted run returns neither. -/
@@ -75,28 +75,39 @@ theorem revertLoop :
 
 theorem pairedLoop :
     execute twiceCode 3 0 = some (66539,some ([0],0,wordMod + 77)) ∧
-    execute twiceCode 3 1 = some (66529,none) := ⟨rfl,rfl⟩
+    execute twiceCode 3 1 = some (66529,none) := by decide +kernel
 
 /-- A real returning run and a rollback after three writes. Both take
 the certified two-round implementation. -/
 private def dst := Machine.store (Machine.store (Machine.store state 0 2) 0 1) 0 0
 
+private theorem returnedRun :
+    Machine.Ends (sample 3 0).cd twiceCode (entry state) 66539 (some ([0],dst)) :=
+  Machine.run_sound (twiceCode.length*4) _ _ _ rfl
+
+private theorem revertedRun :
+    Machine.Ends (sample 3 1).cd twiceCode (entry state) 66529 none :=
+  Machine.run_sound (twiceCode.length*4) _ _ _ rfl
+
 def returnedTicket : Ticket (sample 3 0) state (some ([0],dst)) :=
-  receipt loopPool preferPair _ _ (ready 3 0) (g := 66539)
-    (Machine.run_sound (twiceCode.length*4) _ _ _ rfl)
+  receipt loopPool preferPair _ _ (ready 3 0) returnedRun
 
 def revertedTicket : Ticket (sample 3 1) state none :=
-  receipt loopPool preferPair _ _ (ready 3 1) (g := 66529)
-    (Machine.run_sound (twiceCode.length*4) _ _ _ rfl)
+  receipt loopPool preferPair _ _ (ready 3 1) revertedRun
+
+/-- Revert exposes no storage. Its terminal postcondition alone cannot
+determine how many writes the source performed. -/
+theorem otherCount : ∃ r : Ticket (sample 3 1) state none, r.writes ≠ 3 :=
+  ⟨{ revertedTicket with writes := 4 }, by decide⟩
 
 theorem writeCounts : returnedTicket.writes = 3 ∧ revertedTicket.writes = 3 :=
-  ⟨returnedTicket.total,revertedTicket.total⟩
+  ⟨receiptWrites loopPool preferPair _ _ (ready 3 0) returnedRun,
+   receiptWrites loopPool preferPair _ _ (ready 3 1) revertedRun⟩
 
 theorem deadStore :
     metrics rollbackReady.val = (7,2,some 22109) ∧
     metrics (Candidate.choose Artifact.bytes rollbackPool).winner.term = (3,2,some 4) ∧
-    execute rollbackCode 0 0 = some (22109,none) ∧ execute deadCode 0 0 = some (4,none) :=
-  ⟨rfl,rfl,rfl,rfl⟩
+    execute rollbackCode 0 0 = some (22109,none) ∧ execute deadCode 0 0 = some (4,none) := by decide +kernel
 
 theorem bothConfined (x : Input) (st : Nat → Nat) (ref : Storage.Refines x.whole st) :
     (∃ g, Machine.EndsIn x.cd rollbackCode x.allowed (entry st) g none) ∧
@@ -112,9 +123,9 @@ def rejected {Q : Result → Type} :
 
 theorem faultBeforeRollback :
     (writeAbort .one).eval (ElgotModel.fuel machine ops) ⟨⟩ (sample 0 0).sent 0 =
-      some (.inl (.inl ())) := rfl
+      some (.inl (.inl ())) := (rfl)
 
-theorem unsafeReverts : execute unsafeCode 0 0 = some (22110,none) := rfl
+theorem unsafeReverts : execute unsafeCode 0 0 = some (22110,none) := by decide +kernel
 
 private def aboutToStore (st : Nat → Nat) : Machine := ⟨2,[1,1],[],0,st⟩
 

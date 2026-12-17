@@ -95,6 +95,36 @@ theorem encode_push2_jumpdest :
     0x61 :: 0x12 :: 0x34 :: 0x5b :: 0x82 :: 0x9f :: 0x7f :: (List.replicate 31 0x00 ++ [0x01]) :=
   rfl
 
+/-- Yellow Paper H.2 tags for all fixed opcodes. This checks byte assignments
+independently of the round trip, which recovers `o.byte`. -/
+theorem fixedTags :
+    ([.stop, .add, .mul, .sub, .div, .mod, .lt, .gt, .eq, .iszero, .callvalue,
+      .calldataload, .calldatasize, .pop, .mload, .mstore, .sload, .sstore, .jump,
+      .jumpi, .jumpdest, .push0, .ret, .revert] : List Opcode).map Opcode.byte =
+    [0x00, 0x01, 0x02, 0x03, 0x04, 0x06, 0x10, 0x11, 0x14, 0x15, 0x34, 0x35,
+      0x36, 0x50, 0x51, 0x52, 0x54, 0x55, 0x56, 0x57, 0x5b, 0x5f, 0xf3, 0xfd] := by
+  decide +kernel
+
+theorem indexedTags :
+    (∀ w : Fin 32, (Opcode.push w 0).byte.toNat = 0x60 + w.val) ∧
+    (∀ n : Fin 16, (Opcode.dup n).byte.toNat = 0x80 + n.val) ∧
+    (∀ n : Fin 16, (Opcode.swap n).byte.toNat = 0x90 + n.val) := by
+  decide +kernel
+
+/-- PUSH2 truncates the high byte and consumes both low bytes, even if
+they look like destinations. The following JUMPDEST remains visible. -/
+private def withData : List Opcode := [.push0, .push p2 0x125b5b, .jumpdest]
+
+theorem recoverImmediate :
+    decodeAt (encode withData) 1 = some (0x61, 0x5b5b) :=
+  decode_encode withData 1 (.push p2 0x125b5b) rfl
+
+theorem skipImmediate :
+    scan (encode withData) 0 0 = [4] ∧
+    (∀ a, (∃ k, jumpTarget withData a = some k) ↔ a ∈ [4]) := by
+  have h : scan (encode withData) 0 0 = [4] := scan_encode withData 0
+  exact ⟨h, fun a => h ▸ jumpTarget_iff_scan withData a⟩
+
 theorem codeSize_triangle : codeSize triangle = 37 := rfl
 theorem offset_triangle_20 : offset triangle 20 = 25 := rfl
 
@@ -198,23 +228,7 @@ theorem oversizedOperands :
 theorem check_sub_oversized (st : Nat → Nat) :
     Machine.exec (call 0 []) []
       { pc := 0, stack := [5, wordMod + 1], memory := [], activeWords := 0, storage := st } .sub =
-      some (.next { pc := 1, stack := [4], memory := [], activeWords := 0, storage := st }) := by
-  have h1 : 1 < wordMod :=
-    Nat.lt_of_lt_of_le (by decide : 1 < 2) (by unfold wordMod; exact Nat.le_self_pow (by decide : 256 ≠ 0) 2)
-  have h4 : 4 < wordMod :=
-    Nat.lt_of_lt_of_le (by decide : 4 < 2 ^ 3) (Nat.pow_le_pow_right (Nat.succ_pos 1) (by decide : 3 ≤ 256))
-  have h5 : 5 < wordMod :=
-    Nat.lt_of_lt_of_le (by decide : 5 < 2 ^ 3) (Nat.pow_le_pow_right (Nat.succ_pos 1) (by decide : 3 ≤ 256))
-  have hw5 : wrap256 5 = 5 := Nat.mod_eq_of_lt h5
-  have hw1 : wrap256 (wordMod + 1) = 1 := by
-    rw [wrap256, Nat.add_mod, Nat.mod_self, Nat.zero_add, Nat.mod_mod]
-    exact Nat.mod_eq_of_lt h1
-  have hw4 : wrap256 (wrap256 5 + wordMod - wrap256 (wordMod + 1)) = 4 := by
-    rw [hw5, hw1, show 5 + wordMod - 1 = wordMod + 4 by omega, wrap256, Nat.add_mod,
-      Nat.mod_self, Nat.zero_add, Nat.mod_mod]
-    exact Nat.mod_eq_of_lt h4
-  simp only [Machine.exec, Machine.binary, hw4]
-  rfl
+      some (.next { pc := 1, stack := [4], memory := [], activeWords := 0, storage := st }) := rfl
 
 theorem check_ret_zero_unaligned (st : Nat → Nat) (mem : List Nat) :
     Machine.exec (call 0 []) []
@@ -242,6 +256,14 @@ theorem check_indexAt_offset_open (code : List Opcode) (k : Nat) (o : Opcode)
 theorem check_wellFormed_step_open (cd : CallData) (code : List Opcode) (m m' : Machine)
     (hwf : m.WellFormed) (hs : m.step cd code = some (.next m')) : m'.WellFormed :=
   hwf.step hs
+
+/-- An arbitrary storage value goes through SLOAD, memory and RETURN.
+The stack and memory theorem needs no storage-range assumption. -/
+theorem storageReturnWord (cd : CallData) (st : Nat → Nat) : wrap256 (st 0) < wordMod := by
+  let code : List Opcode := [.push0, .sload, .push0, .mstore, .push p1 32, .push0, .ret]
+  have run : Machine.Ends cd code ⟨0, [], [], 0, st⟩ 2115 (some ([wrap256 (st 0)], st)) :=
+    Machine.run_sound 7 _ _ _ (by with_unfolding_all rfl)
+  exact Machine.entry_words run _ (.head _)
 
 theorem check_ends_complete_det (cd : CallData) (code : List Opcode) (m : Machine)
     (g₁ g₂ : Nat) (r₁ r₂ : Option (List Nat × (Nat → Nat)))
@@ -286,6 +308,18 @@ theorem step_push0_full_stack (cd : CallData) (st : Nat → Nat) :
 /-! ### Axiom audit -/
 
 /-! #### `Sonatina.EvmCode` -/
+
+/-- info: 'Sonatina.jumpTarget_iff_scan' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.jumpTarget_iff_scan
+
+/-- info: 'Sonatina.scan_encode' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.scan_encode
+
+/-- info: 'Sonatina.decode_encode' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.decode_encode
 
 /-- info: 'Sonatina.instDecidableEqOpcode' does not depend on any axioms -/
 #guard_msgs in
@@ -353,6 +387,10 @@ theorem step_push0_full_stack (cd : CallData) (st : Nat → Nat) :
 
 
 /-! #### `Sonatina.EvmMachine` -/
+
+/-- info: 'Sonatina.Machine.entry_words' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Sonatina.Machine.entry_words
 
 /-- info: 'Sonatina.maxNat' does not depend on any axioms -/
 #guard_msgs in
@@ -452,11 +490,11 @@ theorem step_push0_full_stack (cd : CallData) (st : Nat → Nat) :
 #guard_msgs in
 #print axioms Sonatina.Checks.EvmMachine.arithmetic
 
-/-- info: 'Sonatina.Machine.WellFormed.step' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Sonatina.Machine.WellFormed.step' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.Machine.WellFormed.step
 
-/-- info: 'Sonatina.Machine.WellFormed.reaches' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Sonatina.Machine.WellFormed.reaches' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Sonatina.Machine.WellFormed.reaches
 

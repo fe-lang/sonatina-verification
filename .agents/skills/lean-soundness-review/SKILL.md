@@ -37,7 +37,7 @@ Start without proof bodies or docstrings. Inspect both `Prop` theorems and
 proof-relevant witnesses expressed as `def` in `Type`. Use `#check @name` to
 expose implicit arguments and instances. **Unfold specifications** through
 aliases, equations, fields and constructors. For example, the return branch of
-[`Framed`](../../../Prelude/Container/Frame.lean) reveals which frame must
+[`Container.Framed`](../../../Prelude/Container/Frame.lean) reveals which frame must
 survive. Its signature alone leaves that open.
 
 1. State what each export guarantees, for which inputs, under whose assumptions,

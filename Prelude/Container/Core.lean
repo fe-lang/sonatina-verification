@@ -15,7 +15,7 @@ morphism `Hom C D` has a map of the shapes and a backward map of the positions, 
 set_option autoImplicit false
 set_option genInjectivity false
 
-universe s p s' p' s'' p'' s''' p''' u v w z
+universe s p s' p' s'' p'' u v z
 
 namespace Prelude
 
@@ -35,29 +35,16 @@ def Ext (C : Container.{s, p}) (α : Type u) : Type (max s p u) :=
   (shape : C.Shape) × (C.Pos shape → α)
 
 variable (C : Container.{s, p})
-variable {α : Type u} {β : Type v} {γ : Type w}
+variable {α : Type u} {β : Type v}
 
 /-- Relabel positions while retaining the shape. The two types of values can be in different
 universes. -/
 def map (f : α → β) (x : C.Ext α) : C.Ext β :=
   ⟨x.1, fun i => f (x.2 i)⟩
 
-/-- The map by the identity function is the identity. -/
-theorem mapId (x : C.Ext α) : C.map id x = x := rfl
-
-/-- The map by a composite is the composite of the maps. -/
-theorem mapComp (f : α → β) (g : β → γ) (x : C.Ext α) :
-    C.map g (C.map f x) = C.map (g ∘ f) x := rfl
-
 /-- Lean's `Functor` interface of an extension, with `map`. -/
 instance : Functor C.Ext where
   map := C.map
-
-/-- Lean's `LawfulFunctor` interface of an extension. -/
-instance : LawfulFunctor C.Ext where
-  map_const := rfl
-  id_map _ := rfl
-  comp_map _ _ _ := rfl
 
 namespace Ext
 
@@ -94,33 +81,7 @@ source position of each position. -/
 def apply (f : Hom C D) (x : C.Ext α) : D.Ext α :=
   ⟨f.shape x.1, fun i => x.2 (f.position x.1 i)⟩
 
-/-- The action of a morphism commutes with a map of the values. -/
-theorem natural (f : Hom C D) (g : α → β) (x : C.Ext α) :
-    f.apply (C.map g x) = D.map g (f.apply x) := rfl
-
-/-- The identity morphism is a left unit of composition. -/
-theorem idTrans (f : Hom C D) : (id C).trans f = f := rfl
-
-/-- The identity morphism is a right unit of composition. -/
-theorem transId (f : Hom C D) : f.trans (id D) = f := rfl
-
-/-- Composition of morphisms is associative. -/
-theorem transAssoc {F : Container} (f : Hom C D) (g : Hom D E) (h : Hom E F) :
-    (f.trans g).trans h = f.trans (g.trans h) := rfl
-
-/-- The action of the identity morphism is the identity. -/
-theorem applyId (x : C.Ext α) : (id C).apply x = x := rfl
-
-/-- The action of a composite is the composite of the actions. -/
-theorem applyTrans (f : Hom C D) (g : Hom D E) (x : C.Ext α) :
-    (f.trans g).apply x = g.apply (f.apply x) := rfl
-
 end Hom
-
-/-- The constant polynomial with value `α`: a shape is a value, and it has no position. -/
-def const (α : Type u) : Container.{u, 0} where
-  Shape := α
-  Pos _ := Empty
 
 /-- The polynomial with no shape. An implementation by calls to it makes no call. -/
 def zero : Container.{s, p} where
@@ -185,12 +146,6 @@ def inj (F : ι → Container.{s, p}) (i : ι) : Hom (F i) (sigma F) where
 def copair (f : (i : ι) → Hom (F i) D) : Hom (sigma F) D where
   shape a := (f a.1).shape a.2
   position a := (f a.1).position a.2
-
-/-- The copairing after the inclusion of one member is the morphism at that index. -/
-theorem injCopair (f : (i : ι) → Hom (F i) D) (i : ι) : (inj F i).trans (copair f) = f i := rfl
-
-/-- A morphism out of a family sum is the copairing of its restrictions. -/
-theorem copairInj (f : Hom (sigma F) D) : copair (fun i => (inj F i).trans f) = f := rfl
 
 end Hom
 

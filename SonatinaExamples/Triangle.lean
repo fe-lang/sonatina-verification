@@ -36,7 +36,7 @@ abbrev Out := Relational.Out Unit Unit (ExitVal V [Word])
 def test (n : Nat) : Val V Flag :=
   if wrap256 n = 0 then .inl () else .inr ()
 
-def dec (n : Nat) := wrap256 (wrap256 n + wordMod - wrap256 1)
+def dec (n : Nat) := wrap256 (wordMod + wrap256 n - wrap256 1)
 
 def ops : PureOp L V
   | _, _, .zero, _ => (0 : Nat)
@@ -137,7 +137,7 @@ def verify (n : Nat) (flag : Val V Flag) (hn : n < wordMod) :
       change Consumer.Verify ops spec _ _ _ (test (m+1)) _
       rw [testSucc progress.bound]
       refine .inr (.drop (.cut (.covar ?_)))
-      change Progress n (wrap256 (wrap256 (m+1) + wordMod - 1)) (wrap256 (Nat.add (m+1) acc))
+      change Progress n (wrap256 (wordMod + wrap256 (m+1) - 1)) (wrap256 (Nat.add (m+1) acc))
       rw [wrap256_pred progress.bound]
       exact ⟨progress.steps+1, Nat.lt_of_succ_lt progress.bound,
         (Nat.succ_add m progress.steps).symm.trans progress.iterations, progress.result⟩
@@ -287,18 +287,24 @@ theorem encodedBytes (a : Artifact) : (encode a.code).length = a.bytes := by
   obtain ⟨p, _, asm, size, _⟩ := a.valid
   exact (assemble_length (f := p.fragment) asm).trans size
 
-def baseline : Artifact := ((prepare source).get (by rfl)).val
+private def prepared := (prepare source).get (by decide +kernel)
+
+def baseline : Artifact := prepared.val
+
+theorem baselineSource : baseline.program = source := by
+  unfold baseline
+  exact prepared.property
 
 abbrev Eligible := Candidate (tests.pull Artifact.program) baseline
 
-def admit (c : Candidate tests source) : Option Eligible := do
+def admit {base : Artifact} {d : Program} (h : base.program = d) (c : Candidate tests d) :
+    Option (Candidate (tests.pull Artifact.program) base) := do
   let a ← prepare c.term
-  return ⟨a.val, by
-    change Contextual.Equivalent tests source a.val.program
-    rw [a.property]
-    exact c.correct⟩
+  return ⟨a.val, fun t =>
+    (congrArg (tests.observe t) h).trans ((c.correct t).trans
+      (congrArg (tests.observe t) a.property.symm))⟩
 
-def feasible := (admit alternative).toList
+def feasible := (admit baselineSource alternative).toList
 
 def select (cost : Artifact → Nat) := Candidate.choose cost feasible
 
@@ -312,7 +318,8 @@ theorem runSelected (pool : List Eligible) (cost : Artifact → Nat) (cd : CallD
       ⟨0, [], [], 0, st⟩ gas (expected cd st) := by
   let c := (Candidate.choose cost pool).winner
   obtain ⟨p, _, asm, _⟩ := c.term.valid
-  have same : result cd = c.term.program.output cd := c.correct cd
+  have same : result cd = c.term.program.output cd :=
+    (congrArg (tests.observe cd) baselineSource.symm).trans (c.correct cd)
   obtain ⟨run⟩ := c.term.program.realizes cd
   rw [← same] at run
   have checked := accounted cd (path cd)

@@ -19,24 +19,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - name: Run git hygiene, lakefile, and elaborator-flag checks
-        run: python3 scripts/verify.py --fast
       - uses: leanprover/lean-action@v1
         with:
-          # `lakefile.toml` sets `[leanOptions] warningAsError = true` (enforced by `scripts/verify.py`)
-          # for all root-package libraries so local warnings fail without breaking on pinned
-          # upstream EquiVM warnings. Run full multi-library `leanchecker` in the step below
-          # because `lean-action`'s built-in `leanchecker: true` only checks package root `Prelude`.
+          auto-config: false
+          build: false
+          test: false
+          lint: false
           leanchecker: false
-      - name: Verify compiled .olean axioms, import walls, and coverage
-        run: lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false -DwarningAsError=true --run scripts/check_axioms.lean
-      - name: Replay all workspace libraries with standalone leanchecker
-        run: python3 scripts/verify.py --leanchecker-only
-      - name: Check selection and lowering at the default interpreter stack limit
-        run: |
-          lake env lean -DwarningAsError=true --run scripts/prototype_audit.lean rank 1000
-          lake env lean -DwarningAsError=true --run scripts/prototype_audit.lean rank 10000
-          lake env lean -DwarningAsError=true --run scripts/prototype_audit.lean lower 9000
-          lake env lean -DwarningAsError=true --run scripts/prototype_audit.lean lower 15000
-      - name: Execute encoded Sharing and Storage programs
-        run: python3 scripts/check_evm_bytes.py
+      - name: Verify workspace
+        run: python3 scripts/verify.py

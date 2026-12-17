@@ -161,11 +161,10 @@ def Expected (x : Input) (st : Nat → Nat) : Outcome → Prop
 observation. A rollback still carries the number of discarded source writes. -/
 structure Ticket (x : Input) (st : Nat → Nat) (out : Outcome) where
   writes : Nat
-  total : writes = x.n
   post : Expected x st out
 
-def loopReady := (prepare loopProgram).get (by rfl)
-def rollbackReady := (prepare rollbackProgram).get (by rfl)
+def loopReady := (prepare loopProgram).get (by decide +kernel)
+def rollbackReady := (prepare rollbackProgram).get (by decide +kernel)
 
 section Countdown
 
@@ -199,12 +198,21 @@ def receipt {g : Nat} {out : Outcome}
     obtain ⟨_,_,ends,h⟩ := executes pool cost x st ref
     exact (ends.toEnds.det run).2 ▸ h
   cases out with
+  | none => exact ⟨(rolled x post).val,post⟩
+  | some _ => exact ⟨(completed x post.1).2.1.writes,post⟩
+
+/-- At either terminal observation the source loop exhausted the counter.
+Its invariant records the sum of remaining iterations and completed writes. -/
+theorem receiptWrites {g : Nat} {out : Outcome}
+    (run : Machine.Ends x.cd (compile pool cost) (entry st) g out) :
+    (receipt pool cost x st ref run).writes = x.n := by
+  cases out with
   | none =>
-    let r := rolled x post
-    exact ⟨r.val,(Nat.zero_add _).symm.trans r.property.1,post⟩
-  | some dst =>
-    let r := (completed x post.1).2.1
-    exact ⟨r.writes,(Nat.zero_add _).symm.trans r.total,post⟩
+    have h := (receipt pool cost x st ref run).post
+    exact (Nat.zero_add _).symm.trans (rolled x h).property.1
+  | some _ =>
+    have h := (receipt pool cost x st ref run).post
+    exact (Nat.zero_add _).symm.trans (completed x h.1).2.1.total
 
 include ref in
 theorem runSelected :
@@ -212,7 +220,7 @@ theorem runSelected :
       ∃ done : Machine.EndsIn x.cd (compile pool cost) x.allowed (entry st) g out,
         (receipt pool cost x st ref done.toEnds).writes = x.n := by
   obtain ⟨g,out,done,post⟩ := executes pool cost x st ref
-  exact ⟨g,out,post,done,(receipt pool cost x st ref done.toEnds).total⟩
+  exact ⟨g,out,post,done,receiptWrites pool cost x st ref done.toEnds⟩
 
 end Countdown
 
@@ -259,6 +267,6 @@ def deadCode := compile rollbackPool Artifact.bytes
 A clean stop cannot certify a preceding access to the retained slot. -/
 def unsafeCode : List Opcode :=
   ((Lower.compileRel compilePure compileEffect ⟨0,by decide⟩ closed (writeAbort .one)).bind
-    fun p => assemble p.fragment).get (by rfl)
+    fun p => assemble p.fragment).get (by decide +kernel)
 
 end Sonatina.Examples.StorageLoop

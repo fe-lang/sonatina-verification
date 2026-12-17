@@ -3,9 +3,10 @@ import Prelude.Container.Verified
 /-!
 # Interfaces with a runtime, and machines
 
-The interface with a runtime has a runtime in each call. A response has the next runtime, or
-the call stops with a value. A machine is a closed provider of that interface: Aberlé's
-`def:mealy` with an explicit carrier, and with a stop.
+Each call carries the current state. A response supplies the next state or stops
+execution with a value. A machine is a closed provider of this interface. It extends
+Aberlé's Mealy machine (arXiv:2604.01303v1, Definition 4.1) with an explicit state
+carrier and a stop outcome.
 -/
 
 set_option autoImplicit false
@@ -44,11 +45,6 @@ namespace Free
 def resume (f : α → Free C β) : E ⊕ (α × R) → Free (C.runtime R E) (E ⊕ (β × R)) :=
   Sum.elim (fun stopped => .pure (.inl stopped)) (fun result => (f result.1).thread result.2)
 
-/-- The computation with a runtime of a call has the rest at each response. -/
-theorem threadRequest (a : C.Shape) (k : C.Pos a → Free C α) (s : R) :
-    (Free.request a k).thread (E := E) s = .request (a, s) (resume k) :=
-  rfl
-
 /-- The computation with a runtime respects agreement. -/
 theorem Agreement.thread {x y : Free C α} (h : Agreement x y) :
     (s : R) → Agreement (x.thread (E := E) s) (y.thread s) := by
@@ -86,11 +82,6 @@ end Free
 
 namespace Impl
 
-/-- The implementation with a runtime respects agreement. -/
-theorem Agreement.thread {f g : Impl C D} (h : Agreement f g) :
-    Agreement (f.thread (R := R) (E := E)) g.thread :=
-  fun a => (h a.1).thread a.2
-
 /-- The implementation with one call, with a runtime, is the implementation with one call. -/
 theorem threadId (C : Container.{s, p}) :
     Agreement ((Impl.id C).thread (R := R) (E := E)) (Impl.id (C.runtime R E)) :=
@@ -99,11 +90,6 @@ theorem threadId (C : Container.{s, p}) :
       match b with
       | .inl _ => .pure rfl
       | .inr _ => .pure rfl
-
-/-- A composite with a runtime is the composite of the two implementations with a runtime. -/
-theorem threadTrans (f : Impl C D) (g : Impl D G) :
-    Agreement ((f.trans g).thread (R := R) (E := E)) (f.thread.trans g.thread) :=
-  fun a => Free.threadSubst g (f a.1) a.2
 
 end Impl
 
@@ -228,11 +214,6 @@ theorem congruenceOn_rel (m : Machine C R E) (Inv : R → Type v') (preserves : 
 theorem runOfSubst (g : Impl C D) (m : Machine D R E) {x y : Free C α}
     (h : (Free.Congruence.subst g).Rel x y) : (m.impl g).congruence.Rel x y :=
   fun s => (runSubst g m x s).symm.trans ((runCongr h (Homotopy.refl m) s).trans (runSubst g m y s))
-
-/-- Implementations that agree give one machine from machines that agree. -/
-theorem implCongr {f g : Impl C D} {m m' : Machine D R E} (h : Impl.Agreement f g)
-    (same : Homotopy m m') : Homotopy (m.impl f) (m'.impl g) :=
-  fun a => runCongr (h a.1) same a.2
 
 /-- The machine of the implementation with one call is the machine. -/
 theorem implId (m : Machine C R E) : Homotopy (m.impl (Impl.id C)) m :=

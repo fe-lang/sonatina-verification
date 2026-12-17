@@ -288,7 +288,7 @@ def verifyDone (n : Nat) :
 def verifyRollback (n : Nat) :
     Command.Verify ops spec (Rolled n) (count rollback) ⟨(n : Nat), ⟨⟩⟩ sent := by
   refine verifyCount n fun t h =>
-    .join (fun _ _ => Empty) (.perform () ?_ (fun x => PEmpty.elim x))
+    .join (fun _ _ => Empty) (.perform () ?_ (fun _ _ _ => .absurd))
       (fun _ _ impossible => impossible.elim)
   intro e post
   cases e with

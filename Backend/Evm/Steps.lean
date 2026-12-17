@@ -128,7 +128,7 @@ theorem mul (hs : s.length = h) :
 
 theorem sub (hs : s.length = h) :
     Runs (.sub (h := h)) cd (x :: y :: s)
-      (wrap256 (wrap256 x + wordMod - wrap256 y) :: s) 3 := by
+      (wrap256 (wordMod + wrap256 x - wrap256 y) :: s) 3 := by
   subst h
   refine single .sub (s.length + 2) ?_ (Nat.le_refl _) (Nat.le_succ _) rfl ?_ <;> intros <;> rfl
 
@@ -348,7 +348,7 @@ def predWord {h : Nat} : Closed (h+1) (h+1) :=
     (.before (.swap ⟨0, by decide⟩ (Nat.succ_lt_succ (Nat.succ_pos _))) .sub)
 
 theorem Runs.predWord (hs : s.length = h) :
-    Runs (Typed.predWord (h := h)) cd (x :: s) (wrap256 (wrap256 x + wordMod - 1) :: s) 9 :=
+    Runs (Typed.predWord (h := h)) cd (x :: s) (wrap256 (wordMod + wrap256 x - 1) :: s) 9 :=
   Runs.then (Runs.push ⟨0, by decide⟩ 1 (s := x :: s) (congrArg Nat.succ hs))
     (Runs.then (Runs.swap (cd := cd) (x := 1) (y := x) hs) (Runs.sub (x := x) (y := 1) hs))
 

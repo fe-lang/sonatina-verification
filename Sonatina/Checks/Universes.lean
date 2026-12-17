@@ -366,6 +366,13 @@ theorem selections (A : Type) (a b c d : A) :
     u.2.2.split (F := id) (u.2.1.select (a, b, c, d, ⟨⟩)) = ((a, c, ⟨⟩), c, d, ⟨⟩) :=
   Thin.selectCoprod _ _ _
 
+/-- Only the middle position of this cover is shared, despite the repeated type. -/
+theorem overlap (A : Type) :
+    let w : Cover [A, A] [A, A] [A, A, A] := .left (.both (.right .nil))
+    w.fromLeft (.there .here) = w.fromRight .here ∧
+      w.fromLeft .here ≠ w.fromRight (.there .here) :=
+  ⟨rfl, fun h => nomatch h⟩
+
 end Sonatina.Checks.Universes.LargeSharing
 
 namespace Sonatina.Checks.Universes.Labels
@@ -463,5 +470,16 @@ private theorem routing (T : Type) (π : Perm [T, T] [T, T]) :
 theorem equalTypes (T : Type) :
     routes T (.refl _) = (80, 37, ⟨⟩) ∧ routes T .swap = (37, 80, ⟨⟩) :=
   ⟨routing T (.refl _), routing T .swap⟩
+
+/-- Reorder two same-typed exports with distinct addresses. -/
+theorem swapPublic (T : Type) (a b : Nat) :
+    let w := (leftGrouping T T).2
+    let π : (published T T).Eqv (published T T) := (.swap, .nil)
+    (w.resp (.refl _, .refl _) (.refl _, .refl _) π).exports
+      (F := fun _ => Nat) (a, ⟨⟩) (b, ⟨⟩) = (b, a, ⟨⟩) := by
+  intro w π
+  exact w.exportsResp (F := fun _ => Nat)
+    (show LabelIntf.Eqv ⟨[T], [T]⟩ ⟨[T], [T]⟩ from (.refl _, .refl _))
+    (show (entry T).Eqv (entry T) from (.refl _, .refl _)) π (a, ⟨⟩) (b, ⟨⟩)
 
 end Sonatina.Checks.Universes.Labels

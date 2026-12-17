@@ -10,6 +10,7 @@ instructions.
 
 set_option autoImplicit false
 set_option genInjectivity false
+set_option Elab.async false
 
 namespace Sonatina.Examples.Checks.Lower
 
@@ -35,7 +36,7 @@ private def result (d : Term) (flag : Nat) : Option (List Nat) := do
   let (_, result) ← Machine.run cd code 80 ⟨0, [], [], 0, fun _ => 0⟩
   return (← result).1
 
-theorem bypass : result nested 0 = some [77] ∧ result nested 1 = some [14] := ⟨rfl, rfl⟩
+theorem bypass : result nested 0 = some [77] ∧ result nested 1 = some [14] := by decide +kernel
 
 /-- Both injected alternatives use the same input. Exactly one arm runs,
 so the case cover shares the slot without any stack duplication. -/
@@ -47,7 +48,7 @@ def inject (tag : Producer L Flag []) : Term :=
 
 theorem injected :
     result (inject (.inl .unit)) 1 = some [11] ∧
-    result (inject (.inr .unit)) 0 = some [14] := ⟨rfl, rfl⟩
+    result (inject (.inr .unit)) 0 = some [14] := by decide +kernel
 
 private def chain : Nat → Producer L T [T]
   | 0 => .var
@@ -66,9 +67,9 @@ private def wider (d : Term) := do
   assemble p.fragment
 
 theorem fitsStack : (lower far).map (fun p => p.fragment.maxStack) = some 3 := by decide +kernel
-theorem widthFailure : emit far = none := rfl
-theorem widthUnpriced : prepare far = none := rfl
-theorem wideEnough : (wider far).isSome = true := rfl
+theorem widthFailure : emit far = none := by decide +kernel
+theorem widthUnpriced : prepare far = none := by decide +kernel
+theorem wideEnough : (wider far).isSome = true := by decide +kernel
 
 theorem overflowExcluded (cost : Artifact → Nat) : (select cost).winner.term.source ≠ far :=
   failedUnselectable cost far widthFailure

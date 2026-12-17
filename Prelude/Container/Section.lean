@@ -3,10 +3,9 @@ import Prelude.Container.Agreement
 /-!
 # Closed providers, specifications, and evidence
 
-Closed providers, specifications, and dependent evidence for container interfaces.
-`DepPoly` is Aberlé's `def:deppoly`, and `Evidence` is the one-call case of `⇒Dep`:
-verification retains the supplied precondition witness and depends on the actual
-response. Reindexing consumes equalities of responses, not of whole functions.
+`DepPoly` follows Aberlé, arXiv:2604.01303v1, Definition 5.1. `Evidence` specializes
+`⇒Dep` to a closed provider. Verification retains the supplied precondition witness
+and depends on the actual response. Reindexing uses pointwise response equalities.
 -/
 
 set_option autoImplicit false
@@ -26,14 +25,6 @@ variable {C : Container.{s, p}} {α : Type u}
 /-- The value of an element of an extension at the response of a closed provider. -/
 def run (x : C.Ext α) (provider : Section C) : α := x.2 (provider x.1)
 
-theorem Agreement.run {x y : C.Ext α} {f g : Section C}
-    (h : Agreement C x y) (k : Homotopy f g) : x.run f = y.run g := by
-  rcases x with ⟨a, u⟩
-  rcases y with ⟨b, v⟩
-  rcases h with ⟨shape, values⟩
-  cases shape
-  exact (congrArg u (k a)).trans (values (g a))
-
 end Ext
 
 namespace Hom
@@ -44,17 +35,6 @@ variable {C : Container.{s, p}} {D : Container.{s', p'}}
 of its target. -/
 def run (f : Hom C D) (provider : Section D) : Section C :=
   fun a => (f.component a).run provider
-
-theorem runCongr {f g : Hom C D} {provider provider' : Section D}
-    (h : Agreement f g) (k : Homotopy provider provider') :
-    Homotopy (f.run provider) (g.run provider') := fun a => (h a).run k
-
-theorem runTrans {E : Container.{s'', p''}} (f : Hom C D) (g : Hom D E)
-    (provider : Section E) :
-    Homotopy ((f.trans g).run provider) (f.run (g.run provider)) := fun _ => rfl
-
-theorem runId (provider : Section C) : Homotopy ((Hom.id C).run provider) provider :=
-  fun _ => rfl
 
 end Hom
 
@@ -88,19 +68,10 @@ def act.comp {D : Container.{s', p'}} {B : DepPoly.{s', p', w', z'} D}
     B.act d (fun i => K (back i)) :=
   ⟨g.1, fun i h => f.2 _ (g.2 i h)⟩
 
-/-- At a fixed input index, each reply retains its output index. -/
-abbrev atIndex (S : DepPoly.{s, p, w, z} C) (a : C.Shape) : Container :=
-  ⟨S.Pre a, fun h => (d : C.Pos a) × S.Post a h d⟩
-
 /-- A map over one interface takes an admission forward and evidence for each response
 back to the postcondition of the supplied admission. -/
 abbrev Map (P : DepPoly.{s, p, w, z} C) (Q : DepPoly.{s, p, w', z'} C) :=
   (a : C.Shape) → (h : P.Pre a) → Q.act a (P.Post a h)
-
-/-- The induced morphism maps replies at the same output index. -/
-def Map.hom (f : Map P Q) (a : C.Shape) : Hom (P.atIndex a) (Q.atIndex a) where
-  shape h := (f a h).1
-  position h d := ⟨d.1, (f a h).2 d.1 d.2⟩
 
 /-- The identity map of a specification. -/
 def Map.id (P : DepPoly.{s, p, w, z} C) : Map P P :=
@@ -122,12 +93,6 @@ abbrev Cartesian (P : DepPoly.{s, p, w, z} C) (Q : DepPoly.{s, p, w', z'} C) :=
 from `Q.Post` to `P.Post`. -/
 def Cartesian.toMap (f : Cartesian P Q) : Map P Q :=
   fun a pre => ⟨(f a pre).1, fun o => ((f a pre).2 o).to⟩
-
-def Cartesian.id (P : DepPoly.{s, p, w, z} C) : Cartesian P P :=
-  fun _ pre => ⟨pre, fun _ => Iso.refl _⟩
-
-def Cartesian.comp (f : Cartesian P Q) (g : Cartesian Q T) : Cartesian P T :=
-  fun a pre => ⟨(g a (f a pre).1).1, fun o => ((g a (f a pre).1).2 o).trans ((f a pre).2 o)⟩
 
 end DepPoly
 
@@ -175,38 +140,6 @@ variable {r : DepPoly.{s, p, w, z} C} {f g h : Section C}
 /-- Evidence moves along an equality of two providers at each shape. -/
 def reindex (same : Homotopy f g) (e : Evidence r f) : Evidence r g :=
   fun a pre => same a ▸ e a pre
-
-/-- The move along reflexivity is the identity, by computation. -/
-theorem reindexRefl (e : Evidence r f) (a : C.Shape) (pre : r.Pre a) :
-    reindex (Homotopy.refl f) e a pre = e a pre := rfl
-
-private theorem transportTrans {α : Type u} (P : α → Type v) {a b c : α}
-    (p : a = b) (q : b = c) (x : P a) :
-    (p.trans q ▸ x : P c) = (q ▸ (p ▸ x)) := by
-  cases p; cases q; rfl
-
-private theorem transportSymm {α : Type u} (P : α → Type v) {a b : α}
-    (p : a = b) (x : P a) :
-    (p.symm ▸ (p ▸ x) : P a) = x := by
-  cases p; rfl
-
-/-- The move along a composite is the two moves in sequence. -/
-theorem reindexTrans (same : Homotopy f g) (next : Homotopy g h)
-    (e : Evidence r f) (a : C.Shape) (pre : r.Pre a) :
-    reindex (same.trans next) e a pre = reindex next (reindex same e) a pre :=
-  transportTrans (r.Post a pre) (same a) (next a) (e a pre)
-
-/-- The move along an equality and then along its inverse is the identity. -/
-theorem reindexSymm (same : Homotopy f g) (e : Evidence r f)
-    (a : C.Shape) (pre : r.Pre a) :
-    reindex same.symm (reindex same e) a pre = e a pre :=
-  transportSymm (r.Post a pre) (same a) (e a pre)
-
-/-- The move respects pointwise equality of the evidence. -/
-theorem reindexCongr (same : Homotopy f g) {e e' : Evidence r f}
-    (k : ∀ (a : C.Shape) (pre : r.Pre a), e a pre = e' a pre)
-    (a : C.Shape) (pre : r.Pre a) : reindex same e a pre = reindex same e' a pre :=
-  congrArg (fun x => same a ▸ x) (k a pre)
 
 end Evidence
 

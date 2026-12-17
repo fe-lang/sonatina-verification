@@ -9,6 +9,7 @@ the compiled bytecode. The caller retains a nonempty disjoint frame.
 
 set_option autoImplicit false
 set_option genInjectivity false
+set_option Elab.async false
 
 namespace Sonatina.Examples.Checks.Storage
 
@@ -18,8 +19,7 @@ open Prelude Sonatina.Sequent Sonatina.Examples.Storage Sonatina.Binding
 theorem storageAcyclic :
     let check := fun d : Term =>
       (@decide _ d.term.val.decidePure, @decide _ d.term.val.decideAcyclic)
-    check original = (false, true) ∧ check eliminated = (false, true) :=
-  ⟨rfl, rfl⟩
+    check original = (false, true) ∧ check eliminated = (false, true) := by decide +kernel
 
 private def calldata (a b c : Nat) : CallData :=
   ⟨0, 96, fun q => if q = 0 then a else if q = 32 then b else c⟩
@@ -55,16 +55,16 @@ private def metrics (d : Program) := do
   let writes := a.val.code.filter fun op => match op with | Opcode.sstore => true | _ => false
   return ((encode a.val.code).length, a.val.peak, a.val.gas, reads.length, writes.length, out.1)
 
-theorem originalCosts : metrics baseline = some (23, 4, 46344, 1, 2, 46344) := rfl
-theorem eliminatedCosts : metrics deletion.term = some (17, 3, 24233, 1, 1, 24233) := rfl
+theorem originalCosts : metrics baseline = some (23, 4, 46344, 1, 2, 46344) := by decide +kernel
+theorem eliminatedCosts : metrics deletion.term = some (17, 3, 24233, 1, 1, 24233) := by decide +kernel
 
 theorem savings :
     first.gas - (select Artifact.gas).winner.term.gas = 22111 ∧
-    first.bytes - (select Artifact.gas).winner.term.bytes = 6 := ⟨rfl, rfl⟩
+    first.bytes - (select Artifact.gas).winner.term.bytes = 6 := by decide +kernel
 
-theorem gasChoice : (select Artifact.gas).winner.term.source.val = eliminated := rfl
-theorem bytesChoice : (select Artifact.bytes).winner.term.source.val = eliminated := rfl
-theorem keepSource : (select (fun _ => 0)).winner.term.source.val = original := rfl
+theorem gasChoice : (select Artifact.gas).winner.term.source.val = eliminated := (rfl)
+theorem bytesChoice : (select Artifact.bytes).winner.term.source.val = eliminated := (rfl)
+theorem keepSource : (select (fun _ => 0)).winner.term.source.val = original := (rfl)
 
 /-- Gas, returned words, two owned slots, and one retained slot. -/
 private def path (cd : CallData) (d : Term) := do
@@ -74,10 +74,10 @@ private def path (cd : CallData) (d : Term) := do
   return (execution.1, out.1, out.2 0, out.2 1, out.2 2)
 
 theorem originalRun :
-    path sample.cd original = some (46344, [37], 0, wordMod + 37, 19) := rfl
+    path sample.cd original = some (46344, [37], 0, wordMod + 37, 19) := by decide +kernel
 
 theorem eliminatedExec :
-    path sample.cd eliminated = some (24233, [37], 0, wordMod + 37, 19) := rfl
+    path sample.cd eliminated = some (24233, [37], 0, wordMod + 37, 19) := by decide +kernel
 
 private def aliasLoad := calldata 0 wordMod 0
 private def noOverwrite := calldata 0 1 1
@@ -94,21 +94,29 @@ theorem rejectAlias (pool : List Eligible) (cost : Artifact → Nat) :
 
 theorem aliasDiverges :
     path aliasLoad original = some (46344, [1], 0, wordMod + 37, 19) ∧
-    path aliasLoad eliminated = some (24233, [13], 0, wordMod + 37, 19) := ⟨rfl, rfl⟩
+    path aliasLoad eliminated = some (24233, [13], 0, wordMod + 37, 19) := by decide +kernel
 
 theorem overwriteDiverges :
     path noOverwrite original = some (46344, [37], 1, 0, 19) ∧
-    path noOverwrite eliminated = some (24233, [37], 13, 0, 19) := ⟨rfl, rfl⟩
+    path noOverwrite eliminated = some (24233, [37], 13, 0, 19) := by decide +kernel
 
-/-- An admission can choose a different receipt every time, including
-when the emitted code and its complete run are fixed. -/
+private theorem chosenRun :
+    Machine.Ends sample.cd (select Artifact.gas).winner.term.code (entry state)
+      24233 (some ([37], Machine.store state 0 0)) :=
+  Machine.run_sound (select Artifact.gas).winner.term.code.length _ _ _ rfl
+
+/-- Vary the admission while keeping the complete EVM run fixed. -/
 def actualReceipt (ticket : Nat) : Receipt (admission ticket) 37 :=
-  receipt (admit deletion).toList Artifact.gas sample (admission ticket) state initial
-    (g := 24233) (st' := Machine.store state 0 0)
-    (Machine.run_sound (select Artifact.gas).winner.term.code.length _ _ _ rfl)
+  receipt (admit firstSource deletion).toList Artifact.gas sample (admission ticket) state initial chosenRun
+
+/-- The same postcondition admits a different ticket. Only executing
+the verification determines which one is paid. -/
+theorem otherTicket (ticket : Nat) :
+    ∃ r : Receipt (admission ticket) 37, r.ticket ≠ ticket :=
+  ⟨{ actualReceipt ticket with ticket := ticket + 1 }, Nat.succ_ne_self _⟩
 
 theorem paid (ticket : Nat) : (actualReceipt ticket).ticket = ticket :=
-  (actualReceipt ticket).sameTicket
+  receiptTicket (admit firstSource deletion).toList Artifact.gas sample (admission ticket) state initial chosenRun
 
 /-- In this command one input supplies both store operands and stays
 live across the store. Storing the same payload exercises both DUPs. -/
@@ -125,10 +133,10 @@ private def resumed : Term :=
 
 theorem sharedKeyValue :
     emit shared = some [.push0, .calldataload, .dup ⟨0, by decide⟩, .dup ⟨1, by decide⟩, .sstore,
-      .push0, .mstore, .push ⟨0, by decide⟩ 32, .push0, .ret] := rfl
+      .push0, .mstore, .push ⟨0, by decide⟩ 32, .push0, .ret] := by decide +kernel
 
 theorem writeThenRead :
-    path (calldata 1 0 0) resumed = some (24224, [1], 13, 1, 19) := rfl
+    path (calldata 1 0 0) resumed = some (24224, [1], 13, 1, 19) := by decide +kernel
 
 /-- Both arms return through a local handler. The right arm jumps over
 the first copy of the storage computation. -/
@@ -140,13 +148,13 @@ private def branched : Term :=
 private def third : Candidate tests baseline :=
   ⟨⟨branched, fun x a => baseline.property x a⟩, fun _ => rfl⟩
 
-private def expanded := [deletion, third].filterMap admit
+private def expanded := [deletion, third].filterMap (admit firstSource)
 
 /-- Force the larger, branching alternative to exercise its access proof. -/
 private def favorBranch (c : Artifact) := if 23 < c.bytes then 0 else 1
 
 theorem branchWins :
-    (Candidate.choose favorBranch expanded).winner.term.source.val = branched := rfl
+    (Candidate.choose favorBranch expanded).winner.term.source.val = branched := (rfl)
 
 theorem branchAccess (x : Input) (a : Admission x) (st : Nat → Nat) (ref : Refines x.whole st)
     {g slot : Nat} {m : Machine}
@@ -193,10 +201,10 @@ theorem sameWholeResults : SameFinal readFrame ∧ SameFinal flipRestore := by
   exact congrArg (fun cell => Sum.inr (37, cell)) eq
 
 theorem hiddenRead :
-    path sample.cd readFrame = some (48449, [37], 0, wordMod + 37, 19) := rfl
+    path sample.cd readFrame = some (48449, [37], 0, wordMod + 37, 19) := by decide +kernel
 
 theorem hiddenWrite :
-    path sample.cd flipRestore = some (90555, [37], 0, wordMod + 37, 19) := rfl
+    path sample.cd flipRestore = some (90555, [37], 0, wordMod + 37, 19) := by decide +kernel
 
 private def confined (d : Term) (ok : (emit d).isSome) : Prop :=
   let code := (emit d).get ok
@@ -213,15 +221,15 @@ private def unused : Candidate tests baseline :=
   ⟨⟨unusedJoin, fun x a => baseline.property x a⟩, fun _ => rfl⟩
 
 theorem unusedNoCost (cost : Artifact → Nat) :
-    (admit unused).map (fun c => cost c.term) = none := rfl
+    (admit firstSource unused).map (fun c => cost c.term) = none := (rfl)
 
 theorem unusedExcluded (cost : Artifact → Nat) :
-    (Candidate.choose cost ([unused, deletion].filterMap admit)).winner.term.source.val ≠
+    (Candidate.choose cost ([unused, deletion].filterMap (admit firstSource))).winner.term.source.val ≠
       unusedJoin := by
   intro h
-  have ok := ready (Candidate.choose cost ([unused, deletion].filterMap admit)).winner.term
+  have ok := ready (Candidate.choose cost ([unused, deletion].filterMap (admit firstSource))).winner.term
   rw [h] at ok
-  exact nomatch (show emit unusedJoin = none by rfl).symm.trans ok
+  exact nomatch (show emit unusedJoin = none by decide +kernel).symm.trans ok
 
 private def padded : Nat → Command L [T] [T,T,T]
   | 0 => body .here
@@ -236,9 +244,9 @@ private def far : Term :=
 private def overflow : Candidate tests baseline :=
   ⟨⟨far, fun x a => baseline.property x a⟩, fun _ => rfl⟩
 
-theorem widthRejected : (lower far).isSome = true ∧ admit overflow = none := ⟨rfl, rfl⟩
+theorem widthRejected : (lower far).isSome = true ∧ admit firstSource overflow = none := by decide +kernel
 
 theorem widthWidened :
-    ((lowerWith ⟨1, by decide⟩ far).bind (fun p => Typed.assemble p.fragment)).isSome = true := rfl
+    ((lowerWith ⟨1, by decide⟩ far).bind (fun p => Typed.assemble p.fragment)).isSome = true := by decide +kernel
 
 end Sonatina.Examples.Checks.Storage

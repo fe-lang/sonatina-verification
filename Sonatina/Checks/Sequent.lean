@@ -300,6 +300,14 @@ private def save : Consumer HeapSig Tag [Tag] [Key] :=
   .muTilde (.perform HeapEff.store (.pair .var (.right (.left .nil)) .var) (.left (.left .nil))
     (.drop (.cut (.inr .unit) .nil (.covar .here))))
 
+/-- Jumping to the local label sends the payload to the store and
+leaves the address in the handler's support. -/
+theorem resume (M : LawfulElgotModel HeapSig) (ρ : Env M.ValBase [Key, Tag]) :
+    let payload : Command HeapSig [Tag, Tag] [Tag] := .cut .var (.left .nil) (.covar .here)
+    M.Rel ((Command.join payload (.right (.left .nil)) save).eval M.toElgotModel ρ)
+      ((Command.cut .var (.right (.left .nil)) save).eval M.toElgotModel ρ) :=
+  Command.joinBeta M .var (.left .nil) (.right (.left .nil)) save ρ
+
 def nested : Command HeapSig [Tag] [Key, Tag, Key, Tag] :=
   .join (.join jump (.right (.left (.right .nil))) (.muTilde handler))
     (.left (.left (.right (.left .nil)))) save

@@ -19,15 +19,14 @@ a successful halt that exposes the final heap or the events preceding an error.
   frame rule at one call: the response has each condition that the key with the frame gives.
 - A heap that is a composition of `i ↦ v₁` and `j ↦ v₂` refutes `i = j`
   (`Heap.pointsToStarNe`).
-- A key with no cell in a part, before and after a call, has one cell in the two wholes with
-  one frame (`Heap.keptCell`), and a conjunction has no cell at a key where its two conditions
-  have no cell (`Heap.starFree`).
+- If the owned part excludes a key before and after a call and the frame stays fixed,
+  the whole heaps agree at that key (`Heap.keptCell`).
 - A write at `i` and a read at `j` commute in the congruence of the machine, for `i ≠ j`
   (`Heap.storeLoadCommute`). The separation of the two keys gives `i ≠ j`
   (`Heap.commuteOfStar`).
 
-The small axioms of the read and the write are of Reynolds, "Separation Logic: A Logic for
-Shared Mutable Data Structures", LICS 2002.
+The local lookup and mutation rules follow Reynolds, "Separation Logic: A Logic for
+Shared Mutable Data Structures", LICS 2002, §4.
 -/
 
 set_option autoImplicit false
@@ -321,18 +320,6 @@ theorem keptCell {p₁ p₁' rest whole whole' : Heap K V} (σ : PRSA.Sep p₁ r
     whole' k = whole k :=
   (frameCell σ' free').trans (frameCell σ free).symm
 
-/-- A conjunction has the cell of its right part at a key where its left condition has no
-cell. -/
-theorem starCell {A : Heap K V → Type w} {B : Heap K V → Type z} {p : Heap K V} (k : K)
-    (fa : ∀ {r : Heap K V}, A r → r k = none) (h : PRSA.Star A B p) : p k = h.right k :=
-  frameCell h.sep (fa h.px)
-
-/-- A conjunction has no cell at a key where its two conditions have no cell. -/
-theorem starFree {A : Heap K V → Type w} {B : Heap K V → Type z} {p : Heap K V} (k : K)
-    (fa : ∀ {r : Heap K V}, A r → r k = none) (fb : ∀ {r : Heap K V}, B r → r k = none)
-    (h : PRSA.Star A B p) : p k = none :=
-  (starCell k fa h).trans (fb h.qx)
-
 /-! ### A write and a read at two keys commute -/
 
 section Commute
@@ -348,27 +335,6 @@ abbrev afterLoad (k : V → Free (container K V) α) (c : Option V) (p : Heap K 
 abbrev afterStore (k : PUnit.{v + 1} → Free (container K V) α) (c : Option V) (p' : Heap K V) :
     Unit ⊕ (α × Heap K V) :=
   (Free.resume (E := Unit) k (storeOut c p')).run machine
-
-/-- The two orders of two reads have one run, by the two cells. -/
-theorem loadLoadAt (i j : K) (k : V → V → Free (container K V) α) (s : Heap K V) :
-    (ci cj : Option V) → s i = ci → s j = cj →
-      afterLoad (fun x => .request (.load j) fun u => k x u) ci s =
-        afterLoad (fun u => .request (.load i) fun x => k x u) cj s
-  | none, none, _, _ => rfl
-  | none, some _, ei, _ => by
-      change Sum.inl () = afterLoad (fun u => k u _) (s i) s
-      rw [ei]; rfl
-  | some _, none, _, ej => by
-      change afterLoad (fun u => k _ u) (s j) s = Sum.inl ()
-      rw [ej]; rfl
-  | some vi, some vj, ei, ej => by
-      change afterLoad (fun u => k vi u) (s j) s = afterLoad (fun x => k x vj) (s i) s
-      rw [ei, ej]; rfl
-
-/-- Any two reads commute unconditionally in the congruence of the machine. -/
-theorem loadLoadCommute (i j : K) :
-    (machine (K := K) (V := V)).congruence (α := α) |>.Commute (.load i) (.load j) :=
-  fun k s => loadLoadAt i j k s (s i) (s j) rfl rfl
 
 /-- The two orders of a write at `i` and a read at `j` have one run, by the two cells. -/
 theorem storeLoadAt (i j : K) (v : V) (ne : i ≠ j)

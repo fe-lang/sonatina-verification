@@ -6,15 +6,17 @@ Sonatina lowers [sequent terms](docs/architecture/sequents.md) to [typed EVM fra
 
 [Design brief](CHARTER.md#core-design-brief) · [Architecture](ARCHITECTURE.md) · [Sequent language](docs/architecture/sequents.md) · [Roadmap](ROADMAP.md) · [Run the examples](#run-the-proof-of-concept)
 
-## Why pursue a successor to the VSDG?
+## What can we learn from the VSDG?
 
-A programmer may already have found a good way to short-circuit a test or share work between branches. A Value State Dependence Graph (VSDG) exposes alternatives by leaving execution order open. As [Alan Lawrence points out](docs/vsdg-sequentialization.md#where-the-source-can-help), recovering the programmer’s original choice can then require an expensive search.
+A programmer may already have found a good way to short-circuit a test or share work between branches. A Value State Dependence Graph (VSDG) exposes alternatives by leaving execution order open. [Alan Lawrence](docs/vsdg-sequentialization.md#where-the-source-can-help) describes how to recover short circuits and why it can be worth recording the programmer’s choice.
 
 **Can we keep a good implementation available while searching for a better one?**
 
-1. The **frontend** translates the source into an [IR term](ARCHITECTURE.md#from-an-ir-term-to-a-verified-implementation) and establishes how it implements the source program.
+1. The planned **frontend** translates the source into an [IR term](ARCHITECTURE.md#from-an-ir-term-to-a-verified-implementation) and establishes how it implements the source program.
 2. The **optimizer** proposes rewrites. Each [`Candidate`](Sonatina/Core/Choice.lean) carries a proof that the replacement preserves the [specified observations](ARCHITECTURE.md#contextual-equivalence).
 3. The **backend** determines which candidates it can compile. The [sharing compiler](SonatinaExamples/Sharing.lean) retains each successful assembly and ranks those programs by target costs.
+
+The examples start with sequent terms. For the sharing comparison we supply all four terms by hand, starting from the fully duplicated one. Sonatina has no VSDG translation or automatic search for those sharing choices.
 
 The selector ([`Candidate.choose`](Sonatina/Core/Choice.lean)) proves that its choice minimizes cost among the original and the supplied alternatives. Whether retaining the frontend’s choices about order and sharing helps us find better code within a fixed search budget is [an open empirical question](ROADMAP.md#3-test-the-sequentialization-hypothesis).
 
@@ -91,7 +93,7 @@ open Sonatina Sonatina.Examples.Storage
 def demo (readKey : Nat) : Option (Nat × Nat × List Nat × Nat × Nat) := do
   let cd : CallData := ⟨0, 96, fun offset => if offset = 32 then readKey else 0⟩
   let initial := fun slot : Nat => if slot = 0 then 13 else if slot = 1 then 37 else 19
-  let code ← compileFor (admit deletion).toList Artifact.gas cd
+  let code ← compileFor (admit firstSource deletion).toList Artifact.gas cd
   let (gas, result) ← Machine.run cd code code.length (entry initial)
   let (words, final) ← result
   return ((encode code).length, gas, words, final 0, final 2)
@@ -101,13 +103,13 @@ def demo (readKey : Nat) : Option (Nat × Nat × List Nat × Nat × Nat) := do
 EOF
 ```
 
-The first run gives `some (17, 24233, [37], 0, 19)`. The program returns 37, clears slot 0 and leaves slot 2 at 19. It saves six bytes and 22,111 model gas ([`Storage.savings`](SonatinaExamples/Checks/Storage.lean)). The second call gives `none` because the read would observe the first write.
+The first run gives `some (17, 24233, [37], 0, 19)`. The program returns 37, clears slot 0 and leaves slot 2 at 19. It saves six bytes and reduces the local gas bound by 22,111 ([`Storage.savings`](SonatinaExamples/Checks/Storage.lean)). The second call gives `none` because the read would observe the first write.
 
 [`Storage.runSelected`](SonatinaExamples/Storage.lean) connects [Aberlé’s dependent specifications](docs/architecture/verification.md#how-is-a-request-verified) to the winning program’s execution. For admitted inputs and compatible storage, it preserves the caller’s receipt and excludes accesses to the retained frame at every step.
 
 ### Loops and rollback
 
-The [triangular sum](SonatinaExamples/Triangle.lean) carries a counter and accumulator on the stack. A nonzero second calldata word requests a revert. With counter 10 and guard 0, both programs return 55. Unrolling saves 60 model gas at a cost of 22 additional bytes. The [storage countdown](SonatinaExamples/StorageLoop.lean) makes the same unrolling choice, but both layouts pay for a jump after every write. See the [measured costs](ROADMAP.md#loops-and-rollback).
+The [triangular sum](SonatinaExamples/Triangle.lean) carries a counter and accumulator on the stack. A nonzero second calldata word requests a revert. With counter 10 and guard 0, both programs return 55. Unrolling saves 60 model gas at a cost of 22 additional bytes. The [storage countdown](SonatinaExamples/StorageLoop.lean) makes the same unrolling choice, but both layouts pay for a jump after every write. See the [gas estimates and their assumptions](ROADMAP.md#loops-and-rollback).
 
 Run `python3 scripts/check_evm_bytes.py` to exercise all four examples in an [independent bytecode interpreter](scripts/check_evm_bytes.py). It checks access sequences as well as outcomes. A write to the caller’s slot can disappear from the final state on rollback and still violate the [access contract](docs/architecture/verification.md#what-does-a-selected-storage-loop-certify). Refinement of serialized bytes against EVMLean remains open.
 
@@ -119,7 +121,7 @@ The [prototype audit](docs/notes/prototype-audit.md) gives checked counterexampl
 
 The [0.1.0 goal](ROADMAP.md#planned-compiler-milestones) is a Stele frontend using EquiVM as a source oracle and an EVM backend checked against EVMLean. Fe is a planned production frontend.
 
-Use `import Sonatina.Sequent` for the IR, `import Sonatina.Core` for general compiler operations and `import Backend.Evm` for the target model. Run `python3 scripts/verify.py` for the build, axiom audit, import checks and proof replay. See the [workspace guidelines](AGENTS.md) and [source and dependency references](CITATIONS.md).
+Use `import Sonatina.Sequent` for the IR, `import Sonatina.Core` for general compiler operations and `import Backend.Evm` for the target model. Run `python3 scripts/verify.py` for the build, axiom and import audits, single-pass kernel replay, bytecode sweeps and stack probes. See the [workspace guidelines](AGENTS.md) and [source and dependency references](CITATIONS.md).
 
 ## Acknowledgments and LLM disclosure
 

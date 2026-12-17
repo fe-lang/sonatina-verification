@@ -129,14 +129,8 @@ mutual
   termination_by structural h
 end
 
-def Consumer.Verify.mapSpec (h : Consumer.Verify ops r Q k ρ x t) (m : r.Map r') :
-    Consumer.Verify ops r' Q k ρ x t := h.transport m (fun _ => id)
-
 def Command.Verify.mapSpec (h : Command.Verify ops r Q d ρ t) (m : r.Map r') :
     Command.Verify ops r' Q d ρ t := h.transport m (fun _ => id)
-
-def Consumer.Verify.mapQ (h : Consumer.Verify ops r Q k ρ x t) (f : ∀ o, Q o → Q' o) :
-    Consumer.Verify ops r Q' k ρ x t := h.transport (DepPoly.Map.id r) f
 
 def Command.Verify.mapQ (h : Command.Verify ops r Q d ρ t) (f : ∀ o, Q o → Q' o) :
     Command.Verify ops r Q' d ρ t := h.transport (DepPoly.Map.id r) f
@@ -265,11 +259,6 @@ mutual
         (step a z.1 z.2.2).frameTo z.2.1 f (frameStep Inv give)
   termination_by structural h
 end
-
-def Consumer.Verify.frame (h : Consumer.Verify ops r Q k ρ x t)
-    {frame whole : R} (σ : PRSA.Sep t frame whole) (f : F frame) :
-    Consumer.Verify ops (r.frame F) (Framed Q frame) k ρ x whole :=
-  h.frameTo σ f (fun _ => id)
 
 /-- Install the caller frame at each request, local exit and back edge. -/
 def Command.Verify.frame (h : Command.Verify ops r Q d ρ t)

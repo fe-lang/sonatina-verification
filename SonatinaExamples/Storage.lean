@@ -49,19 +49,25 @@ theorem encodedBytes (a : Artifact) : (encode a.code).length = a.bytes := by
   obtain ⟨p, _, asm, size, _⟩ := a.valid
   exact (assemble_length (f := p.fragment) asm).trans size
 
-def first : Artifact := ((prepare baseline).get (by rfl)).val
+private def prepared := (prepare baseline).get (by decide +kernel)
+
+def first : Artifact := prepared.val
+
+theorem firstSource : first.source = baseline := by
+  unfold first
+  exact prepared.property
 
 abbrev Eligible := Candidate (tests.pull Artifact.source) first
 
 /-- Neither failed lowering nor a failed assembly supplies a candidate. -/
-def admit (c : Candidate tests baseline) : Option Eligible := do
+def admit {base : Artifact} {d : Program} (h : base.source = d) (c : Candidate tests d) :
+    Option (Candidate (tests.pull Artifact.source) base) := do
   let a ← prepare c.term
-  return ⟨a.val, by
-    change Contextual.Equivalent tests baseline a.val.source
-    rw [a.property]
-    exact c.correct⟩
+  return ⟨a.val, fun t =>
+    (congrArg (tests.observe t) h).trans ((c.correct t).trans
+      (congrArg (tests.observe t) a.property.symm))⟩
 
-def select (cost : Artifact → Nat) := Candidate.choose cost (admit deletion).toList
+def select (cost : Artifact → Nat) := Candidate.choose cost (admit firstSource deletion).toList
 
 variable (pool : List Eligible) (cost : Artifact → Nat)
 
@@ -91,7 +97,8 @@ theorem rejects (cd : CallData) (bad : i cd = j cd ∨ i cd ≠ k cd) :
     exact (bad.elim away (fun ne => ne same)).elim
 
 /-- Forget layout without losing the certificate for the selected term. -/
-def source (c : Eligible) : Candidate tests baseline := ⟨c.term.source, c.correct⟩
+def source (c : Eligible) : Candidate tests baseline :=
+  ⟨c.term.source, fun t => (congrArg (tests.observe t) firstSource.symm).trans (c.correct t)⟩
 
 abbrev entry (st : Nat → Nat) : Machine := ⟨0, [], [], 0, st⟩
 
@@ -144,18 +151,29 @@ theorem selectedAccess (x : Input) (a : Admission x)
   obtain ⟨_, _, _, _, run, _⟩ := executes (Candidate.choose cost pool).winner x a st ref
   exact run.atReach path access
 
+private theorem terminalWord (x : Input) (a : Admission x)
+    (st : Nat → Nat) (ref : Refines x.whole st) {g z : Nat} {st' : Nat → Nat}
+    (endRun : Machine.Ends x.cd (compile pool cost) (entry st) g (some ([z], st'))) :
+    (success (source (Candidate.choose cost pool).winner) x a).val.1.get = z := by
+  obtain ⟨_, _, _, _, run, _⟩ := executes (Candidate.choose cost pool).winner x a st ref
+  have same := Option.some.inj (run.toEnds.det endRun).2
+  exact (List.cons.inj (congrArg Prod.fst same)).1
+
 /-- A terminal machine witness identifies the receipt's index. Only equality
 of the actual returned word can transport the proof-relevant ticket. -/
 def receipt (x : Input) (a : Admission x)
     (st : Nat → Nat) (ref : Refines x.whole st) {g z : Nat} {st' : Nat → Nat}
     (endRun : Machine.Ends x.cd (compile pool cost) (entry st) g (some ([z], st'))) :
     Receipt a z :=
-  let c := (Candidate.choose cost pool).winner
-  let h : (success (source c) x a).val.1.get = z := by
-    obtain ⟨_, _, _, _, run, _⟩ := executes c x a st ref
-    have same := Option.some.inj (run.toEnds.det endRun).2
-    exact (List.cons.inj (congrArg Prod.fst same)).1
-  h ▸ winning (source c) x a
+  terminalWord pool cost x a st ref endRun ▸ winning (source (Candidate.choose cost pool).winner) x a
+
+theorem receiptTicket (x : Input) (a : Admission x)
+    (st : Nat → Nat) (ref : Refines x.whole st) {g z : Nat} {st' : Nat → Nat}
+    (endRun : Machine.Ends x.cd (compile pool cost) (entry st) g (some ([z], st'))) :
+    (receipt pool cost x a st ref endRun).ticket = a.ticket := by
+  have h := terminalWord pool cost x a st ref endRun
+  subst z
+  exact winningTicket _ x a
 
 /-- Every ranking executes its selected assembly under the same admission.
 Owned slots agree as words and all unowned slots are preserved literally.
@@ -185,6 +203,6 @@ theorem runSelected (x : Input) (a : Admission x)
   rw [returned] at path
   exact ⟨⟨selectedProof pool cost x a⟩, accepts pool cost x a, path.toConfined,
     g, st', whole', bound, localRef, wholeRef, wholeRun, wrote, kept, path,
-    (receipt pool cost x a st ref path.toEnds).sameTicket⟩
+    receiptTicket pool cost x a st ref path.toEnds⟩
 
 end Sonatina.Examples.Storage

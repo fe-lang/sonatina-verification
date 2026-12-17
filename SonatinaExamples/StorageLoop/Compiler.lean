@@ -32,7 +32,7 @@ def framing : Lower.Framing runtime Bad where
   rejoin := Storage.framing.rejoin
 
 private theorem prevWord (x : Nat) :
-    prev x = wrap256 (wrap256 x + wordMod - 1) := by
+    prev x = wrap256 (wordMod + wrap256 x - 1) := by
   have bound : wrap256 x < wordMod := Nat.mod_lt _ (by decide : 0 < wordMod)
   unfold prev
   generalize wrap256 x = n at *

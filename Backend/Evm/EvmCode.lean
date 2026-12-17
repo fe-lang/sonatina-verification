@@ -11,8 +11,12 @@ its value after it, the most significant byte first.
 opcode whose first byte is at the position `a`. A jump goes to a position, and the positions
 of the `JUMPDEST` opcodes are its valid targets.
 
-Reference: Wood, "Ethereum: A Secure Decentralised Generalised Transaction Ledger" (the
-Ethereum Yellow Paper), Appendix H.2 (the instruction set).
+`decode_encode` recovers the tag and truncated immediate at every instruction
+boundary. `jumpTarget_iff_scan` relates opcode targets to a scan over the bytes.
+
+The emitted subset requires Shanghai for `PUSH0`. See Wood, *Ethereum Yellow Paper*,
+Shanghai edition `efc5f9a` (2025-02-04), §9.4.3 and Appendix H.2. The refinement
+target is the Cancun semantics of EVMLean pinned in CITATIONS.md.
 -/
 
 set_option autoImplicit false
@@ -201,14 +205,16 @@ private theorem encodeAux (code rest : List Opcode) :
     rw [ih, ih]
     rfl
 
+private theorem beBytesAux_append (w v : Nat) (acc bs : List UInt8) :
+    beBytesAux w v (acc ++ bs) = beBytesAux w v acc ++ bs := by
+  induction w generalizing v acc with
+  | zero => rfl
+  | succ w ih => exact ih _ (_ :: acc)
+
 theorem encode_cons (o : Opcode) (code : List Opcode) :
-    encode (o :: code) = o.bytes ++ encode code := by
-  have extend (w v : Nat) (acc : List UInt8) :
-      beBytesAux w v (acc ++ encode code) = beBytesAux w v acc ++ encode code := by
-    induction w generalizing v acc with
-    | zero => rfl
-    | succ w ih => exact ih _ (_ :: acc)
-  exact (encodeAux code [o]).trans (congrArg (List.cons o.byte) (extend o.width o.value []))
+    encode (o :: code) = o.bytes ++ encode code :=
+  (encodeAux code [o]).trans
+    (congrArg (List.cons o.byte) (beBytesAux_append o.width o.value [] (encode code)))
 
 /-- The bytes of a program as a byte array: the code of an account of the EVM. -/
 def codeBytes (code : List Opcode) : ByteArray := ⟨(encode code).toArray⟩
@@ -416,5 +422,246 @@ theorem jumpTarget_spec {code : List Opcode} {a k : Nat} (h : jumpTarget code a 
         cases h
         exact ⟨(indexAt_spec code a _ hi).1, hj⟩
       · cases h
+
+/-! ## Decoding an immediate
+
+The division and remainder recursors subtract the same divisor at each step.
+Using them together keeps the round trip axiom-free. -/
+
+private theorem divMod (n d : Nat) (hd : 0 < d) : n = d * (n / d) + n % d := by
+  have go (fuel x : Nat) (h : x < fuel) :
+      x = d * Nat.div.go d hd fuel x h + Nat.modCore.go d hd fuel x h := by
+    induction fuel generalizing x with
+    | zero => exact (Nat.not_lt_zero _ h).elim
+    | succ fuel ih =>
+      rw [Nat.div.go, Nat.modCore.go]
+      by_cases le : d ≤ x
+      · rw [dif_pos le, dif_pos le, Nat.mul_succ, Nat.add_right_comm, ← ih]
+        obtain ⟨k, rfl⟩ := Nat.le.dest le
+        rw [cancelSize, Nat.add_comm]
+      · rw [dif_neg le, dif_neg le, Nat.mul_zero, Nat.zero_add]
+  change n = d * Nat.div n d + n % d
+  unfold Nat.div
+  rw [dif_pos hd]
+  cases n with
+  | zero =>
+    rw [Nat.div.go, dif_neg (Nat.not_le_of_lt hd), Nat.mul_zero, Nat.zero_add]
+    rfl
+  | succ n =>
+    change _ = _ + if d ≤ n + 1 then Nat.modCore (n + 1) d else n + 1
+    by_cases h : d ≤ n + 1
+    · rw [if_pos h]
+      unfold Nat.modCore
+      rw [dif_pos hd]
+      exact go _ _ _
+    · rw [if_neg h, Nat.div.go, dif_neg h, Nat.mul_zero, Nat.zero_add]
+
+private theorem mulAssoc (x y z : Nat) : x * y * z = x * (y * z) := by
+  induction z with
+  | zero => rfl
+  | succ z ih => rw [Nat.mul_succ, Nat.mul_succ y, Nat.mul_add, ih]
+
+/-- Truncating to `a * b` preserves the low digit in base `a` and truncates
+the quotient to `b`. For PUSH, `a` is 256 and `b` counts the remaining values. -/
+private theorem modMul (v a b : Nat) (ha : 0 < a) (hb : 0 < b) :
+    v % (a * b) = v % a + a * (v / a % b) := by
+  have small : v % a + a * (v / a % b) < a * b :=
+    Nat.lt_of_lt_of_le (Nat.add_lt_add_right (Nat.mod_lt _ ha) _)
+      (Nat.le_trans (Nat.le_of_eq (by rw [Nat.mul_succ, Nat.add_comm]))
+        (Nat.mul_le_mul_left a (Nat.mod_lt _ hb)))
+  have eq : v = a * b * (v / a / b) + (v % a + a * (v / a % b)) := by
+    rw [mulAssoc, Nat.add_comm (v % a), ← Nat.add_assoc, ← Nat.mul_add,
+        ← divMod _ _ hb, ← divMod _ _ ha]
+  have unique {d x y i j : Nat} (hx : x < d) (hy : y < d) (he : d * i + x = d * j + y) : x = y := by
+    have lt {m n r s : Nat} (hr : r < d) (h : m < n) : d * m + r < d * n + s :=
+      Nat.lt_of_lt_of_le (Nat.add_lt_add_left hr _) (Nat.le_trans (Nat.mul_le_mul_left d h)
+        (Nat.le_add_right _ _))
+    rcases Nat.lt_trichotomy i j with h | rfl | h
+    · exact (Nat.ne_of_lt (lt hx h) he).elim
+    · exact (cancelSize _ _).symm.trans ((congrArg (· - d * i) he).trans (cancelSize _ _))
+    · exact (Nat.ne_of_lt (lt hy h) he.symm).elim
+  exact unique (Nat.mod_lt _ (Nat.mul_pos ha hb)) small
+    ((divMod _ _ (Nat.mul_pos ha hb)).symm.trans eq)
+
+/-- PUSH1 through PUSH32 carry the following 1 through 32 bytes. -/
+def immWidth (b : UInt8) : Nat :=
+  if 0x60 ≤ b.toNat ∧ b.toNat ≤ 0x7f then b.toNat - 0x5f else 0
+
+private theorem immWidth_byte (o : Opcode) : immWidth o.byte = o.width := by
+  cases o with
+  | push w _ =>
+    exact (show ∀ i : Fin 32, immWidth (UInt8.ofNat (0x60 + i.val)) = i.val + 1 by decide +kernel) w
+  | dup n => exact (show ∀ i : Fin 16, immWidth (UInt8.ofNat (0x80 + i.val)) = 0 by decide +kernel) n
+  | swap n => exact (show ∀ i : Fin 16, immWidth (UInt8.ofNat (0x90 + i.val)) = 0 by decide +kernel) n
+  | _ => rfl
+
+/-- Big-endian immediate, with missing trailing bytes read as zeros. -/
+private def readBE : Nat → List UInt8 → Nat
+  | 0, _ => 0
+  | _ + 1, [] => 0
+  | n + 1, b :: bs => b.toNat * 256 ^ n + readBE n bs
+
+/-- Fetch a tag and its immediate at a byte position. This operation does
+not check instruction boundaries. A jump target needs that additional check. -/
+def decodeAt (bytes : List UInt8) (pc : Nat) : Option (UInt8 × Nat) :=
+  match bytes.drop pc with
+  | [] => none
+  | b :: rest => some (b, readBE (immWidth b) rest)
+
+private theorem readBE_aux (w v n : Nat) (acc : List UInt8) :
+    readBE (w + n) (beBytesAux w v acc) = (v % 256 ^ w) * 256 ^ n + readBE n acc := by
+  induction w generalizing v n acc with
+  | zero => rw [Nat.zero_add, beBytesAux, Nat.pow_zero, Nat.mod_one, Nat.zero_mul, Nat.zero_add]
+  | succ w ih =>
+    have byte (x : Nat) (h : x < 256) : (UInt8.ofNat x).toNat = x := by
+      cases x with
+      | zero => rfl
+      | succ x =>
+        change (if 256 ≤ x + 1 then Nat.modCore (x + 1) 256 else x + 1) = x + 1
+        exact if_neg (Nat.not_le_of_lt h)
+    have digit : v % 256 ^ (w + 1) = v % 256 + 256 * (v / 256 % 256 ^ w) := by
+      rw [Nat.pow_succ', modMul v _ _ (by decide) (Nat.pow_pos (by decide))]
+    rw [Nat.succ_add, ← Nat.add_succ, beBytesAux, ih, readBE, byte _ (Nat.mod_lt _ (by decide)),
+        digit, Nat.pow_succ, Nat.mul_comm (_ + _) (256 ^ n), Nat.mul_add, ← Nat.add_assoc,
+        Nat.mul_comm (256 ^ n) (v % 256), Nat.add_comm (_ * (256 ^ n * 256)),
+        ← mulAssoc (256 ^ n) 256, Nat.mul_comm (256 ^ n * 256)]
+
+/-- At each opcode boundary the decoder recovers the tag and the immediate
+truncated to the declared width, independently of the following program. -/
+theorem decode_encode (code : List Opcode) (k : Nat) (o : Opcode) (h : nth? code k = some o) :
+    decodeAt (encode code) (offset code k) = some (o.byte, o.value % 256 ^ o.width) := by
+  unfold decodeAt
+  rw [drop_offset_encode code k o h, Opcode.bytes, List.cons_append]
+  dsimp only
+  rw [immWidth_byte, beBytes, ← beBytesAux_append]
+  erw [readBE_aux o.width o.value 0]
+  rw [Nat.pow_zero, Nat.mul_one]
+  rfl
+
+/-! ## Valid jump destinations -/
+
+private def scanAux : List UInt8 → Nat → Nat → List Nat → List Nat
+  | [], _, _, acc => acc.reverse
+  | _ :: rest, skip + 1, pos, acc => scanAux rest skip (pos + 1) acc
+  | b :: rest, 0, pos, acc =>
+    scanAux rest (immWidth b) (pos + 1) (if b = 0x5b then pos :: acc else acc)
+
+/-- Byte-level jump analysis. At `pos`, `skip` bytes remain in the current
+PUSH. The scan ignores them, even if they contain the tag 0x5b. -/
+def scan (bytes : List UInt8) (skip pos : Nat) : List Nat := scanAux bytes skip pos []
+
+private def destsAux : List Opcode → Nat → List Nat → List Nat
+  | [], _, acc => acc.reverse
+  | op :: code, pos, acc =>
+    destsAux code (pos + op.size) (if op = .jumpdest then pos :: acc else acc)
+
+/-- Byte positions of JUMPDEST instructions in a program starting at `pos`. -/
+def dests (code : List Opcode) (pos : Nat) : List Nat := destsAux code pos []
+
+private theorem dests_cons (o : Opcode) (code : List Opcode) (pos : Nat) :
+    dests (o :: code) pos = if o = .jumpdest then pos :: dests code (pos + o.size)
+      else dests code (pos + o.size) := by
+  have extra (p : Nat) (xs : List Nat) :
+      destsAux code p (xs ++ [pos]) = pos :: destsAux code p xs := by
+    induction code generalizing p xs with
+    | nil =>
+      have rev (ys : List Nat) : (xs ++ [pos]).reverseAux ys = pos :: xs.reverseAux ys := by
+        induction xs generalizing ys with
+        | nil => rfl
+        | cons _ _ ih => exact ih _
+      exact rev []
+    | cons op code ih =>
+      rw [destsAux, destsAux]
+      split
+      · exact ih _ (p :: xs)
+      · exact ih _ xs
+  unfold dests
+  rw [destsAux]
+  split
+  · exact extra _ []
+  · rfl
+
+private theorem byte_jumpdest (o : Opcode) : o.byte = 0x5b ↔ o = .jumpdest := by
+  cases o with
+  | push w _ =>
+    exact ⟨fun h => absurd h ((show ∀ i : Fin 32, UInt8.ofNat (0x60 + i.val) ≠ 0x5b
+      by decide +kernel) w), fun h => by cases h⟩
+  | dup n =>
+    exact ⟨fun h => absurd h ((show ∀ i : Fin 16, UInt8.ofNat (0x80 + i.val) ≠ 0x5b
+      by decide +kernel) n), fun h => by cases h⟩
+  | swap n =>
+    exact ⟨fun h => absurd h ((show ∀ i : Fin 16, UInt8.ofNat (0x90 + i.val) ≠ 0x5b
+      by decide +kernel) n), fun h => by cases h⟩
+  | jumpdest => exact ⟨fun _ => rfl, fun _ => rfl⟩
+  | _ => exact ⟨fun h => absurd h (by decide), fun h => by cases h⟩
+
+/-- The scan and the opcode layout enumerate exactly the same destinations. -/
+theorem scan_encode (code : List Opcode) (pos : Nat) :
+    scan (encode code) 0 pos = dests code pos := by
+  have skip (xs ys : List UInt8) (pos : Nat) (acc : List Nat) :
+      scanAux (xs ++ ys) xs.length pos acc = scanAux ys 0 (pos + xs.length) acc := by
+    induction xs generalizing pos with
+    | nil => rfl
+    | cons b xs ih =>
+      rw [List.cons_append, List.length_cons, scanAux, ih, Nat.add_right_comm, Nat.add_assoc]
+  unfold scan dests
+  generalize ([] : List Nat) = acc
+  induction code generalizing pos acc with
+  | nil => rfl
+  | cons o code ih =>
+    have sk := skip (beBytes o.width o.value) (encode code) (pos + 1)
+    rw [length_beBytes] at sk
+    rw [encode_cons, Opcode.bytes, List.cons_append, scanAux, destsAux, immWidth_byte,
+        sk, ih, Nat.add_right_comm pos 1, Nat.add_assoc, Opcode.size]
+    by_cases h : o = .jumpdest
+    · rw [if_pos h, if_pos ((byte_jumpdest o).mpr h)]
+    · rw [if_neg h, if_neg (fun hb => h ((byte_jumpdest o).mp hb))]
+
+private theorem dests_spec (code : List Opcode) (pos a : Nat) :
+    a ∈ dests code pos ↔ ∃ k, nth? code k = some .jumpdest ∧ pos + offset code k = a := by
+  induction code generalizing pos with
+  | nil => exact ⟨fun h => (by cases h), fun ⟨_, h, _⟩ => by cases h⟩
+  | cons o code ih =>
+    rw [dests_cons]
+    constructor
+    · intro h
+      have next (hn : a ∈ dests code (pos + o.size)) :
+          ∃ k, nth? (o :: code) k = some .jumpdest ∧ pos + offset (o :: code) k = a := by
+        obtain ⟨k, hk, ha⟩ := (ih _).mp hn
+        exact ⟨k + 1, hk, by rw [offset_cons_succ, ← Nat.add_assoc, ha]⟩
+      by_cases ho : o = .jumpdest
+      · rw [if_pos ho] at h
+        cases h with
+        | head => exact ⟨0, congrArg some ho, rfl⟩
+        | tail _ ht => exact next ht
+      · rw [if_neg ho] at h
+        exact next h
+    · rintro ⟨k, hk, ha⟩
+      cases k with
+      | zero =>
+        have ho : o = .jumpdest := Option.some.inj hk
+        rw [if_pos ho, ← ha, offset_zero, Nat.add_zero]
+        exact .head _
+      | succ k =>
+        rw [offset_cons_succ, ← Nat.add_assoc] at ha
+        have hn := (ih _).mpr ⟨k, hk, ha⟩
+        split
+        · exact .tail _ hn
+        · exact hn
+
+/-- Exactly the destinations reported by the scan are valid opcode jumps. -/
+theorem jumpTarget_iff_scan (code : List Opcode) (a : Nat) :
+    (∃ k, jumpTarget code a = some k) ↔ a ∈ scan (encode code) 0 0 := by
+  rw [scan_encode]
+  apply Iff.trans _ (dests_spec code 0 a).symm
+  constructor
+  · rintro ⟨k, h⟩
+    obtain ⟨hoff, hd⟩ := jumpTarget_spec h
+    exact ⟨k, hd, (Nat.zero_add _).trans hoff⟩
+  · rintro ⟨k, hd, hoff⟩
+    rw [Nat.zero_add] at hoff
+    refine ⟨k, ?_⟩
+    rw [jumpTarget, ← hoff, indexAt_offset code k _ hd]
+    exact if_pos hd
 
 end Sonatina

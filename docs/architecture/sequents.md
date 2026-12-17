@@ -33,6 +33,8 @@ For a fixed signature L each judgment is a predicate ([`Pred`](../../Sonatina/Se
 | [`Consumer`](../../Sonatina/Sequent.lean) `L A Δ Γ` | Accept an A and continue with Γ available and exits Δ. |
 | [`Command`](../../Sonatina/Sequent.lean) `L Δ Γ` | Use Γ. On return, select one occurrence in Δ and deliver a value of its type. |
 
+[Schuster et al., §2.1, Figs. 1–2](#sources) supply the three judgments. Sonatina restricts producers to pure data and operations. It omits μ-abstraction as a value, general data and codata declarations, `cocase`, destructors and consumer arguments. Exits are static occurrences. A `join` binds one local destination. There are no first-class continuations, named labels with `jump`, top-level procedure calls or `new`/`invoke` instructions. Substitution operates on terms outside the grammar.
+
 The formation rules below omit L and write `∗` for proof-relevant separating conjunction over inputs. Its [cover](#how-a-split-routes-occurrences) implements co-de Bruijn binding. Exits are additive. Each control path can select a destination from the same Δ.
 
 ```text
@@ -251,7 +253,7 @@ $$
 \mathrm{eval}_M(d[s],\rho).
 $$
 
-[`Command.reduceSound`](../../Sonatina/Sequent.lean) compares the original behavior with evaluation on `d.reduce.thin.select ρ` for every exit interface, including an effectful command returning through its second exit ([`Regions.reduceEffect`](../../Sonatina/Checks/Sequent.lean)). For the opening example Lean checks both input orders ([`Exchange.once`](../../Sonatina/Checks/Sequent.lean), [`Exchange.twice`](../../Sonatina/Checks/Sequent.lean)) and refutes a wrong one ([`Exchange.wrongOrder`](../../Sonatina/Checks/Sequent.lean)). Given pure, acyclic endpoints, [`Command.reduceVerified`](../../Sonatina/Sequent/Rel.lean) uses equality of the exact returned exit and payload to transport the dependent postcondition at each admission.
+[`Command.reduceSound`](../../Sonatina/Sequent.lean) compares the original behavior with evaluation on `d.reduce.thin.select ρ` for every exit interface in a lawful Elgot model. Separately, [`Regions.reduceEffect`](../../Sonatina/Checks/Sequent.lean) computes the second exit and final state of a reduced command using [`Command.evalAcyclic`](../../Sonatina/Sequent.lean) in a state model without iteration. For the opening example Lean checks both input orders ([`Exchange.once`](../../Sonatina/Checks/Sequent.lean), [`Exchange.twice`](../../Sonatina/Checks/Sequent.lean)) and refutes a wrong one ([`Exchange.wrongOrder`](../../Sonatina/Checks/Sequent.lean)). Given pure, acyclic endpoints, [`Command.reduceVerified`](../../Sonatina/Sequent/Rel.lean) uses equality of the exact returned exit and payload to transport the dependent postcondition at each admission.
 
 ## Rewriting joins
 
@@ -264,7 +266,7 @@ join ⟨p | case l r⟩ k     ≈ ⟨p | case (follow l k) (follow r k)⟩
 join (join d k₁) k₂       ≈ join (route d pack) (cascade k₁ k₂)
 ```
 
-- [`Command.joinBeta`](../../Sonatina/Sequent.lean) feeds p directly to k using their original cover.
+- [`Command.joinBeta`](../../Sonatina/Sequent.lean) feeds p directly to k using their original cover ([`Join.resume`](../../Sonatina/Checks/Sequent.lean)).
 - [`Command.joinBypass`](../../Sonatina/Sequent.lean) removes a skipped handler. [`Cover.thinLeft`](../../Sonatina/Binding.lean) retains just the body’s inputs, including any shared with the skipped handler ([`Regions.bypass`](../../Sonatina/Checks/Sequent.lean)).
 - [`Command.joinCase`](../../Sonatina/Sequent.lean) distributes k to both alternatives. [`Consumer.follow`](../../Sonatina/Sequent.lean) binds the head exit of each arm. [`distributeHandler`](../../Sonatina/Checks/Sequent.lean) checks an asymmetric case in which only one arm shares an input with k. For equal arm supports with the same routing, [`Command.factorJoin`](../../Sonatina/Sequent.lean) constructs the cover for one shared handler.
 
@@ -325,7 +327,7 @@ The following constraints guide future extensions.
 ## Sources
 
 - Jad Ghalayini and Neel Krishnaswami, [*The Denotational Semantics of SSA*](https://arxiv.org/pdf/2411.09347v2#page=35), arXiv:2411.09347v2 (2024), §5.1 Definitions 5.5–5.6 and Proposition 5.7, §6.1 on state and §6.2 on traces.
-- Conor McBride, [*Everybody’s Got To Be Somewhere*](https://arxiv.org/pdf/1807.04085#page=8), MSFP 2018, §§5–6, pp. 60–61 on covers, coproducts of thinnings and relevant pairing.
+- Conor McBride, [*Everybody’s Got To Be Somewhere*](https://arxiv.org/pdf/1807.04085v1#page=6), MSFP 2018, §5 pp. 58–59 on terms with thinnings and §6 pp. 60–61 on covers, coproducts and relevant pairing.
 - A. J. Rouvoet, [*Correct by Construction Language Implementations*](https://doi.org/10.4233/uuid:f0312839-3444-41ee-9313-b07b21b59c11), TU Delft dissertation (2021), §4.2 pp. 72–74, §4.4 pp. 79–80 and §4.5 pp. 82–86 on co-de Bruijn syntax, predicates and environment splitting.
 - Schuster, Müller, Ostermann and Brachthäuser, [*Compiling Classical Sequent Calculus to Stock Hardware: The Duality of Compilation*](https://pl.cs.uni-tuebingen.de/publications/schuster25compiling.pdf#page=6), OOPSLA 2025, extended report §2.1 Figs. 1–2 and §§2.2.1–2.2.2 on judgments, case contexts and principal cuts.
 - Mario Román and Pawel Sobociński, [*String Diagrams for Premonoidal Categories*](https://doi.org/10.46298/LMCS-21(2:9)2025), LMCS 21(2), 2025, Definitions 3.1 and 3.7–3.8. Sonatina adapts the two families of generators with common objects, encoding arities by types and sequencing requests by continuations.

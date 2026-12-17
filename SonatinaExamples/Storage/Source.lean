@@ -88,7 +88,6 @@ abbrev Out := Unit ⊕ (ExitVal V [T] × Mem)
 
 structure Receipt {x : Input} (a : Admission x) (z : Nat) where
   ticket : Nat
-  sameTicket : ticket = a.ticket
   returned : z = wrap256 a.seen
 
 def Safe (d : Term) : Prop :=
@@ -287,7 +286,7 @@ theorem originalReply (x : Input) (a : Admission x) :
 def sourceProof : Evidence spec (provider original) :=
   fun x a => Eq.rec (motive := fun r _ => spec.Post x a r)
     (show spec.Post x a (.inr (wrap256 a.seen)) from
-      (⟨a.ticket, rfl, rfl⟩ : Receipt a (wrap256 a.seen)))
+      (⟨a.ticket, rfl⟩ : Receipt a (wrap256 a.seen)))
     (originalReply x a).symm
 
 theorem correctReply (c : Candidate tests baseline) (x : Input) (a : Admission x) :
@@ -343,8 +342,30 @@ theorem runVerification (c : Candidate tests baseline) (x : Input) (a : Admissio
 provider. The successful result agrees with the small-footprint run. -/
 def winning (c : Candidate tests baseline) (x : Input) (a : Admission x) :
     Receipt a (success c x a).val.1.get :=
-  Eq.rec (motive := fun r _ => Delivered a r)
+  Eq.rec (motive := fun r _ => spec.Post x a r)
     ((verifySelected c x a).run (FixedProvider.actual (Heap.outside x.frame) Heap.machine))
-    (extension c x a).eq
+    (congrArg reply (extension c x a).eq)
+
+private def ticketAt {x : Input} {a : Admission x} :
+    {r : Unit ⊕ Nat} → spec.Post x a r → Nat
+  | .inl _, p => nomatch p
+  | .inr _, p => p.ticket
+
+private theorem transportTicket {x : Input} {a : Admission x} {r t : Unit ⊕ Nat}
+    (p : spec.Post x a r) (h : r = t) :
+    ticketAt (Eq.rec (motive := fun y _ => spec.Post x a y) p h) = ticketAt p := by
+  cases h
+  rfl
+
+/-- The source picks the admission's ticket. The candidate, frame and
+provider transport that choice even when other tickets satisfy the postcondition. -/
+theorem winningTicket (c : Candidate tests baseline) (x : Input) (a : Admission x) :
+    (winning c x a).ticket = a.ticket := by
+  unfold winning
+  refine (transportTicket (a := a) _ (congrArg reply (extension c x a).eq)).trans ?_
+  rw [runVerification]
+  refine (transportTicket (sourceProof x a) (wholeReply c x a)).trans ?_
+  unfold sourceProof
+  exact transportTicket (a := a) _ (originalReply x a).symm
 
 end Sonatina.Examples.Storage

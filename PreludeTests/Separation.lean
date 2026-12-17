@@ -95,6 +95,13 @@ theorem currySplit {c : A} (s : Star P Q c) :
     PRSA.DWand.curry (Q := fun _ => Q) (D := fun t z => Sep z.left z.right t)
       (fun _ z => z.sep) s.px s.sep s.qx = s.sep := rfl
 
+theorem recoverSplit {a b c : A} (p : P a) (σ : Sep a b c) (q : Q b) :
+    PRSA.DWand.curry (Q := fun _ => Q) (D := fun t z => Sep z.left z.right t)
+      (PRSA.DWand.uncurry (Q := fun _ => Q) (D := fun t z => Sep z.left z.right t)
+        (fun {_} _ {_ _} s _ => s)) p σ q = σ :=
+  PRSA.DWand.curryUncurry (Q := fun _ => Q) (D := fun t z => Sep z.left z.right t)
+    (fun {_} _ {_ _} s _ => s) p σ q
+
 end Dependent
 
 theorem empUnitLaw (v : Nat) {c : Option Nat} (h : PLift (c = some v)) :
@@ -882,9 +889,6 @@ theorem execEqRunReadTwice (s : Nat) :
 /-- info: 'PreludeTests.Separation.highErrFramedMissingRefutes' does not depend on any axioms -/
 #guard_msgs in #print axioms highErrFramedMissingRefutes
 
-/-- info: 'Prelude.Container.Impl.runId' does not depend on any axioms -/
-#guard_msgs in #print axioms Container.Impl.runId
-
 /-- info: 'Prelude.Container.Evidence.map' does not depend on any axioms -/
 #guard_msgs in #print axioms Container.Evidence.map
 
@@ -893,8 +897,5 @@ theorem execEqRunReadTwice (s : Nat) :
 
 /-- info: 'Prelude.Container.Machine.congruenceOn_rel' does not depend on any axioms -/
 #guard_msgs in #print axioms Container.Machine.congruenceOn_rel
-
-/-- info: 'Prelude.Container.Free.Congruence.Central.commute' does not depend on any axioms -/
-#guard_msgs in #print axioms Container.Free.Congruence.Central.commute
 
 end PreludeTests.Separation

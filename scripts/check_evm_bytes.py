@@ -4,6 +4,7 @@
 import json
 import random
 import subprocess
+import sys
 from pathlib import Path
 from typing import NamedTuple, Optional
 
@@ -230,7 +231,10 @@ def check(output: str) -> None:
 
 
 if __name__ == "__main__":
-    check(subprocess.check_output(
+    output = subprocess.check_output(
         ["lake", "env", "lean", "-DwarningAsError=true", "--run", "scripts/prototype_audit.lean", "bytes"],
         cwd=ROOT, text=True,
-    ))
+    )
+    if len(sys.argv) == 2 and subprocess.check_output([sys.argv[1], "bytes"], cwd=ROOT, text=True) != output:
+        raise ValueError("native and interpreted probe bytes disagree")
+    check(output)

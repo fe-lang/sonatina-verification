@@ -29,9 +29,6 @@ namespace Iso
 
 variable {α : Type u} {β : Type v} {γ : Type w}
 
-protected def refl (α : Type u) : Iso α α :=
-  ⟨fun x => x, fun x => x, fun _ => rfl, fun _ => rfl⟩
-
 def symm (e : Iso α β) : Iso β α := ⟨e.inv, e.to, e.toInv, e.invTo⟩
 
 def trans (e : Iso α β) (f : Iso β γ) : Iso α γ where

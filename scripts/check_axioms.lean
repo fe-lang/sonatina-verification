@@ -1,4 +1,5 @@
 import Lean
+import LeanChecker.Replay
 
 /-!
 # Compiled-Environment Axiom, Import-Wall, Coverage, & Doc-Symbol Checker
@@ -7,11 +8,11 @@ Inspects compiled `.olean` environments directly via memoized transitive axiom c
 (self-checked against `Lean.collectAxioms`), banned primitive checks (`sorryAx`, `ofReduce*`,
 `trustCompiler`, `axiom`, `@[implemented_by]`, `@[extern]`, `@[csimp]`, `unsafe`, `opaque`,
 and non-`EvmBridge` `noncomputable`), `Prelude` self-sufficiency, test/check import isolation,
-dynamic `lakefile.toml` orphan & check-coverage checks, and semantic verification of
+workspace coverage, single-pass kernel replay, and semantic verification of
 ``[`Symbol`](Path/To/Module.lean)`` references in tracked Markdown files.
 
 Usage:
-  lake env lean --run scripts/check_axioms.lean [--root MOD ...]
+  lake env lean --run scripts/check_axioms.lean [--no-replay | --replay-only]
 -/
 
 open Lean
@@ -35,209 +36,29 @@ def isTestMod (m : Name) : Bool :=
 
 def isCoreModule (m : Name) : Bool := (`Sonatina.Core).isPrefixOf m
 
-def isPreludeOptIn (modName : Name) : Bool :=
-  modName == `Prelude.Axiom
+/-- Imports name *workspace* roots. Only the toolchain's Init is implicit.
+Bridge definitions still need an explicit noncomputable marker to use choice. -/
+structure Policy where
+  imports : List Name
+  propAxioms : List Name := []
+  typeAxioms : List Name := []
+  bridge : Bool := false
 
-private def stripTomlComments (raw : String) : String := Id.run do
-  let chars := raw.toList
-  let arr := chars.toArray
-  let n := arr.size
-  let mut out := ""
-  let mut i := 0
-  let mut inQuote : Option Char := none
-  let mut triple : Bool := false
-  while i < n do
-    let c := arr[i]!
-    match inQuote with
-    | some q =>
-      if triple then
-        if i + 2 < n && arr[i]! == q && arr[i + 1]! == q && arr[i + 2]! == q then
-          out := out.push q |>.push q |>.push q
-          inQuote := none
-          triple := false
-          i := i + 3
-        else if q == '"' && c == '\\' && i + 1 < n then
-          out := out.push c |>.push arr[i + 1]!
-          i := i + 2
-        else
-          out := out.push c
-          i := i + 1
-      else
-        if q == '"' && c == '\\' && i + 1 < n then
-          out := out.push c |>.push arr[i + 1]!
-          i := i + 2
-        else
-          out := out.push c
-          if c == q then
-            inQuote := none
-          i := i + 1
-    | none =>
-      if i + 2 < n && (c == '"' || c == '\'') && arr[i + 1]! == c && arr[i + 2]! == c then
-        inQuote := some c
-        triple := true
-        out := out.push c |>.push c |>.push c
-        i := i + 3
-      else if c == '"' || c == '\'' then
-        inQuote := some c
-        triple := false
-        out := out.push c
-        i := i + 1
-      else if c == '#' then
-        while i < n && arr[i]! != '\n' do
-          i := i + 1
-      else
-        out := out.push c
-        i := i + 1
-  return out
-
-private def extractQuotedStrings (s : String) : Array String := Id.run do
-  let arr := s.toList.toArray
-  let n := arr.size
-  let mut out : Array String := #[]
-  let mut i := 0
-  while i < n do
-    if arr[i]! == '"' then
-      i := i + 1
-      let mut cur := ""
-      while i < n && arr[i]! != '"' do
-        if arr[i]! == '\\' && i + 1 < n then
-          cur := cur.push arr[i + 1]!
-          i := i + 2
-        else
-          cur := cur.push arr[i]!
-          i := i + 1
-      if i < n && arr[i]! == '"' then
-        i := i + 1
-      out := out.push cur
-    else if arr[i]! == '\'' then
-      i := i + 1
-      let mut cur := ""
-      while i < n && arr[i]! != '\'' do
-        cur := cur.push arr[i]!
-        i := i + 1
-      if i < n && arr[i]! == '\'' then
-        i := i + 1
-      out := out.push cur
-    else
-      i := i + 1
-  return out
-
-private def bracketBalance (s : String) : Int := Id.run do
-  let arr := s.toList.toArray
-  let n := arr.size
-  let mut bal : Int := 0
-  let mut inQuote : Option Char := none
-  let mut i := 0
-  while i < n do
-    let c := arr[i]!
-    match inQuote with
-    | some '"' =>
-      if c == '\\' && i + 1 < n then
-        i := i + 2
-      else
-        if c == '"' then inQuote := none
-        i := i + 1
-    | some _ =>
-      if c == '\'' then inQuote := none
-      i := i + 1
-    | none =>
-      if c == '"' || c == '\'' then
-        inQuote := some c
-      else if c == '[' then
-        bal := bal + 1
-      else if c == ']' then
-        bal := bal - 1
-      i := i + 1
-  return bal
-
-private def stripSurroundingQuotes (s : String) : String :=
-  let t := s.trimAscii.toString
-  if t.length >= 2 && ((t.startsWith "\"" && t.endsWith "\"") || (t.startsWith "'" && t.endsWith "'")) then
-    (t.drop 1).dropEnd 1 |>.toString
-  else
-    t
-
-def parseLakefileLibs : IO (Array (Name × Array Name)) := do
-  let raw ← IO.FS.readFile "lakefile.toml"
-  let cleaned := stripTomlComments raw
-  let lines := cleaned.splitOn "\n"
-  let mut libs : Array (Name × Array Name) := #[]
-  let mut inLeanLib := false
-  let mut curName : Option String := none
-  let mut curRoots : Option (Array String) := none
-  let mut collectingRoots := false
-  let mut rootsBuf := ""
-  let mut rootsBal : Int := 0
-
-  let flush (inLib : Bool) (cName : Option String) (cRoots : Option (Array String))
-      (acc : Array (Name × Array Name)) : Array (Name × Array Name) :=
-    if !inLib then acc
-    else
-      match cName with
-      | none => acc
-      | some nStr =>
-        let libName := parseModuleName nStr
-        let roots := match cRoots with
-          | some rs => if rs.isEmpty then #[libName] else rs.map parseModuleName
-          | none => #[libName]
-        acc.push (libName, roots)
-
-  for line in lines do
-    let s := line.trimAscii.toString
-    if collectingRoots then
-      rootsBuf := rootsBuf ++ " " ++ s
-      rootsBal := rootsBal + bracketBalance s
-      if rootsBal <= 0 then
-        curRoots := some (extractQuotedStrings rootsBuf)
-        collectingRoots := false
-        rootsBuf := ""
-        rootsBal := 0
-      continue
-    if s.isEmpty then
-      continue
-    if s.startsWith "[[" && s.endsWith "]]" then
-      libs := flush inLeanLib curName curRoots libs
-      let sec := ((s.drop 2).dropEnd 2).trimAscii.toString
-      inLeanLib := sec == "lean_lib"
-      curName := none
-      curRoots := none
-      continue
-    if s.startsWith "[" && s.endsWith "]" then
-      libs := flush inLeanLib curName curRoots libs
-      inLeanLib := false
-      curName := none
-      curRoots := none
-      continue
-    if !inLeanLib then
-      continue
-    match s.splitOn "=" with
-    | lhs :: rhsParts =>
-      if rhsParts.isEmpty then
-        continue
-      let key := stripSurroundingQuotes lhs
-      let val := ("=".intercalate rhsParts).trimAscii.toString
-      if key == "name" then
-        let qs := extractQuotedStrings val
-        if h : 0 < qs.size then
-          curName := some qs[0]
-      else if key == "roots" then
-        let bal := bracketBalance val
-        if bal <= 0 then
-          curRoots := some (extractQuotedStrings val)
-        else
-          collectingRoots := true
-          rootsBuf := val
-          rootsBal := bal
-    | [] => continue
-
-  if collectingRoots then
-    curRoots := some (extractQuotedStrings rootsBuf)
-  libs := flush inLeanLib curName curRoots libs
-  return libs
-
-/-- True for compiler-generated recursors/matchers that do not correspond to user declarations. -/
-def isCompilerAux (env : Environment) (n : Name) : Bool :=
-  isRecCore env n || Lean.isAuxRecursor env n || isNoConfusion env n || Lean.Meta.isMatcherCore env n
+private def policy (m : Name) : Option Policy :=
+  let constructive := [``propext, ``Quot.sound]
+  let optIn := m == `Prelude.Axiom || m == `PreludeTests.Axiom
+  match m.getRoot with
+  | `Prelude => some { imports := [`Prelude], propAxioms := if optIn then [``Quot.sound] else [] }
+  | `PreludeTests => some { imports := [`Prelude, `PreludeTests], propAxioms := if optIn then [``Quot.sound] else [] }
+  | `Sonatina => some { imports := [`Prelude, `Sonatina], propAxioms := constructive }
+  | `Backend => some { imports := [`Prelude, `Sonatina, `Backend], propAxioms := constructive }
+  | `Frontend => some { imports := [`Prelude, `Sonatina, `Frontend], propAxioms := constructive }
+  | `SonatinaExamples => some {
+      imports := [`Prelude, `Sonatina, `Backend, `Frontend, `SonatinaExamples], propAxioms := constructive }
+  | `EvmBridge => some {
+      imports := [`Prelude, `Sonatina, `Backend, `Frontend, `EvmBridge]
+      propAxioms := ``Classical.choice :: constructive, bridge := true }
+  | _ => none
 
 def isPropSort : Expr → Bool
   | .sort .zero => true
@@ -332,20 +153,18 @@ partial def collectAxiomsMemo (env : Environment) (n : Name) :
 def sameNameSet (a b : NameSet) : Bool :=
   a.size == b.size && a.all fun n => b.contains n
 
-partial def collectDirModules (dir : System.FilePath) (modPref : Name) : IO (Array Name) := do
+partial def collectDirModules (ext : String) (dir : System.FilePath) (modPref : Name) : IO (Array Name) := do
   if !(← dir.pathExists) then
     return #[]
   let entries ← dir.readDir
   let mut out : Array Name := #[]
   for entry in entries do
     let fn := entry.fileName
-    if fn.startsWith "." then
-      continue
     let p := entry.path
     if ← p.isDir then
-      let sub ← collectDirModules p (.str modPref fn)
+      let sub ← collectDirModules ext p (.str modPref fn)
       out := out ++ sub
-    else if p.extension == some "lean" then
+    else if p.extension == some ext then
       if let some stem := p.fileStem then
         out := out.push (.str modPref stem)
   return out
@@ -363,49 +182,32 @@ where
         let deps := graph[cur]?.getD #[]
         go (deps.foldl (init := rest) fun acc d => if seen.contains d then acc else d :: acc) seen
 
-def checkImportWalls (repoRoots : NameSet) (modNames : Array Name)
-    (modData : Array ModuleData) : Array String := Id.run do
-  let mut failures : Array String := #[]
-  for i in [:modNames.size] do
-    let modName := modNames[i]!
-    let top := modName.getRoot
-    if !repoRoots.contains top then
-      continue
+abbrev Imports := Std.HashMap Name (Array Name)
+
+/-- Walk through package modules too. Checking the root name of a direct
+import alone misses both relays and third-party modules named like ours. -/
+def checkImportWalls (built : NameSet) (graph : Imports) : Array String := Id.run do
+  let mut failures := #[]
+  for modName in built do
+    let some rule := policy modName
+      | failures := failures.push s!"[IMPORT WALL] unregistered workspace root for `{modName}`"
+        continue
     if isCoreModule modName && (isTestMod modName || modName.components.contains `Examples) then
       failures := failures.push s!"[CORE LOCATION] move check or example `{modName}` outside Sonatina.Core"
-    let imps := (modData[i]?.map (·.imports)).getD #[]
-    for imp in imps do
-      let m := imp.module
-      let impRoot := m.getRoot
-      if impRoot == `Init then
-        continue
-      if (top == `Sonatina || top == `Backend || top == `SonatinaExamples) &&
-          [`EvmBridge, `Ethereum, `EquiVM, `Mathlib].contains impRoot then
-        failures := failures.push s!"[IMPORT WALL] {modName}: only EvmBridge may connect the compiler to `{m}`"
-        continue
-      if top == `Sonatina && impRoot == `Backend then
-        failures := failures.push s!"[IMPORT WALL] {modName}: target-independent code cannot import `{m}`"
-        continue
-      if isTestMod modName && isTestMod m && top != impRoot then
-        failures := failures.push s!"[IMPORT WALL] {modName}: cannot import test/check `{m}` from another root"
-        continue
-      if isCoreModule modName && impRoot != `Prelude && !isCoreModule m then
-        failures := failures.push s!"[IMPORT WALL] {modName}: Core may import Init/Prelude/Core only (got `{m}`)"
-        continue
-      if impRoot == `SonatinaExamples && top != impRoot && !isTestMod modName then
-        failures := failures.push s!"[IMPORT WALL] {modName}: compiler libraries cannot depend on example `{m}`"
-        continue
-      if top == `Prelude && impRoot != `Prelude then
-        failures := failures.push s!"[IMPORT WALL] {modName}: Prelude may import Init/Prelude only (got `{m}`)"
-        continue
-      if m == `Prelude.Axiom && modName != `PreludeTests.Axiom then
-        failures := failures.push s!"[IMPORT WALL] {modName}: `import Prelude.Axiom` forbidden outside PreludeTests.Axiom"
-        continue
-      if m == `PreludeTests.Axiom then
-        failures := failures.push s!"[IMPORT WALL] {modName}: `import PreludeTests.Axiom` forbidden"
-        continue
-      if !isTestMod modName && repoRoots.contains impRoot && isTestMod m then
-        failures := failures.push s!"[IMPORT WALL] {modName}: non-test module cannot import test/check `{m}`"
+    let deps := reachableNames graph (graph[modName]?.getD #[])
+    let mut reported : NameSet := {}
+    for m in deps do
+      let root := m.getRoot
+      if !built.contains m then
+        if root == `Init || rule.bridge then continue
+        unless reported.contains root do
+          failures := failures.push s!"[IMPORT WALL] {modName} reaches external module `{m}` ({root})"
+          reported := reported.insert root
+      else if !rule.imports.contains root ||
+          (isCoreModule modName && root != `Prelude && !isCoreModule m) ||
+          (isTestMod m && (!isTestMod modName || root != modName.getRoot)) ||
+          (m == `Prelude.Axiom && modName != `PreludeTests.Axiom) || m == `PreludeTests.Axiom then
+        failures := failures.push s!"[IMPORT WALL] {modName} reaches forbidden workspace module `{m}`"
   return failures
 
 /-- An import alone does not use a compiler API. Follow declaration references
@@ -431,60 +233,25 @@ def checkCoreClients (mods : Array Name) (decls : Array (Name × Name × Constan
       failures := failures.push s!"[UNUSED CORE] `{m}` has no declaration used by a non-test client outside Core"
   return failures
 
-private def libDiskPath (libName : Name) : System.FilePath :=
-  System.FilePath.mk ("/".intercalate (libName.components.map toString))
-
-def checkOrphansAndCoverage (libs : Array (Name × Array Name)) (repoRoots : NameSet)
-    (modNames : Array Name) (modData : Array ModuleData) (loadedMods : NameSet) :
+/-- Check sources against the loaded build, including files which Lake
+never saw. A module with definitions needs a test client in its own library. -/
+def checkOrphansAndCoverage (built : NameSet) (graph : Imports) (nonempty : NameSet) :
     IO (Array String) := do
-  let mut failures : Array String := #[]
-  let mut impGraph : Std.HashMap Name (Array Name) := {}
-  let mut loadedRepoMods : Array Name := #[]
-  for i in [:modNames.size] do
-    let modName := modNames[i]!
-    if repoRoots.contains modName.getRoot then
-      loadedRepoMods := loadedRepoMods.push modName
-      let imps := (modData[i]?.map (·.imports)).getD #[]
-      impGraph := impGraph.insert modName (imps.map (·.module))
-
-  for (libName, libRoots) in libs do
-    let mut scanRoots : Array Name := #[libName]
-    for r in libRoots do
-      let rg := r.getRoot
-      if !scanRoots.contains rg then
-        scanRoots := scanRoots.push rg
-    let mut diskMods : Array Name := #[]
-    for sr in scanRoots do
-      let libFile := System.FilePath.mk (s!"{libDiskPath sr}.lean")
-      let libDir := libDiskPath sr
-      if ← libFile.pathExists then
-        if !diskMods.contains sr then
-          diskMods := diskMods.push sr
-      let subMods ← collectDirModules libDir sr
-      for m in subMods do
-        if !diskMods.contains m then
-          diskMods := diskMods.push m
-
-    if libName.toString.endsWith "Tests" then
-      if loadedRepoMods.any (·.getRoot == libName.getRoot) then
-        for m in diskMods do
-          if !loadedMods.contains m then
-            failures := failures.push s!"[ORPHAN TEST] `{m}` on disk is not loaded (missing from lakefile roots?)"
-    else
-      if libRoots.any loadedMods.contains then
-        let reachable := reachableNames impGraph libRoots
-        for m in diskMods do
-          if !isPreludeOptIn m && !reachable.contains m then
-            failures := failures.push s!"[ORPHAN MODULE] `{m}` on disk is not reachable from `{libRoots.toList}`"
-        let rootNames := libRoots.map (·.getRoot)
-        let libChecks := loadedRepoMods.filter fun m =>
-          isTestMod m && (m.getRoot == libName.getRoot || rootNames.contains m.getRoot || m.getRoot.toString == s!"{libName.getRoot}Tests")
-        if !libChecks.isEmpty then
-          let covered := reachableNames impGraph libChecks
-          for m in diskMods do
-            if !isPreludeOptIn m && !isTestMod m && !libRoots.contains m && !covered.contains m then
-              failures := failures.push s!"[NO CHECK COVERAGE] `{m}` is not imported by any test/check module for `{libName}`"
-
+  let mut failures := #[]
+  let roots := built.foldl (init := NameSet.empty) fun acc m => acc.insert m.getRoot
+  for root in roots do
+    let path := System.FilePath.mk root.toString
+    let mut sources ← collectDirModules "lean" path root
+    if ← path.addExtension "lean" |>.pathExists then sources := sources.push root
+    let checks := built.toList.toArray.filter fun m =>
+      isTestMod m && (m.getRoot == root || m.getRoot.toString == s!"{root}Tests")
+    let covered := reachableNames graph checks
+    for m in sources do
+      if !built.contains m then
+        let kind := if isTestMod m then "TEST" else "MODULE"
+        failures := failures.push s!"[ORPHAN {kind}] `{m}` on disk has no workspace build output"
+      else if !checks.isEmpty && !isTestMod m && nonempty.contains m && !covered.contains m then
+        failures := failures.push s!"[NO CHECK COVERAGE] `{m}` is not imported by a check for `{root}`"
   return failures
 
 private def isExternalUrl (s : String) : Bool :=
@@ -781,14 +548,12 @@ private def isSuffixOf (suf full : List String) : Bool :=
   let m := full.length
   m >= k && full.drop (m - k) == suf
 
-private def buildModuleDeclIndex (env : Environment) (modNames : Array Name) :
+abbrev Decls := Array (Name × Name × ConstantInfo)
+
+private def buildModuleDeclIndex (env : Environment) (decls : Decls) :
     CoreM (Std.HashMap Name (Array (List String))) := do
   let mut idx : Std.HashMap Name (Array (List String)) := {}
-  for (name, cinfo) in env.constants.toList do
-    let some modIdx := env.getModuleIdxFor? name | continue
-    let some modName := modNames[modIdx.toNat]? | continue
-    if isCompilerAux env name then
-      continue
+  for (name, modName, cinfo) in decls do
     let hasRange := (← Lean.findDeclarationRanges? name).isSome
     let isProj := env.isProjectionFn name
     let isCtor := match cinfo with | .ctorInfo _ => true | _ => false
@@ -813,7 +578,7 @@ private def trackedMarkdownFiles : IO (Except String (Array String)) := do
     if !entry.isEmpty && entry.endsWith ".md" then acc.push entry else acc
   return .ok files
 
-def checkDocSymbols (env : Environment) (modNames : Array Name) (loadedMods : NameSet) :
+def checkDocSymbols (env : Environment) (decls : Decls) (loadedMods : NameSet) :
     CoreM (Array String × Nat) := do
   let mut failures : Array String := #[]
   let mut checkedSyms : Nat := 0
@@ -821,7 +586,7 @@ def checkDocSymbols (env : Environment) (modNames : Array Name) (loadedMods : Na
     | .ok fs => pure fs
     | .error err =>
         return (#[s!"[DOC SYMBOL] {err}"], 0)
-  let declIndex ← buildModuleDeclIndex env modNames
+  let declIndex ← buildModuleDeclIndex env decls
 
   for mdFile in mdFiles do
     let mdPath := System.FilePath.mk mdFile
@@ -847,6 +612,8 @@ def checkDocSymbols (env : Environment) (modNames : Array Name) (loadedMods : Na
       let modPath := (relPath.dropEnd 5).toString.replace "/" "."
       let targetMod := parseModuleName modPath
       if !loadedMods.contains targetMod then
+        unless relPath.startsWith "scripts/" do
+          failures := failures.push s!"[DOC SYMBOL] {mdFile}:{lineno}: unaudited module `{targetMod}`"
         continue
       let modDecls := declIndex[targetMod]?.getD #[]
       for rawSym in codeSpans do
@@ -857,57 +624,27 @@ def checkDocSymbols (env : Environment) (modNames : Array Name) (loadedMods : Na
         let hasSpace := sym.toList.any isWhitespaceChar
         let symParts := sym.splitOn "."
         let validIdent := !sym.isEmpty && !hasSpace && symParts.all fun p => !p.isEmpty
-        if !validIdent || !modDecls.any (isSuffixOf symParts ·) then
+        let hits := (modDecls.filter (isSuffixOf symParts ·)).toList.eraseDups
+        if !validIdent || hits.isEmpty then
           failures := failures.push
             s!"[DOC SYMBOL] {mdFile}:{lineno}: `{sym}` not found in compiled module `{targetMod}` ({relPath})"
+        else if hits.length > 1 && !hits.contains symParts then
+          failures := failures.push s!"[DOC SYMBOL] {mdFile}:{lineno}: ambiguous `{sym}` in `{targetMod}`: {hits}"
   return (failures, checkedSyms)
 
-def inspectAll (env : Environment) (libs : Array (Name × Array Name)) :
-    MetaM (Array String × Nat × Nat) := do
-  let mut repoRoots : NameSet := {}
-  for (libName, roots) in libs do
-    repoRoots := repoRoots.insert libName.getRoot
-    for r in roots do
-      repoRoots := repoRoots.insert r.getRoot
-
-  let modNames := env.header.moduleNames
-  let modData := env.header.moduleData
+def inspectAll (env : Environment) (built : NameSet) (graph : Imports) (decls : Decls) :
+    MetaM (Array String × Nat) := do
   let csimpThms := (Lean.Compiler.CSimp.ext.getState env).thmNames
-  let decls : Array (Name × Name × ConstantInfo) :=
-    env.constants.fold (init := #[]) fun acc name cinfo =>
-      match env.getModuleIdxFor? name with
-      | none => acc
-      | some modIdx =>
-          match modNames[modIdx.toNat]? with
-          | none => acc
-          | some modName =>
-              if repoRoots.contains modName.getRoot then
-                acc.push (name, modName, cinfo)
-              else
-                acc
-
-  let mut failures : Array String := checkImportWalls repoRoots modNames modData
-  let mut checkedCount : Nat := 0
+  let mut failures := checkImportWalls built graph
   let mut memoState : AxState := {}
-
-  let mut loadedMods : NameSet := {}
-  for m in modNames do
-    loadedMods := loadedMods.insert m
-
-  if libs.all (fun (_, roots) => roots.all loadedMods.contains) then
-    failures := failures ++ checkCoreClients modNames decls
-
-  let orphanFailures ←
-    (checkOrphansAndCoverage libs repoRoots modNames modData loadedMods : IO (Array String))
-  failures := failures ++ orphanFailures
-
-  let (docFailures, docSymCount) ← checkDocSymbols env modNames loadedMods
+  failures := failures ++ checkCoreClients built.toList.toArray decls
+  let nonempty := decls.foldl (init := NameSet.empty) fun acc (_, m, _) => acc.insert m
+  failures := failures ++ (← (checkOrphansAndCoverage built graph nonempty : IO _))
+  let (docFailures, docSymCount) ← checkDocSymbols env decls built
   failures := failures ++ docFailures
 
   let mut candidates : Array (String × String × Name × Name) := #[]
   for (declName, modName, cinfo) in decls do
-    if isCompilerAux env declName then
-      continue
     match cinfo with
     | .defnInfo _ | .thmInfo _ =>
       candidates := candidates.push (modName.toString, declName.toString, declName, modName)
@@ -941,7 +678,7 @@ def inspectAll (env : Environment) (libs : Array (Name × Array Name)) :
 
   for (declName, modName, cinfo) in decls do
     let top := modName.getRoot
-    checkedCount := checkedCount + 1
+    let rule := (policy modName).getD { imports := [] }
 
     if let .axiomInfo _ := cinfo then
       failures := failures.push s!"[AXIOM DECL] {modName}: {declName}"
@@ -955,121 +692,98 @@ def inspectAll (env : Environment) (libs : Array (Name × Array Name)) :
     if csimpThms.contains declName then
       failures := failures.push s!"[CSIMP] {modName}: {declName}"
 
-    if cinfo.isUnsafe then
+    if cinfo.isUnsafe || (cinfo.isPartial && (Lean.Compiler.isUnsafeRecName? declName).isNone) then
       failures := failures.push s!"[UNSAFE] {modName}: {declName}"
 
     if let .opaqueInfo _ := cinfo then
       failures := failures.push s!"[OPAQUE] {modName}: {declName}"
 
-    if top != `EvmBridge && Lean.isNoncomputable env declName then
+    let noncomp := Lean.isNoncomputable env declName
+    if noncomp && !rule.bridge then
       failures := failures.push s!"[NONCOMPUTABLE IN {top}] {modName}: {declName}"
-
-    if isCompilerAux env declName then
-      continue
 
     let ((axsSet, _), nextState) := (collectAxiomsMemo env declName).run memoState
     memoState := nextState
-    if axsSet.isEmpty then
-      continue
-    let axs := axsSet.foldl (init := #[]) fun arr a => arr.push a
-
-    for ax in axs do
+    if axsSet.isEmpty then continue
+    let propLike ← isPropOrPredicate cinfo.type
+    let ceiling := if propLike || (noncomp && rule.bridge) then rule.propAxioms else rule.typeAxioms
+    for ax in axsSet do
       if forbiddenEverywhere.contains ax then
         failures := failures.push s!"[FORBIDDEN AXIOM] {modName}: {declName} uses {ax}"
+      else if !ceiling.contains ax then
+        let kind := if propLike then "PROP" else "EXEC"
+        failures := failures.push s!"[{kind} AXIOM IN {top}] {modName}: {declName} uses {ax}"
 
-    if top == `Prelude || top == `PreludeTests then
-      if modName == `Prelude.Axiom || modName == `PreludeTests.Axiom then
-        for ax in axs do
-          if ax != ``Quot.sound then
-            failures := failures.push s!"[PRELUDE AXIOM CEILING] {modName}: {declName} uses {ax}"
-      else
-        for ax in axs do
-          failures := failures.push s!"[PRELUDE AXIOM] {modName}: {declName} uses {ax}"
-    else
-      let isPropLike ← isPropOrPredicate cinfo.type
-      if top != `EvmBridge then
-        if !isPropLike then
-          let nonForbidden := axs.filter fun ax => !forbiddenEverywhere.contains ax
-          for ax in nonForbidden do
-            failures := failures.push s!"[EXEC AXIOM] {modName}: {declName} uses {ax}"
-        else
-          for ax in axs do
-            if !forbiddenEverywhere.contains ax && ax != ``propext && ax != ``Quot.sound then
-              failures := failures.push s!"[PROP AXIOM IN {top}] {modName}: {declName} uses {ax}"
-      else
-        if !isPropLike && !Lean.isNoncomputable env declName then
-          let nonForbidden := axs.filter fun ax => !forbiddenEverywhere.contains ax
-          for ax in nonForbidden do
-            failures := failures.push s!"[EXEC AXIOM IN EvmBridge] {modName}: {declName} uses {ax}"
-        else
-          for ax in axs do
-            if !forbiddenEverywhere.contains ax &&
-               ax != ``propext && ax != ``Classical.choice && ax != ``Quot.sound then
-              failures := failures.push s!"[AXIOM CEILING IN EvmBridge] {modName}: {declName} uses {ax}"
+  return (failures, docSymCount)
 
-  return (failures, checkedCount, docSymCount)
+/-- The build directory is the workspace manifest. Loading every module also
+brings in private declarations and modules outside any library name prefix. -/
+private def buildDir : System.FilePath := ".lake/build/lib/lean"
 
-def parseCliArgs (args : List String) : Except String (Array String) :=
-  go args #[]
-where
-  go : List String → Array String → Except String (Array String)
-    | [], roots => .ok roots
-    | "--root" :: [], _ => .error "missing module name after `--root`"
-    | "--root" :: modStr :: rest, roots =>
-        if modStr.startsWith "-" then
-          .error s!"expected module name after `--root`, got flag `{modStr}`"
-        else
-          go rest (roots.push modStr)
-    | unknown :: _, _ => .error s!"unknown flag `{unknown}`"
+def runCheckAxioms (audit replay : Bool) : IO UInt32 := do
+  let sysroot ← findSysroot
+  initSearchPath sysroot
+  let files ← collectDirModules "olean" buildDir .anonymous
+  if files.isEmpty then throw <| IO.userError "no workspace .oleans found, run lake build"
+  let mut built : NameSet := {}
+  for m in files do
+    let expected := modToFilePath buildDir m "olean"
+    if (← realPathNormalized (← findOLean m)) != (← realPathNormalized expected) then
+      throw <| IO.userError s!"workspace module `{m}` shadowed on the Lean search path"
+    built := built.insert m
+  let env ← importModules (files.map fun m => { module := m }) {} 0 (loadExts := audit)
+  let mut decls : Decls := #[]
+  let mut graph : Imports := {}
+  let mut base : NameSet := {}
+  let lib ← getLibDir sysroot
+  for m in env.header.moduleNames, data in env.header.moduleData do
+    graph := graph.insert m (data.imports.map (·.module))
+    if !built.contains m then
+      if m.getRoot == `Init &&
+          (← realPathNormalized (← findOLean m)) != (← realPathNormalized (modToFilePath lib m "olean")) then
+        throw <| IO.userError s!"external module `{m}` shadows the toolchain"
+      continue
+    for ci in data.constants do
+      decls := decls.push (ci.name, m, ci)
+    for imp in data.imports do
+      if !built.contains imp.module then base := base.insert imp.module
+  for m in built do
+    unless graph.contains m do throw <| IO.userError s!"unaudited workspace artifact: {m}"
 
-def runCheckAxioms (cliRoots : Array String := #[]) : IO UInt32 := do
-  initSearchPath (← findSysroot)
-  let libs ← parseLakefileLibs
-  if libs.isEmpty then
-    IO.eprintln "check_axioms error: no `[[lean_lib]]` entries found in lakefile.toml"
-    return 1
+  if audit then
+    let ctx : Core.Context := { fileName := "scripts/check_axioms.lean", fileMap := default }
+    let ((failures, links), _) ← Core.CoreM.toIO
+      (Meta.MetaM.run' (inspectAll env built graph decls)) ctx { env }
+    if !failures.isEmpty then
+      for f in failures do IO.eprintln s!"FAIL: {f}"
+      IO.eprintln s!"check_axioms: FAILED ({failures.size} violations across {decls.size} declarations)."
+      return 1
+    IO.println s!"check_axioms: PASS ({built.size} modules, {decls.size} declarations, {links} doc symbols, import walls and coverage)."
 
-  let mut roots : Array Import := #[]
-  let mut seen : NameSet := {}
-  if cliRoots.isEmpty then
-    for (_, libRoots) in libs do
-      for r in libRoots do
-        if !seen.contains r then
-          roots := roots.push { module := r }
-          seen := seen.insert r
-  else
-    for modStr in cliRoots do
-      let m := parseModuleName modStr
-      if m != .anonymous && !seen.contains m then
-        roots := roots.push { module := m }
-        seen := seen.insert m
-
-  if seen.contains `Prelude then
-    for (relPath, modName) in [("Prelude/Axiom.lean", `Prelude.Axiom)] do
-      if (← System.FilePath.mk relPath |>.pathExists) && !seen.contains modName then
-        roots := roots.push { module := modName }
-        seen := seen.insert modName
-
-  let env ← importModules roots {} (trustLevel := 1024) (loadExts := true)
-  let ctx : Core.Context := { fileName := "scripts/check_axioms.lean", fileMap := default }
-  let st : Core.State := { env := env }
-  let ((failures, checkedCount, docSymCount), _) ←
-    Core.CoreM.toIO (Meta.MetaM.run' (inspectAll env libs)) ctx st
-
-  if failures.isEmpty then
-    IO.println s!"check_axioms: PASS ({checkedCount} repo declarations, {docSymCount} doc symbol links, import walls, and coverage verified)."
-    return 0
-  else
-    for f in failures do
-      IO.eprintln s!"FAIL: {f}"
-    IO.eprintln s!"check_axioms: FAILED ({failures.size} violations across {checkedCount} declarations and {docSymCount} doc symbol links)."
-    return 1
+  if replay then
+    let start ← IO.monoMsNow
+    let mut workspace : Std.HashMap Name ConstantInfo := {}
+    let mut partialCount := 0
+    for (name, _, ci) in decls do
+      -- replay' processes logical declarations. Generated recursive runtime
+      -- helpers remain in the map and undergo the full axiom audit above.
+      if ci.isPartial then partialCount := partialCount + 1
+      if ci.isUnsafe || (ci.isPartial && (Lean.Compiler.isUnsafeRecName? name).isNone) then
+        throw <| IO.userError s!"unreplayable declaration: {name}"
+      if workspace.contains name then throw <| IO.userError s!"duplicate workspace declaration: {name}"
+      workspace := workspace.insert name ci
+    let baseEnv ← importModules (base.toList.toArray.map fun m => { module := m }) {} 0
+    for m in baseEnv.header.moduleNames do
+      if built.contains m then throw <| IO.userError s!"replay base already contains workspace module: {m}"
+    discard <| baseEnv.replay' workspace
+    IO.println s!"kernel replay: PASS ({workspace.size} entries, {partialCount} partial runtime helpers, {(← IO.monoMsNow) - start} ms)"
+  return 0
 
 def main (args : List String) : IO UInt32 := do
-  match parseCliArgs args with
-  | .error msg =>
-      IO.eprintln s!"check_axioms error: {msg}"
-      IO.eprintln "Usage: lake env lean --run scripts/check_axioms.lean [--root MOD ...]"
-      return 1
-  | .ok cliRoots =>
-      runCheckAxioms cliRoots
+  match args with
+  | [] => runCheckAxioms true true
+  | ["--no-replay"] => runCheckAxioms true false
+  | ["--replay-only"] => runCheckAxioms false true
+  | _ =>
+    IO.eprintln "Usage: lake env lean --run scripts/check_axioms.lean [--no-replay | --replay-only]"
+    return 1

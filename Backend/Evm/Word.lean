@@ -32,8 +32,8 @@ private theorem cancel (x y : Nat) : x + y - y = x := by
 
 /-- The SUB instruction on a positive word and 1 computes its predecessor. -/
 theorem wrap256_pred {n : Nat} (h : n + 1 < wordMod) :
-    wrap256 (wrap256 (n+1) + wordMod - 1) = n := by
-  rw [wrap256_of_lt h, Nat.succ_add, Nat.succ_sub_one]
+    wrap256 (wordMod + wrap256 (n+1) - 1) = n := by
+  rw [wrap256_of_lt h, Nat.add_comm wordMod, Nat.succ_add, Nat.succ_sub_one]
   unfold wrap256
   have pos : 0 < wordMod := by decide
   generalize wordMod = d at *

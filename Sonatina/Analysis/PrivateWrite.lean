@@ -242,8 +242,6 @@ variable {d : Code D Γ}
 
 def Site.replacement (s : Site d) := s.plug skip
 
-def Site.factor (s : Site d) : Hole.Factor s.plug d := ⟨write, s.rebuild⟩
-
 private def root (p : Producer HeapSig (.tensor Key A) Γ) (w : Cover Γ Ξ Θ)
     (k : Consumer HeapSig .one D Ξ) (ha : k.isAcyclic) :
     Site (.full ⟨.perform HeapEff.store p w k, ha⟩) where

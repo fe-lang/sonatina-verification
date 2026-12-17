@@ -133,20 +133,6 @@ theorem imports_ok (w : Comp A B C) (P : ∀ x, F x → Prop)
     exact ⟨s.merge_ok P _ _ p.1 (y.split_ok P r hr).2,
            t.merge_ok P _ _ p.2 (x.split_ok P l hl).2⟩
 
-/-- Reading the routed environments back through their splits recovers the
-exact public and bound occurrences, even when all label types coincide. -/
-theorem routes {E₁ E₂ I₁ I₂ X Y : List L}
-    (t : BagSplit I₂ X B.imp) (x : BagCover E₁ X A.exp)
-    (s : BagSplit I₁ Y A.imp) (y : BagCover E₂ Y B.exp)
-    (e : BagSplit E₁ E₂ C.exp) (u : BagCover I₁ I₂ C.imp)
-    (l : All F A.exp) (r : All F B.exp) (i : All F C.imp) :
-    let w : Comp A B C := .mk (.mk t x) (.mk s y) e u
-    let p := w.imports l r i
-    e.partition (w.exports l r) = ((x.split l).1, (y.split r).1) ∧
-    s.partition p.1 = ((u.split i).1, (y.split r).2) ∧
-    t.partition p.2 = ((u.split i).2, (x.split l).2) :=
-  ⟨e.partitionMerge _ _, s.partitionMerge _ _, t.partitionMerge _ _⟩
-
 /-- The unit can permute the public interface. Each permutation is
 recovered from the corresponding split and cover. -/
 def emptyLeftInv (w : Comp ⟨[], []⟩ A B) : A.Eqv B := by
@@ -159,14 +145,6 @@ def emptyLeftInv (w : Comp ⟨[], []⟩ A B) : A.Eqv B := by
     exact ⟨y.flip.emptyLeftInv.inv.trans e.emptyLeftInv,
       t.flip.emptyLeftInv.inv.trans i.emptyLeftInv⟩
 
-def emptyRightInv (w : Comp A ⟨[], []⟩ B) : A.Eqv B := emptyLeftInv w.flip
-
-/-- Swapping the children together with the witness leaves the public addresses fixed. -/
-theorem exportsFlip (w : Comp A B C) (l : All F A.exp) (r : All F B.exp) :
-    w.flip.exports r l = w.exports l r := by
-  match w with
-  | .mk (.mk _ x) (.mk _ y) e _ => exact e.mergeFlip (x.split l).1 (y.split r).1
-
 /-- Swapping both children and the witness merely exchanges their resolved addresses. -/
 theorem importsFlip (w : Comp A B C) (l : All F A.exp) (r : All F B.exp) (i : All F C.imp) :
     w.flip.imports r l i = ((w.imports l r i).2, (w.imports l r i).1) := by
@@ -174,68 +152,6 @@ theorem importsFlip (w : Comp A B C) (l : All F A.exp) (r : All F B.exp) (i : Al
   | .mk (.mk t x) (.mk s y) _ u =>
     exact congrArg (fun p : _ × _ =>
       (t.merge p.1 (x.split l).2, s.merge p.2 (y.split r).2)) (u.splitFlip i)
-
-
-private theorem unitCover : {X Y : List L} → (s : Cover [] X Y) → (y : All F Y) →
-    Eq.rec (motive := fun R _ => All F R) (s.split y).2 s.emptyLeftInv = y
-  | _, _, .nil, _ => rfl
-  | _, _, .right s, y => by
-    cases s.emptyLeftInv
-    have h : (s.split y.2).2 = y.2 := unitCover s y.2
-    exact congrArg (y.1, ·) h
-
-private theorem unitCoverApply (s : BagCover [] X Y) (y : All F Y) :
-    s.emptyLeftInv.apply (s.split y).2 = y := by
-  cases s with
-  | mk p q r w =>
-    cases p.empty rfl
-    cases w.emptyLeftInv
-    have e : (w.split (r.applyInv y)).2 = r.applyInv y := unitCover w _
-    change (q.inv.trans r).apply (q.apply (w.split (r.applyInv y)).2) = _
-    rw [Perm.apply_trans, Perm.apply_inv_left, e, Perm.applyInv_right]
-
-private theorem unitSplitApply (s : BagSplit [] X Y) (y : All F Y) :
-    s.emptyLeftInv.apply (s.partition y).2 = y := by
-  cases s with
-  | mk p q r w =>
-    cases p.empty rfl
-    cases Split.emptyLeftInv w
-    have e : (w.partition (r.applyInv y)).2 = r.applyInv y := Split.partitionEmptyLeft w _
-    change (q.inv.trans r).apply (q.apply (w.partition (r.applyInv y)).2) = _
-    rw [Perm.apply_trans, Perm.apply_inv_left, e, Perm.applyInv_right]
-
-private theorem unitMerge (s : BagSplit [] X Y) (x : All F X) :
-    s.emptyLeftInv.apply x = s.merge ⟨⟩ x := by
-  have h := unitSplitApply s (s.merge ⟨⟩ x)
-  rw [s.partitionMerge] at h
-  exact h
-
-/-- The equivalence extracted at the unit computes the actual public
-ordering, including permutations of identical label types. -/
-theorem emptyLeftRoutes (w : Comp ⟨[], []⟩ A B) (a : All F A.exp) (b : All F B.imp) :
-    w.emptyLeftInv.1.apply a = w.exports ⟨⟩ a ∧
-    w.emptyLeftInv.2.apply (w.imports ⟨⟩ a b).2 = b := by
-  match w with
-  | .mk (.mk t x) (.mk s y) e i =>
-    cases x.positive.1
-    cases x.positive.2
-    cases s.positive.1
-    cases s.positive.2
-    constructor
-    · have h := unitCoverApply y.flip a
-      rw [BagCover.splitFlip] at h
-      change (y.flip.emptyLeftInv.inv.trans e.emptyLeftInv).apply a =
-        e.merge ⟨⟩ (y.split a).1
-      rw [Perm.apply_trans]
-      have r := congrArg y.flip.emptyLeftInv.inv.apply h
-      rw [Perm.apply_inv_left] at r
-      rw [← r, unitMerge]
-    · change (t.flip.emptyLeftInv.inv.trans i.emptyLeftInv).apply (t.merge (i.split b).2 ⟨⟩) = b
-      rw [Perm.apply_trans]
-      have h := unitMerge t.flip (i.split b).2
-      rw [BagSplit.mergeFlip] at h
-      rw [← h, Perm.apply_inv_left, unitCoverApply]
-
 
 variable {A' B' C' : LabelIntf L}
 
