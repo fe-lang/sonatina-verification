@@ -8,11 +8,11 @@ Inspects compiled `.olean` environments directly via memoized transitive axiom c
 (self-checked against `Lean.collectAxioms`), banned primitive checks (`sorryAx`, `ofReduce*`,
 `trustCompiler`, `axiom`, `@[implemented_by]`, `@[extern]`, `@[csimp]`, `unsafe`, `opaque`,
 and non-`EvmBridge` `noncomputable`), `Prelude` self-sufficiency, test/check import isolation,
-workspace coverage, single-pass kernel replay, and semantic verification of
+workspace coverage, partitioned kernel replay, and semantic verification of
 ``[`Symbol`](Path/To/Module.lean)`` references in tracked Markdown files.
 
 Usage:
-  lake env lean --run scripts/check_axioms.lean [--no-replay | --replay-only]
+  lake env lean --run scripts/check_axioms.lean [--no-replay | --replay-only | --replay-partition NAME]
 -/
 
 open Lean
@@ -36,13 +36,14 @@ def isTestMod (m : Name) : Bool :=
 
 def isCoreModule (m : Name) : Bool := (`Sonatina.Core).isPrefixOf m
 
-/-- Imports name *workspace* roots. Only the toolchain's Init is implicit.
-Bridge definitions still need an explicit noncomputable marker to use choice. -/
+/-- Imports name workspace roots. Only the toolchain's Init is implicit.
+For a bridge, oracleImports names permitted direct external roots. -/
 structure Policy where
   imports : List Name
   propAxioms : List Name := []
   typeAxioms : List Name := []
   bridge : Bool := false
+  oracleImports : List Name := []
 
 private def policy (m : Name) : Option Policy :=
   let constructive := [``propext, ``Quot.sound]
@@ -57,7 +58,7 @@ private def policy (m : Name) : Option Policy :=
       imports := [`Prelude, `Sonatina, `Backend, `Frontend, `SonatinaExamples], propAxioms := constructive }
   | `EvmBridge => some {
       imports := [`Prelude, `Sonatina, `Backend, `Frontend, `EvmBridge]
-      propAxioms := ``Classical.choice :: constructive, bridge := true }
+      propAxioms := ``Classical.choice :: constructive, bridge := true, oracleImports := [`Ethereum, `Mathlib] }
   | _ => none
 
 def isPropSort : Expr → Bool
@@ -161,6 +162,8 @@ partial def collectDirModules (ext : String) (dir : System.FilePath) (modPref : 
   for entry in entries do
     let fn := entry.fileName
     let p := entry.path
+    if ext == "olean" && (fn.endsWith ".olean.private" || fn.endsWith ".olean.server") then
+      throw <| IO.userError s!"unsupported multipart workspace artifact: {p}"
     if ← p.isDir then
       let sub ← collectDirModules ext p (.str modPref fn)
       out := out ++ sub
@@ -718,13 +721,11 @@ def inspectAll (env : Environment) (built : NameSet) (graph : Imports) (decls : 
 
   return (failures, docSymCount)
 
-/-- The build directory is the workspace manifest. Loading every module also
-brings in private declarations and modules outside any library name prefix. -/
+/-- Use the built files, including executables and off-prefix globs, as the
+manifest for every mode. Only single-part workspace artifacts are supported. -/
 private def buildDir : System.FilePath := ".lake/build/lib/lean"
 
-def runCheckAxioms (audit replay : Bool) : IO UInt32 := do
-  let sysroot ← findSysroot
-  initSearchPath sysroot
+private def discover : IO NameSet := do
   let files ← collectDirModules "olean" buildDir .anonymous
   if files.isEmpty then throw <| IO.userError "no workspace .oleans found, run lake build"
   let mut built : NameSet := {}
@@ -732,62 +733,172 @@ def runCheckAxioms (audit replay : Bool) : IO UInt32 := do
     let expected := modToFilePath buildDir m "olean"
     if (← realPathNormalized (← findOLean m)) != (← realPathNormalized expected) then
       throw <| IO.userError s!"workspace module `{m}` shadowed on the Lean search path"
+    if built.contains m then throw <| IO.userError s!"duplicate workspace module: {m}"
     built := built.insert m
-  let env ← importModules (files.map fun m => { module := m }) {} 0 (loadExts := audit)
+  return built
+
+private def checkInit (lib : System.FilePath) (m : Name) : IO Unit := do
+  if m.getRoot == `Init then
+    if (← realPathNormalized (← findOLean m)) != (← realPathNormalized (modToFilePath lib m "olean")) then
+      throw <| IO.userError s!"external module `{m}` shadows the toolchain"
+
+private def importsOf (names : NameSet) : Array Import :=
+  names.toList.toArray.map fun m => { module := m }
+
+private def audit (lib : System.FilePath) (built : NameSet) : IO UInt32 := do
+  let env ← importModules (importsOf built) {} 0 (loadExts := true)
   let mut decls : Decls := #[]
   let mut graph : Imports := {}
-  let mut base : NameSet := {}
-  let lib ← getLibDir sysroot
   for m in env.header.moduleNames, data in env.header.moduleData do
     graph := graph.insert m (data.imports.map (·.module))
-    if !built.contains m then
-      -- Resolve the toolchain path only for Init. A lifted IO action in
-      -- the right operand of && would also run for package modules.
-      if m.getRoot == `Init then
-        if (← realPathNormalized (← findOLean m)) != (← realPathNormalized (modToFilePath lib m "olean")) then
-          throw <| IO.userError s!"external module `{m}` shadows the toolchain"
-      continue
-    for ci in data.constants do
-      decls := decls.push (ci.name, m, ci)
-    for imp in data.imports do
-      if !built.contains imp.module then base := base.insert imp.module
+    checkInit lib m
+    if built.contains m then
+      for ci in data.constants do
+        decls := decls.push (ci.name, m, ci)
   for m in built do
     unless graph.contains m do throw <| IO.userError s!"unaudited workspace artifact: {m}"
 
-  if audit then
-    let ctx : Core.Context := { fileName := "scripts/check_axioms.lean", fileMap := default }
-    let ((failures, links), _) ← Core.CoreM.toIO
-      (Meta.MetaM.run' (inspectAll env built graph decls)) ctx { env }
-    if !failures.isEmpty then
-      for f in failures do IO.eprintln s!"FAIL: {f}"
-      IO.eprintln s!"check_axioms: FAILED ({failures.size} violations across {decls.size} declarations)."
-      return 1
-    IO.println s!"check_axioms: PASS ({built.size} modules, {decls.size} declarations, {links} doc symbols, import walls and coverage)."
+  let ctx : Core.Context := { fileName := "scripts/check_axioms.lean", fileMap := default }
+  let ((failures, links), _) ← Core.CoreM.toIO
+    (Meta.MetaM.run' (inspectAll env built graph decls)) ctx { env }
+  if !failures.isEmpty then
+    for f in failures do IO.eprintln s!"FAIL: {f}"
+    IO.eprintln s!"check_axioms: FAILED ({failures.size} violations across {decls.size} declarations)."
+    return 1
+  IO.println s!"check_axioms: PASS ({built.size} modules, {decls.size} declarations, {links} doc symbols, import walls and coverage)."
+  return 0
 
-  if replay then
-    let start ← IO.monoMsNow
-    let mut workspace : Std.HashMap Name ConstantInfo := {}
-    let mut partialCount := 0
-    for (name, _, ci) in decls do
+/-- A missing policy fails audit but never exempts a module from replay. -/
+private def isBridge (m : Name) : Bool := (policy m).any (·.bridge)
+
+private structure Partition where
+  bridge : Option Name
+  members : NameSet
+
+private def Partition.label (p : Partition) : String :=
+  p.bridge.map Name.toString |>.getD "core"
+
+private def partitions (built : NameSet) : IO (Array Partition) := do
+  let mut roots : NameSet := {}
+  let mut core : NameSet := {}
+  for m in built do
+    if isBridge m then roots := roots.insert m.getRoot
+    else core := core.insert m
+  let mut parts : Array Partition := #[⟨none, core⟩]
+  for root in roots.toList.mergeSort Name.lt do
+    if root == `core then throw <| IO.userError "reserved replay partition name: core"
+    parts := parts.push ⟨some root, built.filter (·.getRoot == root)⟩
+  let mut seen : NameSet := {}
+  for p in parts do
+    for m in p.members do
+      if seen.contains m then throw <| IO.userError s!"overlapping replay partitions at {m}"
+      seen := seen.insert m
+  unless sameNameSet seen built do throw <| IO.userError "incomplete kernel replay manifest"
+  return parts
+
+private structure Targets where
+  constants : Std.HashMap Name ConstantInfo
+  imports : NameSet
+  regions : Array CompactedRegion
+  partialCount : Nat
+
+/-- Read only the target files, without constructing an environment or
+following imports. Constants point into the compacted regions. The worker
+owns these mappings until it exits, including throughout kernel replay. -/
+private def readTargets (members : NameSet) : IO Targets := do
+  let mut constants : Std.HashMap Name ConstantInfo := {}
+  let mut imports : NameSet := {}
+  let mut regions := #[]
+  let mut partialCount := 0
+  for m in members do
+    let (data, region) ← readModuleData (modToFilePath buildDir m "olean")
+    regions := regions.push region
+    if data.isModule then throw <| IO.userError s!"unsupported multipart workspace module: {m}"
+    if data.constNames.size != data.constants.size then
+      throw <| IO.userError s!"inconsistent declaration index for {m}"
+    for imp in data.imports do
+      unless members.contains imp.module do imports := imports.insert imp.module
+    for name in data.constNames, ci in data.constants do
+      if name != ci.name then throw <| IO.userError s!"mismatched declaration name in {m}: {name}"
+      if constants.contains name then throw <| IO.userError s!"duplicate workspace declaration: {name}"
       -- replay' processes logical declarations. Generated recursive runtime
-      -- helpers remain in the map and undergo the full axiom audit above.
+      -- helpers remain in the map and undergo the full axiom audit.
       if ci.isPartial then partialCount := partialCount + 1
       if ci.isUnsafe || (ci.isPartial && (Lean.Compiler.isUnsafeRecName? name).isNone) then
         throw <| IO.userError s!"unreplayable declaration: {name}"
-      if workspace.contains name then throw <| IO.userError s!"duplicate workspace declaration: {name}"
-      workspace := workspace.insert name ci
-    let baseEnv ← importModules (base.toList.toArray.map fun m => { module := m }) {} 0
-    for m in baseEnv.header.moduleNames do
-      if built.contains m then throw <| IO.userError s!"replay base already contains workspace module: {m}"
-    discard <| baseEnv.replay' workspace
-    IO.println s!"kernel replay: PASS ({workspace.size} entries, {partialCount} partial runtime helpers, {(← IO.monoMsNow) - start} ms)"
+      constants := constants.insert name ci
+  return ⟨constants, imports, regions, partialCount⟩
+
+/-- Check direct edges before loading the base, then its entire closure.
+A bridge can use checked core modules and its oracle's dependencies. -/
+private def checkBase (lib : System.FilePath) (built : NameSet) (p : Partition)
+    (m : Name) (direct : Bool) : IO Unit := do
+  if isBridge m then
+    throw <| IO.userError s!"{p.label} replay base contains bridge module: {m}"
+  checkInit lib m
+  if let some root := p.bridge then
+    if direct && !built.contains m && m.getRoot != `Init then
+      unless (policy root).any (·.oracleImports.contains m.getRoot) do
+        throw <| IO.userError s!"{root} replay forbids external import {m}"
+  else if built.contains m || m.getRoot != `Init then
+    throw <| IO.userError s!"core replay requires a toolchain Init base, found {m}"
+
+private def replayPartition (lib : System.FilePath) (built : NameSet) (p : Partition) : IO UInt32 := do
+  let start ← IO.monoMsNow
+  let targets ← readTargets p.members
+  for m in targets.imports do checkBase lib built p m true
+  let baseEnv ← importModules (importsOf targets.imports) {} 0 (loadExts := false)
+  for m in baseEnv.header.moduleNames do checkBase lib built p m false
+  -- The replayer can reuse an existing theorem of the same type. Every
+  -- target declaration must instead be fresh in this base environment.
+  for (name, _) in targets.constants do
+    if baseEnv.contains name then throw <| IO.userError s!"declaration already in replay base: {name}"
+  let kernel ← IO.monoMsNow
+  discard <| baseEnv.replay' targets.constants
+  let stop ← IO.monoMsNow
+  IO.println s!"kernel replay [{p.label}]: PASS ({targets.regions.size} modules, \
+    {targets.constants.size} entries, {targets.partialCount} partial runtime helpers, \
+    {stop - kernel} ms kernel, {stop - start} ms total)"
+  return 0
+
+/-- Inherit Lake's search path and the running toolchain. Waiting here
+ensures each environment has been reclaimed before starting the next. -/
+private def child (args : Array String) : IO UInt32 := do
+  (← IO.getStdout).flush
+  let proc ← IO.Process.spawn {
+    cmd := (← IO.appPath).toString
+    args := #["-DautoImplicit=false", "-DrelaxedAutoImplicit=false", "-DwarningAsError=true",
+              "--run", "scripts/check_axioms.lean"] ++ args }
+  proc.wait
+
+private def replayAll (built : NameSet) (parts : Array Partition) : IO UInt32 := do
+  let start ← IO.monoMsNow
+  -- Global preflight catches duplicate names even across disjoint bases.
+  let count := (← readTargets built).constants.size
+  for p in parts do
+    let status ← child #["--replay-partition", p.label]
+    if status != 0 then
+      IO.eprintln s!"kernel replay [{p.label}]: FAILED (exit {status})"
+      return status
+  IO.println s!"kernel replay: PASS ({built.size} modules, {count} entries, \
+    {parts.size} partitions, {(← IO.monoMsNow) - start} ms)"
   return 0
 
 def main (args : List String) : IO UInt32 := do
+  if args.isEmpty then
+    let status ← child #["--no-replay"]
+    if status != 0 then return status
+  let sysroot ← findSysroot
+  initSearchPath sysroot
+  let lib ← getLibDir sysroot
+  let built ← discover
   match args with
-  | [] => runCheckAxioms true true
-  | ["--no-replay"] => runCheckAxioms true false
-  | ["--replay-only"] => runCheckAxioms false true
+  | ["--no-replay"] => audit lib built
+  | [] | ["--replay-only"] => replayAll built (← partitions built)
+  | ["--replay-partition", label] =>
+    let some p := (← partitions built).find? (·.label == label)
+      | throw <| IO.userError s!"unknown replay partition: {label}"
+    replayPartition lib built p
   | _ =>
-    IO.eprintln "Usage: lake env lean --run scripts/check_axioms.lean [--no-replay | --replay-only]"
+    IO.eprintln "Usage: lake env lean --run scripts/check_axioms.lean [--no-replay | --replay-only | --replay-partition NAME]"
     return 1

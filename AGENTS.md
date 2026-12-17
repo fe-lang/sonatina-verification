@@ -11,7 +11,7 @@ Lean 4.29 verified compiler workspace. Read [ROADMAP.md](ROADMAP.md) first for c
 - Keep reusable APIs universe-polymorphic. Give independent data and evidence independent levels. Document any required coupling and [test clients at different levels](Sonatina/Checks/Universes.lean). Concrete examples may use small types.
 - Apply the [charter's design questions](CHARTER.md#develop-the-theory-and-the-compiler-together) before adding to `Sonatina.Core`. Keep fixtures in `Sonatina.Checks` and executable examples in `SonatinaExamples`.
 - Keep `Sonatina.Core` and `Backend.Evm` free of test imports. Register checks through a separate root in [lakefile.toml](lakefile.toml) or import them from an existing check root.
-- The source-text `set_option` and flag scan is a lint. The compiled `.olean` audit and a single kernel replay cover workspace declarations. See [scripts/verify.py](scripts/verify.py) and [scripts/check_axioms.lean](scripts/check_axioms.lean).
+- The source-text `set_option` and flag scan is a lint. The compiled `.olean` audit covers the full workspace. Kernel replay checks the core against toolchain `Init`, then each external bridge in a separate process. See [scripts/verify.py](scripts/verify.py) and [scripts/check_axioms.lean](scripts/check_axioms.lean).
 
 ## Commands
 

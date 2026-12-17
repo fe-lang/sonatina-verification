@@ -28,9 +28,9 @@ except ModuleNotFoundError:  # macOS system Python < 3.11
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The external specification is mandatory for verification. Ordinary compiler
-# builds and native probes need neither the oracle nor its native dependencies.
-BRIDGE = "EvmBridge"
+# Build external verification targets separately and omit them from native
+# probes. The checker derives replay partitions from its module policy.
+BRIDGES = ["EvmBridge"]
 
 ARTIFACT_SUFFIXES = (
     ".olean.private.hash",
@@ -126,10 +126,11 @@ def check_lakefile() -> tuple[list[str], list[str]]:
         libs = [lib["name"] for lib in cfg.get("lean_lib", [])]
         if not libs:
             raise ValueError("no `[[lean_lib]]` entries found")
-        if BRIDGE not in libs:
-            raise ValueError(f"missing verification target `{BRIDGE}`")
+        for bridge in BRIDGES:
+            if bridge not in libs:
+                raise ValueError(f"missing verification target `{bridge}`")
         for name in libs:
-            if name != BRIDGE and name not in cfg.get("defaultTargets", []):
+            if name not in BRIDGES and name not in cfg.get("defaultTargets", []):
                 raise ValueError(f"missing `{name}` in `defaultTargets`")
         exes = [exe.get("root", exe["name"]) for exe in cfg.get("lean_exe", [])]
         if len(set(libs)) != len(libs):
@@ -676,7 +677,7 @@ def main() -> int:
 
     # Non-default executables also need an audited .olean, even when linking
     # their native dependencies is unnecessary for the workspace checks.
-    builds: list[list[str]] = [[], [BRIDGE]]
+    builds: list[list[str]] = [[], *([bridge] for bridge in BRIDGES)]
     if exes:
         builds.append([f"+{m}:olean" for m in exes])
     if not args.leanchecker_only:
@@ -689,18 +690,20 @@ def main() -> int:
         if rc := run_step("build-up-to-date", ["lake", "--no-build", "build", *targets]):
             return rc
     checker = [*LEAN, "--run", "scripts/check_axioms.lean"]
+    if not args.leanchecker_only:
+        if rc := run_step("check-axioms", [*checker, "--no-replay"]):
+            return rc
+    if not args.skip_leanchecker:
+        if rc := run_step("kernel-replay", [*checker, "--replay-only"]):
+            return rc
     if args.leanchecker_only:
-        return run_step("kernel-replay", [*checker, "--replay-only"])
-    if args.skip_leanchecker:
-        checker.append("--no-replay")
-    if rc := run_step("check-axioms", checker):
-        return rc
+        return 0
     if rc := check_membership(libs, exes):
         return rc
     for mode, size in (("rank", 1000), ("rank", 10000), ("lower", 9000), ("lower", 15000)):
         if rc := run_step("stack", [*LEAN, "--run", "scripts/prototype_audit.lean", mode, str(size)]):
             return rc
-    if rc := native_probe([lib for lib in libs if lib != BRIDGE]):
+    if rc := native_probe([lib for lib in libs if lib not in BRIDGES]):
         return rc
     print("VERIFICATION PASSED (kernel replay SKIPPED)." if args.skip_leanchecker else "ALL VERIFICATION GATES PASSED.")
     return 0

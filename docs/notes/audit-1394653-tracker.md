@@ -6,7 +6,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ## Scoreboard
 
-**Base** M6-5 (`4b2fa42`). [M6-6](../architecture/verification.md#what-must-a-backend-prove) exercises the shared backend contract on two targets. The audit counts are unchanged.
+**Base** M6-6 (`8fa26ef`). M6-6.5 partitions kernel replay at the bridge import boundary. The audit counts are unchanged.
 
 | Severity | Total | Closed | Partial | Open / Planned / Deferred |
 |---|---:|---:|---:|---:|
@@ -37,7 +37,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 |---|---|---|---|---|---|
 | **P0-01** | Gate coverage read from `lakefile.toml` text | Before | **Closed** | `62b91a6` | [check_axioms.lean](../../scripts/check_axioms.lean) discovers workspace `.olean`s from `.lake/build/lib/lean` with shadowing checks; [verify.py](../../scripts/verify.py) uses `tomllib`/`tomli` and `lake query` membership. |
 | **P0-02** | `isCompilerAux` skips axiom audit | Before | **Closed** | `62b91a6` | Skip removed in [check_axioms.lean](../../scripts/check_axioms.lean); all workspace declarations audited; `markAuxRecursor` probe rejected. |
-| **P0-03** | `leanchecker` replays name prefixes, not audited closure | Before | **Closed** | `62b91a6` | Single-pass `baseEnv.replay' workspace` over exact audited constant map in [check_axioms.lean](../../scripts/check_axioms.lean); off-prefix `globs` forgery rejected. |
+| **P0-03** | `leanchecker` replays name prefixes, not audited closure | Before | **Closed** | `62b91a6` | [Partitioned replay](../../scripts/check_axioms.lean) checks disjoint coverage and declaration uniqueness across every built module. Off-prefix `globs` enter core replay. |
 
 ---
 
@@ -87,7 +87,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P2-21** | `Machine.run` non-tail-recursive; step cost grows with pc/stack/writes | VI+ | **Open** | Backlog (VI+) | Tail-recursive accumulator `Machine.run`. |
 | **P2-22** | `theorem … := rfl` triple-evaluated (`@[defeq]`); async check RAM peaks | VI+ | **Closed** | `62b91a6` | Closed checks on `by decide +kernel`, open checks on `(rfl)`, `set_option Elab.async false` on heavy check modules. |
 | **P2-23** | Import walls deny-list only; `example` unaudited; local gate misses CI sweeps | Before | **Closed** | `62b91a6` | Transitive allow-list policy table in [check_axioms.lean](../../scripts/check_axioms.lean); `StateSeparation` examples named; single unified `verify.py` + CI; lint documented in [AGENTS.md](../../AGENTS.md). |
-| **P2-24** | False-alarm mtime/exe artifact failures; >3 GB parallel `leanchecker` | Before | **Closed** | `62b91a6` | mtime check removed, native products tolerated, single-pass replay in [check_axioms.lean](../../scripts/check_axioms.lean) (~2.2–2.4 GiB RSS vs >3 GB OOM). |
+| **P2-24** | False-alarm mtime/exe artifact failures; >3 GB parallel `leanchecker` | Before | **Closed** | `62b91a6` | Lake checks artifact freshness. The [audit and replay workers](../../scripts/check_axioms.lean) run sequentially. Each replay worker reads its own declarations directly and imports its base once. |
 | **P2-25** | `genInjectivity false` pasted in 62+ files; undocumented `sparseCases` | VI+ | **Open** | Backlog (VI+) | Move `genInjectivity` once to [lakefile.toml](../../lakefile.toml) `leanOptions` and document `sparseCases`. |
 | **P2-26** | Kernel deep recursion on `SUB` through definitional wrapper | Before | **Closed** | `62b91a6` | `wordMod` moved first across all `SUB` sites + kernel regression added. |
 | **P2-27** | 6 doc/citation inaccuracies (Yellow Paper fork, gas wording, VSDG, Schuster, Elgot) | Before | **Closed** | `62b91a6` | All 6 corrected; Shanghai `efc5f9a` minimum fork & Cancun `EVMLean` target cited in [CITATIONS.md](../../CITATIONS.md) & backend docstrings. |
@@ -134,4 +134,5 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | 2026-12-17 | `c0309a1` | M6-4 B1 | [Core frame refinement](../../EvmBridge/Bridge.lean) through serialized code, exact gas and return or revert bytes. P2-05, P3-11 and P3-12 remain partial. |
 | 2026-12-17 | `630615e` | M6-4 B2 | Closed `P2-05` and `P3-12`. [Forward frame refinement](../../EvmBridge/Full.lean) covers the full emitted set. `P3-11` retains only backend cleanup. |
 | 2026-12-17 | `4b2fa42` | M6-5 | Closed `P1-10` and `P2-01` with typed internal calls, [shared subroutines](../../Backend/Evm/Lower/Calls.lean), [structured failures](../../Backend/Evm/Reject.lean) and unused-handler elimination. |
-| 2026-12-17 | M6-6 (post-4b2fa42) | M6-6 | [Shared execution and framing](../architecture/verification.md#what-must-a-backend-prove), [register control target](../../Backend/Reg.lean), [cross-target selection](../../Backend/Checks/CrossTarget.lean) and [Cancun adapter](../../EvmBridge/Target.lean). |
+| 2026-12-17 | `8fa26ef` | M6-6 | [Shared execution and framing](../architecture/verification.md#what-must-a-backend-prove), [register control target](../../Backend/Reg.lean), [cross-target selection](../../Backend/Checks/CrossTarget.lean) and [Cancun adapter](../../EvmBridge/Target.lean). |
+| 2026-12-17 | M6-6.5 (post-8fa26ef) | M6-6.5 | [Verification](../../scripts/verify.py) isolates audit, core replay and each external bridge. [The checker](../../scripts/check_axioms.lean) rejects unsupported multipart artifacts and duplicate declarations across partitions. |
