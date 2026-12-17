@@ -46,7 +46,7 @@ def ops : PureOp L V
 def run (d : Term) (ρ : Env V [T, Flag]) : Nat :=
   ExitVal.get (d.val.runPure V ops (d.val.straightOf noEff d.property) ρ)
 
-def tests : Contextual.Tests Term Nat := ⟨Env V [T, Flag], fun ρ d => run d ρ⟩
+def tests : Contextual.Tests Term Nat := .ofEq (Env V [T, Flag]) fun ρ d => run d ρ
 
 private abbrev WordExpr := Producer L T [T]
 

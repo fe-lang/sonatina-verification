@@ -27,6 +27,14 @@ def extend {R : Type r} [PRSA R] (A : R → Type a) (B : {i : R} → A i → R �
     PRSA.DWand (Q := fun z => C z.px z.qx) D ab :=
   PRSA.DWand.curry h ab
 
+/-- Test indices, observations and the two sides of a hole can live at
+independent levels. The recovered obligation uses the same relation. -/
+theorem pullBack {P : Type a} {R : Type b} {O : Type c} {plug : P → R} {d : R}
+    (tests : Contextual.Tests.{b,c,u} R O) (hole : Hole.Factor plug d) (x : P)
+    (ok : Contextual.Equivalent (tests.pull plug) hole.original x) :
+    Hole.Exact plug tests d x :=
+  hole.refill (Δ := tests) ok
+
 def box : Container where
   Shape := Type
   Pos X := X → X
@@ -37,12 +45,20 @@ def keep : Container.Section box := fun _ => id
 The selected section must preserve every caller's observation. -/
 theorem chooseSection {O : Type y} (tests : Contextual.Tests.{_, y, u} (Container.Section box) O)
     (pool : List (Candidate tests keep)) (cost : Container.Section box → Nat) (t : tests.Test) :
-    tests.observe t keep = tests.observe t (Candidate.choose cost pool).winner.term :=
+    tests.Rel (tests.observe t keep) (tests.observe t (Candidate.choose cost pool).winner.term) :=
   (Candidate.choose cost pool).winner.correct t
 
 section
 open Sonatina.Sequent
-universe code prim op
+universe code prim op carry runtime
+
+theorem contextualLift {L : Sig.{code,prim,op}} {D Γ Δ Ξ : Ctx L.Base}
+    (M : LawfulElgotModel.{code,prim,op,carry,runtime} L)
+    (k : Context L (.cmd D) Γ (.cmd Δ) Ξ) (d : Command L D Γ)
+    (x : Candidate (Contextual.Tests.ofModel M) d) :
+    Contextual.Equivalent (Contextual.Tests.ofModel M) (k.plug d) (k.plug x.term) :=
+  k.plugCongr M x.correct
+
 variable {L : Sig.{code, prim, op}} (V : L.Base → Type v) (ops : PureOp L V)
 
 private def afterSubst {A : Ty L.Base} {D Γ Δ : Ctx L.Base}
@@ -154,7 +170,7 @@ open Sonatina.Sequent Sonatina.Sequent.Relational Prelude.Container
 
 universe symbols pure effect state stop pre post receipt extra forbidden pre' post'
 
-variable {L : Sig.{symbols,pure,effect}} {V : L.Base → Type v}
+variable {tot : Bool} {L : Sig.{symbols,pure,effect}} {V : L.Base → Type v}
   {R : Type state} {E : Type stop} {S : DepPoly.{_,_,pre,post} ((Eff L V).runtime R E)}
   {m : Machine (Eff L V) R E} {ops : PureOp L V} {D Γ : Ctx L.Base}
   {d : Command L D Γ} {ρ : Env V Γ} {t : R}
@@ -164,15 +180,15 @@ variable {L : Sig.{symbols,pure,effect}} {V : L.Base → Type v}
 Its certificate retains the caller's postcondition and evidence universe. -/
 def verifySecond {A B : Ty L.Base} (x : Val V A) (y : Val V B)
     {body : Command L D (B :: Γ)}
-    (cert : Command.Verify ops S Q body (y, ρ) t) :
-    Consumer.Verify ops S Q (.splitSnd (A := A) body) ρ (x, y) t :=
+    (cert : Command.Verify ops S tot Q body (y, ρ) t) :
+    Consumer.Verify ops S tot Q (.splitSnd (A := A) body) ρ (x, y) t :=
   .split cert
 
 /-- Change both the supplier's contract and the requested receipt before
 executing the proof. The two specifications may use unrelated levels. -/
 def mapReceipt {T : DepPoly.{_,_,pre',post'} ((Eff L V).runtime R E)}
     {Q' : Out R E (ExitVal V D) → Type receipt}
-    (cert : Command.Verify ops S Q d ρ t) (rely : S.Map T) (give : ∀ o, Q o → Q' o)
+    (cert : Command.Verify ops S tot Q d ρ t) (rely : S.Map T) (give : ∀ o, Q o → Q' o)
     (ev : Evidence T m) {out : Out R E (ExitVal V D)}
     (path : d.eval (ElgotModel.rel m ops) ρ t out) : Q' out :=
   ((cert.mapSpec rely).mapQ give).run ev path
@@ -182,7 +198,7 @@ level of the final receipt, even when the derivation contains nested loops. -/
 def verifyFramed [PRSA R] {F : R → Type extra} {Bad : E → Type forbidden}
     {frame whole : R} (σ : PRSA.Sep t frame whole) (f : F frame)
     (loc : m.Local Bad) (safe : ∀ a pre e, S.Post a pre (.inl e) → Bad e → Empty)
-    (ev : Evidence S m) (cert : Command.Verify ops S Q d ρ t)
+    (ev : Evidence S m) (cert : Command.Verify ops S tot Q d ρ t)
     {out : Out R E (ExitVal V D)} (path : d.eval (ElgotModel.rel m ops) ρ whole out) :
     Framed Q frame out :=
   (cert.frame (F := F) σ f).run (Evidence.frame F loc safe ev) path
@@ -202,14 +218,14 @@ def renamed [PRSA R] {ι : Type u} {F : ι → Container.{a,b}} {E' : Type extra
   ⟨Machine.Local.mapStop f keep (Machine.Local.copair loc), (Evidence.copair ev).mapStop f⟩
 
 def saturate [PRSA R] {frame whole : R} (σ : PRSA.Sep t frame whole)
-    (h : Command.Verify ops (S.frame (fun _ => PUnit.{extra+1})) Q d ρ t) :
-    Command.Verify ops (S.frame (fun _ => PUnit.{extra+1})) (Framed Q frame) d ρ whole :=
+    (h : Command.Verify ops (S.frame (fun _ => PUnit.{extra+1})) tot Q d ρ t) :
+    Command.Verify ops (S.frame (fun _ => PUnit.{extra+1})) tot (Framed Q frame) d ρ whole :=
   h.frameIn σ
 
 /-- The trivial contract imposes no requirement on which commands have
 finite runs. Receipts and both contract fields may have unrelated levels. -/
 def unrestricted (d : Command L D Γ) (ρ : Env V Γ) (t : R) (ops : PureOp L V) :
-    Command.Verify ops (DepPoly.trivial.{_,_,pre,post} ((Eff L V).runtime R E))
+    Command.Verify ops (DepPoly.trivial.{_,_,pre,post} ((Eff L V).runtime R E)) false
       (fun _ => PUnit.{receipt+1}) d ρ t :=
   Command.Verify.trivial ops d ρ t
 
@@ -218,8 +234,8 @@ the same receipt level. The captured environment stays fixed. -/
 def unroll {A : Ty L.Base} (p : Producer L A Γ)
     (body : Consumer L A (A :: D) Γ) (Inv : Val V A → R → Type receipt)
     (start : Inv (p.evalVal V ops ρ) t)
-    (step : ∀ a u, Inv a u → Consumer.Verify ops S (D := A :: D) (StepPost Inv Q) body ρ a u) :
-    Command.Verify ops S Q (.loop p (.diag Γ) body.twice) ρ t := by
+    (step : ∀ a u, Inv a u → Consumer.Verify ops S false (D := A :: D) (StepPost Inv Q) body ρ a u) :
+    Command.Verify ops S false Q (.loop p (.diag Γ) body.twice) ρ t := by
   refine .loop Inv ?_ ?_
   · rw [Sonatina.Binding.Cover.splitDiag]
     exact start
@@ -234,6 +250,20 @@ theorem embedReceipt (ops : PureOp L V) (d : Command L D Γ) (ha : d.isAcyclic)
     (path : d.eval (ElgotModel.rel m ops) ρ t (m.run (d.evalFree V ops ha ρ) t)) :
     ((Command.Verify.ofFreeDepLift ops d ha ρ t h).run ev path).down = h.run ev :=
   Command.Verify.run_ofFreeDepLift ops d ha ρ t h ev path
+
+/-- Raising the receipt leaves inputs, effects and the totality judgment fixed. -/
+def raisedReceipt (cert : Command.Verify ops S tot Q d ρ t) :
+    Command.Verify ops S tot (fun o => ULift.{extra} (Q o)) d ρ t :=
+  cert.raise fun _ => ULift.up
+
+def computeReceipt (cert : Command.Verify ops S true Q d ρ t) (ev : Evidence S m) :
+    (o : Out R E (ExitVal V D)) × d.eval (ElgotModel.rel m ops) ρ t o × Q o :=
+  cert.total ev
+
+theorem projectedReceipt (cert : Command.Verify ops S tot Q d ρ t)
+    (ha : d.isAcyclic) (ev : Evidence S m) :
+    (cert.toFreeDep ha).run ev = cert.run ev (d.freePath m ops ha ρ t) :=
+  cert.run_toFreeDep ha ev _
 
 end Verify
 

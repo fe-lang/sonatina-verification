@@ -55,7 +55,8 @@ theorem wrongArmAssembles : (emit wrongArm).isSome = true := by decide +kernel
 
 theorem wrongArmRejected : ¬ Contextual.Equivalent tests unshared wrongArm := by
   intro ok
-  have h := ok ((0 : Nat), .inr ⟨⟩, ⟨⟩)
+  let ρ : Sequent.Env V [T, Flag] := ((0 : Nat), .inr ⟨⟩, ⟨⟩)
+  have h : run unshared ρ = run wrongArm ρ := ok ρ
   exact absurd h (by decide)
 
 theorem wrongArmUnselectable (cost : Artifact → Nat) : (select cost).winner.term.source ≠ wrongArm := by

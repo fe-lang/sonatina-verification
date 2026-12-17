@@ -17,7 +17,7 @@ variable {ex : Exits h D} {p : Producer L A Γ} {w : Cover Γ Δ Θ} {op : L.Eff
 def cut {k : Consumer L A D Δ} (arg : Feed ops p w h) (c : Taken rt ops ex k) :
     Lowered rt ops ex (.cut p w k) :=
   ⟨c.block.before arg.code arg.gas, by
-    intro F hf ρ sent Q v
+    intro F hf ρ sent Q tot v
     cases v with
     | cut sub =>
       exact Implements.prepend (c.sound hf _ _ sub) (fun cd => arg.sound cd hf ρ)⟩
@@ -28,7 +28,7 @@ def returning {k : Consumer L B D Δ} (arg : Feed ops p w h)
     (never : ∀ x sent e data, rt.machine (⟨op,x⟩,sent) = .inl e → rt.Reverts e data → False)
     (c : Taken rt ops ex k) : Lowered rt ops ex (.perform op p w k) :=
   ⟨(c.block.before code gas).before arg.code arg.gas, by
-    intro F hf ρ sent Q v
+    intro F hf ρ sent Q tot v
     refine Implements.prepend ?_ (fun cd => arg.sound cd hf ρ)
     cases v with
     | perform pre _ next =>
@@ -60,7 +60,7 @@ def aborting {op : L.Eff A .zero} {k : Consumer L .zero D Δ} (arg : Feed ops p 
           ⟨pc, enc A x ++ s, w⟩ g (.reverted data)) :
     Lowered rt ops ex (.perform op p w k) :=
   ⟨Block.before arg.code arg.gas ⟨[],none,body,gas⟩,by
-    intro F hf ρ sent Q v
+    intro F hf ρ sent Q tot v
     refine Implements.prepend ?_ (fun cd => arg.sound cd hf ρ)
     cases v with
     | perform pre _ _ =>
@@ -83,7 +83,7 @@ def joinCut {d : Command L (A :: D) Γ} {k : Consumer L A D Δ} (w : Cover Γ Δ
   let split ← divide w h
   let y ← connect x.block c.block
   return ⟨y.val.before split.code split.gas, by
-    intro F hf ρ sent Q v
+    intro F hf ρ sent Q tot v
     refine Implements.prepend ?_ (fun cd => split.sound cd hf ρ)
     cases v with
     | join Mid first next =>
@@ -116,7 +116,7 @@ def iterate {k : Consumer L A (A :: D) Δ} (arg : Feed ops p w h)
     refine (feedback (l := live) (dup.code.before body)).map ?_
     rintro ⟨t,head,link⟩
     refine ⟨Block.before arg.code arg.gas ⟨t,none,head,none⟩,?_⟩
-    intro F hf ρ sent Q v
+    intro F hf ρ sent Q tot v
     refine Implements.prepend ?_ (fun cd => arg.sound cd hf ρ)
     cases v with
     | loop Inv entry bodyProof =>
@@ -127,5 +127,19 @@ def iterate {k : Consumer L A (A :: D) Δ} (arg : Feed ops p w h)
           (step (heightLen hf (w.split ρ).2) _ _ (bodyProof v s receipt))
           (capture hf dup (w.split ρ).2 v))
         (fun v s receipt w mid path => (bodyProof v s receipt).run rt.ev path) _ entry
+    | loopCount Inv n entry bodyProof =>
+      -- The simulation follows a given finite path. Only existence of
+      -- the next rank matters here, not its strict decrease.
+      refine Implements.iter (rt := rt) (gas := plus (some dup.gas) gas)
+        (Inv := fun a s => (i : Nat) × Inv i a s)
+        (f := k.eval (ElgotModel.rel rt.machine ops) (w.split ρ).2)
+        (ρ := (w.split ρ).2) link hf ?_ ?_ _ ⟨n, entry⟩
+      · rintro v s ⟨i, receipt⟩
+        exact Implements.prepend
+          (step (heightLen hf (w.split ρ).2) _ _ (bodyProof i v s receipt))
+          (capture hf dup (w.split ρ).2 v)
+      · rintro v s ⟨i, receipt⟩ y mid path
+        have next : Prev Inv i y mid := (bodyProof i v s receipt).run rt.ev path
+        exact ⟨next.1, next.2.2⟩
 
 end Sonatina.Typed.Lower

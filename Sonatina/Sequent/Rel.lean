@@ -1,4 +1,4 @@
-import Sonatina.Sequent
+import Sonatina.Sequent.Context
 import Prelude.Container.Frame
 
 /-!
@@ -610,3 +610,19 @@ def Command.reduceVerified (d : Command L D Γ) (h : d.isStraight)
 
 end Pure
 end Sonatina.Sequent
+
+namespace Sonatina.Contextual
+open Sequent
+
+/-- Test at every input under the model's own observation relation. In the
+finite-run model this compares possible outcomes, including absence of a run. -/
+def Tests.ofModel {L : Sig.{s,p,e}} {D Γ : Ctx L.Base} (M : LawfulElgotModel L) :
+    Tests (Command L D Γ) (M.Comp (ExitVal M.ValBase D)) where
+  Test := Env M.ValBase Γ
+  observe ρ d := d.eval M.toElgotModel ρ
+  Rel := M.Rel
+  refl := M.refl
+  symm := M.symm
+  trans := M.trans
+
+end Sonatina.Contextual

@@ -40,9 +40,8 @@ abbrev Program (D : Ctx Unit) (input : I → Input Γ) :=
   {d : Code D Γ // Safe input d}
 
 def tests (input : I → Input Γ) (observe : Out D → O) :
-    Contextual.Tests (Program D input) O where
-  Test := I
-  observe i p := observe (Heap.machine.run (p.val.lower (input i).env) (input i).whole)
+    Contextual.Tests (Program D input) O :=
+  .ofEq (I) fun i p => observe (Heap.machine.run (p.val.lower (input i).env) (input i).whole)
 
 section HeapRule
 

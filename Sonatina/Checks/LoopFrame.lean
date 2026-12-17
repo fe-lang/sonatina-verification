@@ -263,8 +263,8 @@ def rejectsFrame (pre : spec.Pre (⟨.store,(Sum.inr (), (42 : Nat))⟩, sent)) 
   obtain ⟨v, h⟩ := pre
   exact nomatch h.cell
 
-def noFrameWrite {Q : Out Mem Stop (ExitVal V [.one]) → Type} :
-    Command.Verify ops spec Q (write true abort) ⟨⟩ sent → Empty
+def noFrameWrite {tot : Bool} {Q : Out Mem Stop (ExitVal V [.one]) → Type} :
+    Command.Verify ops spec tot Q (write true abort) ⟨⟩ sent → Empty
   | .perform pre _ _ => rejectsFrame pre
 
 /-- With zero iterations the initial cell survives. Otherwise the last write is zero. -/
@@ -293,8 +293,8 @@ def Rolled (n : Nat) : Out Mem Stop (ExitVal V [.one]) → Type
 private def verifyCount (n : Nat) {finish : Command Lang [Word,.one] []}
     {Q : Out Mem Stop (ExitVal V [.one]) → Type}
     (exit : ∀ t, Progress n 0 t →
-      Command.Verify ops spec (D := [Word,.one]) (StepPost (Progress n) Q) finish ⟨⟩ t) :
-    Command.Verify ops spec Q (count finish) ⟨(n : Nat), ⟨⟩⟩ sent := by
+      Command.Verify ops spec false (D := [Word,.one]) (StepPost (Progress n) Q) finish ⟨⟩ t) :
+    Command.Verify ops spec false Q (count finish) ⟨(n : Nat), ⟨⟩⟩ sent := by
   refine .loop (Progress n) ⟨0, rfl, 9, Heap.PointsTo.single false 9,
     fun h => congrArg finalWord h.symm⟩ ?_
   intro a s h
@@ -308,11 +308,11 @@ private def verifyCount (n : Nat) {finish : Command Lang [Word,.one] []}
       x, post, fun hx => by rw [← h.total, Nat.succ_add]; exact hx⟩))
 
 def verifyDone (n : Nat) :
-    Command.Verify ops spec (Written n) (count done) ⟨(n : Nat), ⟨⟩⟩ sent :=
+    Command.Verify ops spec false (Written n) (count done) ⟨(n : Nat), ⟨⟩⟩ sent :=
   verifyCount n fun _ h => .cut (.covar h)
 
 def verifyRollback (n : Nat) :
-    Command.Verify ops spec (Rolled n) (count rollback) ⟨(n : Nat), ⟨⟩⟩ sent := by
+    Command.Verify ops spec false (Rolled n) (count rollback) ⟨(n : Nat), ⟨⟩⟩ sent := by
   refine verifyCount n fun t h =>
     .join (fun _ _ => Empty) (.perform () ?_ (fun _ _ _ => .absurd))
       (fun _ _ impossible => impossible.elim)
@@ -328,17 +328,19 @@ private abbrev top : Mem → Type := fun _ => PUnit
 private def grouped (finish : Command Lang [Word,.one] []) : Command Lang [.one] [Word] :=
   .loop .var (.left .nil) (round finish).twice
 
-private def groupedProof {finish : Command Lang [Word,.one] []}
+private def groupedProof {tot : Bool} {finish : Command Lang [Word,.one] []}
     {Q : Out Mem Stop (ExitVal V [.one]) → Type} {ρ : Env V [Word]} :
-    Command.Verify ops spec Q (count finish) ρ sent →
-      Command.Verify ops spec Q (grouped finish) ρ sent
+    Command.Verify ops spec tot Q (count finish) ρ sent →
+      Command.Verify ops spec tot Q (grouped finish) ρ sent
   | .loop inv entry step => .loop inv entry (Consumer.Verify.twice (body := round finish) step)
+  | .loopCount inv n entry step =>
+    .loopCount inv n entry (Consumer.Verify.twiceCount (body := round finish) step)
 
 /-- Two steps share one invariant, and both disjoint extensions use the same
 provider contract. The inner empty frame and the outer caller remain distinct. -/
-private def groupReceipt {finish : Command Lang [Word,.one] []}
+private def groupReceipt {tot : Bool} {finish : Command Lang [Word,.one] []}
     {Q : Out Mem Stop (ExitVal V [.one]) → Type} {ρ : Env V [Word]}
-    (proof : Command.Verify ops spec Q (count finish) ρ sent)
+    (proof : Command.Verify ops spec tot Q (count finish) ρ sent)
     {out : Out Mem Stop (ExitVal V [.one])}
     (path : (grouped finish).eval relation ρ whole out) :
     Framed (Framed Q PRSA.unit) frame out := by
@@ -430,7 +432,7 @@ def freeTwice (tag : Nat) :
 
 def twiceRun :
     writeTwice.eval relation ⟨⟩ sent (machine.run (writeTwice.evalFree V ops ⟨trivial, trivial⟩ ⟨⟩) sent) :=
-  ⟨_, ⟨⟨rfl⟩⟩, ⟨⟨rfl⟩⟩⟩
+  writeTwice.freePath machine ops ⟨trivial, trivial⟩ ⟨⟩ sent
 
 /-- The same requests and result may carry any tag. The whole receipt,
 including the tag chosen by the source proof, survives the embedding. -/
@@ -438,5 +440,13 @@ theorem exactTag (tag : Nat) :
     (Command.Verify.ofFreeDep ops writeTwice ⟨trivial, trivial⟩ ⟨⟩ sent (freeTwice tag)).run
       evidence twiceRun = (freeTwice tag).run evidence :=
   Command.Verify.run_ofFreeDep ops writeTwice ⟨trivial, trivial⟩ ⟨⟩ sent (freeTwice tag) evidence twiceRun
+
+/-- Projecting a joined proof back to the free tree retains the original
+tag. Neither the final cell nor the syntax determines that tag. -/
+theorem roundTrip (tag : Nat) :
+    let h := Command.Verify.ofFreeDep ops writeTwice ⟨trivial, trivial⟩ ⟨⟩ sent (freeTwice tag)
+    (h.toFreeDep ⟨trivial, trivial⟩).run evidence = (freeTwice tag).run evidence := by
+  intro h
+  exact (h.run_toFreeDep _ evidence twiceRun).trans (exactTag tag)
 
 end Sonatina.Checks.LoopFrame

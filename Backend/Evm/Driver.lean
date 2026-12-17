@@ -64,9 +64,8 @@ def Target.admit (T : Target S G) (tests : Contextual.Tests S O)
     {base : Artifact T} {d : S} (h : base.source = d) (c : Candidate tests d) :
     Option (Eligible tests base) := do
   let a ← T.prepare c.term
-  return ⟨a.val, fun t =>
-    (congrArg (tests.observe t) h).trans ((c.correct t).trans
-      (congrArg (tests.observe t) a.property.symm))⟩
+  return ⟨a.val, show Contextual.Equivalent tests base.source a.val.source from
+    by rw [h, a.property]; exact c.correct⟩
 
 theorem failedUnselectable {tests : Contextual.Tests S O} {base : Artifact T}
     (pool : List (Eligible tests base)) (cost : Artifact T → Nat)

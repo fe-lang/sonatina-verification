@@ -406,4 +406,46 @@ def FreeDep.toStill {t : DepPoly.{s, p, w, z} C} {Q : α → Type v} : (x : Free
                 (fun e _ => nomatch e)
                 (fun y post => toStill (k y.1) (verified y.1 post))
 
+/-! ## Distinguishing free trees by finite experiments -/
+
+/-- Each line can supply one reply to the pending request. An exhausted
+script stops, reporting the exact request still pending. -/
+abbrev Script (C : Container.{s,p}) := List ((a : C.Shape) → Option (C.Pos a))
+
+namespace Script
+
+def machine : Machine C (Script C) C.Shape
+  | (a, []) => .inl a
+  | (a, line :: more) =>
+    match line a with
+    | none => .inl a
+    | some b => .inr (b, more)
+
+private theorem consume [DecidableEq C.Shape] (a : C.Shape) (k : C.Pos a → Free C α)
+    (b : C.Pos a) (more : Script C) :
+    let line := fun i => if h : a = i then some (h ▸ b : C.Pos i) else none
+    machine.run (.request a k) (line :: more) = machine.run (k b) more := by
+  intro line
+  have reply : machine (a, line :: more) = .inr (b, more) := by
+    change (match line a with | none => Sum.inl a | some x => Sum.inr (x, more)) = _
+    rw [show line a = some b from dif_pos rfl]
+  change (Free.resume (E := C.Shape) k (machine (a, line :: more))).run machine = _
+  rw [reply]
+  rfl
+
+/-- The empty script distinguishes the root. Prefix any script with one
+chosen answer to distinguish the continuations at that answer. -/
+theorem agreement [DecidableEq C.Shape] : (x y : Free C α) →
+    (∀ s, machine.run x s = machine.run y s) → Free.Agreement x y
+  | .pure _, .pure _, same => .pure (congrArg Prod.fst (Sum.inr.inj (same [])))
+  | .pure _, .request _ _, same => nomatch same []
+  | .request _ _, .pure _, same => nomatch same []
+  | .request a k, .request a' l, same => by
+    have eq : a = a' := Sum.inl.inj (same [])
+    cases eq
+    refine .request a fun b => agreement (k b) (l b) fun s => ?_
+    exact (consume a k b s).symm.trans ((same _).trans (consume a l b s))
+
+end Script
+
 end Prelude.Container

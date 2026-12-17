@@ -82,15 +82,15 @@ structure Chunk (n : Nat) (spec : Block n → Prop) where
 
 abbrev Lowered (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (d : Command L D Γ) :=
   Chunk (height h Γ) fun x =>
-    ∀ {F : List Nat}, F.length = h → ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V D) → Type q},
-      Command.Verify ops rt.spec Q d ρ sent →
+    ∀ {F : List Nat}, F.length = h → ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
+      Command.Verify ops rt.spec tot Q d ρ sent →
       Implements rt ex F x (stack ρ ++ F) sent (d.eval (ElgotModel.rel rt.machine ops) ρ)
 
 abbrev Taken (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (k : Consumer L A D Γ) :=
   Chunk (height h Γ + width A) fun x =>
     ∀ {F : List Nat}, F.length = h → ∀ (ρ : Env V Γ) (a : Val V A) {sent}
-      {Q : Relational.Out R E (ExitVal V D) → Type q},
-      Consumer.Verify ops rt.spec Q k ρ a sent →
+      {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
+      Consumer.Verify ops rt.spec tot Q k ρ a sent →
       Implements rt ex F x (enc A a ++ (stack ρ ++ F)) sent (k.eval (ElgotModel.rel rt.machine ops) ρ a)
 
 end Sonatina.Typed.Lower

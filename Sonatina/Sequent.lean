@@ -200,7 +200,7 @@ def bindOne : Thinned (Command L D) (A :: Δ) → Thinned (Consumer L A D) Δ
 
 /-- Recover the bound part of the new support and compose it with the
 original mask. Skipped fields contribute no syntax. -/
-private def bindPair {P : Ctx L.Base} (mask : Thin P [A, B]) (r : Thinned (Command L D) (P ++ Δ)) :
+def bindPair {P : Ctx L.Base} (mask : Thin P [A, B]) (r : Thinned (Command L D) (P ++ Δ)) :
     Thinned (Consumer L (.tensor A B) D) Δ :=
   let t := Thin.splitPrefix P r.thin
   ⟨_, t.rest, .split (t.mask.comp mask) (t.eq ▸ r.term)⟩
@@ -598,7 +598,7 @@ def Structural.run {R : Ty Empty} {Γ : Ctx Empty} (d : Command Structural [R] �
     (ha : d.isAcyclic) (ρ : Env valBase Γ) : Val valBase R :=
   ExitVal.get (d.runPure valBase pureOp (d.straightOf noEff ha) ρ)
 
-private theorem resumeCongr (M : LawfulModel L) {x y : M.Comp (ExitVal M.ValBase (A :: D))}
+theorem resumeCongr (M : LawfulModel L) {x y : M.Comp (ExitVal M.ValBase (A :: D))}
     {k l : Val M.ValBase A → M.Comp (ExitVal M.ValBase D)}
     (h : M.Rel x y) (g : ∀ a, M.Rel (k a) (l a)) :
     M.Rel (resume M.toModel x k) (resume M.toModel y l) :=
@@ -822,7 +822,7 @@ theorem HSub.envLifts (M : Model L) (s : HSub L Γ Δ) (ρ : Env M.ValBase Δ) :
   | [], _ => rfl
   | _ :: P, x => (HSub.envLift M x.1 (s.lifts P) _).trans (congrArg (x.1, ·) (envLifts M s ρ P x.2))
 
-private theorem bindPair_sound (M : ElgotModel L) {P : Ctx L.Base}
+theorem bindPair_sound (M : ElgotModel L) {P : Ctx L.Base}
     (mask : Thin P [A, B]) (r : Thinned (Command L D) (P ++ Δ)) (ρ : Env M.ValBase Δ)
     (x : Val M.ValBase A) (y : Val M.ValBase B) :
     (bindPair mask r).term.eval M ((bindPair mask r).thin.select ρ) (x, y) =

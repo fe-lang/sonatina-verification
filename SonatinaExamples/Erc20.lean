@@ -179,14 +179,14 @@ include ref asm
 private theorem rejectRun
     (r : transfer.eval model ⟨⟩ (before cd (footprint cd st)) rollback) :
     Reject cd st c p.gas := by
-  obtain ⟨g,le,done⟩ := p.abort asm cd (data := []) (verify (owned cd st)) r ⟨rfl,rfl⟩ ref
+  obtain ⟨g,le,done⟩ := p.abort asm cd (data := []) (verifyTransfer (owned cd st)) r ⟨rfl,rfl⟩ ref
   exact ⟨g,le,done.mono (permit (st := st))⟩
 
 private theorem commitRun {q : Cells} {a b : Nat}
     (h₁ : q (src cd) = some a) (h₂ : q (dst cd) = some b)
     (r : transfer.eval model ⟨⟩ (before cd (footprint cd st)) (answer cd q)) :
     Success cd st a b c p.gas := by
-  obtain ⟨g,w,le,done,ref',_⟩ := p.sound asm cd (verify (owned cd st)) r ref
+  obtain ⟨g,w,le,done,ref',_⟩ := p.sound asm cd (verifyTransfer (owned cd st)) r ref
   have logs : [eventLog cd] = w.logs := (Prod.mk.inj (Option.some.inj ref'.token)).2
   refine ⟨g,w.storage,le,?_,ref'.cell _ _ h₁,ref'.cell _ _ h₂,?_⟩
   · rw [logs]
@@ -207,7 +207,8 @@ private theorem moved {a b : Nat} (ha : a < wordMod) (ok : amount cd ≤ a)
 
 private theorem outcome (ha : st (src cd) < wordMod) (hb : st (dst cd) < wordMod) :
     TransferSpec cd st c p.gas := by
-  obtain ⟨r⟩ := path (fromCell cd st) (toCell cd st)
+  obtain ⟨out,r,_⟩ := (verifyTransfer (owned cd st)).total evidence
+  rw [transferResult (fromCell cd st) (toCell cd st) r] at r
   unfold TransferSpec
   dsimp only
   by_cases short : wrap256 cd.size < 68

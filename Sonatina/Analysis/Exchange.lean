@@ -172,9 +172,8 @@ variable {O : Type o} {d : Acyclic L [Pair A] Γ}
 variable (V) (f : PureOp L V) (h : NoEff L)
 
 def tests (admit : Env V Γ → Prop) (observe : Val V (Pair A) → O) :
-    Tests (Acyclic L [Pair A] Γ) O where
-  Test := {ρ // admit ρ}
-  observe t c := observe (ExitVal.get (answer V f h c t.val))
+    Tests (Acyclic L [Pair A] Γ) O :=
+  .ofEq ({ρ // admit ρ}) fun t c => observe (ExitVal.get (answer V f h c t.val))
 
 namespace Site
 

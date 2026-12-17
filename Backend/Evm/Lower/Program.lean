@@ -26,26 +26,26 @@ structure StateProgram (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ
   fragment : Fragment 0 none ⟨[], []⟩
   gas : Option Nat
   sound : ∀ {code}, assemble fragment = some code → ∀ cd {sent z sent' w}
-    {Q : Relational.Out R E (ExitVal V [A]) → Type q},
-    Command.Verify ops rt.spec Q d (input.read cd) sent →
+    {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
+    Command.Verify ops rt.spec tot Q d (input.read cd) sent →
     d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inr (z,sent')) →
     rt.Refines sent cd w →
     ∃ g w', Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g
       (.returned (encode (ExitVal.get z)) w'.storage w'.logs) ∧
       rt.Refines sent' cd w' ∧ rt.Change sent sent' w w'
   abort : ∀ {code}, assemble fragment = some code → ∀ cd {sent e data w}
-    {Q : Relational.Out R E (ExitVal V [A]) → Type q},
-    Command.Verify ops rt.spec Q d (input.read cd) sent →
+    {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
+    Command.Verify ops rt.spec tot Q d (input.read cd) sent →
     d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inl e) →
     rt.Reverts e data → rt.Refines sent cd w →
     ∃ g, Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g (.reverted data)
 
 variable {input : Input Γ} {d : Command L [A] Γ} {encode : Val V A → Bytes}
-    {Q : Relational.Out R E (ExitVal V [A]) → Type q}
+    {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool}
 
 theorem StateProgram.soundFree (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode)
     (asm : assemble p.fragment = some code) (cd : CallData) {sent z sent' w}
-    (verify : Command.Verify ops rt.spec Q d (input.read cd) sent) (ha : d.isAcyclic)
+    (verify : Command.Verify ops rt.spec tot Q d (input.read cd) sent) (ha : d.isAcyclic)
     (run : rt.machine.run (d.evalFree V ops ha (input.read cd)) sent = .inr (z, sent'))
     (ref : rt.Refines sent cd w) :
     ∃ g w', Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g
@@ -59,7 +59,7 @@ theorem StateProgram.framed [PRSA R] {Bad : E → Type b}
     (asm : assemble p.fragment = some code)
     (cd : CallData) {sent frame whole sent' : R} (σ : PRSA.Sep sent frame whole)
     (w : World) (ref : rt.Refines whole cd w) {z}
-    (verify : Command.Verify ops rt.spec Q d (input.read cd) sent)
+    (verify : Command.Verify ops rt.spec tot Q d (input.read cd) sent)
     (run : d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inr (z,sent'))) :
     ∃ g w' whole', Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g
       (.returned (encode (ExitVal.get z)) w'.storage w'.logs) ∧ rt.Refines sent' cd w' ∧
@@ -77,7 +77,7 @@ theorem StateProgram.framedAbort [PRSA R] {Bad : E → Type b}
     (asm : assemble p.fragment = some code)
     (cd : CallData) {sent frame whole : R} (σ : PRSA.Sep sent frame whole)
     (w : World) (ref : rt.Refines whole cd w) {e data}
-    (verify : Command.Verify ops rt.spec Q d (input.read cd) sent)
+    (verify : Command.Verify ops rt.spec tot Q d (input.read cd) sent)
     (run : d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inl e))
     (clean : rt.Reverts e data) :
     ∃ g, Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g (.reverted data) ∧
@@ -96,8 +96,8 @@ def close (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Comman
     | some => exact none
     | none =>
       refine some ⟨input.code.before body, plus (some input.gas) gas, ?_, ?_⟩
-      · intro code asm cd sent z sent' w Q verify run ref
-        have sim := @sound [] rfl (input.read cd) sent Q verify
+      · intro code asm cd sent z sent' w Q tot verify run ref
+        have sim := @sound [] rfl (input.read cd) sent Q tot verify
         rw [nilR] at sim
         obtain ⟨dst, changed, done⟩ := sim (data := []) run ref True.intro
         obtain ⟨_,start,p⟩ := Placed.before (assemble_placed asm)
@@ -105,8 +105,8 @@ def close (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Comman
           ((input.sound cd w start).mono (fun _ h => h.elim))
           (done (fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl)))
         exact ⟨g,dst,le,path,changed⟩
-      · intro code asm cd sent e data w Q verify run clean ref
-        have sim := @sound [] rfl (input.read cd) sent Q verify
+      · intro code asm cd sent e data w Q tot verify run clean ref
+        have sim := @sound [] rfl (input.read cd) sent Q tot verify
         rw [nilR] at sim
         obtain ⟨_,_,done⟩ := sim run ref clean
         obtain ⟨_,start,p⟩ := Placed.before (assemble_placed asm)

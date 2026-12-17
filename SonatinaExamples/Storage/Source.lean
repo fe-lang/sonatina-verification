@@ -101,9 +101,8 @@ def observe (slot : Nat) : Out → Unit ⊕ (Nat × Option Nat)
   | .inl _ => .inl ()
   | .inr r => .inr (r.1.get, r.2 slot)
 
-def tests : Contextual.Tests Program (Unit ⊕ (Nat × Option Nat)) where
-  Test := (x : Input) × Admission x × Nat
-  observe t p := observe t.2.2 (machine.run (eval p.val t.1.cd) t.1.sent)
+def tests : Contextual.Tests Program (Unit ⊕ (Nat × Option Nat)) :=
+  .ofEq ((x : Input) × Admission x × Nat) fun t p => observe t.2.2 (machine.run (eval p.val t.1.cd) t.1.sent)
 
 /-! ## Factor the store and discharge the exact contextual obligation -/
 
@@ -418,7 +417,7 @@ private def permitTree {x : Input} {a : Admission x} :
 
 /-- Verify the exact winning command and its routed operands. -/
 def certificate (c : Candidate tests baseline) (x : Input) (a : Admission x) :
-    Command.Verify ops permitsCalls (Delivered a) c.term.val.term.val
+    Command.Verify ops permitsCalls true (Delivered a) c.term.val.term.val
       (c.term.val.thin.select (inputs x.cd)) x.sent :=
   Command.Verify.ofFreeDep ops _ c.term.val.term.property _ _
     (permitTree (eval c.term.val x.cd) x.sent
@@ -427,7 +426,7 @@ def certificate (c : Candidate tests baseline) (x : Input) (a : Admission x) :
 
 /-- The same provider specification discharges every invocation on the whole heap. -/
 def framedCertificate (c : Candidate tests baseline) (x : Input) (a : Admission x) :
-    Command.Verify ops permitsCalls (Framed (Delivered a) x.frame) c.term.val.term.val
+    Command.Verify ops permitsCalls true (Framed (Delivered a) x.frame) c.term.val.term.val
       (c.term.val.thin.select (inputs x.cd)) x.whole :=
   (certificate c x a).frameIn x.split
 

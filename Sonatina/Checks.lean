@@ -1,4 +1,5 @@
 import Sonatina.Checks.Consumer
+import Sonatina.Checks.Context
 import Sonatina.Checks.Exchange
 import Sonatina.Checks.HSub
 import Sonatina.Checks.Hole

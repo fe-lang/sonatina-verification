@@ -26,10 +26,10 @@ private theorem ready (n b : Nat) : Typed.WordStorage.Refines (sample n b).whole
   rw [h]
   rfl
 
-private def preferPair (a : Artifact) := if loopReady.val.bytes < a.bytes then 0 else 1
+private def preferPair (a : Artifact (Typed.Lower.wordFlag (a := ()))) := if loopReady.val.bytes < a.bytes then 0 else 1
 private def twiceCode := compile loopPool preferPair
 
-private def metrics (a : Artifact) := ((encode a.code).length,a.peak,a.gas)
+private def metrics {Γ} {i : Typed.Lower.Input Γ} (a : Artifact i) := ((encode a.code).length,a.peak,a.gas)
 
 /-- Without a reference to exit zero, even a loop needs no destination marker. -/
 private def withoutBackEdge (k : Consumer L T [T,T] []) := do
@@ -138,9 +138,18 @@ theorem staticRejected (policy : Access → Prop) (readOnly : ∀ k, ¬ policy (
   exact fun run => readOnly 0 (run.atReach path rfl)
 
 /-- A store aimed at the retained slot fails at admission. -/
-def rejected {Q : Result → Type} :
-    Command.Verify ops spec Q (writeAbort .one) ⟨⟩ (sample 0 0).sent → Empty :=
+def rejected {tot : Bool} {Q : Result → Type} :
+    Command.Verify ops spec tot Q (writeAbort .one) ⟨⟩ (sample 0 0).sent → Empty :=
   noFrameWrite rfl
+
+/-- Reject the alternative at the observation on raw commands, before
+assembly or a ranking could conceal its unauthorized write. -/
+theorem wrongSlotRejected :
+    ¬ Contextual.Equivalent (tests .empty) (writeAbort .zero) (writeAbort .one) := by
+  intro eq
+  have safe := (verifyWriteAbort (Heap.PointsTo.single 0 9)).weaken
+  obtain ⟨h⟩ := (eq ⟨sample 0 0,rfl⟩).1.mp ⟨safe.mapQ (fun _ _ => ())⟩
+  exact (rejected h).elim
 
 theorem faultBeforeRollback :
     (writeAbort .one).eval (ElgotModel.fuel machine ops) ⟨⟩ (sample 0 0).sent 0 =

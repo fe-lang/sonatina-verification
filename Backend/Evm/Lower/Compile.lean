@@ -39,7 +39,7 @@ mutual
       (Taken.{u,p,e,r,err,q} rt ops ex k → Search α) → Search α
     | _, _, _, _, ex, .covar i, adj, done =>
       resume (fun x => done ⟨x.block,by
-        intro F hf ρ a sent Q v
+        intro F hf ρ a sent Q tot v
         exact Implements.pure (fun cd t st allowed => x.sound F hf a cd t st allowed)⟩)
         (transfer w ex i adj)
     | _, _, _, _, _, .absurd, _, done =>

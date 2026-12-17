@@ -18,10 +18,10 @@ variable {ex : Exits h D}
 def receive {d : Command L D (A :: Γ)} (x : Lowered rt ops ex d) :
     Taken rt ops ex (.muTilde d) :=
   ⟨x.block, by
-    intro F hf ρ a sent Q v
+    intro F hf ρ a sent Q tot v
     cases v with
     | muTilde sub =>
-      have sim := @x.sound F hf (a,ρ) sent Q sub
+      have sim := @x.sound F hf (a,ρ) sent Q tot sub
       dsimp only [stack] at sim
       rw [cat] at sim
       exact @sim⟩
@@ -52,7 +52,7 @@ def unpack (mask : Thin Δ [A, B]) {d : Command L D (Δ ++ Γ)} (x : Lowered rt 
   let o := heightAppend h Δ Γ
   let code := cast (congr (congrArg Closed i) o) project.code
   return ⟨x.block.before code project.gas, by
-    intro F hf ρ a sent Q v
+    intro F hf ρ a sent Q tot v
     cases v with
     | split sub =>
       apply Implements.prepend (x.sound hf _ sub)
@@ -69,7 +69,7 @@ def discard {d : Command L D Γ} (x : Lowered rt ops ex d) :
     Option (Taken rt ops ex (.drop (A := A) d)) := do
   let pop ← release (height h Γ) 0 (width A)
   return ⟨x.block.before pop.code pop.gas, by
-    intro F hf ρ a sent Q v
+    intro F hf ρ a sent Q tot v
     cases v with
     | drop sub =>
       exact Implements.prepend (x.sound hf ρ sub)
@@ -79,8 +79,8 @@ abbrev Arm (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D)
     (k : Consumer L A D Γ) (i : Thin Γ Θ) (n : Nat) :=
   Chunk (height h Θ + n) fun x =>
     ∀ {F : List Nat}, F.length = h → ∀ (ρ : Env V Θ) (a : Val V A) {sent}
-      {Q : Relational.Out R E (ExitVal V D) → Type q},
-      Consumer.Verify ops rt.spec Q k (i.select ρ) a sent →
+      {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
+      Consumer.Verify ops rt.spec tot Q k (i.select ρ) a sent →
       Implements rt ex F x (zeros (n - width A) ++ (enc A a ++ (stack ρ ++ F))) sent
         (k.eval (ElgotModel.rel rt.machine ops) (i.select ρ) a)
 
@@ -94,7 +94,7 @@ def arm {k : Consumer L A D Γ} (x : Taken rt ops ex k)
     rw [Nat.add_zero, Nat.add_assoc, Nat.add_comm (width A), diffAdd fits]
   let f := cast (congr (congrArg Closed e) (Eq.refl _)) pop.code
   return ⟨(x.block.before project.code project.gas).before f pop.gas, by
-    intro F hf ρ a sent Q v
+    intro F hf ρ a sent Q tot v
     refine Implements.prepend (Implements.prepend (x.sound hf _ a v)
       (fun cd => project.sound cd hf (encLength A a) ρ)) ?_
     intro cd
@@ -109,11 +109,11 @@ def choice {l : Consumer L A D Γ} {r : Consumer L B D Δ} (w : Fin 32)
   let u ← unite a.block.live b.block.live
   if eq : a.block.falls = none then
     return ⟨Block.branch w a.block b.block eq u, by
-      intro F hf ρ v sent Q ver
+      intro F hf ρ v sent Q tot ver
       cases ver with
       | inl sub =>
         rw [← c.selectLeft] at sub
-        have sim := @a.sound F hf ρ _ sent Q sub
+        have sim := @a.sound F hf ρ _ sent Q tot sub
         rw [c.selectLeft] at sim
         intro cd out st data path ref ok
         obtain ⟨dst,ch,done⟩ := sim path ref ok
@@ -125,7 +125,7 @@ def choice {l : Consumer L A D Γ} {r : Consumer L B D Δ} (w : Fin 32)
           Nat.add_assoc,Nat.add_comm (width A),diffAdd (maxL _ _)]
       | inr sub =>
         rw [← c.selectRight] at sub
-        have sim := @b.sound F hf ρ _ sent Q sub
+        have sim := @b.sound F hf ρ _ sent Q tot sub
         rw [c.selectRight] at sim
         intro cd out st data path ref ok
         obtain ⟨dst,ch,done⟩ := sim path ref ok

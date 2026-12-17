@@ -29,7 +29,7 @@ def Exact (K : X → Y) (Δ : Tests Y O) (d : Y) (x : X) : Prop := Equivalent Δ
 /-- A new boundary can have a different filler type. Compare after both assemblies. -/
 theorem Factor.refactor (f : Factor K d) {K' : X' → Y} {x' : X'}
     (h : Equivalent Δ (K f.original) (K' x')) : Exact K' Δ d x' :=
-  fun t => (congrArg (Δ.observe t) f.rebuild).symm.trans (h t)
+  f.rebuild ▸ h
 
 /-- At a fixed boundary the induced tests suffice. -/
 theorem Factor.refill (f : Factor K d) {x : X}
@@ -39,6 +39,6 @@ theorem Factor.refill (f : Factor K d) {x : X}
 /-- Every correct refill meets the induced tests. -/
 theorem Factor.necessary (f : Factor K d) {x : X} (h : Exact K Δ d x) :
     Equivalent (Δ.pull K) f.original x :=
-  fun t => (congrArg (Δ.observe t) f.rebuild).trans (h t)
+  show Equivalent Δ (K f.original) (K x) from f.rebuild.symm ▸ h
 
 end Sonatina.Hole

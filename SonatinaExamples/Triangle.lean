@@ -63,18 +63,18 @@ def step : Consumer L State [State, Word] [] :=
       (.drop (.cut (.pair (.prim .dec .var) (.both (.right .nil)) (.prim .add operands))
         (.left (.left .nil)) (.covar .here)))))
 
-def guarded (k : Consumer L State [State, Word] []) : Term :=
-  .cut .var (.right (.left .nil)) (.caseSum (.drop (.loop start (.left .nil) k))
-    (.left .nil) (.drop (.perform .revert .unit .nil .absurd)))
+/-- The guard encloses the same command hole in both compiled variants. -/
+def guardCtx : Context L (.cmd [Word]) [Word] (.cmd [Word]) [Word,Flag] :=
+  .push (.push (.push .hole .drop)
+    (.caseLeft (.left .nil) (.drop (.perform .revert .unit .nil .absurd))))
+    (.cut .var (.right (.left .nil)))
 
-def original := guarded step
-def unrolled := guarded step.twice
+def original : Term := guardCtx.plug (.loop start (.left .nil) step)
+def unrolled : Term := guardCtx.plug (.loop start (.left .nil) step.twice)
 
 theorem unrollCorrect (M : LawfulElgotModel L) (ρ : Env M.ValBase [Word,Flag]) :
-    M.Rel (original.eval M.toElgotModel ρ) (unrolled.eval M.toElgotModel ρ) := by
-  rcases ρ with ⟨n, (_ | _), _⟩
-  · exact Command.loopUnroll2 M start (.left .nil) step ⟨n,⟨⟩⟩
-  · exact M.refl _
+    M.Rel (original.eval M.toElgotModel ρ) (unrolled.eval M.toElgotModel ρ) :=
+  guardCtx.plugCongr M (Command.loopUnroll2 M start (.left .nil) step) ρ
 
 /-- Accumulating sum of the first n positive integers in word arithmetic. -/
 def sumTo : Nat → Nat → Nat
@@ -85,20 +85,6 @@ def triangle (n : Nat) := sumTo n 0
 
 private theorem testSucc {n : Nat} (h : n+1 < wordMod) : test (n+1) = .inr () :=
   if_neg (fun eq : wrap256 (n+1) = 0 => nomatch (wrap256_of_lt h).symm.trans eq)
-
-private def rounds : (n acc : Nat) → n < wordMod →
-    Relational.iter (step.eval model ⟨⟩) (n, acc) () (.inr (.inl (sumTo n acc), ()))
-  | 0, _, _ => .exit ⟨⟨rfl⟩⟩
-  | n+1, acc, h => by
-    refine .next (a' := ((n, wrap256 (n+1 + acc)), ())) ?_
-      (rounds n _ (Nat.lt_of_succ_lt h))
-    change Sum.elim
-      (fun _ => Relational.ret (Sum.inr (.inl acc : ExitVal V [Word])))
-      (fun _ => Relational.ret (Sum.inl (dec (n+1), wrap256 (n+1 + acc))))
-      (test (n+1)) () (.inr (.inl (n, wrap256 (n+1 + acc)), ()))
-    rw [testSucc h]
-    exact ⟨⟨congrArg (fun t => Sum.inr (Sum.inl (t, wrap256 (n+1 + acc)), ()))
-      (wrap256_pred h)⟩⟩
 
 def spec : DepPoly ((Eff L V).runtime Unit Unit) where
   Pre _ := Unit
@@ -124,43 +110,28 @@ def Receipt (n : Nat) (flag : Val V Flag) : Out → Type
   | .inr (z, _) => PLift (flag = .inl ()) × Progress n 0 (ExitVal.get z)
 
 def verify (n : Nat) (flag : Val V Flag) (hn : n < wordMod) :
-    Command.Verify ops spec (Receipt n flag) original ⟨n,flag,⟨⟩⟩ () := by
+    Command.Verify ops spec true (Receipt n flag) original ⟨n,flag,⟨⟩⟩ () := by
   refine .cut ?_
   cases flag with
   | inr => exact .inr (.drop (.perform () (fun _ _ => ⟨rfl⟩) (fun x => PEmpty.elim x)))
   | inl =>
-    refine .inl (.drop (.loop (fun a _ => Progress n a.1 a.2) ⟨0,hn,rfl,rfl⟩ ?_))
-    rintro ⟨left,acc⟩ s progress
+    let inv := fun (m : Nat) (a : Val V State) (_ : Unit) => PLift (a.1 = m) × Progress n m a.2
+    refine .inl (.drop (.loopCount inv n ⟨⟨rfl⟩,0,hn,rfl,rfl⟩ ?_))
+    rintro m ⟨left,acc⟩ s ⟨⟨eq⟩,progress⟩
+    change left = m at eq
+    subst m
     refine .split (.cut ?_)
     cases left with
     | zero => exact .inl (.drop (.cut (.covar ⟨⟨rfl⟩, progress⟩)))
     | succ m =>
-      change Consumer.Verify ops spec _ _ _ (test (m+1)) _
+      change Consumer.Verify ops spec true _ _ _ (test (m+1)) _
       rw [testSucc progress.bound]
       refine .inr (.drop (.cut (.covar ?_)))
-      change Progress n (wrap256 (wordMod + wrap256 (m+1) - 1)) (wrap256 (Nat.add (m+1) acc))
-      rw [wrap256_pred progress.bound]
-      exact ⟨progress.steps+1, Nat.lt_of_succ_lt progress.bound,
-        (Nat.succ_add m progress.steps).symm.trans progress.iterations, progress.result⟩
-
-def receipt (n : Nat) (flag : Val V Flag) (hn : n < wordMod) {out : Out}
-    (path : original.eval model ⟨n,flag,⟨⟩⟩ () out) : Framed (Receipt n flag) () out :=
-  let cert := (verify n flag hn).frame (F := caller) (PRSA.idLeft ()) ()
-  cert.run framedEvidence path
+      exact ⟨m,⟨Nat.lt_succ_self m⟩,⟨wrap256_pred progress.bound⟩,progress.steps+1,
+        Nat.lt_of_succ_lt progress.bound,(Nat.succ_add m progress.steps).symm.trans progress.iterations,
+        progress.result⟩
 
 private abbrev inputs (cd : CallData) : Env V [Word,Flag] := Lower.inputs cd
-
-private def result (cd : CallData) : Out :=
-  Sum.elim (fun _ => .inr (.inl (triangle (inputs cd).1), ()))
-    (fun _ => .inl ()) (inputs cd).2.1
-
-private def path (cd : CallData) : original.eval model (inputs cd) () (result cd) := by
-  have h : Nat.lt (inputs cd).1 wordMod := Nat.mod_lt _ (show 0 < wordMod by decide)
-  unfold result
-  generalize inputs cd = ρ at *
-  rcases ρ with ⟨n, (_ | _), _⟩
-  · exact rounds n 0 h
-  · exact ⟨⟨rfl⟩⟩
 
 def Correct (cd : CallData) : Out → Prop
   | .inl _ => wrap256 (cd.word 32) ≠ 0
@@ -168,10 +139,8 @@ def Correct (cd : CallData) : Out → Prop
 
 /-- The loop invariant accounts for the exact number of iterations and
 the returned word. No other terminating result passes the guard. -/
-theorem accounted (cd : CallData) {out : Out} (run : original.eval model (inputs cd) () out) :
-    Correct cd out := by
-  have cert := receipt (wrap256 (cd.word 0)) (inputs cd).2.1
-    (Nat.mod_lt (cd.word 0) (show 0 < wordMod by decide)) run
+theorem accounted (cd : CallData) {out : Out}
+    (cert : Framed (Receipt (inputs cd).1 (inputs cd).2.1) () out) : Correct cd out := by
   cases out with
   | inl _ =>
     intro h
@@ -247,36 +216,26 @@ def lower (d : Term) :=
 def emit (d : Term) : Option (List Opcode) :=
   (lower d).bind fun p => assemble p.fragment
 
-/-- A program specifies its observable outcome on each input and certifies
-a finite evaluation producing that outcome, including clean stops. -/
-structure Program where
-  term : Term
-  output : CallData → Out
-  realizes : ∀ cd, Nonempty (term.eval model (inputs cd) () (output cd))
+def tests := Contextual.Tests.ofModel (D := [Word]) (Γ := [Word,Flag])
+  (LawfulElgotModel.rel machine ops)
 
-def tests : Contextual.Tests Program Out := ⟨CallData, fun cd p => p.output cd⟩
+def alternative : Candidate tests original :=
+  ⟨unrolled,unrollCorrect (LawfulElgotModel.rel machine ops)⟩
 
-def source : Program := ⟨original, result, fun cd => ⟨path cd⟩⟩
-
-def alternative : Candidate tests source :=
-  ⟨⟨unrolled, result, fun cd =>
-    (unrollCorrect (LawfulElgotModel.rel machine ops) (inputs cd) () (result cd)).mp
-      (source.realizes cd)⟩, fun _ => rfl⟩
-
-def target : Driver.Target Program (Option Nat) where
-  Lowered d := Lower.StateProgram.{_,_,_,_,_,0} runtime ops Lower.wordFlag d.term
-  lower d := lower d.term
+def target : Driver.Target Term (Option Nat) where
+  Lowered d := Lower.StateProgram.{_,_,_,_,_,0} runtime ops Lower.wordFlag d
+  lower := lower
   fragment p := p.fragment
   gas p := p.gas
 
 abbrev Artifact := Driver.Artifact target
 abbrev prepare := target.prepare
 
-private def prepared := (prepare source).get (by decide +kernel)
+private def prepared := (prepare original).get (by decide +kernel)
 
 def baseline : Artifact := prepared.val
 
-theorem baselineSource : baseline.source = source := by
+theorem baselineSource : baseline.source = original := by
   unfold baseline
   exact prepared.property
 
@@ -297,14 +256,16 @@ theorem runSelected (pool : List Eligible) (cost : Artifact → Nat) (cd : CallD
       ⟨0, [], World.entry st⟩ gas (expected cd st) := by
   let c := (Candidate.choose cost pool).winner
   obtain ⟨p, _, asm, _⟩ := c.term.valid
-  have same : result cd = c.term.source.output cd :=
-    (congrArg (tests.observe cd) baselineSource.symm).trans (c.correct cd)
-  obtain ⟨run⟩ := c.term.source.realizes cd
-  rw [← same] at run
-  have checked := accounted cd (path cd)
-  have proof := Command.Verify.trivial (E := Unit) ops c.term.source.term (inputs cd) ()
+  let cert := (verify (wrap256 (cd.word 0)) (inputs cd).2.1
+    (Nat.mod_lt _ (show 0 < wordMod by decide))).frame (F := caller) (PRSA.idLeft ()) ()
+  obtain ⟨out,path,ticket⟩ := cert.total framedEvidence
+  have checked := accounted cd ticket
+  have eq : Relational.Agree (baseline.source.eval model (inputs cd))
+      (c.term.source.eval model (inputs cd)) := c.correct (inputs cd)
+  rw [baselineSource] at eq
+  obtain ⟨run⟩ := (eq () out).mp ⟨path⟩
+  have proof := Command.Verify.trivial (E := Unit) ops c.term.source (inputs cd) ()
   unfold expected
-  generalize result cd = out at run checked
   cases out with
   | inl e =>
     rw [if_neg checked]

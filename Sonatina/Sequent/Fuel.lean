@@ -390,4 +390,16 @@ theorem Command.evalFree_rel (m : Container.Machine (Eff L V) R E) (ops : PureOp
     ⟨fun ⟨n, h⟩ => Option.some.inj ((d.evalFree_fuel m ops ha ρ s n).symm.trans h),
      fun h => ⟨0, (d.evalFree_fuel m ops ha ρ s 0).trans (congrArg some h)⟩⟩
 
+/-- Specialize an Elgot law to the script interpreter. At acyclic endpoints
+this determines the exact tree of requests, including all possible replies. -/
+theorem Command.evalFree_agreement [DecidableEq (Request L V)] (ops : PureOp L V)
+    {D Γ Δ : Ctx L.Base} (d : Command L D Γ) (e : Command L D Δ)
+    (ha : d.isAcyclic) (hb : e.isAcyclic) (ρ : Env V Γ) (τ : Env V Δ)
+    (same : Relational.Agree (d.eval (ElgotModel.rel Container.Script.machine ops) ρ)
+      (e.eval (ElgotModel.rel Container.Script.machine ops) τ)) :
+    Container.Free.Agreement (d.evalFree V ops ha ρ) (e.evalFree V ops hb τ) := by
+  refine @Container.Script.agreement (Eff L V) _ ‹DecidableEq (Request L V)› _ _ fun s => ?_
+  have run := (d.evalFree_rel Container.Script.machine ops ha ρ s _).mpr rfl
+  exact ((e.evalFree_rel Container.Script.machine ops hb τ s _).mp ((same s _).mp run)).symm
+
 end Sonatina.Sequent

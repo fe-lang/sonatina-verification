@@ -67,7 +67,7 @@ def compileWith (compiler : PureCompiler (L := L) ops) (width : Fin 32) (input :
     intro code asm cd st
     have run := Container.Machine.runCongr (d.evalRunPure (LawfulModel.free L V ops) hd (input.read cd))
       (Homotopy.refl (silent L).machine) ()
-    have proof : Command.Verify ops (silent L).spec (fun _ => PUnit.{1}) d (input.read cd) () :=
+    have proof : Command.Verify ops (silent L).spec false (fun _ => PUnit.{1}) d (input.read cd) () :=
       Command.Verify.trivial ops d (input.read cd) ()
     obtain ⟨g, dst, le, ends, _, same⟩ :=
       p.soundFree asm cd (w := World.entry st) proof (d.acyclicOfStraight hd) run True.intro

@@ -11,7 +11,7 @@ set_option autoImplicit false
 
 open Sonatina
 
-private def parity : Contextual.Tests Nat Nat := ⟨Unit, fun _ n => n % 2⟩
+private def parity : Contextual.Tests Nat Nat := .ofEq Unit fun _ n => n % 2
 
 private def evenCandidate (n : Nat) : Candidate parity 0 :=
   ⟨2 * n, fun _ => (Nat.mul_mod_right 2 n).symm⟩
@@ -61,7 +61,7 @@ private def programs : IO Unit := do
   for d in [Triangle.original, Triangle.unrolled] do
     output (Triangle.emit d)
   output (some StorageLoop.loopCode)
-  output ((StorageLoop.prepare StorageLoop.paired).map fun p => p.val.code)
+  output ((StorageLoop.prepare StorageLoop.unrolled).map fun p => p.val.code)
   for code in [StorageLoop.rollbackCode, StorageLoop.deadCode, StorageLoop.unsafeCode] do
     output (some code)
   transfer

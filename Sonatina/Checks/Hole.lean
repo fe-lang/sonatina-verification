@@ -31,9 +31,8 @@ def factor (A : Ty Structural.Base) :
 
 variable (k : Val valBase A × Val valBase A → O)
 
-def tests {Γ : Ctx Structural.Base} : Tests (Acyclic Structural [.tensor A A] Γ) O where
-  Test := Env valBase Γ
-  observe ρ c := k (Structural.run c.val c.property ρ)
+def tests {Γ : Ctx Structural.Base} : Tests (Acyclic Structural [.tensor A A] Γ) O :=
+  .ofEq (Env valBase Γ) fun ρ c => k (Structural.run c.val c.property ρ)
 
 /-- Compare a replacement body with the incoming pair under the caller's observer. -/
 private def preserves (xy : Val valBase (.tensor A A))
