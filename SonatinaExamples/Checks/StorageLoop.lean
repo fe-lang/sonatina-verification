@@ -34,13 +34,13 @@ private def metrics {Γ} {i : Typed.Lower.Input Γ} (a : Artifact i) := ((encode
 /-- Without a reference to exit zero, even a loop needs no destination marker. -/
 private def withoutBackEdge (k : Consumer L T [T,T] []) := do
   let p ← Typed.Lower.compileRel.{_,_,_,_,_,0} compilePure compileEffect ⟨0, by decide⟩ .empty
-    (.loop (.const .one) .nil k)
+    (.loop (.const (.inl .one)) .nil k)
   Typed.assemble p.fragment
 
 theorem noBackEdge :
     withoutBackEdge (.covar (.there .here)) =
       some [.push ⟨0, by decide⟩ 1, .push0, .mstore, .push ⟨0, by decide⟩ 32, .push0, .ret] ∧
-    withoutBackEdge (.drop (.perform .revert .unit .nil .absurd)) =
+    withoutBackEdge (.drop (.perform (.inr .revert) .unit .nil .absurd)) =
       some [.push ⟨0, by decide⟩ 1, .pop, .push0, .push0, .revert] := by decide +kernel
 
 /-- A captured join pins a word under the aborting code. The handler is
@@ -48,7 +48,7 @@ live in the other arm, so the compiler cannot eliminate the capture. -/
 private def captured : Command L [T] [T,Bit] :=
   .join (.cut .var (.left .nil)
     (.caseSum (.drop (.cut .unit .nil (.covar .here))) .nil
-      (.drop (.perform .revert .unit .nil .absurd))))
+      (.drop (.perform (.inr .revert) .unit .nil .absurd))))
     (.right (.left .nil)) (.drop (.cut .var (.left .nil) (.covar .here)))
 
 private def capturedCode :=

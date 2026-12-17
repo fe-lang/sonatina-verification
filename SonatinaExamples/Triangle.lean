@@ -222,13 +222,13 @@ def tests := Contextual.Tests.ofModel (D := [Word]) (Γ := [Word,Flag])
 def alternative : Candidate tests original :=
   ⟨unrolled,unrollCorrect (LawfulElgotModel.rel machine ops)⟩
 
-def target : Driver.Target Term (Option Nat) where
+def target : Typed.Driver.Target Term (Option Nat) where
   Lowered d := Lower.StateProgram.{_,_,_,_,_,0} runtime ops Lower.wordFlag d
   lower := lower
   fragment p := p.fragment
   gas p := p.gas
 
-abbrev Artifact := Driver.Artifact target
+abbrev Artifact := Typed.Driver.Artifact target
 abbrev prepare := target.prepare
 
 private def prepared := (prepare original).get (by decide +kernel)
@@ -239,7 +239,7 @@ theorem baselineSource : baseline.source = original := by
   unfold baseline
   exact prepared.property
 
-abbrev Eligible := Driver.Eligible tests baseline
+abbrev Eligible := Typed.Driver.Eligible tests baseline
 def feasible := (target.admit tests baselineSource alternative).toList
 
 def select (cost : Artifact → Nat) := Candidate.choose cost feasible
@@ -255,7 +255,7 @@ theorem runSelected (pool : List Eligible) (cost : Artifact → Nat) (cd : CallD
     ∃ gas, Machine.EndsIn cd (Candidate.choose cost pool).winner.term.code (fun _ => False)
       ⟨0, [], World.entry st⟩ gas (expected cd st) := by
   let c := (Candidate.choose cost pool).winner
-  obtain ⟨p, _, asm, _⟩ := c.term.valid
+  obtain ⟨p, _, asm, _⟩ := c.term.assembled
   let cert := (verify (wrap256 (cd.word 0)) (inputs cd).2.1
     (Nat.mod_lt _ (show 0 < wordMod by decide))).frame (F := caller) (PRSA.idLeft ()) ()
   obtain ⟨out,path,ticket⟩ := cert.total framedEvidence

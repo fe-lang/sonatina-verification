@@ -69,7 +69,7 @@ theorem bytesChoice : (select (fun a => a.bytes)).winner.term.source.val = elimi
 theorem minimumBytes (pool : List Eligible) :
     (encode (compile pool (fun a => a.bytes))).length ≤ (encode first.code).length := by
   unfold compile
-  rw [Typed.Driver.Artifact.encodedBytes, first.encodedBytes]
+  rw [Driver.Artifact.encodedBytes, first.encodedBytes]
   exact (Candidate.choose (fun a => a.bytes) pool).least _ .here
 
 theorem keepSource : (select (fun _ => 0)).winner.term.source.val = original := (rfl)

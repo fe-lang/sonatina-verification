@@ -34,13 +34,13 @@ def bounded (d : Term) : Option ((p : Code d) × {b : Nat // p.gas = some b}) :=
 def emit (d : Term) : Option (List Opcode) :=
   (bounded d).bind fun p => assemble p.1.fragment
 
-def target : Driver.Target Program Nat where
+def target : Typed.Driver.Target Program Nat where
   Lowered d := (p : Code d.val) × {b : Nat // p.gas = some b}
   lower d := bounded d.val
   fragment p := p.1.fragment
   gas p := p.2.val
 
-abbrev Artifact := Driver.Artifact target
+abbrev Artifact := Typed.Driver.Artifact target
 abbrev prepare := target.prepare
 
 theorem ready (a : Artifact) : emit a.source.val = some a.code := a.ready
@@ -53,7 +53,7 @@ theorem firstSource : first.source = baseline := by
   unfold first
   exact prepared.property
 
-abbrev Eligible := Driver.Eligible tests first
+abbrev Eligible := Typed.Driver.Eligible tests first
 abbrev admit {base : Artifact} {d : Program} (h : base.source = d) := target.admit tests h
 
 def select (cost : Artifact → Nat) := Candidate.choose cost (admit firstSource deletion).toList
@@ -149,7 +149,7 @@ theorem executes (c : Eligible) (x : Input) (a : Admission x)
       (∀ q, x.sent q = none → st' q = st q) ∧
       machine.run (eval c.term.source.val x.cd) x.whole = .inr (r.1, whole') ∧
       Nonempty (Container.Framed (Delivered a) x.frame (.inr (r.1, whole'))) := by
-  obtain ⟨p, _, asm, _, _, gas⟩ := c.term.valid
+  obtain ⟨p, _, asm, _, _, gas⟩ := c.term.assembled
   obtain ⟨g, st', whole', le, path, localRef, wholeRef, kept, run⟩ :=
     execute (source c) x a (p := p.1) asm st ref
   have bound : p.1.gas = some c.term.gas := p.2.property.trans (congrArg some gas)

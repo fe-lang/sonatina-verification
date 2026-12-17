@@ -165,7 +165,7 @@ theorem widened : (assemble (far ⟨1, by decide⟩)).map (fun code =>
 
 /-- The driver must reject a program that lowers but fails relocation.
 Widening the PUSH makes its encoded length available to the cost function. -/
-private def relocation : Driver.Target (Fin 32) Unit where
+private def relocation : Sonatina.Typed.Driver.Target (Fin 32) Unit where
   Lowered _ := Closed
   lower w := some (far w)
   fragment x := x

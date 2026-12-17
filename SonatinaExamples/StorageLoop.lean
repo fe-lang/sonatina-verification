@@ -52,13 +52,13 @@ abbrev Term (Γ : Ctx Unit) := Command L [T] Γ
 
 variable {Γ : Ctx Unit}
 
-def target (input : Lower.Input Γ) : Driver.Target (Term Γ) (Option Nat) where
+def target (input : Lower.Input Γ) : Typed.Driver.Target (Term Γ) (Option Nat) where
   Lowered d := Lower.StateProgram.{_,_,_,_,_,0} runtime ops input d
   lower := Lower.compileRel.{_,_,_,_,_,0} compilePure compileEffect ⟨0,by decide⟩ input
   fragment p := p.fragment
   gas p := p.gas
 
-abbrev Artifact (input : Lower.Input Γ) := Driver.Artifact (target input)
+abbrev Artifact (input : Lower.Input Γ) := Typed.Driver.Artifact (target input)
 abbrev prepare := (target (Lower.wordFlag (a := ()))).prepare
 
 /-- The comparison is restricted to calls that admit the source write.
@@ -77,7 +77,7 @@ def tests (input : Lower.Input Γ) : Contextual.Tests (Term Γ) (Prop × (Result
 
 variable {input : Lower.Input Γ}
 
-abbrev Eligible (base : Artifact input) := Driver.Eligible (tests input) base
+abbrev Eligible (base : Artifact input) := Typed.Driver.Eligible (tests input) base
 
 def compile {base : Artifact input} (pool : List (Eligible base)) (cost : Artifact input → Nat) :=
   (Candidate.choose cost pool).winner.term.code
@@ -106,7 +106,7 @@ private theorem reverted {base : Artifact input} {d : Term Γ}
     {Q : Result → Type} (h : Command.Verify ops spec true Q d (input.read x.cd) x.sent)
     (path : d.eval relation (input.read x.cd) x.sent (.inl (.inr ()))) :
     ∃ g, Lower.Within c.term.gas g ∧ Machine.EndsIn x.cd c.term.code x.allowed (entry st) g (.reverted []) := by
-  obtain ⟨p,_,asm,_,_,gas⟩ := c.term.valid
+  obtain ⟨p,_,asm,_,_,gas⟩ := c.term.assembled
   obtain ⟨⟨proof⟩,⟨run⟩⟩ := selected c eq x write h path
   obtain ⟨g,le,ends,_⟩ := p.framedAbort framing asm x.cd x.split (World.entry st) ref
     proof run (data := []) ⟨rfl,rfl⟩
@@ -194,7 +194,7 @@ private theorem executes :
       exact ⟨g,.reverted [],ends,ticket.property.2,rfl⟩
   | inr z =>
     obtain ⟨progress,⟨ok,hz⟩⟩ := ticket
-    obtain ⟨p,_,asm,_⟩ := c.term.valid
+    obtain ⟨p,_,asm,_⟩ := c.term.assembled
     obtain ⟨⟨proof⟩,⟨run⟩⟩ := selected c loopReady.property x write (localProof x) path
     obtain ⟨g,w,whole',_,ends,small,big,kept,logs,_,⟨sep⟩⟩ :=
       p.framed framing asm x.cd x.split (World.entry st) ref proof run
@@ -271,7 +271,7 @@ private theorem erase (x : Input) (o : Result) :
     Nonempty ((writeAbort .zero).eval relation ⟨⟩ x.sent o) ↔
     Nonempty (abort.eval relation ⟨⟩ x.sent o) := by
   change Nonempty (Relational.resume (fun _ => abort.eval relation ⟨⟩)
-    (machine (⟨.store,((0 : Nat),(1 : Nat))⟩,x.sent)) o) ↔ _
+    (machine (⟨.inl .store,((0 : Nat),(1 : Nat))⟩,x.sent)) o) ↔ _
   rw [storeStep _ _ x.owns]
   exact Iff.rfl
 

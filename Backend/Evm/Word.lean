@@ -1,19 +1,10 @@
-/-!
-# 256-bit words
+import Sonatina.Dialects.Word
 
-A word is a natural number below `2^256`. `wrap256` is the reduction of a natural number to a
-word.
--/
+/-! # Word bounds for EVM execution -/
 
 set_option autoImplicit false
 
 namespace Sonatina
-
-/-- The modulus of a 256-bit word. -/
-def wordMod : Nat := 2 ^ 256
-
-/-- A natural number as a 256-bit word. -/
-def wrap256 (n : Nat) : Nat := n % wordMod
 
 theorem wrap256_of_lt {n : Nat} (h : n < wordMod) : wrap256 n = n := by
   cases n with

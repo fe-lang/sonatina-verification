@@ -1,0 +1,131 @@
+# Audit remediation tracker (baseline `1394653`)
+
+Living register tracking all 59 merged register entries (across 262 verified findings) from the commit `1394653` adversarial audit of Sonatina v2. The scoreboard includes checked work on the named base. A working-tree checkpoint is listed separately from committed results. Partial entries state the remaining work.
+
+See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-audit.md](prototype-audit.md) for earlier semantic audit cases.
+
+## Scoreboard
+
+**Base commit** `c22111e` · **Working tree** [M6-1](../../ROADMAP.md#milestone-vi-track-a--shared-runway-m6-1) · P2-09 advances to partial.
+
+| Severity | Total | Closed | Partial | Open / Planned / Deferred |
+|---|---:|---:|---:|---:|
+| **P0** | 3 | **3** | 0 | 0 |
+| **P1** | 12 | **9** | 0 | 3 |
+| **P2** | 30 | **18** | 3 | 9 |
+| **P3** | 14 | **1** | 6 | 7 |
+| **Total** | **59** | **31** | **9** | **19** |
+
+- **Pre-Milestone VI blockers:** **22 / 22 closed** (3/3 P0, 6/6 P1, 13/13 P2) + ERC-20 `transfer` exit test passed (`a008046`).
+- **Completed remediation waves:**
+  - **`62b91a6` — Wave R1:** Gate hardening, single-pass replay, decoder and `JUMPDEST` theorems, non-vacuous receipts, `SUB` order, kernel checks, dead-code prune, documentation accuracy.
+  - **`a8966ba` — Wave R2a:** Aberlé Prop. 6.3 runtime coproducts and `mapStop`, `Verify.frameIn`, byte-addressed `World` (`Nat → UInt8`, logs, `Outcome`, `Access`), `PlainOp.table`, machine frame law, `World`-framed `RunsWith`.
+  - **`a008046` — Wave R2b:** Open-body `Command.loop`, Aberlé-powered [Backend/Evm/Lower](../../Backend/Evm/Lower.lean) (multi-word `width`/`enc`, framed `Exits`, `DepPoly`-aware `Returns`/`Implements`), shared [Driver.lean](../../Backend/Evm/Driver.lean) and [Storage.lean](../../Backend/Evm/Storage.lean), full ERC-20 `transfer`.
+  - **`5dc5919` — Wave R3a:** McBride §§6, 7 & 9 — unified `Sep (ov : Bool)` (`P2-14`), usage-masked `Consumer.split` (`P2-19`), `HSub` (`P1-07`: 512 binders 181 s → 459 ns; 4k cuts 183 ms → 0.22 ms), distinct-support `cutCase`/`factorJoin` (`P2-20`).
+  - **`c22111e` — Wave R3b:** Unified `Bool`-indexed partial/total `Command.Verify` with `loopCount`, `total`, `toFreeDep`, `run_toFreeDep`, `raise`, and `caseSum` (`P1-09`, `P2-11`, `P3-05`); 10-hole [Context.lean](../../Sonatina/Sequent/Context.lean) with `plugCongr` and `plugThinnedCongr` (`P1-08`); `Script.agreement` and `Command.evalFree_agreement` (`P2-20`); relational [Contextual.Tests](../../Sonatina/Core/Contextual.lean) and `Tests.ofModel` (`P1-09`); −111 net lines deleting `Program`/`rounds`/`path` boilerplate across `Triangle`, `StorageLoop`, and `Erc20`.
+- **Milestone VI fronts:**
+  - **Front 1 — Backend spilling & placement (`P1-04`):** Disjoint memory spill frame inside `Backend.Evm.Lower` without leaking EVM limits into `Sonatina.*`.
+  - **Front 2 — Forward-only `EvmBridge` (`P2-05`, `P3-11`, `P3-12`):** Forward simulation from `Backend.Evm` (`Machine.EndsIn`, `World`, `Outcome`) to pinned Cancun `EVMLean` (`Ethereum.EVM.Ξ`), isolated inside `EvmBridge`.
+  - **Front 3 — Bounded VSDG discovery + `Sonatina.Driver` + dialect slices (`P2-09`, `P2-28`, `P3-06`):** The [shared driver](../../Sonatina/Driver.lean) and [dialect coproducts](../../Sonatina/Dialects/Compose.lean) support preparation and dispatch. Generalized rewrite discovery, per-slot comparisons and multi-site search remain open.
+  - **Front 4 — Calls (`P1-10`), diagnostics (`P2-01`), and first frontends (`Stele` → `Fe`, `P3-08`):** Target-independent calls, structured `Except Reject` diagnostics, shared `Sonatina.Frontend` co-de Bruijn elaboration helpers, and API extraction checkpoints.
+
+---
+
+## P0 — Gate Integrity (3 / 3 Closed)
+
+| ID | Summary | Timing | Status | Commit / Target | Verified Evidence / Remaining Scope |
+|---|---|---|---|---|---|
+| **P0-01** | Gate coverage read from `lakefile.toml` text | Before | **Closed** | `62b91a6` | [check_axioms.lean](../../scripts/check_axioms.lean) discovers workspace `.olean`s from `.lake/build/lib/lean` with shadowing checks; [verify.py](../../scripts/verify.py) uses `tomllib`/`tomli` and `lake query` membership. |
+| **P0-02** | `isCompilerAux` skips axiom audit | Before | **Closed** | `62b91a6` | Skip removed in [check_axioms.lean](../../scripts/check_axioms.lean); all workspace declarations audited; `markAuxRecursor` probe rejected. |
+| **P0-03** | `leanchecker` replays name prefixes, not audited closure | Before | **Closed** | `62b91a6` | Single-pass `baseEnv.replay' workspace` over exact audited constant map in [check_axioms.lean](../../scripts/check_axioms.lean); off-prefix `globs` forgery rejected. |
+
+---
+
+## P1 — Architectural & Scalability Blockers (9 / 12 Closed)
+
+| ID | Summary | Timing | Status | Commit / Target | Verified Evidence / Remaining Scope |
+|---|---|---|---|---|---|
+| **P1-01** | Every block contract fixes memory to empty | Before | **Closed** | `a8966ba`, `a008046` | [Steps.lean](../../Backend/Evm/Steps.lean) frames `Runs`/`RunsWith` over `World` with `memoryGasCap`; [Interface.lean](../../Backend/Evm/Lower/Interface.lean) refines `World`; ERC-20 `KECCAK256`/`LOG3` use framed scratch memory. |
+| **P1-02** | Lossy 1-word `pack` stack invariant & ad-hoc `.muTilde` shortcuts | Before | **Closed** | `a008046` | [Layout.lean](../../Backend/Evm/Lower/Layout.lean) defines recursive `width`/`enc`/`encInj`; `pack`, `singleSlot`, `Flat`, `layoutOf`, `asWord`, `Unary`, `Compiler`, and both `.muTilde` shortcuts deleted; peeled `loopUnfold`, 3-word loops, 5-word `LOG3`, and payload sums lower. |
+| **P1-03** | Unframed exits (no handler captures) & closed `Command.loop` | Before | **Closed** | `a008046` | [Sequent.lean](../../Sonatina/Sequent.lean) adds `Cover` to `Command.loop`; [Simulation.lean](../../Backend/Evm/Lower/Simulation.lean) (`Exits.push Δ rest` + `dropStack`), [Control.lean](../../Backend/Evm/Lower/Control.lean), and [Requests.lean](../../Backend/Evm/Lower/Requests.lean) lower captured joins and open loops. |
+| **P1-04** | No spilling / placement beyond `DUP16`/`SWAP16` reach | VI+ | **Planned** | Milestone VI Front 1 | Unblocked by `P1-01` and `P1-03`. Add disjoint memory spill frame + verified placement internal to `Backend.Evm.Lower`. |
+| **P1-05** | Coarse machine outcome, word-list memory, untyped `Access` | Before | **Closed** | `a8966ba`, `a008046` | [EvmMachine.lean](../../Backend/Evm/EvmMachine.lean): `Memory := Nat → UInt8`, `World` (`logs`), `Outcome` (`returned Bytes`/`reverted Bytes`), `Access` (`sload`/`sstore`/`log`); `Reply.abort` and `ReturnCode` in [Interface.lean](../../Backend/Evm/Lower/Interface.lean). |
+| **P1-06** | Call environment readable only by eager entry loader | Before | **Closed** | `a8966ba`, `a008046` | `Refines : R → CallData → World → Prop`, `∀ cd` hoisted in `Lower.Returns`, byte-faithful `CallData` (`caller`, `callvalue`, `bytes`, `hash`); `CALLER`/`CALLDATALOAD` lowered as ordinary effects in [Erc20.lean](../../SonatinaExamples/Erc20.lean). |
+| **P1-07** | Θ(width²) simultaneous substitution (`Sub.divide`) | VI+ | **Closed** | `5dc5919` | `Sub.divide` deleted; McBride §9 `HSub` + `HSub.guard` + `hsub{P,K,C}_sound` in [Sequent.lean](../../Sonatina/Sequent.lean); 512-binder 181.35 s → 459 ns (159M → 3 allocs), 4k cuts 183 ms → 0.222 ms (824×). |
+| **P1-08** | Rewrite laws hold at root only (no one-hole frames) | VI+ | **Closed** | `c22111e` | [Context.lean](../../Sonatina/Sequent/Context.lean) defines `Judgment`, all 10 `Frame` positions, `Context.{comp,plug,plugThinned,plugThinnedCongr,plugCongr}`; [Checks/Context.lean](../../Sonatina/Checks/Context.lean) lifts 5 laws under nested frames + `rfl` support-tightening regressions. |
+| **P1-09** | Loop clients need hand-built total runs & total `observe` | VI+ | **Closed** | `c22111e` | Unified `Bool`-indexed `Command.Verify` (`.loopCount`, `.total`, `twiceCount`) in [Verify.lean](../../Sonatina/Sequent/Verify.lean); relational [Contextual.lean](../../Sonatina/Core/Contextual.lean) (`Rel`, `Tests.ofEq`, `Tests.ofModel`); deleted `Program`/`rounds`/`path` across `Triangle`, `StorageLoop`, `Erc20` (−111 net lines); divergent `spin` candidate checked. |
+| **P1-10** | No call/return mechanism or shared subroutines | VI+ | **Planned** | Milestone VI Front 4 | Target-independent callee table / request interface with Elgot semantics + `DepPoly` contracts; dynamic return jump in `Backend.Evm`. |
+| **P1-11** | `.get (by rfl)` & `admit` elaborator cliffs above current sizes | Before | **Closed** | `62b91a6`, `a008046` | Switched to `.get (by decide +kernel)` and generic [`Driver.Target.admit`](../../Sonatina/Driver.lean). |
+| **P1-12** | Expensive kernel evaluation on long closed programs (`Machine.run` O(N²)) | VI+ | **Open** | Milestone VI+ | Suffix-carrying `Machine.run` + block-by-block kernel composition when closed multi-KB checks are needed. |
+
+---
+
+## P2 — Redundancy, Hygiene & Ad-Hoc Constructions (18 / 30 Closed, 3 Partial)
+
+| ID | Summary | Timing | Status | Commit / Target | Verified Evidence / Remaining Scope |
+|---|---|---|---|---|---|
+| **P2-01** | Every lowering/assembly rejection is opaque `none`; unused join fails | VI+ | **Open** | Milestone VI Front 4 | Move `Option` → `Except Reject` with target-independent subterm locus + target reason; drop unused join handlers. |
+| **P2-02** | Plain opcodes duplicated in 13 sites; 5 opcodes lack `Fragment` | Before | **Closed** | `a8966ba` | [EvmCode.lean](../../Backend/Evm/EvmCode.lean) `PlainOp.table`, `Opcode.plain`, `Fragment.plain`, `Runs.plain`; `DIV`/`MOD`/`GT`/`CALLER`/`CALLVALUE`/`CALLDATASIZE` emittable. |
+| **P2-03** | No bytecode decoder or byte-level `JUMPDEST` agreement theorem | Before | **Closed** | `62b91a6`, `a8966ba` | `decodeAt`, `decode_encode`, `scan`, `scan_encode`, `jumpTarget_iff_scan` in [EvmCode.lean](../../Backend/Evm/EvmCode.lean) over full `Opcode` set. |
+| **P2-04** | Raw `Nat` stack words with no exported entry-state range corollary | Before | **Closed** | `62b91a6`, `a8966ba` | `Machine.Ranged`, `entry_range`, `entry_words` in [EvmMachine.lean](../../Backend/Evm/EvmMachine.lean) (no `storage_lt` hypothesis). |
+| **P2-05** | No fault / out-of-gas outcome; loops lack static gas bounds | VI+ | **Open** | Milestone VI Front 2 | Bridge transfer theorem ("out of gas or same outcome ≤ g") + loop iteration bounds. |
+| **P2-06** | Dead-store-before-`REVERT` changes static-mode behavior | Before | **Closed** | `a8966ba`, `a008046` | Typed `Access` distinguishes `.sstore` and `.log`; `StorageLoop` rollback explicitly requires `.sstore` (with read-only counterexample); `Erc20.Success.notStatic` refutes static execution. |
+| **P2-07** | Tautological receipt fields (`sameTicket`, `Ticket.total`) | Before | **Closed** | `62b91a6`, `a008046` | Both fields deleted; `winningTicket` and `receiptWrites` prove transport; `otherTicket` and `otherCount` mechanically show non-vacuity. |
+| **P2-08** | Duplicated client driver across examples and storage runtime in example | Before | **Closed** | `a008046` + M6-1 | All five clients use [`Typed.Driver.Target.asTarget`](../../Backend/Evm/Driver.lean) and the [shared storage runtime](../../Backend/Evm/Storage.lean) serves the storage clients. [`Driver.failedUnselectable`](../../Sonatina/Driver.lean) applies to any target, including the [non-EVM check](../../Sonatina/Checks/Driver.lean). |
+| **P2-09** | Signature-specific `PrivateWrite.find` and `Exchange` discovery | VI+ | **Partial** | M6-1 → M6-3 | [`StoreCap`](../../Sonatina/Dialects/KVStorage.lean) recognizes a chosen injection and [distinguishes repeated slices](../../Sonatina/Checks/Dialects.lean). The [storage client](../../SonatinaExamples/Storage/Source.lean) uses the shared semantic laws at a supplied site. Consume the capability in [`PrivateWrite.find`](../../Sonatina/Analysis/PrivateWrite.lean), generalize exchange discovery and isolate fixtures. |
+| **P2-10** | Store-plus-revert provider duplicated; missing Aberlé Prop. 6.3 sum & `mapStop` | VI+ | **Closed** | `a8966ba`, `a008046` | `Machine.mapStop`, `DepPoly.mapStop`, `Evidence.mapStop`, `Local.mapStop`, `Machine.copair`, `DepPoly.sigmaRuntime`, `Evidence.copair`, `Local.copair` in [Runtime.lean](../../Prelude/Container/Runtime.lean) and [Frame.lean](../../Prelude/Container/Frame.lean); used live in `StorageLoop` and `Erc20`. |
+| **P2-11** | `Command.Verify` & `FreeDep` joined one way; `Storage` round-trip proof | VI+ | **Closed** | `a008046`, `c22111e` | Two-way acyclic bridge complete in [Verify.lean](../../Sonatina/Sequent/Verify.lean): `ofFreeDep` (landing in `true`) + `run_ofFreeDep`, `toFreeDep` + `run_toFreeDep` (exact receipt equality in both directions), and 5-line `Command.freePath`; `Storage` lowers through `Command.Verify` + `compileRel`. |
+| **P2-12** | `Verify.frame` changes spec index (no internal frame rule) | VI+ | **Closed** | `a8966ba`, `a008046` | `Command.Verify.frameIn` on `r.frame (fun _ => PUnit)` in [Verify.lean](../../Sonatina/Sequent/Verify.lean), used live in [Erc20/Safety.lean](../../SonatinaExamples/Erc20/Safety.lean). |
+| **P2-13** | `PRSA` exposes duplicate associativity fields without joining law | VI+ | **Open** | Backlog (VI+) | Consolidate to one tuple-form field preserving `rfl` on opaque witnesses. |
+| **P2-14** | `Split`/`Cover` and `BagSplit`/`BagCover` duplicate lemmas | VI+ | **Closed** | `5dc5919` | Unified `Sep (ov : Bool)` (`Split := Sep false`, `Cover := Sep true`) in [Binding.lean](../../Sonatina/Binding.lean) and `Bag (ov : Bool)` in [Bag.lean](../../Sonatina/Binding/Bag.lean). |
+| **P2-15** | 3 evaluators & 6 relation-lifting traversals repeat one traversal | VI+ | **Open** | Backlog (VI+) | Flag-indexed evaluator + direct `localIter`. |
+| **P2-16** | 151–173 unused library declarations (998 lines) | Before | **Closed** | `62b91a6` | Obsolete linear `Split` laws and unused uncited declarations pruned while keeping bridge helpers (`drop_offset_encode`, `offset_succ`, `exec_returned`, `ReachesIn.toReaches`, `assemble_jumpTargets`). |
+| **P2-17** | Label routing O(instructions × open exits) on wide dispatches | VI+ | **Open** | Backlog (VI+) | Batch closed prefixes via `Placed.before` when wide switches hit performance limits. |
+| **P2-18** | List indices stored at runtime in `Cover`/`Thin` (`concatCover` RAM) | VI+ | **Open** | Backlog (VI+) | Benchmark index-free witnesses before changing representation. |
+| **P2-19** | Pair `split` can't discard fields; `route` adds 2 admin nodes per exit | VI+ | **Partial** | `5dc5919` + VI+ | Usage-masked `Consumer.split` (`Thin Δ [A, B]`, McBride §7) + `bindPair` (zero synthetic cuts) + unified `unpack` via `trimCtx` landed in `5dc5919`; bare-renaming `route` remains for VI+. |
+| **P2-20** | `caseComm`/`cutCase` require identical arm supports; no `Free.Agreement` bridge | VI+ | **Partial** | `5dc5919`, `c22111e` + VI+ | Distinct-support `cutCase`/`cutCaseLeft`/`cutCaseRight`/`factorJoin` landed in `5dc5919`; `Script.agreement` ([Runtime.lean](../../Prelude/Container/Runtime.lean)) + `Command.evalFree_agreement` ([Fuel.lean](../../Sonatina/Sequent/Fuel.lean)) landed in `c22111e`; only 4-arm distinct-support `caseComm` remains if needed. |
+| **P2-21** | `Machine.run` non-tail-recursive; step cost grows with pc/stack/writes | VI+ | **Open** | Backlog (VI+) | Tail-recursive accumulator `Machine.run`. |
+| **P2-22** | `theorem … := rfl` triple-evaluated (`@[defeq]`); async check RAM peaks | VI+ | **Closed** | `62b91a6` | Closed checks on `by decide +kernel`, open checks on `(rfl)`, `set_option Elab.async false` on heavy check modules. |
+| **P2-23** | Import walls deny-list only; `example` unaudited; local gate misses CI sweeps | Before | **Closed** | `62b91a6` | Transitive allow-list policy table in [check_axioms.lean](../../scripts/check_axioms.lean); `StateSeparation` examples named; single unified `verify.py` + CI; lint documented in [AGENTS.md](../../AGENTS.md). |
+| **P2-24** | False-alarm mtime/exe artifact failures; >3 GB parallel `leanchecker` | Before | **Closed** | `62b91a6` | mtime check removed, native products tolerated, single-pass replay in [check_axioms.lean](../../scripts/check_axioms.lean) (~2.2–2.4 GiB RSS vs >3 GB OOM). |
+| **P2-25** | `genInjectivity false` pasted in 62+ files; undocumented `sparseCases` | VI+ | **Open** | Backlog (VI+) | Move `genInjectivity` once to [lakefile.toml](../../lakefile.toml) `leanOptions` and document `sparseCases`. |
+| **P2-26** | Kernel deep recursion on `SUB` through definitional wrapper | Before | **Closed** | `62b91a6` | `wordMod` moved first across all `SUB` sites + kernel regression added. |
+| **P2-27** | 6 doc/citation inaccuracies (Yellow Paper fork, gas wording, VSDG, Schuster, Elgot) | Before | **Closed** | `62b91a6` | All 6 corrected; Shanghai `efc5f9a` minimum fork & Cancun `EVMLean` target cited in [CITATIONS.md](../../CITATIONS.md) & backend docstrings. |
+| **P2-28** | `Storage` alias guard host-side only; `StorageLoop` extensional heap observer | VI+ | **Open** | Milestone VI Front 3 | Emit on-chain guard fallback for `Storage`; observe per-slot in `StorageLoop`. |
+| **P2-29** | 107/142 declarations in `Lower.lean` private | Before | **Closed** | `a008046` | Split into 13 public submodules under [Backend/Evm/Lower.lean](../../Backend/Evm/Lower.lean) with `Block`, `Block.Valid`, `Finishes`, `Implements`, `Chunk`, `StateProgram` public. |
+| **P2-30** | Untouched-slot preservation re-proved per effect primitive | Before | **Closed** | `a8966ba`, `a008046` | `Machine.ReachesIn.frame` / `EndsIn.frame` proved once in [EvmMachine.lean](../../Backend/Evm/EvmMachine.lean) and used directly by `StateProgram.framed` & `Erc20`. |
+
+---
+
+## P3 — Minor & Future Items (1 / 14 Closed, 6 Partial)
+
+| ID | Summary | Status | Commit / Target | Notes |
+|---|---|---|---|---|
+| **P3-01** | Citation & document precision (hashes, editions, minor docstrings) | **Partial** | `62b91a6` + Post-R3 sweep | McBride PDF hashed, GK promoted, `CHARTER.md` count & `ROADMAP.md` capacity fixed; minor docstring/edition polish deferred. |
+| **P3-02** | Binding & label laws (`Perm.trans`, thinning laws, backend-proved lemmas) | **Open** | Backlog (VI+) | Add/move as clients require. |
+| **P3-03** | Loop extras (hoisting, rotation, threaded state, multi-head) | **Partial** | `a008046` + VI+ | Open `Command.loop` & `Command.loopHoist` landed; loop rotation & multi-head remain VI+. |
+| **P3-04** | Unused law surface, fragment-predicate preservation, `Sharing56` dedup | **Open** | Milestone VI Front 3 | Revisit alongside discovery clients. |
+| **P3-05** | Verification polish (universe lift, `Verify.caseSum`, `ImplDep` laws) | **Partial** | `c22111e` + VI+ | `Verify.raise` (via unified `transport`) and `Consumer.Verify.caseSum` landed in `c22111e`; `ImplDep` algebra laws remain for VI+. |
+| **P3-06** | Multi-site selection composition, tie-breaking, closed `runSelected` | **Open** | Milestone VI Front 3 | [`Driver.Target.prepare`](../../Sonatina/Driver.lean) measures one emitted alternative. Search over combinations and the associated tie and execution theorems remain open. |
+| **P3-07** | `Int(Poly★)` string-diagram trace from Elgot `iter` | **Deferred** | Research | No compiler dependency; `Prelude.Loop` resolves the constructive concern. |
+| **P3-08** | Authoring & ABI (named syntax, mapping pattern, init code, payload sums, reply-or-stop) | **Partial** | `a008046` + M6 Front 4 | Payload sums & mapping-slot `Refines` pattern (`Erc20`) landed; shared `Sonatina.Frontend` elaboration helpers, deployment code, and reply-or-stop requests remain for Front 4. |
+| **P3-09** | Peephole codegen (`SWAP1 SWAP1`, pre-`REVERT` pops, double `JUMPDEST`, per-label width) | **Open** | Milestone VI+ | Peephole laws after spilling/placement lands. |
+| **P3-10** | EIP-170 24,576-byte code-size limit in `assemble` | **Open** | Backlog (VI+) | One check in `assemble`. |
+| **P3-11** | Duplicate jump step lemmas & legacy `WellFormed` bridge leftovers | **Partial** | `a008046` + M6 Front 2 | `AcyclicProgram`/`Unary`/`Compiler` removed; keep `assemble_jump*` & `WellFormed` until `EvmBridge` settles. |
+| **P3-12** | Machine-model details (`PUSH` range, `CallData` bytes, bitwise `propext`, bridge items) | **Partial** | `a8966ba` + M6 Front 2 | Byte-faithful `CallData` landed; rest discharged by `EvmBridge`. |
+| **P3-13** | Gate polish (ambiguous doc suffixes, root policy table, native build) | **Closed** | `62b91a6` | Ambiguous doc suffixes rejected, root policy table unified, native driver compiled & executed in [verify.py](../../scripts/verify.py). |
+| **P3-14** | Host-stack recursion (`outer`/`unite`/evaluators), check critical path, 25-arm eq lemmas | **Open** | Backlog (VI+) | Trampoline on demand when a client hits depth limits. |
+
+---
+
+## Update Log
+
+| Date | Commit | Wave | Delta |
+|---|---|---|---|
+| 2026-12-16 | `1394653` | Audit baseline | 59 register entries opened (3 P0, 12 P1, 30 P2, 14 P3; 22 Pre-M6 blockers). |
+| 2026-12-16 | `62b91a6` | Wave R1 | Closed 3 P0 (`01–03`), 1 P1 (`11`), 9 P2 (`03, 04, 07, 16, 22, 23, 24, 26, 27`), 1 P3 (`13`); partial `P3-01`. |
+| 2026-12-16 | `a8966ba` | Wave R2a | Closed `P2-02`; laid foundation for `P1-01/05/06`, `P2-06/10/12/30`; partial `P3-12`. |
+| 2026-12-16 | `a008046` | Wave R2b | Closed 5 P1 (`01, 02, 03, 05, 06`), 6 P2 (`06, 08, 10, 12, 29, 30`); partial `P2-11`, `P3-03/08/11`. **All 22/22 Pre-M6 blockers closed + ERC-20 `transfer` verified.** |
+| 2026-12-16 | `5dc5919` | Wave R3a | Closed `P1-07`, `P2-14`; partial `P2-19`, `P2-20`. McBride `Sep (ov : Bool)`, usage-masked `split`, `HSub` (824×–395,000× speedup). |
+| 2026-12-16 | `c22111e` | Wave R3b | Closed `P1-08`, `P1-09`, `P2-11`; partial `P2-20` (`Free.Agreement`), `P3-05` (`raise`/`caseSum`). Unified partial/total `Verify`, 10-hole `Context`, relational `Tests`, −111 lines across examples. |
+| 2026-12-16 | M6-1 (post-`c22111e`) | M6-1 | Generic driver and four composable slices. P2-09 is partial. [`StorageLoop.compileEffect`](../../SonatinaExamples/StorageLoop/Compiler.lean) composes storage and rollback. All 14 emitted byte streams match the base. |

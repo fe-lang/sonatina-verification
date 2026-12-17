@@ -162,13 +162,13 @@ def compilePure : Lower.PureCompiler (L := L) ops
 def lower (d : Term) :=
   Lower.compile (L := L) (ops := ops) compilePure byte d.val (d.val.straightOf noEff d.property)
 
-def target : Driver.Target Term Nat where
+def target : Typed.Driver.Target Term Nat where
   Lowered d := Lower.Program (fun cd => run d (Lower.inputs cd))
   lower := lower
   fragment p := p.fragment
   gas p := p.gas
 
-abbrev Artifact := Driver.Artifact target
+abbrev Artifact := Typed.Driver.Artifact target
 abbrev emit := target.emit
 abbrev prepare := target.prepare
 
@@ -184,7 +184,7 @@ theorem baselineSource : baseline.source = unshared := by
   unfold baseline
   exact prepared.property
 
-abbrev Eligible := Driver.Eligible tests baseline
+abbrev Eligible := Typed.Driver.Eligible tests baseline
 abbrev admit {base : Artifact} {d : Term} (h : base.source = d) := target.admit tests h
 
 /-- Every cost policy sees the same assembled alternatives and source. -/
@@ -216,7 +216,7 @@ theorem runCandidate (c : Eligible) (cd : CallData) (st : Nat → Nat) :
     ∃ g, g ≤ worst c.term ∧
       Machine.Ends cd c.term.code ⟨0, [], World.entry st⟩ g
         (.returned (beBytes 32 (run unshared (Lower.inputs cd))) st []) := by
-  obtain ⟨p, _, e, _, _, gas⟩ := c.term.valid
+  obtain ⟨p, _, e, _, _, gas⟩ := c.term.assembled
   have same : run unshared (Lower.inputs cd) = run c.term.source (Lower.inputs cd) :=
     sourceCorrect c (Lower.inputs cd)
   unfold worst

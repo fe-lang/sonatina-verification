@@ -128,7 +128,7 @@ theorem subtract {a c : Nat} (ha : a < wordMod) (ok : c ≤ a) : minus a c = a -
 
 abbrev Term := Command L Done []
 
-def target : Driver.Target Term (Option Nat) where
+def target : Typed.Driver.Target Term (Option Nat) where
   Lowered d := Lower.StateProgram.{0,0,0,0,0,0} runtime ops .empty d
   lower d := Lower.compileRel compilePure compileEffect ⟨1,by decide⟩ .empty d
   fragment p := p.fragment
@@ -256,11 +256,11 @@ private theorem outcome (ha : st (src cd) < wordMod) (hb : st (dst cd) < wordMod
     exact rejectRun p asm ref r
 end
 
-private theorem assembled {a : Driver.Artifact target} (same : a.source = transfer)
+private theorem assembled {a : Typed.Driver.Artifact target} (same : a.source = transfer)
     (cd : CallData) (st : Storage) (apart : Apart cd)
     (ha : st (src cd) < wordMod) (hb : st (dst cd) < wordMod) :
     TransferSpec cd st a.code a.gas := by
-  obtain ⟨p,_,asm,_,_,eg⟩ := a.valid
+  obtain ⟨p,_,asm,_,_,eg⟩ := a.assembled
   rw [← eg]
   generalize a.source = d at p same
   cases same

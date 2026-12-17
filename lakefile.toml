@@ -12,11 +12,11 @@ name = "Prelude"
 
 [[lean_lib]]
 name = "Sonatina"
-roots = ["Sonatina.Core", "Sonatina.Binding", "Sonatina.Sequent", "Sonatina.Analysis", "Sonatina.Resources", "Sonatina.Checks"]
+roots = ["Sonatina.Core", "Sonatina.Binding", "Sonatina.Sequent", "Sonatina.Analysis", "Sonatina.Resources", "Sonatina.Driver", "Sonatina.Dialects", "Sonatina.Checks"]
 
 [[lean_lib]]
 name = "Backend"
-roots = ["Backend.Evm", "Backend.Evm.Checks.EvmMachine", "Backend.Evm.Checks.Typed"]
+roots = ["Backend.Evm", "Backend.Evm.Checks.EvmMachine", "Backend.Evm.Checks.Typed", "Backend.Evm.Checks.Dialects"]
 
 [[lean_lib]]
 name = "SonatinaExamples"

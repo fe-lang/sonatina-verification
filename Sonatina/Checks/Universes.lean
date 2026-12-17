@@ -2,6 +2,7 @@ import Sonatina.Analysis.Consumer
 import Sonatina.Analysis.Exchange
 import Sonatina.Binding.Label
 import Sonatina.Core.Choice
+import Sonatina.Dialects.Compose
 import Sonatina.Checks.Sequent
 import Sonatina.Sequent.Verify
 
@@ -51,6 +52,16 @@ theorem chooseSection {O : Type y} (tests : Contextual.Tests.{_, y, u} (Containe
 section
 open Sonatina.Sequent
 universe code prim op carry runtime
+
+/-- Inject an arbitrary command into a larger language. The two pure and
+effect alphabets can vary independently of both model universes. -/
+theorem embedSlice {L : Sig.{code,prim,op}} {D Γ : Ctx L.Base}
+    (P : Ty L.Base → Ty L.Base → Type a) (E : Ty L.Base → Ty L.Base → Type b)
+    (M : LawfulElgotModel.{code,max prim a,max op b,carry,runtime} (Sig.sum L.Pure L.Eff P E))
+    (d : Command L D Γ) (ρ : Env M.ValBase Γ) :
+    let h := SigHom.inl (P₁ := L.Pure) (E₁ := L.Eff) (P₂ := P) (E₂ := E)
+    M.Rel ((d.mapSig h).eval M.toElgotModel ρ) (d.eval (h.pull M.toElgotModel) ρ) :=
+  d.eval_mapSig _ M ρ
 
 theorem contextualLift {L : Sig.{code,prim,op}} {D Γ Δ Ξ : Ctx L.Base}
     (M : LawfulElgotModel.{code,prim,op,carry,runtime} L)
@@ -379,6 +390,20 @@ inductive Stop : Ty Type → Ty Type → Type 1 where
   | abort : Stop T .zero
 
 abbrev AbortSig : Sig.{1,1,1} := ⟨Type, Symbol, Stop⟩
+
+private def stopper : Container.Machine (Eff AbortSig V) PUnit.{2} Unit :=
+  fun _ => .inl ()
+
+private abbrev combined : LawfulElgotModel.{1,1,1,2,3} (Sig.sum Symbol Stop Symbol Symbol) :=
+  LawfulElgotModel.rel (Sig.sumMachine stopper provider)
+    (PureOp.sum ops ops)
+
+/-- The right injection dispatches to the returning provider even though
+the left one always stops. Both providers use the same large carrier. -/
+theorem returningSlice (ρ : Env V [T]) :
+    combined.Rel ((request.mapSig (.inr (P₁ := Symbol) (E₁ := Stop))).eval
+      combined.toElgotModel ρ) (request.eval model.toElgotModel ρ) :=
+  request.eval_mapSig (.inr (P₁ := Symbol) (E₁ := Stop)) combined ρ
 
 theorem abortJoin (M : LawfulElgotModel.{1,1,1,2,2} AbortSig)
     (ρ : Env M.ValBase [T]) (k : Consumer AbortSig T [T] []) :

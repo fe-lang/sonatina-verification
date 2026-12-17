@@ -14,7 +14,7 @@ A programmer may already have found a good way to short-circuit a test or share 
 
 1. The planned **frontend** translates the source into an [IR term](ARCHITECTURE.md#from-an-ir-term-to-a-verified-implementation) and establishes how it implements the source program.
 2. The **optimizer** proposes rewrites. Each [`Candidate`](Sonatina/Core/Choice.lean) carries a proof that the replacement preserves the [specified observations](ARCHITECTURE.md#contextual-equivalence).
-3. The **backend** determines which candidates it can compile. The [shared driver](Backend/Evm/Driver.lean) retains each successful assembly so the selector can rank programs by target costs.
+3. The **backend** determines which candidates it can compile. The [shared driver](Sonatina/Driver.lean) retains emitted code and its measurements so the selector can rank successful candidates by target costs.
 
 The examples start with sequent terms. For the sharing comparison we supply all four terms by hand, starting from the fully duplicated one. Sonatina has no VSDG translation or automatic search for those sharing choices.
 
