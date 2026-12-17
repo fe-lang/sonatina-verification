@@ -48,7 +48,7 @@ private def operands : Producer L State [Word, Word] :=
 both state fields, including the counter used by the test. -/
 private def step (more : Command L [State, Word] [Word, Word]) :
     Consumer L State [State, Word] [] :=
-  .split (.cut (.prim .test .var) (.both (.right .nil))
+  .splitBoth (.cut (.prim .test .var) (.both (.right .nil))
     (.caseSum (.drop (.cut .var (.left .nil) (.covar (.there .here))))
       (.right (.both .nil)) (.drop more)))
 
@@ -132,11 +132,11 @@ theorem distinct :
 
 /-! ## Substitution, routing and the two equal-typed break exits -/
 
-private def prepare : Sub L [Word] [Word] :=
-  ⟨.prim .dec .var, .left .nil, Sub.identity []⟩
+private def prepare : HSub L [Word] [Word] :=
+  .ofCut (.prim .dec .var) (.left .nil)
 
 /-- Decrement only the starting count. The body sees 4, 3, 2, 1 and 0. -/
-theorem initializedOnce : run (triangle.subst prepare) 5 5 = some (.inr (.inl 10, ())) := rfl
+theorem initializedOnce : run (hsubC triangle prepare).term 5 5 = some (.inr (.inl 10, ())) := rfl
 
 private def redirect : Route L [Word] [Word, Word]
   | _, .here => ⟨_, .prim .dec .var, .there .here⟩
@@ -171,7 +171,7 @@ theorem bypassed :
 /-- Add the captured word at every step. Only the counter and accumulator
 travel around the back edge. -/
 private def accumulate : Consumer L State [State, Word] [Word] :=
-  .split (.cut (.prim .test .var) (.both (.right (.right .nil)))
+  .splitBoth (.cut (.prim .test .var) (.both (.right (.right .nil)))
     (.caseSum (.drop (.cut .var (.left .nil) (.covar (.there .here))))
       (.right (.both (.right .nil)))
       (.drop (.cut (.pair (.prim .dec .var) (.left (.right (.right .nil))) (.prim .add operands))
@@ -199,7 +199,7 @@ theorem peelOpen (M : LawfulElgotModel L) (ρ : Env M.ValBase [Word]) :
   Command.loopUnfold M start (.both .nil) accumulate ρ
 
 private def dec : Producer L Word [Word] := .prim .dec .var
-private def recompute := scale.subst ⟨dec, .both .nil, Sub.identity (L := L) [Word]⟩
+private def recompute := (hsubC scale (.ofCut dec (.both .nil))).term
 private def hoisted := Command.cut dec (.both .nil) (.muTilde scale)
 
 /-- Compute `n-1` once, before the loop, instead of at each addition. -/
@@ -240,8 +240,7 @@ private def widen : Route L [State, Word] [Wide, Word]
   | _, .there .here => ⟨_, .var, .there .here⟩
 
 private def wideStep : Consumer L Wide [Wide, Word] [] :=
-  .split (.cut .var (.right (.left .nil))
-    (.drop (.cut .var (.left .nil) (addStep.route widen))))
+  .splitFst (.cut .var (.left .nil) (addStep.route widen))
 
 /-- The extra field starts at the input and is zeroed on each back edge.
 Projecting it away preserves both the continuation and the returned sum. -/

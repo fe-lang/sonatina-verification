@@ -23,7 +23,7 @@ variable {A : Ty Structural.Base} {O : Type o}
 /-- Fill the body of a tensor elimination at the existing cut. -/
 def plug (body : Acyclic Structural [.tensor A A] [A, A]) :
     Acyclic Structural [.tensor A A] [A, A] :=
-  ⟨.cut (.pair .var (first A) .var) (connect A) (.split body.val), body.property⟩
+  ⟨.cut (.pair .var (first A) .var) (connect A) (.splitBoth body.val), body.property⟩
 
 def factor (A : Ty Structural.Base) :
     Factor plug ⟨program (first A) (first A), trivial⟩ :=
@@ -41,7 +41,7 @@ private def preserves (xy : Val valBase (.tensor A A))
 
 def exchange (h : ∀ x y : Val valBase A, k (x, y) = k (y, x)) :
     Candidate (tests k) ⟨program (first A) (first A), trivial⟩ :=
-  let c := Consumer.split (send (second A))
+  let c := Consumer.splitBoth (send (second A))
   let proof : c.Obligation (L := Structural) valBase pureOp trivial ⟨⟩ (preserves k) := fun x y => ⟨h x y⟩
   Candidate.refill (factor A) ⟨send (second A), trivial⟩ fun ρ =>
     (c.atInput (L := Structural) valBase pureOp trivial ⟨⟩ (preserves k) proof (ρ.1, ρ.2.1)).down
@@ -49,7 +49,7 @@ def exchange (h : ∀ x y : Val valBase A, k (x, y) = k (y, x)) :
 theorem necessary (h : Equivalent (tests k)
     ⟨program (first A) (first A), trivial⟩ (plug ⟨send (second A), trivial⟩)) (x y : Val valBase A) :
     k (x, y) = k (y, x) :=
-  let c := Consumer.split (send (second A))
+  let c := Consumer.splitBoth (send (second A))
   let proof := c.ofInputs (L := Structural) valBase pureOp trivial ⟨⟩ (preserves k) fun xy =>
     ⟨(factor A).necessary (Δ := tests k) (x := ⟨send (second A), trivial⟩) h ⟨xy.1, xy.2, ⟨⟩⟩⟩
   (proof x y).down
@@ -221,7 +221,7 @@ private def reversed : Candidate (tests (A := Tag) sum) ⟨program (first Tag) (
 
 private def consumerCost {T : Ty Structural.Base} {Δ Γ : Ctx Structural.Base} : Consumer Structural T Δ Γ → Nat
   | .absurd | .covar _ => 0
-  | .muTilde _ | .drop _ | .caseSum _ _ _ | .split _ => 1
+  | .muTilde _ | .drop _ | .caseSum _ _ _ | .split _ _ => 1
 
 private def cost {Δ Γ : Ctx Structural.Base} (d : Acyclic Structural Δ Γ) : Nat :=
   match d.val with

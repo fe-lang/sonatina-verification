@@ -85,15 +85,15 @@ theorem reuseCorrect :
     M.Rel (unshared.val.eval M.toElgotModel ρ) (reuseOnly.val.eval M.toElgotModel ρ) := by
   have move := Command.cutCase M (.prim .h .var) (.left (.right .nil))
     (.var (L := L) (A := Flag)) (.left .nil) (arm (D := []) (.prim .f (.prim .g .var)))
-    (arm (.prim .f (.prim .g' .var))) ρ
+    (.diag _) (arm (.prim .f (.prim .g' .var))) ρ
   rcases ρ with ⟨x, (p | p), _⟩ <;> exact M.symm move
 
 /-- Peel the final operation in each arm and factor the common handler. -/
 theorem tailCorrect :
     M.Rel (unshared.val.eval M.toElgotModel ρ) (tailOnly.val.eval M.toElgotModel ρ) := by
   have factor := Command.factorJoin M (.var (L := L) (A := Flag)) (.right (.left .nil))
-    (arm (.prim .g (.prim .h .var))) (arm (.prim .g' (.prim .h .var)))
-    (.left .nil) finish ρ
+    (arm (.prim .g (.prim .h .var))) (.diag _) (arm (.prim .g' (.prim .h .var)))
+    (.left (.left .nil)) finish ρ
   refine M.trans ?_ factor
   rcases ρ with ⟨x, (p | p), _⟩
   · exact Command.tailPeel M .f (.prim .g (.prim .h .var)) (.left .nil)
@@ -106,7 +106,8 @@ theorem sharedCorrect :
     M.Rel (unshared.val.eval M.toElgotModel ρ) (shared.val.eval M.toElgotModel ρ) := by
   refine M.trans (tailCorrect M ρ) ?_
   have move := Command.cutCase M (.prim .h .var) (.left (.right .nil))
-    (.var (L := L) (A := Flag)) (.left .nil) (arm (D := [T]) (.prim .g .var)) (arm (.prim .g' .var)) ρ
+    (.var (L := L) (A := Flag)) (.left .nil) (arm (D := [T]) (.prim .g .var))
+    (.diag _) (arm (.prim .g' .var)) ρ
   rcases ρ with ⟨x, (p | p), _⟩ <;>
     exact M.bindCongr (M.symm move) (fun _ => M.refl _)
 

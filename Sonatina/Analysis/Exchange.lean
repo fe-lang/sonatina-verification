@@ -25,7 +25,8 @@ abbrev Handler (L : Sig) (A : Ty L.Base) := {k : Consumer L (Pair A) [Pair A] []
 
 /-- The right occurrence supplies the first output field. -/
 @[match_pattern] def swap (A : Ty L.Base) : Consumer L (Pair A) [Pair A] [] :=
-  .split (.cut (.pair .var (.right (.left .nil)) .var) (.left (.left .nil)) (.covar .here))
+  .split (.keep (.keep .nil))
+    (.cut (.pair .var (.right (.left .nil)) .var) (.left (.left .nil)) (.covar .here))
 
 private abbrev answer (V : L.Base → Type v) (f : PureOp L V) (h : NoEff L)
     (d : Acyclic L [Pair A] Γ) :=

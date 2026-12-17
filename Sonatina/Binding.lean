@@ -19,11 +19,6 @@ namespace Sonatina.Binding
 
 open Prelude
 
-inductive Split {S : Type u} : List S → List S → List S → Type u where
-  | nil : Split [] [] []
-  | left {x A B C} : Split A B C → Split (x :: A) B (x :: C)
-  | right {x A B C} : Split A B C → Split A (x :: B) (x :: C)
-
 private theorem transportCons {S : Type u} {A B : List S} {F : S → Type v}
     {x : S} (h : A = B) (v : F x) (ρ : All F A) :
     @Eq.rec (List S) (x :: A) (fun L _ => All F L) (v, ρ) (x :: B) (congrArg (x :: ·) h) =
@@ -31,128 +26,18 @@ private theorem transportCons {S : Type u} {A B : List S} {F : S → Type v}
   cases h
   rfl
 
-namespace Split
-
-variable {S : Type u} {A B C : List S}
-
-def allRight : (B : List S) → Split [] B B
-  | [] => .nil
-  | _ :: xs => .right (allRight xs)
-
-def flip : {A B C : List S} → Split A B C → Split B A C
-  | _, _, _, .nil => .nil
-  | _, _, _, .left w => .right w.flip
-  | _, _, _, .right w => .left w.flip
-
-/-- A split partitions a runtime environment by occurrence. -/
-def partition {F : S → Type v} :
-    {X Y Z : List S} → Split X Y Z → All F Z → All F X × All F Y
-  | _, _, _, .nil, _ => ⟨⟨⟩, ⟨⟩⟩
-  | _, _, _, .left w, ρ =>
-    let r := partition w ρ.2
-    ⟨⟨ρ.1, r.1⟩, r.2⟩
-  | _, _, _, .right w, ρ =>
-    let r := partition w ρ.2
-    ⟨r.1, ⟨ρ.1, r.2⟩⟩
-
-theorem emptyLeftInv : {A B : List S} → Split [] A B → A = B
-  | _, _, .nil => rfl
-  | x :: _, _, .right w => congrArg (x :: ·) (emptyLeftInv w)
-
-/-- Each outer occurrence belongs to exactly one of the three subcontexts.
-Rebracket the choices in one traversal, preserving the order inside each. -/
-private def regroup : {AB C Z : List S} → Split AB C Z → {A B : List S} → Split A B AB →
-    (BC : List S) × Split A BC Z × Split B C BC
-  | _, _, _, .nil, _, _, .nil => ⟨[], .nil, .nil⟩
-  | _, _, _, .left t, _, _, .left w =>
-    let r := regroup t w
-    ⟨r.1, .left r.2.1, r.2.2⟩
-  | _, _, _, .left t, _, _, .right w =>
-    let r := regroup t w
-    ⟨_ :: r.1, .right r.2.1, .left r.2.2⟩
-  | _, _, _, .right t, _, _, w =>
-    let r := regroup t w
-    ⟨_ :: r.1, .right r.2.1, .right r.2.2⟩
-
-/-- Disjoint ordered contexts. A repeated type still has distinct occurrences. -/
-@[reducible] def disjoint {S : Type u} : PRSA (List S) where
-  Eqv a b := ULift.{u} (PLift (a = b))
-  eqvRefl _ := ⟨⟨rfl⟩⟩
-  eqvSymm h := ⟨⟨h.down.down.symm⟩⟩
-  eqvTrans h k := ⟨⟨h.down.down.trans k.down.down⟩⟩
-  Sep := Split
-  unit := []
-  idLeft := allRight
-  idLeftInv w := ⟨⟨emptyLeftInv w⟩⟩
-  comm := flip
-  assocMid w t := (regroup (t ()) (w ())).1
-  assocOuter w t := (regroup (t ()) (w ())).2.1
-  assocInner w t := (regroup (t ()) (w ())).2.2
-  assoc w t := regroup t w
-  resp a b c w := a.down.down ▸ b.down.down ▸ c.down.down ▸ w
-
-variable {F : S → Type v}
-
-theorem partitionAllRight : {A : List S} → (ρ : All F A) →
-    (allRight A).partition ρ = (⟨⟩, ρ)
-  | [], _ => rfl
-  | _ :: _, ρ => congrArg (fun r => (r.1, ρ.1, r.2)) (partitionAllRight ρ.2)
-
-theorem partitionFlip : {A B C : List S} → (w : Split A B C) → (ρ : All F C) →
-    w.flip.partition ρ = ((w.partition ρ).2, (w.partition ρ).1)
-  | _, _, _, .nil, _ => rfl
-  | _, _, _, .left w, ρ => congrArg (fun r => (r.1, ρ.1, r.2)) (partitionFlip w ρ.2)
-  | _, _, _, .right w, ρ => congrArg (fun r : _ × _ => ((ρ.1, r.1), r.2)) (partitionFlip w ρ.2)
-
-/-- Reassociating the witnesses preserves the environment at each of the three children. -/
-theorem partitionAssoc : {A B C AB Z : List S} → (w : Split A B AB) → (t : Split AB C Z) →
-    (ρ : All F Z) →
-    let r := disjoint.assoc w t
-    let a := t.partition ρ
-    let b := partition r.2.1 ρ
-    ((w.partition a.1).1, (w.partition a.1).2, a.2) =
-      (b.1, (partition r.2.2 b.2).1, (partition r.2.2 b.2).2)
-  | _, _, _, _, _, .nil, .nil, _ => rfl
-  | _, _, _, _, _, .left w, .left t, ρ =>
-    congrArg (fun r : _ × _ => ((ρ.1, r.1), r.2)) (partitionAssoc w t ρ.2)
-  | _, _, _, _, _, .right w, .left t, ρ =>
-    congrArg (fun r => (r.1, (ρ.1, r.2.1), r.2.2)) (partitionAssoc w t ρ.2)
-  | _, _, _, _, _, w, .right t, ρ =>
-    congrArg (fun r => (r.1, r.2.1, ρ.1, r.2.2)) (partitionAssoc w t ρ.2)
-
-end Split
-
-/-- Ordered separation with overlap. A shared occurrence occupies one position
-in the parent and one in each child. -/
-inductive Cover {L : Type u} : List L → List L → List L → Type u where
-  | nil : Cover [] [] []
-  | left {x A B C} : Cover A B C → Cover (x :: A) B (x :: C)
-  | right {x A B C} : Cover A B C → Cover A (x :: B) (x :: C)
-  | both {x A B C} : Cover A B C → Cover (x :: A) (x :: B) (x :: C)
-
 variable {L : Type u} {F : L → Type v}
 
-def Cover.split : {X Y Z : List L} → Cover X Y Z → All F Z → All F X × All F Y
-  | _, _, _, .nil, _ => ⟨⟨⟩, ⟨⟩⟩
-  | _, _, _, .left s, z =>
-    let p := s.split z.2
-    ((z.1, p.1), p.2)
-  | _, _, _, .right s, z =>
-    let p := s.split z.2
-    (p.1, z.1, p.2)
-  | _, _, _, .both s, z =>
-    let p := s.split z.2
-    ((z.1, p.1), z.1, p.2)
+/-- McBride, *Everybody's Got To Be Somewhere* (MSFP 2018), §6.
+The overlap index controls whether a position can be routed to both children. -/
+inductive Sep {L : Type u} : Bool → List L → List L → List L → Type u where
+  | nil {ov} : Sep ov [] [] []
+  | left {ov x A B C} : Sep ov A B C → Sep ov (x :: A) B (x :: C)
+  | right {ov x A B C} : Sep ov A B C → Sep ov A (x :: B) (x :: C)
+  | both {x A B C} : Sep true A B C → Sep true (x :: A) (x :: B) (x :: C)
 
-def Cover.allRight : (Y : List L) → Cover [] Y Y
-  | [] => .nil
-  | _ :: ys => .right (allRight ys)
-
-def Cover.flip : {X Y Z : List L} → Cover X Y Z → Cover Y X Z
-  | _, _, _, .nil => .nil
-  | _, _, _, .left s => .right s.flip
-  | _, _, _, .right s => .left s.flip
-  | _, _, _, .both s => .both s.flip
+abbrev Split : List L → List L → List L → Type u := Sep false
+abbrev Cover : List L → List L → List L → Type u := Sep true
 
 /-- A pointwise invariant on an environment, indexed by occurrence type. -/
 def AllHolds (P : ∀ x, F x → Prop) : {X : List L} → All F X → Prop
@@ -164,97 +49,120 @@ theorem AllHolds.imp (P Q : ∀ x, F x → Prop) (f : ∀ x a, P x a → Q x a) 
   | [], _, _ => True.intro
   | _ :: _, ρ, h => ⟨f _ ρ.1 h.1, AllHolds.imp P Q f (ρ := ρ.2) h.2⟩
 
-theorem Cover.split_ok (P : ∀ x, F x → Prop) :
-    {X Y Z : List L} → (w : Cover X Y Z) → (z : All F Z) →
+namespace Sep
+
+variable {ov : Bool}
+
+def split : {ov : Bool} → {X Y Z : List L} → Sep ov X Y Z → All F Z → All F X × All F Y
+  | _, _, _, _, .nil, _ => ⟨⟨⟩, ⟨⟩⟩
+  | _, _, _, _, .left s, z =>
+    let p := s.split z.2
+    ((z.1, p.1), p.2)
+  | _, _, _, _, .right s, z =>
+    let p := s.split z.2
+    (p.1, z.1, p.2)
+  | _, _, _, _, .both s, z =>
+    let p := s.split z.2
+    ((z.1, p.1), z.1, p.2)
+
+def allRight : (Y : List L) → Sep ov [] Y Y
+  | [] => .nil
+  | _ :: ys => .right (allRight ys)
+
+def flip : {ov : Bool} → {X Y Z : List L} → Sep ov X Y Z → Sep ov Y X Z
+  | _, _, _, _, .nil => .nil
+  | _, _, _, _, .left s => .right s.flip
+  | _, _, _, _, .right s => .left s.flip
+  | _, _, _, _, .both s => .both s.flip
+
+theorem split_ok (P : ∀ x, F x → Prop) :
+    {ov : Bool} → {X Y Z : List L} → (w : Sep ov X Y Z) → (z : All F Z) →
     AllHolds P z → AllHolds P (w.split z).1 ∧ AllHolds P (w.split z).2
-  | _, _, _, .nil, _, _ => ⟨True.intro, True.intro⟩
-  | _, _, _, .left w, z, hz =>
+  | _, _, _, _, .nil, _, _ => ⟨True.intro, True.intro⟩
+  | _, _, _, _, .left w, z, hz =>
     let h := split_ok P w z.2 hz.2
     ⟨⟨hz.1, h.1⟩, h.2⟩
-  | _, _, _, .right w, z, hz =>
+  | _, _, _, _, .right w, z, hz =>
     let h := split_ok P w z.2 hz.2
     ⟨h.1, hz.1, h.2⟩
-  | _, _, _, .both w, z, hz =>
+  | _, _, _, _, .both w, z, hz =>
     let h := split_ok P w z.2 hz.2
     ⟨⟨hz.1, h.1⟩, hz.1, h.2⟩
 
-theorem Cover.splitFlip : {X Y Z : List L} → (w : Cover X Y Z) →
+theorem splitFlip : {ov : Bool} → {X Y Z : List L} → (w : Sep ov X Y Z) →
     (z : All F Z) → w.flip.split z = ((w.split z).2, (w.split z).1)
-  | _, _, _, .nil, _ => rfl
-  | _, _, _, .left w, z =>
+  | _, _, _, _, .nil, _ => rfl
+  | _, _, _, _, .left w, z =>
     congrArg (fun p : _ × _ => (p.1, z.1, p.2)) (splitFlip w z.2)
-  | _, _, _, .right w, z =>
+  | _, _, _, _, .right w, z =>
     congrArg (fun p : _ × _ => ((z.1, p.1), p.2)) (splitFlip w z.2)
-  | _, _, _, .both w, z =>
+  | _, _, _, _, .both w, z =>
     congrArg (fun p : _ × _ => ((z.1, p.1), z.1, p.2)) (splitFlip w z.2)
 
-theorem Cover.emptyLeftInv : {X Y : List L} → Cover [] X Y → X = Y
-  | _, _, .nil => rfl
-  | x :: _, _, .right w => congrArg (x :: ·) w.emptyLeftInv
-
-namespace Cover
+theorem emptyLeftInv : {ov : Bool} → {X Y : List L} → Sep ov [] X Y → X = Y
+  | _, _, _, .nil => rfl
+  | _, x :: _, _, .right w => congrArg (x :: ·) w.emptyLeftInv
 
 /-- Rebracket a cover in one traversal. An occurrence may be present in
 any nonempty selection of the three final children. -/
-private def regroup : {AB C Z : List L} → Cover AB C Z → {A B : List L} → Cover A B AB →
-    (BC : List L) × Cover A BC Z × Cover B C BC
-  | _, _, _, .nil, _, _, .nil => ⟨[], .nil, .nil⟩
-  | _, _, _, .left t, _, _, .left s =>
+private def regroup : {ov : Bool} → {AB C Z : List L} → Sep ov AB C Z → {A B : List L} → Sep ov A B AB →
+    (BC : List L) × Sep ov A BC Z × Sep ov B C BC
+  | _, _, _, _, .nil, _, _, .nil => ⟨[], .nil, .nil⟩
+  | _, _, _, _, .left t, _, _, .left s =>
     let r := regroup t s
     ⟨_, .left r.2.1, r.2.2⟩
-  | _, _, _, .left t, _, _, .right s =>
+  | _, _, _, _, .left t, _, _, .right s =>
     let r := regroup t s
     ⟨_, .right r.2.1, .left r.2.2⟩
-  | _, _, _, .left t, _, _, .both s =>
+  | _, _, _, _, .left t, _, _, .both s =>
     let r := regroup t s
     ⟨_, .both r.2.1, .left r.2.2⟩
-  | _, _, _, .right t, _, _, s =>
+  | _, _, _, _, .right t, _, _, s =>
     let r := regroup t s
     ⟨_, .right r.2.1, .right r.2.2⟩
-  | _, _, _, .both t, _, _, .left s =>
+  | _, _, _, _, .both t, _, _, .left s =>
     let r := regroup t s
     ⟨_, .both r.2.1, .right r.2.2⟩
-  | _, _, _, .both t, _, _, .right s =>
+  | _, _, _, _, .both t, _, _, .right s =>
     let r := regroup t s
     ⟨_, .right r.2.1, .both r.2.2⟩
-  | _, _, _, .both t, _, _, .both s =>
+  | _, _, _, _, .both t, _, _, .both s =>
     let r := regroup t s
     ⟨_, .both r.2.1, .both r.2.2⟩
 
-def assoc {A B AB C Z : List L} (s : Cover A B AB) (t : Cover AB C Z) :
-    (BC : List L) × Cover A BC Z × Cover B C BC := regroup t s
+def assoc {A B AB C Z : List L} (s : Sep ov A B AB) (t : Sep ov AB C Z) :
+    (BC : List L) × Sep ov A BC Z × Sep ov B C BC := regroup t s
 
-theorem splitAssoc : {A B AB C Z : List L} → (s : Cover A B AB) → (t : Cover AB C Z) →
+theorem splitAssoc : {ov : Bool} → {A B AB C Z : List L} → (s : Sep ov A B AB) → (t : Sep ov AB C Z) →
     (ρ : All F Z) →
     let r := assoc s t
     let a := t.split ρ
     let b := r.2.1.split ρ
     ((s.split a.1).1, (s.split a.1).2, a.2) =
       (b.1, (r.2.2.split b.2).1, (r.2.2.split b.2).2)
-  | _, _, _, _, _, .nil, .nil, _ => rfl
-  | _, _, _, _, _, .left s, .left t, ρ =>
+  | _, _, _, _, _, _, .nil, .nil, _ => rfl
+  | _, _, _, _, _, _, .left s, .left t, ρ =>
     congrArg (fun k : _ × _ × _ => ((ρ.1, k.1), k.2)) (splitAssoc s t ρ.2)
-  | _, _, _, _, _, .right s, .left t, ρ =>
+  | _, _, _, _, _, _, .right s, .left t, ρ =>
     congrArg (fun k : _ × _ × _ => (k.1, (ρ.1, k.2.1), k.2.2)) (splitAssoc s t ρ.2)
-  | _, _, _, _, _, .both s, .left t, ρ =>
+  | _, _, _, _, _, _, .both s, .left t, ρ =>
     congrArg (fun k : _ × _ × _ => ((ρ.1, k.1), (ρ.1, k.2.1), k.2.2)) (splitAssoc s t ρ.2)
-  | _, _, _, _, _, s, .right t, ρ =>
+  | _, _, _, _, _, _, s, .right t, ρ =>
     congrArg (fun k : _ × _ × _ => (k.1, k.2.1, ρ.1, k.2.2)) (splitAssoc s t ρ.2)
-  | _, _, _, _, _, .left s, .both t, ρ =>
+  | _, _, _, _, _, _, .left s, .both t, ρ =>
     congrArg (fun k : _ × _ × _ => ((ρ.1, k.1), k.2.1, ρ.1, k.2.2)) (splitAssoc s t ρ.2)
-  | _, _, _, _, _, .right s, .both t, ρ =>
+  | _, _, _, _, _, _, .right s, .both t, ρ =>
     congrArg (fun k : _ × _ × _ => (k.1, (ρ.1, k.2.1), ρ.1, k.2.2)) (splitAssoc s t ρ.2)
-  | _, _, _, _, _, .both s, .both t, ρ =>
+  | _, _, _, _, _, _, .both s, .both t, ρ =>
     congrArg (fun k : _ × _ × _ => ((ρ.1, k.1), (ρ.1, k.2.1), ρ.1, k.2.2)) (splitAssoc s t ρ.2)
 
-/-- Ordered value contexts. A child can share an occurrence with its sibling.
-Two occurrences of the same type still have distinct positions. -/
-@[reducible] def overlapping {S : Type u} : PRSA (List S) where
+/-- Both overlap policies give a proof-relevant separation algebra. -/
+@[reducible] def prsa (ov : Bool) : PRSA (List L) where
   Eqv a b := ULift.{u} (PLift (a = b))
   eqvRefl _ := ⟨⟨rfl⟩⟩
   eqvSymm h := ⟨⟨h.down.down.symm⟩⟩
   eqvTrans h k := ⟨⟨h.down.down.trans k.down.down⟩⟩
-  Sep := Cover
+  Sep := Sep ov
   unit := []
   idLeft := allRight
   idLeftInv w := ⟨⟨emptyLeftInv w⟩⟩
@@ -267,44 +175,39 @@ Two occurrences of the same type still have distinct positions. -/
 
 variable {A B C : List L}
 
-theorem emptyRightInv (w : Cover A [] B) : A = B := w.flip.emptyLeftInv
-
-def diag : (A : List L) → Cover A A A
-  | [] => .nil
-  | _ :: xs => .both (diag xs)
-
-theorem splitDiag : {A : List L} → (ρ : All F A) → (diag A).split ρ = (ρ, ρ)
-  | [], _ => rfl
-  | _ :: _, ρ => congrArg (fun r : _ × _ => ((ρ.1, r.1), ρ.1, r.2)) (splitDiag ρ.2)
+theorem emptyRightInv (w : Sep ov A [] B) : A = B := w.flip.emptyLeftInv
 
 theorem splitAllRight : {A : List L} → (ρ : All F A) →
-    (allRight A).split ρ = (⟨⟩, ρ)
+    (allRight (ov := ov) A).split ρ = (⟨⟩, ρ)
   | [], _ => rfl
   | _ :: _, ρ => congrArg (fun r => (r.1, ρ.1, r.2)) (splitAllRight ρ.2)
 
 /-- A cut with a closed producer leaves the entire environment to the consumer. -/
-theorem splitEmptyLeft : {A Z : List L} → (w : Cover [] A Z) → (ρ : All F Z) →
+theorem splitEmptyLeft : {ov : Bool} → {A Z : List L} → (w : Sep ov [] A Z) → (ρ : All F Z) →
     Eq.rec (motive := fun L _ => All F L) (w.split ρ).2 (emptyLeftInv w) = ρ
-  | _, _, .nil, _ => rfl
-  | _, _, .right w, ρ =>
+  | _, _, _, .nil, _ => rfl
+  | _, _, _, .right w, ρ =>
     (transportCons (emptyLeftInv w) ρ.1 (w.split ρ.2).2).trans
       (congrArg (ρ.1, ·) (splitEmptyLeft w ρ.2))
 
 /-- Eliminating an empty right support leaves the entire environment on the left. -/
-theorem splitEmptyRight (w : Cover A [] B) (ρ : All F B) :
+theorem splitEmptyRight (w : Sep ov A [] B) (ρ : All F B) :
     Eq.rec (motive := fun L _ => All F L) (w.split ρ).1 (emptyRightInv w) = ρ :=
   (congrArg (fun r : _ × _ => Eq.rec (motive := fun L _ => All F L) r.2 (emptyRightInv w))
     (splitFlip w ρ).symm).trans (splitEmptyLeft w.flip ρ)
 
-/-- The reverse regrouping is used when distributing a substitution over a binary node. -/
-theorem splitAssocLeft : {A B C BC Z : List L} → (w : Cover A BC Z) → (t : Cover B C BC) →
+/-- Reverse the grouping without changing the three projected environments. -/
+def assocLeft {A B C BC Z : List L} (w : Sep ov A BC Z) (t : Sep ov B C BC) :
+    (AB : List L) × Sep ov A B AB × Sep ov AB C Z :=
+  (prsa ov).assocLeft w t
+
+theorem splitAssocLeft : {A B C BC Z : List L} → (w : Sep ov A BC Z) → (t : Sep ov B C BC) →
     (ρ : All F Z) →
-    let p := overlapping.assocLeftOuter (fun _ => w) (fun _ => t)
-    let q := overlapping.assocLeftInner (fun _ => w) (fun _ => t)
+    let r := assocLeft w t
     let a := w.split ρ
-    let b := split q ρ
+    let b := r.2.2.split ρ
     (a.1, (t.split a.2).1, (t.split a.2).2) =
-      ((split p b.1).1, (split p b.1).2, b.2) := by
+      ((r.2.1.split b.1).1, (r.2.1.split b.1).2, b.2) := by
   intro A B C BC Z w t ρ
   let r := assoc t.flip w.flip
   have h := splitAssoc t.flip w.flip ρ
@@ -317,55 +220,138 @@ theorem splitAssocLeft : {A B C BC Z : List L} → (w : Cover A BC Z) → (t : C
 
 /-- Exchange two possibly overlapping supports. The residual
 context keeps the original interleaving of the first and third inputs. -/
-def swapOuter : {A B C BC Z : List L} → Cover A BC Z → Cover B C BC →
-    (AC : List L) × Cover B AC Z × Cover A C AC
-  | _, _, _, _, _, .nil, .nil => ⟨[], .nil, .nil⟩
-  | _, _, _, _, _, .left w, t =>
+def swapOuter : {ov : Bool} → {A B C BC Z : List L} → Sep ov A BC Z → Sep ov B C BC →
+    (AC : List L) × Sep ov B AC Z × Sep ov A C AC
+  | _, _, _, _, _, _, .nil, .nil => ⟨[], .nil, .nil⟩
+  | _, _, _, _, _, _, .left w, t =>
     let r := swapOuter w t
     ⟨_ :: r.1, .right r.2.1, .left r.2.2⟩
-  | _, _, _, _, _, .right w, .left t =>
+  | _, _, _, _, _, _, .right w, .left t =>
     let r := swapOuter w t
     ⟨r.1, .left r.2.1, r.2.2⟩
-  | _, _, _, _, _, .right w, .right t =>
+  | _, _, _, _, _, _, .right w, .right t =>
     let r := swapOuter w t
     ⟨_ :: r.1, .right r.2.1, .right r.2.2⟩
-  | _, _, _, _, _, .right w, .both t =>
+  | _, _, _, _, _, _, .right w, .both t =>
     let r := swapOuter w t
     ⟨_ :: r.1, .both r.2.1, .right r.2.2⟩
-  | _, _, _, _, _, .both w, .left t =>
+  | _, _, _, _, _, _, .both w, .left t =>
     let r := swapOuter w t
     ⟨_ :: r.1, .both r.2.1, .left r.2.2⟩
-  | _, _, _, _, _, .both w, .right t =>
+  | _, _, _, _, _, _, .both w, .right t =>
     let r := swapOuter w t
     ⟨_ :: r.1, .right r.2.1, .both r.2.2⟩
-  | _, _, _, _, _, .both w, .both t =>
+  | _, _, _, _, _, _, .both w, .both t =>
     let r := swapOuter w t
     ⟨_ :: r.1, .both r.2.1, .both r.2.2⟩
 
 /-- Exchanging the covers delivers each operand and the continuation
 exactly their original occurrence environments. -/
-theorem splitSwapOuter : {A B C BC Z : List L} → (w : Cover A BC Z) →
-    (t : Cover B C BC) → (ρ : All F Z) →
+theorem splitSwapOuter : {ov : Bool} → {A B C BC Z : List L} → (w : Sep ov A BC Z) →
+    (t : Sep ov B C BC) → (ρ : All F Z) →
     let r := swapOuter w t
     let a := w.split ρ
     let b := r.2.1.split ρ
     (a.1, (t.split a.2).1, (t.split a.2).2) =
       ((r.2.2.split b.2).1, b.1, (r.2.2.split b.2).2)
-  | _, _, _, _, _, .nil, .nil, _ => rfl
-  | _, _, _, _, _, .left w, t, ρ =>
+  | _, _, _, _, _, _, .nil, .nil, _ => rfl
+  | _, _, _, _, _, _, .left w, t, ρ =>
     congrArg (fun r : _ × _ => ((ρ.1, r.1), r.2)) (splitSwapOuter w t ρ.2)
-  | _, _, _, _, _, .right w, .left t, ρ =>
+  | _, _, _, _, _, _, .right w, .left t, ρ =>
     congrArg (fun r => (r.1, (ρ.1, r.2.1), r.2.2)) (splitSwapOuter w t ρ.2)
-  | _, _, _, _, _, .right w, .right t, ρ =>
+  | _, _, _, _, _, _, .right w, .right t, ρ =>
     congrArg (fun r => (r.1, r.2.1, ρ.1, r.2.2)) (splitSwapOuter w t ρ.2)
-  | _, _, _, _, _, .right w, .both t, ρ =>
+  | _, _, _, _, _, _, .right w, .both t, ρ =>
     congrArg (fun r : _ × _ × _ => (r.1, (ρ.1, r.2.1), ρ.1, r.2.2)) (splitSwapOuter w t ρ.2)
-  | _, _, _, _, _, .both w, .left t, ρ =>
+  | _, _, _, _, _, _, .both w, .left t, ρ =>
     congrArg (fun r : _ × _ × _ => ((ρ.1, r.1), (ρ.1, r.2.1), r.2.2)) (splitSwapOuter w t ρ.2)
-  | _, _, _, _, _, .both w, .right t, ρ =>
+  | _, _, _, _, _, _, .both w, .right t, ρ =>
     congrArg (fun r : _ × _ × _ => ((ρ.1, r.1), r.2.1, ρ.1, r.2.2)) (splitSwapOuter w t ρ.2)
-  | _, _, _, _, _, .both w, .both t, ρ =>
+  | _, _, _, _, _, _, .both w, .both t, ρ =>
     congrArg (fun r : _ × _ × _ => ((ρ.1, r.1), (ρ.1, r.2.1), ρ.1, r.2.2)) (splitSwapOuter w t ρ.2)
+
+/-- The inverse of merging disjoint environments. -/
+abbrev partition {X Y Z : List L} (s : Split X Y Z) (z : All F Z) := s.split z
+
+end Sep
+
+namespace Split
+
+@[match_pattern] abbrev nil : Split ([] : List L) [] [] := Sep.nil
+@[match_pattern] abbrev left {x : L} {A B C : List L} (w : Split A B C) :
+    Split (x :: A) B (x :: C) := Sep.left w
+@[match_pattern] abbrev right {x : L} {A B C : List L} (w : Split A B C) :
+    Split A (x :: B) (x :: C) := Sep.right w
+
+abbrev allRight (Y : List L) : Split [] Y Y := Sep.allRight Y
+abbrev disjoint : PRSA (List L) := Sep.prsa false
+
+theorem partitionAllRight {A : List L} (ρ : All F A) :
+    (allRight A).partition ρ = (⟨⟩, ρ) := Sep.splitAllRight ρ
+
+end Split
+
+def Sep.merge : {X Y Z : List L} → Split X Y Z → All F X → All F Y → All F Z
+  | _, _, _, .nil, _, _ => ⟨⟩
+  | _, _, _, .left s, x, y => (x.1, Sep.merge s x.2 y)
+  | _, _, _, .right s, x, y => (y.1, Sep.merge s x y.2)
+
+theorem Split.merge_ok (P : ∀ x, F x → Prop) :
+    {X Y Z : List L} → (w : Split X Y Z) → (x : All F X) → (y : All F Y) →
+    AllHolds P x → AllHolds P y → AllHolds P (w.merge x y)
+  | _, _, _, .nil, _, _, _, _ => True.intro
+  | _, _, _, .left w, x, y, hx, hy => ⟨hx.1, merge_ok P w x.2 y hx.2 hy⟩
+  | _, _, _, .right w, x, y, hx, hy => ⟨hy.1, merge_ok P w x y.2 hx hy.2⟩
+
+/-- Merging supplied values preserves the assignment at each occurrence. -/
+theorem Split.partitionMerge : {X Y Z : List L} → (w : Split X Y Z) →
+    (x : All F X) → (y : All F Y) → w.split (w.merge x y) = (x, y)
+  | _, _, _, .nil, _, _ => rfl
+  | _, _, _, .left w, x, y =>
+    congrArg (fun p : _ × _ => ((x.1, p.1), p.2)) (partitionMerge w x.2 y)
+  | _, _, _, .right w, x, y =>
+    congrArg (fun p : _ × _ => (p.1, y.1, p.2)) (partitionMerge w x y.2)
+
+theorem Split.mergeFlip : {X Y Z : List L} → (w : Split X Y Z) →
+    (x : All F X) → (y : All F Y) → w.flip.merge y x = w.merge x y
+  | _, _, _, .nil, _, _ => rfl
+  | _, _, _, .left w, x, y => congrArg (x.1, ·) (mergeFlip w x.2 y)
+  | _, _, _, .right w, x, y => congrArg (y.1, ·) (mergeFlip w x y.2)
+
+theorem Split.mergePartition : {X Y Z : List L} → (w : Split X Y Z) → (z : All F Z) →
+    w.merge (w.split z).1 (w.split z).2 = z
+  | _, _, _, .nil, _ => rfl
+  | _, _, _, .left w, z => congrArg (z.1, ·) (mergePartition w z.2)
+  | _, _, _, .right w, z => congrArg (z.1, ·) (mergePartition w z.2)
+
+namespace Split
+export Sep (merge partition)
+end Split
+
+namespace Cover
+
+@[match_pattern] abbrev nil : Cover ([] : List L) [] [] := Sep.nil
+@[match_pattern] abbrev left {x : L} {A B C : List L} (w : Cover A B C) :
+    Cover (x :: A) B (x :: C) := Sep.left w
+@[match_pattern] abbrev right {x : L} {A B C : List L} (w : Cover A B C) :
+    Cover A (x :: B) (x :: C) := Sep.right w
+
+@[match_pattern] abbrev both {x : L} {A B C : List L} (w : Cover A B C) :
+    Cover (x :: A) (x :: B) (x :: C) := Sep.both w
+
+abbrev allRight (Y : List L) : Cover [] Y Y := Sep.allRight Y
+abbrev overlapping : PRSA (List L) := Sep.prsa true
+
+theorem splitAllRight {A : List L} (ρ : All F A) :
+    (allRight A).split ρ = (⟨⟩, ρ) := Sep.splitAllRight ρ
+
+def diag : (A : List L) → Cover A A A
+  | [] => .nil
+  | _ :: xs => .both (diag xs)
+
+theorem splitDiag : {A : List L} → (ρ : All F A) → (diag A).split ρ = (ρ, ρ)
+  | [], _ => rfl
+  | _ :: _, ρ => congrArg (fun r : _ × _ => ((ρ.1, r.1), ρ.1, r.2)) (splitDiag ρ.2)
 
 end Cover
 
@@ -467,15 +453,15 @@ namespace Cover
 
 def thinLeft : {A B C : List L} → Cover A B C → Thin A C
   | _, _, _, .nil => .nil
-  | _, _, _, .left w => .keep w.thinLeft
-  | _, _, _, .right w => .skip w.thinLeft
-  | _, _, _, .both w => .keep w.thinLeft
+  | _, _, _, .left w => .keep (thinLeft w)
+  | _, _, _, .right w => .skip (thinLeft w)
+  | _, _, _, .both w => .keep (thinLeft w)
 
 def thinRight : {A B C : List L} → Cover A B C → Thin B C
   | _, _, _, .nil => .nil
-  | _, _, _, .left w => .skip w.thinRight
-  | _, _, _, .right w => .keep w.thinRight
-  | _, _, _, .both w => .keep w.thinRight
+  | _, _, _, .left w => .skip (thinRight w)
+  | _, _, _, .right w => .keep (thinRight w)
+  | _, _, _, .both w => .keep (thinRight w)
 
 def fromLeft (w : Cover A B C) {x : L} (i : Elem x A) : Elem x C := w.thinLeft.embed i
 
@@ -497,13 +483,12 @@ theorem selectRight : {A B C : List L} → (w : Cover A B C) → (ρ : All F C) 
 
 /-- The union of a cover's selections recovers the whole support and the
 same routing witness, including which occurrences are shared. -/
-theorem coprod (w : Cover A B C) :
-    w.thinLeft.coprod w.thinRight = ⟨C, Thin.id C, w⟩ := by
-  induction w with
-  | nil => rfl
-  | left w ih | right w ih | both w ih =>
+theorem coprod : {A B C : List L} → (w : Cover A B C) →
+    w.thinLeft.coprod w.thinRight = ⟨C, Thin.id C, w⟩
+  | _, _, _, .nil => rfl
+  | _, _, _, .left w | _, _, _, .right w | _, _, _, .both w => by
     dsimp only [thinLeft, thinRight]
-    rw [Thin.coprod, ih]
+    rw [Thin.coprod, coprod w]
     rfl
 
 variable {A' B' : List L}
@@ -546,8 +531,8 @@ open Prelude
 
 variable {S : Type u} {F : S → Type v}
 
-/-- Share the support X with both children of a covered pair. This is the
-common operation for a shared substitution and a distributed join handler. -/
+/-- Distribute a shared support X to both children, e.g. when pushing a
+join handler into the arms of a case. -/
 def distribute : {X A B T Z : List S} → Cover X T Z → Cover A B T →
     (P : List S) × (Q : List S) × Cover X A P × Cover X B Q × Cover P Q Z
   | _, _, _, _, _, .nil, .nil => ⟨[], [], .nil, .nil, .nil⟩
@@ -604,3 +589,100 @@ theorem splitDistribute : {X A B T Z : List S} → (z : Cover X T Z) → (w : Co
       (((ρ.1, t.1.1), (ρ.1, t.1.2)), ((ρ.1, t.2.1), (ρ.1, t.2.2)))) (splitDistribute z w ρ.2)
 
 end Sonatina.Binding.Cover
+
+namespace Prelude.All
+
+variable {S : Type u} {F : S → Type v}
+
+/-- Put the selected binder values in front of the free environment. -/
+def append : {A B : List S} → All F A → All F B → All F (A ++ B)
+  | [], _, _, y => y
+  | _ :: _, _, x, y => (x.1, append x.2 y)
+
+def splitAppend : (A : List S) → {B : List S} → All F (A ++ B) → All F A × All F B
+  | [], _, ρ => (⟨⟩, ρ)
+  | _ :: A, _, ρ =>
+    let r := splitAppend A ρ.2
+    ((ρ.1, r.1), r.2)
+
+theorem splitAppend_append : {A B : List S} → (x : All F A) → (y : All F B) →
+    splitAppend A (append x y) = (x, y)
+  | [], _, _, _ => rfl
+  | _ :: _, _, x, y => congrArg (fun z : _ × _ => ((x.1, z.1), z.2)) (splitAppend_append x.2 y)
+
+end Prelude.All
+
+namespace Sonatina.Binding.Thin
+open Prelude
+
+variable {S : Type u} {F : S → Type v}
+
+/-- McBride §7, with locally bound variables at the front of a list. -/
+structure Prefix (Δ P Γ : List S) where
+  bound : List S
+  free : List S
+  mask : Thin bound P
+  rest : Thin free Γ
+  eq : Δ = bound ++ free
+
+def splitPrefix : (P : List S) → {Δ Γ : List S} → Thin Δ (P ++ Γ) → Prefix Δ P Γ
+  | [], _, _, i => ⟨[], _, .nil, i, rfl⟩
+  | _ :: P, _, _, .keep i =>
+    let r := splitPrefix P i
+    ⟨_, _, .keep r.mask, r.rest, congrArg (_ :: ·) r.eq⟩
+  | _ :: P, _, _, .skip i =>
+    let r := splitPrefix P i
+    ⟨_, _, .skip r.mask, r.rest, r.eq⟩
+
+theorem selectPrefix : (P : List S) → {Δ Γ : List S} → (i : Thin Δ (P ++ Γ)) →
+    (x : All F P) → (ρ : All F Γ) →
+    let r := splitPrefix P i
+    Eq.rec (motive := fun X _ => All F X) (i.select (All.append x ρ)) r.eq =
+      All.append (r.mask.select x) (r.rest.select ρ)
+  | [], _, _, _, _, _ => rfl
+  | _ :: P, _, _, .keep i, x, ρ => by
+    have ih := selectPrefix P i x.2 ρ
+    dsimp only [splitPrefix, select, All.append] at *
+    exact (transportCons _ _ _).trans (congrArg (x.1, ·) ih)
+  | _ :: P, _, _, .skip i, x, ρ => selectPrefix P i x.2 ρ
+
+end Sonatina.Binding.Thin
+
+namespace Sonatina.Binding
+open Prelude
+
+/-- Pull a passive/active partition back along a child's support. -/
+def restrictSplit {S : Type u} : {Γ' Γ P Q : List S} → Thin Γ' Γ → Split P Q Γ →
+    (P' : List S) × (Q' : List S) × Split P' Q' Γ' × Thin P' P × Thin Q' Q
+  | _, _, _, _, .nil, .nil => ⟨[], [], .nil, .nil, .nil⟩
+  | _, _, _, _, .keep i, .left w =>
+    let r := restrictSplit i w
+    ⟨_, _, .left r.2.2.1, .keep r.2.2.2.1, r.2.2.2.2⟩
+  | _, _, _, _, .keep i, .right w =>
+    let r := restrictSplit i w
+    ⟨_, _, .right r.2.2.1, r.2.2.2.1, .keep r.2.2.2.2⟩
+  | _, _, _, _, .skip i, .left w =>
+    let r := restrictSplit i w
+    ⟨_, _, r.2.2.1, .skip r.2.2.2.1, r.2.2.2.2⟩
+  | _, _, _, _, .skip i, .right w =>
+    let r := restrictSplit i w
+    ⟨_, _, r.2.2.1, r.2.2.2.1, .skip r.2.2.2.2⟩
+
+theorem mergeRestrict {S : Type u} {F : S → Type v} : {Y X P Q : List S} → (i : Thin Y X) → (w : Split P Q X) →
+    (a : All F P) → (b : All F Q) →
+    let r := restrictSplit i w
+    Sep.merge r.2.2.1 (r.2.2.2.1.select a) (r.2.2.2.2.select b) = i.select (Sep.merge w a b)
+  | _, _, _, _, .nil, .nil, _, _ => rfl
+  | _, _, _, _, .keep i, .left w, a, b => congrArg (a.1, ·) (mergeRestrict i w a.2 b)
+  | _, _, _, _, .keep i, .right w, a, b => congrArg (b.1, ·) (mergeRestrict i w a b.2)
+  | _, _, _, _, .skip i, .left w, a, b => mergeRestrict i w a.2 b
+  | _, _, _, _, .skip i, .right w, a, b => mergeRestrict i w a b.2
+
+theorem mergeNil {S : Type u} {F : S → Type v} : {P X : List S} → (w : Split P [] X) → (h : P = X) →
+    (a : All F P) → (b : All F []) → Eq.rec (motive := fun Y _ => All F Y) a h = Sep.merge w a b
+  | _, _, .nil, rfl, _, _ => rfl
+  | _, _, .left w, h, a, b => by
+    cases w.emptyRightInv
+    exact congrArg (a.1, ·) (mergeNil w rfl a.2 b)
+
+end Sonatina.Binding

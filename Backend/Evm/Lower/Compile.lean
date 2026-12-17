@@ -45,8 +45,8 @@ mutual
     | _, _, _, _, _, .absurd, _, done =>
       .more fun _ => done ⟨⟨[],none,revertCode,some 4⟩,by
         intro F hf ρ a; exact PEmpty.elim a⟩
-    | _, _, _, _, ex, .split d, adj, done => .more fun _ =>
-      command compiler effects w ex d adj fun x => .more fun _ => done (unpack x)
+    | _, _, _, _, ex, .split mask d, adj, done => .more fun _ =>
+      command compiler effects w ex d adj fun x => resume done (unpack mask x)
     | _, _, _, _, ex, .muTilde d, adj, done => .more fun _ =>
       command compiler effects w ex d adj fun x => .more fun _ => done (receive x)
     | _, _, _, _, ex, .drop d, adj, done => .more fun _ =>

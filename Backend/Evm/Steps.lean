@@ -535,11 +535,11 @@ theorem rotateRuns (width : n < 16) (access : n + 1 < h) (p : List Nat)
     exact hs
 
 /-- The depth of the selected word and whether its continuation still needs it. -/
-private def position : {A Γ Θ : List S} → Cover A Γ Θ → Nat × Bool
-  | _, _, _, .nil => (0, false)
-  | _, _, _, .left _ => (0, false)
-  | _, _, _, .both _ => (0, true)
-  | _, _, _, .right w =>
+private def position : {ov : Bool} → {A Γ Θ : List S} → Sep ov A Γ Θ → Nat × Bool
+  | _, _, _, _, .nil => (0, false)
+  | _, _, _, _, .left _ => (0, false)
+  | _, _, _, _, .both _ => (0, true)
+  | _, _, _, _, .right w =>
     let p := position w
     (p.1 + 1, p.2)
 

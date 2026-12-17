@@ -302,7 +302,7 @@ mutual
     | _, _, _, .covar i, _, x => Sim.ret (ExitVal.inject i x)
     | _, _, _, .muTilde d, ρ, x => d.simFuel m ops ⟨x, ρ⟩
     | _, _, _, .drop d, ρ, _ => d.simFuel m ops ρ
-    | _, _, _, .split d, ρ, x => d.simFuel m ops ⟨x.1, x.2, ρ⟩
+    | _, _, _, .split mask d, ρ, x => d.simFuel m ops (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ)
     | _, _, _, .caseSum l w r, ρ, x =>
       Sim.sum (l.simFuel m ops (w.split ρ).1) (r.simFuel m ops (w.split ρ).2) x
 
@@ -341,7 +341,7 @@ mutual
     | _, _, _, .covar _, _, _, _, _, _ => rfl
     | _, _, _, .muTilde d, h, ρ, x, s, n => d.evalFree_fuel m ops h ⟨x, ρ⟩ s n
     | _, _, _, .drop d, h, ρ, _, s, n => d.evalFree_fuel m ops h ρ s n
-    | _, _, _, .split d, h, ρ, x, s, n => d.evalFree_fuel m ops h ⟨x.1, x.2, ρ⟩ s n
+    | _, _, _, .split mask d, h, ρ, x, s, n => d.evalFree_fuel m ops h (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ) s n
     | _, _, _, .caseSum l w r, h, ρ, x, s, n => by
       cases x with
       | inl a => exact l.evalFree_fuel m ops h.1 (w.split ρ).1 a s n

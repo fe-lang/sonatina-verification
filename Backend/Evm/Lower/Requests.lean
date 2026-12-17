@@ -99,7 +99,7 @@ private theorem capture {F : List Nat} (hf : F.length = h)
     Runs d.code cd (enc A a ++ (stack ρ ++ F))
       (enc A a ++ (stack ρ ++ (stack ρ ++ F))) d.gas := by
   have run : Runs _ _ _ _ _ := d.sound cd hf (a,ρ)
-  dsimp only [Cover.split, stack] at run
+  dsimp only [Sep.split, stack] at run
   rw [Cover.splitDiag] at run
   dsimp only at run
   rw [cat, cat (enc A a) (stack ρ) (stack ρ ++ F)] at run

@@ -107,7 +107,7 @@ def unite : (x y : List (Option Nat)) → Option (Union x y)
   | b :: x, [] =>
     let p := ports (b :: x)
     some ⟨b :: x, ⟨p, [], p, (Cover.allRight p).flip, rfl, rfl, rfl⟩, fun t => by
-        exact (Cover.splitFlip (F := fun _ => Nat) _ (project (b :: x) t)).trans
+        exact (Sep.splitFlip (F := fun _ => Nat) _ (project (b :: x) t)).trans
           (congrArg Prod.swap (passSplit _)), fun h => ⟨h, True.intro⟩⟩
   | some h :: x, some g :: y =>
     match decEq h g with

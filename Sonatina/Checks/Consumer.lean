@@ -75,7 +75,7 @@ private abbrev PairTy := Ty.tensor Tag Tag
 private abbrev Input := Ty.sum PairTy (.sum PairTy PairTy)
 private def choose : Consumer Structural Input [PairTy] [] :=
   .caseSum (.covar .here) .nil (.caseSum (.muTilde (.cut .var (.left .nil) (.covar .here)))
-    .nil (.split (send (second Tag))))
+    .nil (.splitBoth (send (second Tag))))
 
 private def payload : Val valBase Input → Val valBase PairTy
   | .inl xy | .inr (.inl xy) | .inr (.inr xy) => xy
@@ -109,6 +109,17 @@ theorem sharedAgrees :
     (k.decideFinite trivial ⟨⟩
       (fun _ out => PLift ((ExitVal.get out).1 = (ExitVal.get out).2))
       (fun _ out => Dec.ofDecidable ((ExitVal.get out).1 = (ExitVal.get out).2))).isYes = true := rfl
+
+/-- Only the second tag is bound. The obligation can still distinguish both
+fields of the offered pair, even though their types coincide. -/
+theorem maskedProjection :
+    let k : Consumer Structural PairTy [Tag] [] :=
+      .splitSnd (.cut .var (.left .nil) (.covar .here))
+    let check := fun (field : Val valBase PairTy → Val valBase Tag) =>
+      (k.decideFinite trivial ⟨⟩
+        (fun xy out => PLift (ExitVal.get out = field xy))
+        (fun xy out => Dec.ofDecidable (ExitVal.get out = field xy))).isYes
+    check Prod.snd = true ∧ check Prod.fst = false := ⟨rfl, rfl⟩
 
 /-- The same arm syntax reads a different retained tag in each branch. -/
 theorem armSupports :

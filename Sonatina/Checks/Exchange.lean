@@ -36,8 +36,8 @@ private def allInputs (_ : Env valBase [A, Tag, A]) := True
 set_option backward.match.sparseCases false in
 private def cost (d : Acyclic Structural [Pair A] [A, Tag, A]) : Nat :=
   match d.val with
-  | .cut _ _ (.caseSum _ _ (.drop (.cut _ _ (.split _))))
-  | .join _ _ (.caseSum _ _ (.drop (.cut _ _ (.split _)))) => 1
+  | .cut _ _ (.caseSum _ _ (.drop (.cut _ _ (.split _ _))))
+  | .join _ _ (.caseSum _ _ (.drop (.cut _ _ (.split _ _)))) => 1
   | _ => 0
 
 theorem found (p : Producer Structural Tag [Tag]) : (find (V := valBase) (source A p)).isSome = true := rfl

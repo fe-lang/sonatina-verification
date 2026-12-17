@@ -106,7 +106,7 @@ theorem peel (M : LawfulElgotModel L) (ρ : Env M.ValBase [Word]) :
 /-- Square the input by repeated addition, pinning the input below
 the two-word state until the loop exits. -/
 private def accumulate : Consumer L State [State, Word] [Word] :=
-  .split (.cut (.prim .test .var) (.both (.right (.right .nil)))
+  .splitBoth (.cut (.prim .test .var) (.both (.right (.right .nil)))
     (.caseSum (.drop (.cut .var (.left .nil) (.covar (.there .here))))
       (.right (.both (.right .nil)))
       (.drop (.cut (.pair (.prim .dec .var) (.left (.right (.right .nil))) (.prim .add operands))
@@ -130,7 +130,7 @@ private def next : Producer L Triple [Word, Word, Word] :=
 
 private def triple : Command L [Word] [Word] :=
   let body : Consumer L Triple [Triple, Word] [] :=
-    .split (.cut .var (.right (.left .nil)) (.split
+    .splitBoth (.cut .var (.right (.left .nil)) (.splitBoth
       (.cut (.prim .test .var) (.right (.right (.both .nil)))
         (.caseSum (.drop (.cut .var (.left .nil) (.covar (.there .here))))
           (.both (.right (.right .nil)))
@@ -151,8 +151,25 @@ private def five : Command L [Word] [Word] :=
   let total : Producer L Word [State, Word, State] :=
     .prim .add (.pair (.prim .add .var) (.left (.right (.right .nil)))
       (.prim .add (.pair .var (.left (.right .nil)) (.prim .add .var))))
-  .cut arg (.left .nil) (.split (.cut .var (.right (.left .nil)) (.split
+  .cut arg (.left .nil) (.splitBoth (.cut .var (.right (.left .nil)) (.splitBoth
     (.cut total (.left (.left (.left .nil))) (.covar .here)))))
+
+/-- Two distinct two-word fields over the same input. The projected
+field is consumed by a binary primitive, so both words matter. -/
+private def project (k : Consumer L (.tensor State State) [Word] []) : Term :=
+  let left : Producer L State [Word] := .pair .var (.both .nil) (.prim .dec .var)
+  let right : Producer L State [Word] := .pair (.prim .dec .var) (.left .nil) (.prim .zero .unit)
+  guard (.cut (.pair left (.both .nil) right) (.left .nil) k)
+
+private def addField : Command L [Word] [State] :=
+  .cut (.prim .add .var) (.left .nil) (.covar .here)
+
+private def addBoth : Command L [Word] [State, State] :=
+  .cut (.prim .add (.pair (.prim .add .var) (.left (.right .nil)) (.prim .add .var)))
+    (.left (.left .nil)) (.covar .here)
+
+private def neither : Command L [Word] [] :=
+  .cut (.prim .zero .unit) .nil (.covar .here)
 
 /-- The tag selects a one-word or a two-word payload. On the shorter
 path the case must remove padding without discarding the value. -/
@@ -193,6 +210,16 @@ theorem pairBinder :
 
 theorem fiveWordOperand :
     measure (guard five) = some (64, 69, 6, 181, beBytes 32 13) := by decide +kernel
+
+/-- On input 3 the fields encode (3, 2) and (2, 0). Retaining the first
+field requires two SWAPs per discarded word. Retaining the second needs
+only two POPs. -/
+theorem pairMasks :
+    measure (project (.splitBoth addBoth)) = some (44, 49, 5, 120, beBytes 32 7) ∧
+    measure (project (.splitFst addField)) = some (38, 43, 5, 100, beBytes 32 5) ∧
+    measure (project (.splitSnd addField)) = some (34, 39, 5, 88, beBytes 32 2) ∧
+    measure (project (.split (.skip (.skip .nil)) neither)) = some (36, 41, 5, 91, beBytes 32 0) :=
+  ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
 
 theorem asymmetricSum :
     measure payload 0 = some (36, 44, 4, 86, beBytes 32 2) ∧

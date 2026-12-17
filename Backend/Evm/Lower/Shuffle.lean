@@ -223,4 +223,21 @@ def clear (k off tail : Nat) :
         exact Runs.reindex (runRelease width fits off v l r hv hl (hs.trans size.symm)) size rfl w p⟩
   else none
 
+/-- Remove an arbitrary number of words immediately below a payload. -/
+structure Release (n k d : Nat) where
+  code : Closed (n+d+k) (n+k)
+  gas : Nat
+  sound : ∀ cd {s p F : List Nat}, s.length = k → p.length = d → F.length = n →
+    Runs code cd (s ++ (p ++ F)) (s ++ F) gas
+
+def release (n k d : Nat) : Option (Release n k d) := do
+  let z ← clear k d n
+  have i : k+d+n = n+d+k := by rw [Nat.add_comm (k+d), Nat.add_comm k, Nat.add_assoc]
+  have o : k+n = n+k := Nat.add_comm _ _
+  return ⟨cast (congr (congrArg Closed i) o) z.code, z.gas, by
+    intro cd s p F hs hp hf
+    refine Runs.reindex (z.sound cd _ _ ?_ ?_) i o
+    · rw [len,len, hs,hp,hf,Nat.add_assoc]
+    · exact ⟨s,p,F,hs,hp,(cat _ _ _).symm,rfl⟩⟩
+
 end Sonatina.Typed.Lower

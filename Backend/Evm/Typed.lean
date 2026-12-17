@@ -903,8 +903,8 @@ private theorem orderedMerge (s : Split R J T) (r : Addresses R) (j : Addresses 
   rw [Perm.applyInv_refl, Perm.applyInv_refl, Perm.apply_refl]
 
 private theorem orderedSplit (c : Cover R J T) (t : Addresses T) :
-    BagCover.split (.ordered c) t = c.split t := by
-  dsimp only [Bag.ordered, BagCover.split]
+    Bag.split (.ordered c) t = c.split t := by
+  dsimp only [Bag.ordered, Bag.split]
   rw [Perm.applyInv_refl, Perm.apply_refl, Perm.apply_refl]
 
 /-- Closing the empty side of an ordered split preserves the caller's addresses. -/
@@ -956,8 +956,8 @@ private theorem labelExports (ys : Addresses I) :
     (Comp.label (h := h) (A := ⟨I, J⟩)).exports (a, ⟨⟩) ys = (a, ys) := by
   dsimp only [Comp.label, Comp.parallel, Comp.ordered, Binds.pass, Binds.ordered,
     Comp.exports, Comp.route]
-  rw [orderedMerge, orderedSplit, orderedSplit, Cover.splitFlip, passSplit,
-    Cover.splitFlip, passSplit]
+  rw [orderedMerge, orderedSplit, orderedSplit, Sep.splitFlip, passSplit,
+    Sep.splitFlip, passSplit]
   exact congrArg (a, ·) ((Split.mergeFlip (Split.allRight I) ⟨⟩ ys).symm.trans (passMerge ys))
 
 private theorem Placed.dest {mid : Nat}

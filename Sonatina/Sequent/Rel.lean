@@ -539,7 +539,7 @@ mutual
     | _, _, _, .covar _, _, _ => Relational.localRet _
     | _, _, _, .muTilde d, ρ, x => d.localEval loc ops ⟨x,ρ⟩
     | _, _, _, .drop d, ρ, _ => d.localEval loc ops ρ
-    | _, _, _, .split d, ρ, x => d.localEval loc ops ⟨x.1,x.2,ρ⟩
+    | _, _, _, .split mask d, ρ, x => d.localEval loc ops (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ)
     | _, _, _, .caseSum l w r, ρ, x => by
       cases x with
       | inl a => exact l.localEval loc ops (w.split ρ).1 a
@@ -591,18 +591,22 @@ theorem Command.runPureEq {d e : Command L D Γ}
     d.runPure V ops hd ρ = e.runPure V ops he ρ :=
   straightEq V ops hd he ρ ρ h
 
-theorem Command.reduceRunPure (d : Command L D Γ) (h : d.isStraight) (hr : d.reduce.term.isStraight)
-    (ρ : Env V Γ) :
-    d.runPure V ops h ρ = d.reduce.term.runPure V ops hr (d.reduce.thin.select ρ) :=
-  straightEq V ops h hr ρ (d.reduce.thin.select ρ)
+/-- Execute a residual in the original environment. Reduction supplies its
+support and preserves purity and acyclicity. -/
+def Command.runReduced (d : Command L D Γ) (h : d.isStraight) (ρ : Env V Γ) : ExitVal V D :=
+  d.reduce.term.runPure V ops (d.reducePermits h) (d.reduce.thin.select ρ)
+
+theorem Command.reduceRunPure (d : Command L D Γ) (h : d.isStraight) (ρ : Env V Γ) :
+    d.runPure V ops h ρ = d.runReduced V ops h ρ :=
+  straightEq V ops h (d.reducePermits h) ρ (d.reduce.thin.select ρ)
     (d.reduceSound (LawfulElgotModel.observe L V ops) ρ)
 
-/-- A guarded reduction with pure acyclic endpoints preserves any dependent receipt. -/
-def Command.reduceVerified (d : Command L D Γ) (h : d.isStraight) (hr : d.reduce.term.isStraight)
+/-- Guarded reduction of a pure acyclic command preserves any dependent receipt. -/
+def Command.reduceVerified (d : Command L D Γ) (h : d.isStraight)
     {S : Container.DepPoly.{_, _, a, post} (interaction V D Γ)}
     (good : Container.Evidence S (d.runPure V ops h)) :
-    Container.Evidence S (fun ρ => d.reduce.term.runPure V ops hr (d.reduce.thin.select ρ)) :=
-  Container.Evidence.reindex (d.reduceRunPure V ops h hr) good
+    Container.Evidence S (d.runReduced V ops h) :=
+  Container.Evidence.reindex (d.reduceRunPure V ops h) good
 
 end Pure
 end Sonatina.Sequent

@@ -45,18 +45,24 @@ open Sonatina.Sequent
 universe code prim op
 variable {L : Sig.{code, prim, op}} (V : L.Base → Type v) (ops : PureOp L V)
 
+private def afterSubst {A : Ty L.Base} {D Γ Δ : Ctx L.Base}
+    (M : ElgotModel L) (k : Consumer L A D Γ) (s : HSub L Γ Δ)
+    (ρ : Env M.ValBase Δ) (x : Val M.ValBase A) : M.Comp (ExitVal M.ValBase D) :=
+  let r := hsubK k s
+  r.term.eval M (r.thin.select ρ) x
+
 /-- The cover sends the bound value to both subtrees. Substitution for the
 other input lands between its two uses, even at equal types. -/
 theorem sharedSubst {A : Ty L.Base} (x : Val V A) (y : L.Pure .one A) :
     let k : Consumer L A [.tensor A (.tensor A A)] [A] :=
       .muTilde (.cut (.pair .var (.both (.right .nil))
         (.pair .var (.right (.left .nil)) .var)) (.left (.left .nil)) (.covar .here))
-    let s : Sub L [A] [] := ⟨.const y, .nil, Sub.identity []⟩
+    let s : HSub L [A] [] := .ofCut (.const y) .nil
     let M := LawfulElgotModel.observe L V ops
-    M.Rel ((k.subst s).eval M.toElgotModel ⟨⟩ x)
+    M.Rel (afterSubst M.toElgotModel k s ⟨⟩ x)
       (M.ret (Sum.inl (x, ops y ⟨⟩, x))) := by
   intro k s M
-  exact M.symm (k.evalSubst M s ⟨⟩ x)
+  exact M.symm (hsubK_sound M k s ⟨⟩ x)
 
 /-- The operation, constant and carrier live at independent levels. -/
 theorem issueLiteral {A B : Ty L.Base} (op : L.Eff A B) (x : L.Pure .one A) :
@@ -75,11 +81,11 @@ theorem observeCut {A : Ty L.Base} {Γ Δ Θ D : Ctx L.Base} {O : Type y}
       observe (Sum.elim (k.runPure V ops hk r.2) id (d.runPure V ops hd r.1)) :=
   rfl
 
-def reducePost {D Γ : Ctx L.Base} (d : Command L D Γ) (hd : d.isStraight) (hr : d.reduce.term.isStraight)
+def reducePost {D Γ : Ctx L.Base} (d : Command L D Γ) (hd : d.isStraight)
     {S : Container.DepPoly.{_, _, a, b} (interaction V D Γ)}
     (good : Container.Evidence S (d.runPure V ops hd)) (ρ : Env V Γ) (admit : S.Pre ρ) :
-    S.Post ρ admit (d.reduce.term.runPure V ops hr (d.reduce.thin.select ρ)) :=
-  d.reduceVerified V ops hd hr good ρ admit
+    S.Post ρ admit (d.reduce.term.runPure V ops (d.reducePermits hd) (d.reduce.thin.select ρ)) :=
+  d.reduceVerified V ops hd good ρ admit
 
 def exchangePost {A : Ty L.Base} {Γ : Ctx L.Base} (h : NoEff L)
     {d : Acyclic L [.tensor A A] Γ} (s : Sequent.Exchange.Site V d)
@@ -153,6 +159,14 @@ variable {L : Sig.{symbols,pure,effect}} {V : L.Base → Type v}
   {m : Machine (Eff L V) R E} {ops : PureOp L V} {D Γ : Ctx L.Base}
   {d : Command L D Γ} {ρ : Env V Γ} {t : R}
   {Q : Out R E (ExitVal V D) → Type receipt}
+
+/-- Skipping the first field leaves the second in front of the free inputs.
+Its certificate retains the caller's postcondition and evidence universe. -/
+def verifySecond {A B : Ty L.Base} (x : Val V A) (y : Val V B)
+    {body : Command L D (B :: Γ)}
+    (cert : Command.Verify ops S Q body (y, ρ) t) :
+    Consumer.Verify ops S Q (.splitSnd (A := A) body) ρ (x, y) t :=
+  .split cert
 
 /-- Change both the supplier's contract and the requested receipt before
 executing the proof. The two specifications may use unrelated levels. -/
@@ -285,9 +299,8 @@ private def done : Command L [T, T] [T, T] := .cut .var (.left (.right .nil)) ke
 theorem commute (ρ : Env V [T, T]) :
     model.Rel ((Command.perform Symbol.step .var (.left (.right .nil)) (.muTilde
       (.perform Symbol.step .var (.right (.left .nil)) (.muTilde done)))).eval model.toElgotModel ρ)
-      ((Command.perform Symbol.step .var (.right (.left .nil)) (.muTilde
-        (.perform Symbol.step .var (.right (.left .nil))
-          (.muTilde (done.subst (Sub.swapTop (L := L) T T [])))))).eval model.toElgotModel ρ) :=
+      ((Command.swapPerform (L := L) Symbol.step .var Symbol.step .var
+        (.left (.right .nil)) (.left .nil) done).term.eval model.toElgotModel ρ) :=
   Command.performComm model Symbol.step .var (.left (.right .nil))
     Symbol.step .var (.left .nil) done ρ (independent _ _)
 
@@ -296,9 +309,8 @@ value-specific commutation in the execution model. -/
 theorem sharedCommute (ρ : Env V [T]) :
     model.Rel ((Command.perform Symbol.step .var (.both .nil) (.muTilde
       (.perform Symbol.step .var (.right (.left .nil)) (.muTilde done)))).eval model.toElgotModel ρ)
-      ((Command.perform Symbol.step .var (.both .nil) (.muTilde
-        (.perform Symbol.step .var (.right (.left .nil))
-          (.muTilde (done.subst (Sub.swapTop (L := L) T T [])))))).eval model.toElgotModel ρ) :=
+      ((Command.swapPerform (L := L) Symbol.step .var Symbol.step .var
+        (.both .nil) (.left .nil) done).term.eval model.toElgotModel ρ) :=
   Command.performComm model Symbol.step .var (.both .nil)
     Symbol.step .var (.left .nil) done ρ (independent _ _)
 

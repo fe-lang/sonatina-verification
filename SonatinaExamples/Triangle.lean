@@ -57,7 +57,7 @@ private def operands : Producer L State [Word, Word] :=
 /-- Split the two-word state, test the counter, return the accumulator at
 zero, and otherwise send both updated fields back to the head exit. -/
 def step : Consumer L State [State, Word] [] :=
-  .split (.cut (.prim .test .var) (.both (.right .nil))
+  .splitBoth (.cut (.prim .test .var) (.both (.right .nil))
     (.caseSum (.drop (.cut .var (.left .nil) (.covar (.there .here))))
       (.right (.both .nil))
       (.drop (.cut (.pair (.prim .dec .var) (.both (.right .nil)) (.prim .add operands))

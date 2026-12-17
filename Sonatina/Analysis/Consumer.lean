@@ -5,7 +5,7 @@ import Sonatina.Sequent
 
 A relation Q specifies what must hold between an offered value and the
 consumer's result. Traverse the consumer to expose the separate cases.
-At a binder the body runs with the supplied fields and retained inputs.
+At a binder the body runs with the selected fields and retained inputs.
 -/
 
 set_option autoImplicit false
@@ -32,8 +32,8 @@ def Obligation (V : L.Base → Type v) (ops : PureOp L V) :
     let env := w.split ρ
     l.Obligation V ops hk.1 env.1 (fun x => Q (.inl x)) ×
       r.Obligation V ops hk.2 env.2 (fun y => Q (.inr y))
-  | _, _, _, @Consumer.split _ A B _ _ d => fun hk ρ Q =>
-    (x : Val V A) → (y : Val V B) → Q (x, y) (d.runPure V ops hk ⟨x, y, ρ⟩)
+  | _, _, _, @Consumer.split _ A B _ _ _ mask d => fun hk ρ Q =>
+    (x : Val V A) → (y : Val V B) → Q (x, y) (d.runPure V ops hk (All.append (mask.select (x, y, ⟨⟩)) ρ))
 
 /-- Use the generated evidence on the execution selected by the input. -/
 def atInput (V : L.Base → Type v) (ops : PureOp L V) :
@@ -47,7 +47,7 @@ def atInput (V : L.Base → Type v) (ops : PureOp L V) :
     match x with
     | .inl a => l.atInput V ops hk.1 (w.split ρ).1 (fun y => Q (.inl y)) h.1 a
     | .inr b => r.atInput V ops hk.2 (w.split ρ).2 (fun y => Q (.inr y)) h.2 b
-  | _, _, _, .split _ => fun _ _ _ h x => h x.1 x.2
+  | _, _, _, .split _ _ => fun _ _ _ h x => h x.1 x.2
 
 /-- Any proof for all executions supplies every generated obligation. -/
 def ofInputs (V : L.Base → Type v) (ops : PureOp L V) :
@@ -61,7 +61,7 @@ def ofInputs (V : L.Base → Type v) (ops : PureOp L V) :
     let env := w.split ρ
     ⟨l.ofInputs V ops hk.1 env.1 (fun x => Q (.inl x)) (fun x => h (.inl x)),
       r.ofInputs V ops hk.2 env.2 (fun y => Q (.inr y)) (fun y => h (.inr y))⟩
-  | _, _, _, .split _ => fun _ _ _ h x y => h (x, y)
+  | _, _, _, .split _ _ => fun _ _ _ h x y => h (x, y)
 
 /-- Compiling a pointwise proof into obligations and selecting an input
 recovers the original evidence at that input. -/
@@ -77,7 +77,7 @@ theorem atInput_ofInputs (V : L.Base → Type v) (ops : PureOp L V) :
     match x with
     | .inl a => l.atInput_ofInputs V ops hk.1 (w.split ρ).1 (fun y => Q (.inl y)) (fun y => h (.inl y)) a
     | .inr b => r.atInput_ofInputs V ops hk.2 (w.split ρ).2 (fun y => Q (.inr y)) (fun y => h (.inr y)) b
-  | _, _, _, .split _ => fun _ _ _ _ _ => rfl
+  | _, _, _, .split _ _ => fun _ _ _ _ _ => rfl
 
 variable (V : L.Base → Type v) (ops : PureOp L V)
     {A : Ty L.Base} {Γ Δ Θ D : Ctx L.Base} (k : Consumer L A D Δ)

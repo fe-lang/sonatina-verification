@@ -41,9 +41,9 @@ mutual
     | drop {A D Γ Q ρ x t} {d : Command L D Γ} :
         Command.Verify (@ops) r Q d ρ t →
         Consumer.Verify (@ops) r Q (.drop (A := A) d) ρ x t
-    | split {A B D Γ Q ρ x t} {d : Command L D (A :: B :: Γ)} :
-        Command.Verify (@ops) r Q d ⟨x.1, x.2, ρ⟩ t →
-        Consumer.Verify (@ops) r Q (.split d) ρ x t
+    | split {A B D Δ Γ Q ρ x t} {mask : Thin Δ [A, B]} {d : Command L D (Δ ++ Γ)} :
+        Command.Verify (@ops) r Q d (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ) t →
+        Consumer.Verify (@ops) r Q (.split mask d) ρ x t
     | inl {A B D Γ Δ Θ Q ρ x t} {l : Consumer L A D Γ} {c : Cover Γ Δ Θ}
         {k : Consumer L B D Δ} :
         Consumer.Verify (@ops) r Q l (c.split ρ).1 x t →
@@ -103,7 +103,8 @@ mutual
     | _, _, _, _, give, .covar _, ⟨⟩, _, _ => .covar (give _)
     | _, _, _, _, give, .muTilde d, ρ, x, t => .muTilde (Command.Verify.any ops give d ⟨x,ρ⟩ t)
     | _, _, _, _, give, .drop d, ρ, _, t => .drop (Command.Verify.any ops give d ρ t)
-    | _, _, _, _, give, .split d, ρ, x, t => .split (Command.Verify.any ops give d ⟨x.1,x.2,ρ⟩ t)
+    | _, _, _, _, give, .split mask d, ρ, x, t =>
+      .split (Command.Verify.any ops give d (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ) t)
     | _, _, _, _, give, .caseSum l c k, ρ, x, t => by
       cases x with
       | inl a => exact .inl (Consumer.Verify.any ops give l (c.split ρ).1 a t)
@@ -248,10 +249,10 @@ def Consumer.Verify.twice {body : Consumer L A (A :: D) Γ}
     ⟨fun _ => id, fun _ _ _ => id⟩
   fun a s h => by
     refine .muTilde (.join Inv (.cut ?_) ?_)
-    · dsimp only [Cover.split]
+    · dsimp only [Sep.split]
       rw [Cover.splitDiag, Cover.splitAllRight]
       exact (step a s h).route (g.lift Inv)
-    · dsimp only [Cover.split]
+    · dsimp only [Sep.split]
       rw [Cover.splitDiag]
       exact step
 
@@ -489,8 +490,8 @@ mutual
       .muTilde (Command.Verify.ofFreeDep ops d ha ⟨x,ρ⟩ t h)
     | _, _, _, _, .drop d, ha, ρ, _, t, h =>
       .drop (Command.Verify.ofFreeDep ops d ha ρ t h)
-    | _, _, _, _, .split d, ha, ρ, x, t, h =>
-      .split (Command.Verify.ofFreeDep ops d ha ⟨x.1,x.2,ρ⟩ t h)
+    | _, _, _, _, .split mask d, ha, ρ, x, t, h =>
+      .split (Command.Verify.ofFreeDep ops d ha (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ) t h)
     | _, _, _, _, .caseSum l c r, ha, ρ, x, t, h => by
       cases x with
       | inl a => exact .inl (Consumer.Verify.ofFreeDep ops l ha.1 (c.split ρ).1 a t h)
@@ -568,8 +569,8 @@ mutual
       Command.Verify.receipt ops ev d ha ⟨x,ρ⟩ t h out path
     | _, _, _, _, .drop d, ha, ρ, _, t, h, out, path =>
       Command.Verify.receipt ops ev d ha ρ t h out path
-    | _, _, _, _, .split d, ha, ρ, x, t, h, out, path =>
-      Command.Verify.receipt ops ev d ha ⟨x.1,x.2,ρ⟩ t h out path
+    | _, _, _, _, .split mask d, ha, ρ, x, t, h, out, path =>
+      Command.Verify.receipt ops ev d ha (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ) t h out path
     | _, _, _, _, .caseSum l c r, ha, ρ, x, t, h, out, path => by
       cases x with
       | inl a => exact Consumer.Verify.receipt ops ev l ha.1 (c.split ρ).1 a t h out path

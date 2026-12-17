@@ -1,3 +1,4 @@
+import Sonatina.Checks.HSub
 import SonatinaExamples.Erc20
 import SonatinaExamples.Sharing
 import SonatinaExamples.Storage
@@ -91,14 +92,42 @@ def lower (n : Nat) : IO Unit := do
   let p : Producer L T [T] := Nat.repeat (fun x => .prim .g x) n .var
   check "producer" n ⟨.cut p (.left (.right .nil)) (.muTilde unshared.val), unshared.property⟩
 
+open Sonatina.Checks.Substitution
+
+/-- Time the transformation only. Guard allocation, since elapsed time
+varies with the host and other build processes. -/
+@[noinline] private def measure {α β : Type} (label : String) (limit : Nat)
+    (f : α → β) (x : α) : IO β := do
+  let src ← IO.mkRef x
+  let start ← IO.monoNanosNow
+  let before ← IO.getNumHeartbeats
+  let out ← IO.mkRef (f (← src.get))
+  let cost := (← IO.getNumHeartbeats) - before
+  let ns := (← IO.monoNanosNow) - start
+  IO.println s!"{label} {ns} ns, {cost} small allocations"
+  unless cost < limit do throw (IO.userError s!"Excessive allocation in {label}")
+  out.get
+
+def substitution : IO Unit := do
+  for n in [128, 256, 512] do
+    let Γ := inputsOf n
+    let s := HSub.identity (L := Structural) Γ
+    let d := chain n Γ
+    let r ← measure s!"identity {n}" 128 (fun d => hsubC d s) d
+    unless r.supp == Γ do throw (IO.userError "Lost a passive input")
+  for n in [1000, 2000, 4000] do
+    let r ← measure s!"reduce {n}" 50000 Command.reduce (band 32 n)
+    unless r.supp == inputsOf 32 do throw (IO.userError "Incorrect residual support")
+
 end Stress
 
 def main : List String → IO Unit
   | ["bytes"] => programs
+  | ["hsub"] => Stress.substitution
   | ["lower", n] => do
     let some count := n.toNat? | throw (IO.userError "Expected a natural number")
     Stress.lower count
   | ["rank", n] => do
     let some count := n.toNat? | throw (IO.userError "Expected a natural number")
     rank count
-  | _ => throw (IO.userError "Usage  lake env lean --run scripts/prototype_audit.lean (rank N|lower N|bytes)")
+  | _ => throw (IO.userError "Usage  lake env lean --run scripts/prototype_audit.lean (rank N|lower N|hsub|bytes)")

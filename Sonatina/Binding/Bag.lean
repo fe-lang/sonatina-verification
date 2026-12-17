@@ -20,39 +20,6 @@ open Prelude
 
 variable {L : Type u} {F : L → Type v} {X Y Z : List L}
 
-def Split.merge : {X Y Z : List L} → Split X Y Z → All F X → All F Y → All F Z
-  | _, _, _, .nil, _, _ => ⟨⟩
-  | _, _, _, .left s, x, y => (x.1, s.merge x.2 y)
-  | _, _, _, .right s, x, y => (y.1, s.merge x y.2)
-
-theorem Split.merge_ok (P : ∀ x, F x → Prop) :
-    {X Y Z : List L} → (w : Split X Y Z) → (x : All F X) → (y : All F Y) →
-    AllHolds P x → AllHolds P y → AllHolds P (w.merge x y)
-  | _, _, _, .nil, _, _, _, _ => True.intro
-  | _, _, _, .left w, x, y, hx, hy => ⟨hx.1, merge_ok P w x.2 y hx.2 hy⟩
-  | _, _, _, .right w, x, y, hx, hy => ⟨hy.1, merge_ok P w x y.2 hx hy.2⟩
-
-/-- Merging supplied values preserves the assignment at each occurrence. -/
-theorem Split.partitionMerge : {X Y Z : List L} → (w : Split X Y Z) →
-    (x : All F X) → (y : All F Y) → w.partition (w.merge x y) = (x, y)
-  | _, _, _, .nil, _, _ => rfl
-  | _, _, _, .left w, x, y =>
-    congrArg (fun p : _ × _ => ((x.1, p.1), p.2)) (partitionMerge w x.2 y)
-  | _, _, _, .right w, x, y =>
-    congrArg (fun p : _ × _ => (p.1, y.1, p.2)) (partitionMerge w x y.2)
-
-theorem Split.mergeFlip : {X Y Z : List L} → (w : Split X Y Z) →
-    (x : All F X) → (y : All F Y) → w.flip.merge y x = w.merge x y
-  | _, _, _, .nil, _, _ => rfl
-  | _, _, _, .left w, x, y => congrArg (x.1, ·) (mergeFlip w x.2 y)
-  | _, _, _, .right w, x, y => congrArg (y.1, ·) (mergeFlip w x y.2)
-
-theorem Split.mergePartition : {X Y Z : List L} → (w : Split X Y Z) → (z : All F Z) →
-    w.merge (w.partition z).1 (w.partition z).2 = z
-  | _, _, _, .nil, _ => rfl
-  | _, _, _, .left w, z => congrArg (z.1, ·) (mergePartition w z.2)
-  | _, _, _, .right w, z => congrArg (z.1, ·) (mergePartition w z.2)
-
 /-- Select one occurrence and keep the others in their original order. -/
 inductive Pick {L : Type u} (x : L) : List L → List L → Type u where
   | here {X} : Pick x (x :: X) X
@@ -287,75 +254,36 @@ theorem empty (p : Perm X Y) : Y = [] → X = [] := by
 end Perm
 
 /-- The permutations point from the ordered representation to the public lists. -/
-inductive Bag {L : Type u} (R : List L → List L → List L → Type u)
+inductive Bag {L : Type u} (ov : Bool)
     (X Y Z : List L) : Type u where
-  | mk {U V W} : Perm U X → Perm V Y → Perm W Z → R U V W → Bag R X Y Z
+  | mk {U V W} : Perm U X → Perm V Y → Perm W Z → Sep ov U V W → Bag ov X Y Z
 
-abbrev BagSplit {L : Type u} := Bag (L := L) Split
-abbrev BagCover {L : Type u} := Bag (L := L) Cover
+abbrev BagSplit {L : Type u} := Bag (L := L) false
+abbrev BagCover {L : Type u} := Bag (L := L) true
 
 namespace Bag
 
-variable {R : List L → List L → List L → Type u} {X' Y' Z' : List L}
+variable {ov : Bool} {X' Y' Z' : List L}
 
-def ordered (w : R X Y Z) : Bag R X Y Z := .mk (.refl X) (.refl Y) (.refl Z) w
+def ordered (w : Sep ov X Y Z) : Bag ov X Y Z := .mk (.refl X) (.refl Y) (.refl Z) w
 
-def resp (a : Perm X X') (b : Perm Y Y') (c : Perm Z Z') : Bag R X Y Z → Bag R X' Y' Z'
+def resp (a : Perm X X') (b : Perm Y Y') (c : Perm Z Z') : Bag ov X Y Z → Bag ov X' Y' Z'
   | .mk p q r w => .mk (p.trans a) (q.trans b) (r.trans c) w
 
-structure Normal (R : List L → List L → List L → Type u) (X Y Z : List L) where
+structure Normal (ov : Bool) (X Y Z : List L) where
   U : List L
   V : List L
   px : Perm U X
   py : Perm V Y
-  w : R U V Z
+  w : Sep ov U V Z
 
-end Bag
-
-namespace BagSplit
-
-def partition (s : BagSplit X Y Z) (z : All F Z) : All F X × All F Y :=
-  match s with
-  | .mk p q r w =>
-    let parts := w.partition (r.applyInv z)
-    (p.apply parts.1, q.apply parts.2)
-
-def merge (s : BagSplit X Y Z) (x : All F X) (y : All F Y) : All F Z :=
-  match s with
-  | .mk p q r w => r.apply (w.merge (p.applyInv x) (q.applyInv y))
-
-theorem partitionMerge (s : BagSplit X Y Z) (x : All F X) (y : All F Y) :
-    s.partition (s.merge x y) = (x, y) := by
-  cases s with
-  | mk p q r w =>
-    dsimp only [partition, merge]
-    rw [Perm.applyInv_left, Split.partitionMerge, Perm.applyInv_right, Perm.applyInv_right]
-
-theorem mergePartition (s : BagSplit X Y Z) (z : All F Z) :
-    s.merge (s.partition z).1 (s.partition z).2 = z := by
-  cases s with
-  | mk p q r w =>
-    dsimp only [partition, merge]
-    rw [Perm.applyInv_left, Perm.applyInv_left, Split.mergePartition, Perm.applyInv_right]
-
-theorem merge_ok (P : ∀ l, F l → Prop) (s : BagSplit X Y Z)
-    (x : All F X) (y : All F Y) (hx : AllHolds P x) (hy : AllHolds P y) :
-    AllHolds P (s.merge x y) := by
-  cases s with
-  | mk p q r w =>
-    exact r.apply_ok P _ (w.merge_ok P _ _ (p.applyInv_ok P _ hx) (q.applyInv_ok P _ hy))
-
-end BagSplit
-
-namespace BagCover
-
-def split (s : BagCover X Y Z) (z : All F Z) : All F X × All F Y :=
+def split (s : Bag ov X Y Z) (z : All F Z) : All F X × All F Y :=
   match s with
   | .mk p q r w =>
     let parts := w.split (r.applyInv z)
     (p.apply parts.1, q.apply parts.2)
 
-theorem split_ok (P : ∀ l, F l → Prop) (s : BagCover X Y Z)
+theorem split_ok (P : ∀ l, F l → Prop) (s : Bag ov X Y Z)
     (z : All F Z) (hz : AllHolds P z) :
     AllHolds P (s.split z).1 ∧ AllHolds P (s.split z).2 := by
   cases s with
@@ -363,80 +291,24 @@ theorem split_ok (P : ∀ l, F l → Prop) (s : BagCover X Y Z)
     have h := w.split_ok P _ (r.applyInv_ok P _ hz)
     exact ⟨p.apply_ok P _ h.1, q.apply_ok P _ h.2⟩
 
-end BagCover
+variable {U V W : List L}
 
-namespace BagSplit
-
-variable {U V W X' Y' Z' : List L}
-
-def Matches (s : BagSplit X Y Z) (x : All F X) (y : All F Y) (z : All F Z) : Prop :=
-  s.partition z = (x, y)
-
-theorem mk_matches (p : Perm U X) (q : Perm V Y) (r : Perm W Z) (w : Split U V W)
-    {x : All F U} {y : All F V} {z : All F W} (h : w.partition z = (x, y)) :
-    Matches (.mk p q r w) (p.apply x) (q.apply y) (r.apply z) := by
-  dsimp only [Matches, partition]
-  rw [Perm.applyInv_left, h]
-
-theorem ordered_matches (w : Split X Y Z) {x : All F X} {y : All F Y} {z : All F Z}
-    (h : w.partition z = (x, y)) : Matches (.ordered w) x y z := by
-  have k := mk_matches (.refl X) (.refl Y) (.refl Z) w h
-  rw [Perm.apply_refl, Perm.apply_refl, Perm.apply_refl] at k
-  exact k
-
-theorem resp_matches (a : Perm X X') (b : Perm Y Y') (c : Perm Z Z') (s : BagSplit X Y Z)
-    {x : All F X} {y : All F Y} {z : All F Z} (h : s.Matches x y z) :
-    Matches (s.resp a b c) (a.apply x) (b.apply y) (c.apply z) := by
-  cases s with
-  | mk p q r w =>
-    dsimp only [Matches, Bag.resp, partition]
-    rw [Perm.applyInv_trans, Perm.applyInv_left, Perm.apply_trans, Perm.apply_trans]
-    exact congrArg (fun k => (a.apply k.1, b.apply k.2)) h
-
-def flip : BagSplit X Y Z → BagSplit Y X Z
-  | .mk p q r w => .mk q p r w.flip
-
-theorem partitionFlip (s : BagSplit X Y Z) (z : All F Z) :
-    s.flip.partition z = ((s.partition z).2, (s.partition z).1) := by
-  cases s with
-  | mk p q r w =>
-    dsimp only [flip, partition]
-    rw [Split.partitionFlip]
-
-theorem flip_matches (s : BagSplit X Y Z) {x : All F X} {y : All F Y} {z : All F Z}
-    (h : s.Matches x y z) : s.flip.Matches y x z := by
-  unfold Matches at *
-  rw [partitionFlip, h]
-
-theorem positive (s : BagSplit X Y []) : X = [] ∧ Y = [] := by
-  cases s with
-  | mk p q r w =>
-    cases r.empty rfl
-    cases w
-    exact ⟨p.inv.empty rfl, q.inv.empty rfl⟩
-
-def emptyLeftInv : BagSplit [] X Y → Perm X Y
-  | .mk p q r w => by
-    cases p.empty rfl
-    cases Split.emptyLeftInv w
-    exact q.inv.trans r
-
-end BagSplit
-
-namespace BagCover
-
-variable {U V W X' Y' Z' : List L}
-
-def Matches (s : BagCover X Y Z) (x : All F X) (y : All F Y) (z : All F Z) : Prop :=
+def Matches (s : Bag ov X Y Z) (x : All F X) (y : All F Y) (z : All F Z) : Prop :=
   s.split z = (x, y)
 
-theorem mk_matches (p : Perm U X) (q : Perm V Y) (r : Perm W Z) (w : Cover U V W)
+theorem mk_matches (p : Perm U X) (q : Perm V Y) (r : Perm W Z) (w : Sep ov U V W)
     {x : All F U} {y : All F V} {z : All F W} (h : w.split z = (x, y)) :
     Matches (.mk p q r w) (p.apply x) (q.apply y) (r.apply z) := by
   dsimp only [Matches, split]
   rw [Perm.applyInv_left, h]
 
-theorem resp_matches (a : Perm X X') (b : Perm Y Y') (c : Perm Z Z') (s : BagCover X Y Z)
+theorem ordered_matches (w : Sep ov X Y Z) {x : All F X} {y : All F Y} {z : All F Z}
+    (h : w.split z = (x, y)) : Matches (.ordered w) x y z := by
+  have k := mk_matches (.refl X) (.refl Y) (.refl Z) w h
+  rw [Perm.apply_refl, Perm.apply_refl, Perm.apply_refl] at k
+  exact k
+
+theorem resp_matches (a : Perm X X') (b : Perm Y Y') (c : Perm Z Z') (s : Bag ov X Y Z)
     {x : All F X} {y : All F Y} {z : All F Z} (h : s.Matches x y z) :
     Matches (s.resp a b c) (a.apply x) (b.apply y) (c.apply z) := by
   cases s with
@@ -445,193 +317,77 @@ theorem resp_matches (a : Perm X X') (b : Perm Y Y') (c : Perm Z Z') (s : BagCov
     rw [Perm.applyInv_trans, Perm.applyInv_left, Perm.apply_trans, Perm.apply_trans]
     exact congrArg (fun k => (a.apply k.1, b.apply k.2)) h
 
-def flip : BagCover X Y Z → BagCover Y X Z
+def flip : Bag ov X Y Z → Bag ov Y X Z
   | .mk p q r w => .mk q p r w.flip
 
-theorem splitFlip (s : BagCover X Y Z) (z : All F Z) :
+theorem splitFlip (s : Bag ov X Y Z) (z : All F Z) :
     s.flip.split z = ((s.split z).2, (s.split z).1) := by
   cases s with
   | mk p q r w =>
     dsimp only [flip, split]
-    rw [Cover.splitFlip]
+    rw [Sep.splitFlip]
 
-theorem flip_matches (s : BagCover X Y Z) {x : All F X} {y : All F Y} {z : All F Z}
+theorem flip_matches (s : Bag ov X Y Z) {x : All F X} {y : All F Y} {z : All F Z}
     (h : s.Matches x y z) : s.flip.Matches y x z := by
   unfold Matches at *
   rw [splitFlip, h]
 
-theorem positive (s : BagCover X Y []) : X = [] ∧ Y = [] := by
+theorem positive (s : Bag ov X Y []) : X = [] ∧ Y = [] := by
   cases s with
   | mk p q r w =>
     cases r.empty rfl
     cases w
     exact ⟨p.inv.empty rfl, q.inv.empty rfl⟩
 
-def emptyLeftInv : BagCover [] X Y → Perm X Y
+def emptyLeftInv : Bag ov [] X Y → Perm X Y
   | .mk p q r w => by
     cases p.empty rfl
     cases w.emptyLeftInv
     exact q.inv.trans r
 
-end BagCover
-
-namespace BagSplit
-
-variable {W : List L}
-
 /-- Removing one parent occurrence also identifies its position in each
 affected child. The residual witness partitions the remaining inputs. -/
-private inductive Hit (x : L) (X Y U : List L) : Type u where
-  | left {A} : Pick x X A → Split A Y U → Hit x X Y U
-  | right {B} : Pick x Y B → Split X B U → Hit x X Y U
+private inductive Hit (x : L) (X Y U : List L) : Bool → Type u where
+  | left {ov A} : Pick x X A → Sep ov A Y U → Hit x X Y U ov
+  | right {ov B} : Pick x Y B → Sep ov X B U → Hit x X Y U ov
+  | both {A B} : Pick x X A → Pick x Y B → Sep true A B U → Hit x X Y U true
 
 private def Hit.route {x : L} {U : List L} (a : F x) (ρ : All F U) :
-    Hit x X Y U → All F X × All F Y
-  | .left t w =>
-    let p := w.partition ρ
-    (t.put a p.1, p.2)
-  | .right u w =>
-    let p := w.partition ρ
-    (p.1, u.put a p.2)
-
-private def locate {x : L} : {W U : List L} → Pick x W U → {X Y : List L} →
-    Split X Y W → Hit x X Y U
-  | _, _, .here, _, _, .left s => .left .here s
-  | _, _, .here, _, _, .right s => .right .here s
-  | _, _, .there p, _, _, .left s =>
-    match locate p s with
-    | .left t w => .left (.there t) (.left w)
-    | .right u w => .right u (.left w)
-  | _, _, .there p, _, _, .right s =>
-    match locate p s with
-    | .left t w => .left t (.right w)
-    | .right u w => .right (.there u) (.right w)
-
-private theorem locate_route {x : L} {U : List L} (p : Pick x W U) (s : Split X Y W) (z : All F W) :
-    (locate p s).route (p.take z).1 (p.take z).2 = s.partition z := by
-  induction p generalizing X Y with
-  | here => cases s <;> rfl
-  | there p ih =>
-    cases s with
-    | left s =>
-      have h := congrArg (fun k : _ × _ => ((z.1, k.1), k.2)) (ih s z.2)
-      rw [locate]
-      cases e : locate p s <;> rw [e] at h <;> exact h
-    | right s =>
-      have h := congrArg (fun k : _ × _ => (k.1, (z.1, k.2))) (ih s z.2)
-      rw [locate]
-      cases e : locate p s <;> rw [e] at h <;> exact h
-
-private def push : {W Z : List L} → Perm W Z → {X Y : List L} → Split X Y W →
-    Bag.Normal Split X Y Z
-  | _, _, .nil, _, _, .nil => ⟨[], [], .nil, .nil, .nil⟩
-  | _, _, .cons i p, _, _, w =>
-    match locate i w with
-    | .left t s =>
-      let n := push p s
-      ⟨_, _, Perm.insert t n.px, n.py, .left n.w⟩
-    | .right u s =>
-      let n := push p s
-      ⟨_, _, n.px, Perm.insert u n.py, .right n.w⟩
-
-private theorem push_sound (p : Perm W Z) (w : Split X Y W) (z : All F W) :
-    let n := push p w
-    let t := n.w.partition (p.apply z)
-    (n.px.apply t.1, n.py.apply t.2) = w.partition z := by
-  induction p generalizing X Y with
-  | nil => cases w; rfl
-  | cons i p ih =>
-    refine Eq.trans ?_ (locate_route i w z)
-    dsimp only [push, Perm.apply]
-    cases locate i w with
-    | left t s =>
-      let a := (i.take z).1
-      let b := (i.take z).2
-      let n := push p s
-      let v := n.w.partition (p.apply b)
-      exact (pairEq (Perm.apply_insert t n.px a v.1) rfl).trans
-        (congrArg (fun k : _ × _ => (t.put a k.1, k.2)) (ih s b))
-    | right u s =>
-      let a := (i.take z).1
-      let b := (i.take z).2
-      let n := push p s
-      let v := n.w.partition (p.apply b)
-      exact (pairEq rfl (Perm.apply_insert u n.py a v.2)).trans
-        (congrArg (fun k : _ × _ => (k.1, u.put a k.2)) (ih s b))
-
-def normalize : BagSplit X Y Z → Bag.Normal Split X Y Z
-  | .mk p q r w =>
-    let n := push r w
-    ⟨_, _, n.px.trans p, n.py.trans q, n.w⟩
-
-theorem normalize_matches (s : BagSplit X Y Z) {x : All F X} {y : All F Y} {z : All F Z}
-    (h : s.Matches x y z) : s.normalize.w.partition z =
-      (s.normalize.px.inv.apply x, s.normalize.py.inv.apply y) := by
-  have e : (s.normalize.px.apply (s.normalize.w.partition z).1,
-            s.normalize.py.apply (s.normalize.w.partition z).2) = (x, y) := by
-    cases s with
-    | mk p q r w =>
-      have k := push_sound r w (r.inv.apply z)
-      dsimp only at k
-      rw [Perm.apply_inv_right] at k
-      dsimp only [normalize]
-      rw [Perm.apply_trans, Perm.apply_trans]
-      rw [Perm.inv_apply] at k
-      exact (congrArg (fun t : _ × _ => (p.apply t.1, q.apply t.2)) k).trans h
-  have h' := congrArg (fun a : _ × _ => (s.normalize.px.inv.apply a.1, s.normalize.py.inv.apply a.2)) e
-  dsimp only at h'
-  rw [Perm.apply_inv_left, Perm.apply_inv_left] at h'
-  exact h'
-
-end BagSplit
-
-namespace BagCover
-
-variable {W : List L}
-
-/-- Removing one parent occurrence also identifies its position in each
-affected child. The residual witness partitions the remaining inputs. -/
-private inductive Hit (x : L) (X Y U : List L) : Type u where
-  | left {A} : Pick x X A → Cover A Y U → Hit x X Y U
-  | right {B} : Pick x Y B → Cover X B U → Hit x X Y U
-  | both {A B} : Pick x X A → Pick x Y B → Cover A B U → Hit x X Y U
-
-private def Hit.route {x : L} {U : List L} (a : F x) (ρ : All F U) :
-    Hit x X Y U → All F X × All F Y
-  | .left t w =>
+    {ov : Bool} → Hit x X Y U ov → All F X × All F Y
+  | _, .left t w =>
     let p := w.split ρ
     (t.put a p.1, p.2)
-  | .right u w =>
+  | _, .right u w =>
     let p := w.split ρ
     (p.1, u.put a p.2)
-  | .both t u w =>
+  | _, .both t u w =>
     let p := w.split ρ
     (t.put a p.1, u.put a p.2)
 
-private def locate {x : L} : {W U : List L} → Pick x W U → {X Y : List L} →
-    Cover X Y W → Hit x X Y U
-  | _, _, .here, _, _, .left s => .left .here s
-  | _, _, .here, _, _, .right s => .right .here s
-  | _, _, .here, _, _, .both s => .both .here .here s
-  | _, _, .there p, _, _, .left s =>
+private def locate {x : L} : {ov : Bool} → {W U : List L} → Pick x W U → {X Y : List L} →
+    Sep ov X Y W → Hit x X Y U ov
+  | _, _, _, .here, _, _, .left s => .left .here s
+  | _, _, _, .here, _, _, .right s => .right .here s
+  | _, _, _, .here, _, _, .both s => .both .here .here s
+  | _, _, _, .there p, _, _, .left s =>
     match locate p s with
     | .left t w => .left (.there t) (.left w)
     | .right u w => .right u (.left w)
     | .both t u w => .both (.there t) u (.left w)
-  | _, _, .there p, _, _, .right s =>
+  | _, _, _, .there p, _, _, .right s =>
     match locate p s with
     | .left t w => .left t (.right w)
     | .right u w => .right (.there u) (.right w)
     | .both t u w => .both t (.there u) (.right w)
-  | _, _, .there p, _, _, .both s =>
+  | _, _, _, .there p, _, _, .both s =>
     match locate p s with
     | .left t w => .left (.there t) (.both w)
     | .right u w => .right (.there u) (.both w)
     | .both t u w => .both (.there t) (.there u) (.both w)
 
-private theorem locate_route {x : L} {U : List L} (p : Pick x W U) (s : Cover X Y W) (z : All F W) :
+private theorem locate_route {x : L} {U : List L} (p : Pick x W U) (s : Sep ov X Y W) (z : All F W) :
     (locate p s).route (p.take z).1 (p.take z).2 = s.split z := by
-  induction p generalizing X Y with
+  induction p generalizing ov X Y with
   | here => cases s <;> rfl
   | there p ih =>
     cases s with
@@ -648,10 +404,10 @@ private theorem locate_route {x : L} {U : List L} (p : Pick x W U) (s : Cover X 
       rw [locate]
       cases e : locate p s <;> rw [e] at h <;> exact h
 
-private def push : {W Z : List L} → Perm W Z → {X Y : List L} → Cover X Y W →
-    Bag.Normal Cover X Y Z
-  | _, _, .nil, _, _, .nil => ⟨[], [], .nil, .nil, .nil⟩
-  | _, _, .cons i p, _, _, w =>
+private def push : {ov : Bool} → {W Z : List L} → Perm W Z → {X Y : List L} → Sep ov X Y W →
+    Normal ov X Y Z
+  | _, _, _, .nil, _, _, .nil => ⟨[], [], .nil, .nil, .nil⟩
+  | _, _, _, .cons i p, _, _, w =>
     match locate i w with
     | .left t s =>
       let n := push p s
@@ -663,11 +419,11 @@ private def push : {W Z : List L} → Perm W Z → {X Y : List L} → Cover X Y 
       let n := push p s
       ⟨_, _, Perm.insert t n.px, Perm.insert u n.py, .both n.w⟩
 
-private theorem push_sound (p : Perm W Z) (w : Cover X Y W) (z : All F W) :
+private theorem push_sound (p : Perm W Z) (w : Sep ov X Y W) (z : All F W) :
     let n := push p w
     let t := n.w.split (p.apply z)
     (n.px.apply t.1, n.py.apply t.2) = w.split z := by
-  induction p generalizing X Y with
+  induction p generalizing ov X Y with
   | nil => cases w; rfl
   | cons i p ih =>
     refine Eq.trans ?_ (locate_route i w z)
@@ -695,12 +451,12 @@ private theorem push_sound (p : Perm W Z) (w : Cover X Y W) (z : All F W) :
       exact (pairEq (Perm.apply_insert t n.px a v.1) (Perm.apply_insert u n.py a v.2)).trans
         (congrArg (fun k : _ × _ => (t.put a k.1, u.put a k.2)) (ih s b))
 
-def normalize : BagCover X Y Z → Bag.Normal Cover X Y Z
+def normalize : Bag ov X Y Z → Normal ov X Y Z
   | .mk p q r w =>
     let n := push r w
     ⟨_, _, n.px.trans p, n.py.trans q, n.w⟩
 
-theorem normalize_matches (s : BagCover X Y Z) {x : All F X} {y : All F Y} {z : All F Z}
+theorem normalize_matches (s : Bag ov X Y Z) {x : All F X} {y : All F Y} {z : All F Z}
     (h : s.Matches x y z) : s.normalize.w.split z =
       (s.normalize.px.inv.apply x, s.normalize.py.inv.apply y) := by
   have e : (s.normalize.px.apply (s.normalize.w.split z).1,
@@ -719,79 +475,33 @@ theorem normalize_matches (s : BagCover X Y Z) {x : All F X} {y : All F Y} {z : 
   rw [Perm.apply_inv_left, Perm.apply_inv_left] at h'
   exact h'
 
-end BagCover
-
 variable {A B AB C : List L}
 
 /-- Normalize the outer binding first. Its induced permutation on the
 intermediate list determines how to normalize the inner binding. -/
-private def Bag.group {R : List L → List L → List L → Type u}
-    (norm : {X Y Z : List L} → Bag R X Y Z → Bag.Normal R X Y Z)
-    (rot : {A B AB C Z : List L} → R A B AB → R AB C Z → (BC : List L) × R A BC Z × R B C BC)
-    (s : Bag R A B AB) (t : Bag R AB C Z) : (BC : List L) × Bag R A BC Z × Bag R B C BC :=
-  let n := norm t
-  let m := norm (s.resp (.refl _) (.refl _) n.px.inv)
-  let r := rot m.w n.w
+def assoc (s : Bag ov A B AB) (t : Bag ov AB C Z) :
+    (BC : List L) × Bag ov A BC Z × Bag ov B C BC :=
+  let n := t.normalize
+  let m := (s.resp (.refl _) (.refl _) n.px.inv).normalize
+  let r := Sep.assoc m.w n.w
   ⟨r.1, .mk m.px (.refl _) (.refl _) r.2.1, .mk m.py n.py (.refl _) r.2.2⟩
 
-namespace BagSplit
-
-def assoc (s : BagSplit A B AB) (t : BagSplit AB C Z) :
-    (BC : List L) × BagSplit A BC Z × BagSplit B C BC :=
-  Bag.group normalize Split.disjoint.assoc s t
-
-theorem assoc_matches (s : BagSplit A B AB) (t : BagSplit AB C Z)
+theorem assoc_matches (s : Bag ov A B AB) (t : Bag ov AB C Z)
     {x : All F A} {y : All F B} {xy : All F AB} {z : All F C} {xyz : All F Z}
     (hs : s.Matches x y xy) (ht : t.Matches xy z xyz) :
     ∃ yz : All F (assoc s t).1,
       (assoc s t).2.1.Matches x yz xyz ∧ (assoc s t).2.2.Matches y z yz := by
   let n := t.normalize
-  let u : BagSplit A B n.U := s.resp (.refl A) (.refl B) n.px.inv
+  let u : Bag ov A B n.U := s.resp (.refl A) (.refl B) n.px.inv
   let m := u.normalize
-  let r := Split.disjoint.assoc m.w n.w
-  let yz := (r.2.1.partition xyz).2
-  have ht' : n.w.partition xyz = (n.px.inv.apply xy, n.py.inv.apply z) := t.normalize_matches ht
-  have hu := resp_matches (.refl A) (.refl B) n.px.inv s hs
-  rw [Perm.apply_refl, Perm.apply_refl] at hu
-  have hs' : m.w.partition (n.px.inv.apply xy) = (m.px.inv.apply x, m.py.inv.apply y) :=
-    u.normalize_matches hu
-  have k := Split.partitionAssoc m.w n.w xyz
-  dsimp only at k
-  rw [ht', hs'] at k
-  have left : r.2.1.partition xyz = (m.px.inv.apply x, yz) :=
-    pairEq (congrArg Prod.fst k).symm rfl
-  have right : r.2.2.partition yz = (m.py.inv.apply y, n.py.inv.apply z) :=
-    (congrArg Prod.snd k).symm
-  have a := mk_matches m.px (.refl _) (.refl _) r.2.1 left
-  have b := mk_matches m.py n.py (.refl _) r.2.2 right
-  rw [Perm.apply_inv_right, Perm.apply_refl, Perm.apply_refl] at a
-  rw [Perm.apply_inv_right, Perm.apply_inv_right, Perm.apply_refl] at b
-  exact ⟨yz, a, b⟩
-
-end BagSplit
-
-namespace BagCover
-
-def assoc (s : BagCover A B AB) (t : BagCover AB C Z) :
-    (BC : List L) × BagCover A BC Z × BagCover B C BC :=
-  Bag.group normalize Cover.assoc s t
-
-theorem assoc_matches (s : BagCover A B AB) (t : BagCover AB C Z)
-    {x : All F A} {y : All F B} {xy : All F AB} {z : All F C} {xyz : All F Z}
-    (hs : s.Matches x y xy) (ht : t.Matches xy z xyz) :
-    ∃ yz : All F (assoc s t).1,
-      (assoc s t).2.1.Matches x yz xyz ∧ (assoc s t).2.2.Matches y z yz := by
-  let n := t.normalize
-  let u : BagCover A B n.U := s.resp (.refl A) (.refl B) n.px.inv
-  let m := u.normalize
-  let r := Cover.assoc m.w n.w
+  let r := Sep.assoc m.w n.w
   let yz := (r.2.1.split xyz).2
   have ht' : n.w.split xyz = (n.px.inv.apply xy, n.py.inv.apply z) := t.normalize_matches ht
   have hu := resp_matches (.refl A) (.refl B) n.px.inv s hs
   rw [Perm.apply_refl, Perm.apply_refl] at hu
   have hs' : m.w.split (n.px.inv.apply xy) = (m.px.inv.apply x, m.py.inv.apply y) :=
     u.normalize_matches hu
-  have k := Cover.splitAssoc m.w n.w xyz
+  have k := Sep.splitAssoc m.w n.w xyz
   dsimp only at k
   rw [ht', hs'] at k
   have left : r.2.1.split xyz = (m.px.inv.apply x, yz) :=
@@ -804,6 +514,37 @@ theorem assoc_matches (s : BagCover A B AB) (t : BagCover AB C Z)
   rw [Perm.apply_inv_right, Perm.apply_inv_right, Perm.apply_refl] at b
   exact ⟨yz, a, b⟩
 
-end BagCover
+abbrev partition (s : BagSplit X Y Z) (z : All F Z) : All F X × All F Y := s.split z
+
+def merge (s : BagSplit X Y Z) (x : All F X) (y : All F Y) : All F Z :=
+  match s with
+  | .mk p q r w => r.apply (w.merge (p.applyInv x) (q.applyInv y))
+
+theorem partitionMerge (s : BagSplit X Y Z) (x : All F X) (y : All F Y) :
+    s.split (s.merge x y) = (x, y) := by
+  cases s with
+  | mk p q r w =>
+    dsimp only [split, merge]
+    rw [Perm.applyInv_left, Split.partitionMerge, Perm.applyInv_right, Perm.applyInv_right]
+
+theorem mergePartition (s : BagSplit X Y Z) (z : All F Z) :
+    s.merge (s.split z).1 (s.split z).2 = z := by
+  cases s with
+  | mk p q r w =>
+    dsimp only [split, merge]
+    rw [Perm.applyInv_left, Perm.applyInv_left, Split.mergePartition, Perm.applyInv_right]
+
+theorem merge_ok (P : ∀ l, F l → Prop) (s : BagSplit X Y Z)
+    (x : All F X) (y : All F Y) (hx : AllHolds P x) (hy : AllHolds P y) :
+    AllHolds P (s.merge x y) := by
+  cases s with
+  | mk p q r w =>
+    exact r.apply_ok P _ (Split.merge_ok P w _ _ (p.applyInv_ok P _ hx) (q.applyInv_ok P _ hy))
+
+end Bag
+
+namespace BagSplit
+export Bag (merge partition)
+end BagSplit
 
 end Sonatina.Binding

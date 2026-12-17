@@ -148,7 +148,7 @@ theorem Block.paths {l r : Block n} {w : Fin 32} {a : Targets}
   have e := u.route a
   unfold Union.cover at test left right
   rw [e] at test left right
-  dsimp only [Split.merge, Cover.split] at test left
+  dsimp only [Sep.merge, Sep.split] at test left
   rw [passMerge, passSplit] at test left
   exact ⟨test, unstop left, right⟩
 
@@ -190,11 +190,11 @@ theorem linkPaths {l j t' : List Nat} {fall : Bool} {b' : Option Nat} {i : Addre
       Placed k code (mid+1) stop (c.split i).2 := by
   cases fall
   · obtain ⟨mid, b, hit, mark, left, right⟩ := Placed.link p
-    dsimp only [Split.merge] at left
+    dsimp only [Sep.merge] at left
     rw [passMerge] at left
     exact ⟨mid, b, hit, mark, left, right⟩
   · obtain ⟨mid, b, hit, mark, left, right⟩ := Placed.seqLink p
-    dsimp only [Split.merge] at left
+    dsimp only [Sep.merge] at left
     rw [passMerge] at left
     exact ⟨mid, b, hit, mark, left, right⟩
 

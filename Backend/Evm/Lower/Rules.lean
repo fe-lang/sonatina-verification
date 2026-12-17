@@ -26,27 +26,44 @@ def receive {d : Command L D (A :: Γ)} (x : Lowered rt ops ex d) :
       rw [cat] at sim
       exact @sim⟩
 
-def unpack {d : Command L D (A :: B :: Γ)} (x : Lowered rt ops ex d) :
-    Taken rt ops ex (.split d) := by
-  have e : height h (A :: B :: Γ) = height h Γ + width (.tensor A B) := by
+private theorem heightAppend {S : Type u} (h : Nat) (Δ Γ : Ctx S) :
+    height (height h Γ) Δ = height h (Δ ++ Γ) := by
+  induction Δ with
+  | nil => rfl
+  | cons A Δ ih => exact congrArg (· + width A) ih
+
+private theorem stackAppend {S : Type u} {Δ Γ : Ctx S} (τ : Env V Δ) (ρ : Env V Γ) :
+    stack (All.append τ ρ) = stack τ ++ stack ρ := by
+  induction Δ with
+  | nil => rfl
+  | cons A Δ ih =>
+    change enc A τ.1 ++ stack (All.append τ.2 ρ) = (enc A τ.1 ++ stack τ.2) ++ _
+    rw [ih, cat]
+
+/-- A pair is already laid out as two consecutive fields. Apply the same
+support projection as for a case arm, pinning the entire outer environment.
+Keeping both fields costs zero instructions. -/
+def unpack (mask : Thin Δ [A, B]) {d : Command L D (Δ ++ Γ)} (x : Lowered rt ops ex d) :
+    Option (Taken rt ops ex (.split mask d)) := do
+  let project ← trimCtx mask (height h Γ) 0
+  have i : height (height h Γ) [A, B] = height h Γ + width (.tensor A B) := by
     change height h Γ + width B + width A = height h Γ + (width A + width B)
     rw [Nat.add_assoc, Nat.add_comm (width B)]
-  let shift {n m : Nat} (eq : n = m) (x : Block n) : Block m := eq ▸ x
-  have law : ∀ {n m : Nat} (eq : n = m) (b : Block n) {s sent}
-      {F : List Nat} {f : Relational.Comp R E (ExitVal V D)},
-      Implements rt ex F b s sent f → Implements rt ex F (shift eq b) s sent f := by
-    intro n m eq; cases eq; intro b s sent F f v; exact @v
-  refine ⟨shift e x.block, ?_⟩
-  intro F hf ρ a sent Q v
-  cases v with
-  | split sub =>
-    refine law e _ ?_
-    have sim := @x.sound F hf (a.1,a.2,ρ) sent Q sub
-    dsimp only [stack] at sim
-    rw [cat,cat] at sim
-    change Implements _ _ _ _ ((enc A a.1 ++ enc B a.2) ++ _) _ _
-    rw [cat]
-    exact @sim
+  let o := heightAppend h Δ Γ
+  let code := cast (congr (congrArg Closed i) o) project.code
+  return ⟨x.block.before code project.gas, by
+    intro F hf ρ a sent Q v
+    cases v with
+    | split sub =>
+      apply Implements.prepend (x.sound hf _ sub)
+      intro cd
+      have run : Runs _ cd _ _ _ :=
+        project.sound cd (p := []) (heightLen hf ρ) rfl ⟨a.1, a.2, ⟨⟩⟩
+      rw [stackAppend, cat]
+      change Runs _ _ ((enc A a.1 ++ enc B a.2) ++ _) _ _
+      dsimp only [stack, List.nil_append] at run
+      rw [nilR (enc B _)] at run
+      exact Runs.reindex run i o⟩
 
 def discard {d : Command L D Γ} (x : Lowered rt ops ex d) :
     Option (Taken rt ops ex (.drop (A := A) d)) := do

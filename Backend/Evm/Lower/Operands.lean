@@ -31,9 +31,6 @@ structure TrimCtx (i : Thin Γ Θ) (h n : Nat) where
 private theorem prefixed (a b c : Nat) : a + (b+c) = a+c+b :=
   (Nat.add_assoc a b c).symm.trans (Nat.add_right_comm _ _ _)
 
-private theorem reverse3 (a b c : Nat) : a+b+c = c+b+a := by
-  rw [Nat.add_comm (a+b), ← Nat.add_assoc, Nat.add_right_comm c]
-
 private def TrimCtx.keep {i : Thin Γ Θ} (m : TrimCtx i h (n + width A)) :
     TrimCtx (i.keep (x := A)) h n :=
   let a := prefixed (height h Θ) n (width A)
@@ -49,20 +46,13 @@ private def TrimCtx.keep {i : Thin Γ Θ} (m : TrimCtx i h (n + width A)) :
 
 private def TrimCtx.discard {i : Thin Γ Θ} (m : TrimCtx i h n) :
     Option (TrimCtx (i.skip (x := A)) h n) := do
-  let g ← clear n (width A) (height h Θ)
-  let a := reverse3 n (width A) (height h Θ)
-  let b := Nat.add_comm n (height h Θ)
-  let f : Closed (height h (A :: Θ) + n) (height h Θ + n) :=
-    cast (congr (congrArg Closed a) b) g.code
-  return ⟨f.before m.code, g.gas + m.gas, by
+  let g ← release (height h Θ) n (width A)
+  return ⟨g.code.before m.code, g.gas + m.gas, by
     intro cd F p hf hp ρ code pc stop w q
-    have e := heightLen (ρ := ρ) hf
-    have run : Runs _ cd (p ++ (stack ρ ++ F)) (p ++ (stack ρ.2 ++ F)) _ :=
-      g.sound cd (p ++ (stack ρ ++ F)) (p ++ (stack ρ.2 ++ F)) ((pushed hp e).trans a.symm) (by
-        refine ⟨p, enc A ρ.1, stack ρ.2 ++ F, hp, encLength _ _, ?_, rfl⟩
-        dsimp only [stack]
-        rw [cat, cat])
-    exact Runs.then (Runs.reindex run a b) (m.sound cd hf hp ρ.2) w q⟩
+    dsimp only [stack, Thin.select]
+    rw [cat (enc _ _)]
+    exact Runs.then (g.sound cd hp (encLength A ρ.1) (heightLen hf ρ.2))
+      (m.sound cd hf hp ρ.2) w q⟩
 
 def trimCtx : {Γ Θ : Ctx S} → (i : Thin Γ Θ) → (h n : Nat) → Option (TrimCtx i h n)
   | _, _, .nil, _, _ => some ⟨.skip, 0, by
@@ -100,7 +90,7 @@ private def Gather.right {w : Cover Γ Δ Θ} (m : Gather w h (n + width A)) :
     intro cd F p hf hp ρ code pc stop world q
     have e : (p ++ enc A ρ.1).length = n + width A := by rw [len, hp, encLength]
     have run : Runs _ _ _ _ _ := m.sound cd hf e ρ.2
-    dsimp only [Cover.split, stack]
+    dsimp only [Sep.split, stack]
     rw [cat p, cat p] at run
     rw [cat (enc _ _), cat (enc _ _)]
     exact Runs.reindex run a b world q⟩
@@ -241,7 +231,7 @@ private def Feed.pair {p : Producer L A Γ} {v : Cover Γ Ξ Θ} {q : Producer L
     have first : Runs _ _ _ _ _ := y.sound cd hf ρ
     have next : Runs _ _ _ _ _ := x.sound cd hf
       (q.evalVal V ops (u.2.1.split ρ).1, (u.2.1.split ρ).2)
-    dsimp only [stack, Cover.split] at next
+    dsimp only [stack, Sep.split] at next
     rw [cat, cat] at next
     have eq := v.flip.splitAssoc w ρ
     dsimp only at eq

@@ -99,7 +99,7 @@ def test : Consumer L Bit [State,Bit,T] [T,Bit] :=
     (.drop (.cut .var (.left .nil) (.covar (.there .here))))
 
 def body : Consumer L State [State,Bit,T] [] :=
-  .split (.cut (.prim .iszero .var) (.both (.right .nil)) test)
+  .splitBoth (.cut (.prim .iszero .var) (.both (.right .nil)) test)
 
 def initial : Producer L State [T,Bit] := .pair .var (.left (.right .nil)) .var
 

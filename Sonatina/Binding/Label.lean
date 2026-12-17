@@ -166,12 +166,12 @@ def resp (a : A.Eqv A') (b : B.Eqv B') (c : C.Eqv C') : Comp A B C → Comp A' B
 private theorem mergeOf (s : BagSplit X Y Z) {x : All F X} {y : All F Y} {z : All F Z}
     (h : s.Matches x y z) : s.merge x y = z := by
   have eq := s.mergePartition z
-  unfold BagSplit.Matches at h
+  unfold Bag.Matches at h
   rw [h] at eq
   exact eq
 
 private theorem splitResp {W : List L} (p : Perm Z W) (s : BagCover X Y Z) (z : All F Z) :
-    BagCover.split (s.resp (.refl _) (.refl _) p) (p.apply z) = s.split z := by
+    Bag.split (s.resp (.refl _) (.refl _) p) (p.apply z) = s.split z := by
   have h := s.resp_matches (.refl _) (.refl _) p
     (show s.Matches (s.split z).1 (s.split z).2 z from rfl)
   rw [Perm.apply_refl, Perm.apply_refl] at h
@@ -179,7 +179,7 @@ private theorem splitResp {W : List L} (p : Perm Z W) (s : BagCover X Y Z) (z : 
 
 private theorem mergeResp {W : List L} (p : Perm Z W) (s : BagSplit X Y Z)
     (x : All F X) (y : All F Y) :
-    BagSplit.merge (s.resp (.refl _) (.refl _) p) x y = p.apply (s.merge x y) := by
+    Bag.merge (s.resp (.refl _) (.refl _) p) x y = p.apply (s.merge x y) := by
   have h := s.resp_matches (.refl _) (.refl _) p
     (show s.Matches x y (s.merge x y) from s.partitionMerge x y)
   rw [Perm.apply_refl, Perm.apply_refl] at h
@@ -270,10 +270,10 @@ private theorem assocRouting (w : Comp A B AB) (t : Comp AB C D)
       (ex.right.flip.assoc eb).2.2, (im.right.flip.assoc ec.flip).2.2.flip⟩
     obtain ⟨exportsBC, ho, hmerge⟩ := crossSplitInv_matches out he
       (aRefs.flip_matches (merged aRefs ca (eb.split b).2)) hb
-      (BagCover.flip_matches _ hc)
-    have vb' := BagCover.flip_matches _ vb
-    have vc' := BagCover.flip_matches _ vc
-    unfold BagCover.Matches at va vb' vc' ho
+      (Bag.flip_matches _ hc)
+    have vb' := Bag.flip_matches _ vb
+    have vc' := Bag.flip_matches _ vc
+    unfold Bag.Matches at va vb' vc' ho
     have exportBC := mergeOf _ hmerge
     constructor
     · dsimp only [assoc, exports, route]
@@ -297,13 +297,13 @@ private theorem assocRouting (w : Comp A B AB) (t : Comp AB C D)
     let inp : Grid _ _ _ _ := ⟨_, _, _, _, (im.bottom.flip.assoc ib).2.2,
       (ex.bottom.flip.assoc ic.flip).2.2.flip, (im.left.assoc j).2.2, (ex.left.assoc ea).2.2.flip⟩
     obtain ⟨importsBC, mi, ni⟩ := crossSplitInv_matches inp nb
-      (BagSplit.flip_matches _ nc) ii (BagCover.flip_matches _ ha)
-    unfold BagCover.Matches at ip mi
+      (Bag.flip_matches _ nc) ii (Bag.flip_matches _ ha)
+    unfold Bag.Matches at ip mi
     dsimp only [assoc, exports, imports, route]
     rw [va, vb', vc', exportBC, ho, ip, mergeOf _ ni, mi]
     have am := mergeOf _ na
-    rw [am, mergeOf _ ma, mergeOf _ (BagSplit.flip_matches _ mb),
-      mergeOf _ (BagSplit.flip_matches _ mc)]
+    rw [am, mergeOf _ ma, mergeOf _ (Bag.flip_matches _ mb),
+      mergeOf _ (Bag.flip_matches _ mc)]
 
 theorem exportsAssoc (w : Comp A B AB) (t : Comp AB C D)
     (a : All F A.exp) (b : All F B.exp) (c : All F C.exp) :
