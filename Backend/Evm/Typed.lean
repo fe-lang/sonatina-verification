@@ -1,6 +1,7 @@
 import Backend.Evm.EvmMachine
 import Backend.Evm.Reject
 import Sonatina.Binding.Label
+import Sonatina.Bounce
 
 /-!
 # Co-contextual EVM fragments
@@ -24,17 +25,6 @@ namespace Sonatina.Typed
 open Prelude Sonatina.Binding
 
 universe u
-
-/-- Tail-call trampoline for typed traversals. Each node suspends the
-next descent or resumption until the interpreter has unwound its stack. -/
-inductive Bounce (α : Type u) where
-  | done (a : α)
-  | more (k : Unit → Bounce α)
-
-/-- Force suspended traversal steps in a tail loop. -/
-def Bounce.run {α : Type u} : Bounce α → α
-  | .done a => a
-  | .more k => run (k ())
 
 /-- Entry height, possible fall-through height and open label occurrences.
 The index of PUSH, DUP and SWAP is zero-based, as in `Opcode`. -/

@@ -55,6 +55,20 @@ The mixer saves 47 bytes at a cost of 48 gas and one stack word. [`Depth.execute
 
 The driver reports [`Driver.Reject`](Sonatina/Driver.lean) with a source path and [`EvmReject`](Backend/Evm/Reject.lean) reason. [`Lower.unsupportedDeadHandler`](SonatinaExamples/Checks/Lower.lean) and [`Spill.spilledDeadHandler`](Backend/Evm/Checks/Spill.lean) accept an unused handler even if its operation has no target implementation.
 
+### Milestone VI — Two targets for one backend contract (M6-6)
+
+The [backend contract](docs/architecture/verification.md#what-must-a-backend-prove) connects verification of a single-result command to execution of the selected artifact. [EVM](Backend/Evm/Driver.lean) and [register](Backend/Reg/Lower.lean) compilers rank the same [discovered alternative](Backend/Checks/CrossTarget.lean). Both results agree for arbitrary calldata and storage by [`CrossTarget.sameAnswer`](Backend/Checks/CrossTarget.lean). The Cancun [`Calls.linkedCalls`](EvmBridge/Checks/Calls.lean) check composes the EVM program proof with the external oracle.
+
+| Schedule | [EVM bytes](Backend/Checks/CrossTarget.lean) | Peak words | Gas | [Register nodes](Backend/Reg/Machine.lean) | Registers | Steps |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Bind the literal once | **49** | 3 | 40 | 12 | 3 | 3 |
+| Inline both occurrences | 78 | 3 | 31 | **11** | 2 | 2 |
+
+[`Stack.metrics`](Backend/Checks/CrossTarget.lean) and [`File.metrics`](Backend/Checks/CrossTarget.lean) check the two size winners and costs for input 1. The EVM pays for each copy of the 32-byte immediate. Register code counts expression and control nodes independently of literal width. The register budget applies per activation. It does not bound call depth or assign a serialized instruction size.
+
+- [`Counter.incremented`](Backend/Reg/Checks.lean) transports a dependent receipt across an open loop on unbounded naturals with a Boolean guard. [`Counter.metrics`](Backend/Reg/Checks.lean) checks three iterations starting at 2²⁵⁶, including the abort path. [`Counter.dead`](Backend/Reg/Checks.lean) checks handler elimination.
+- [`Writer.twoWrites`](Backend/Reg/Checks.lean) preserves a live caller register and disjoint storage through two calls to one library entry. [`Diagnostic.nestedLimit`](Backend/Reg/Checks/Diagnostic.lean) locates a register overflow under a cut and binder. [`Diagnostic.excluded`](Backend/Reg/Checks/Diagnostic.lean) rules that term out for every selection cost.
+
 ## Checked in Lean
 
 | Scope | Evidence and limits |

@@ -204,6 +204,8 @@ def checkImportWalls (built : NameSet) (graph : Imports) : Array String := Id.ru
           failures := failures.push s!"[IMPORT WALL] {modName} reaches external module `{m}` ({root})"
           reported := reported.insert root
       else if !rule.imports.contains root ||
+          ((`Backend.Reg).isPrefixOf modName && (`Backend.Evm).isPrefixOf m) ||
+          ((`Backend.Evm).isPrefixOf modName && (`Backend.Reg).isPrefixOf m) ||
           (isCoreModule modName && root != `Prelude && !isCoreModule m) ||
           (isTestMod m && (!isTestMod modName || root != modName.getRoot)) ||
           (m == `Prelude.Axiom && modName != `PreludeTests.Axiom) || m == `PreludeTests.Axiom then

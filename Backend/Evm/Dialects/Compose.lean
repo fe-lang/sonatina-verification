@@ -29,20 +29,6 @@ def PureCompiler.sum {f : PureOp ⟨B,P₁,E₁⟩ V} {g : PureOp ⟨B,P₂,E₂
   | _, _, .inl op, h => (left op h).map fun p => ⟨p.code,p.gas,p.sound⟩
   | _, _, .inr op, h => (right op h).map fun p => ⟨p.code,p.gas,p.sound⟩
 
-def Runtime.restrict (rt : Runtime ⟨B,P,F⟩ R E)
-    (ι : {A C : Ty B} → E₁ A C → F A C) : Runtime ⟨B,P₁,E₁⟩ R E where
-  machine a := rt.machine (⟨ι a.1.op,a.1.arg⟩,a.2)
-  spec := ⟨fun a => rt.spec.Pre (⟨ι a.1.op,a.1.arg⟩,a.2),
-           fun a => rt.spec.Post (⟨ι a.1.op,a.1.arg⟩,a.2)⟩
-  ev a := rt.ev (⟨ι a.1.op,a.1.arg⟩,a.2)
-  Refines := rt.Refines
-  Change := rt.Change
-  Reverts := rt.Reverts
-  Allowed := rt.Allowed
-  allowedMono := rt.allowedMono
-  refl := rt.refl
-  trans := rt.trans
-
 private def Reply.inject (rt : Runtime ⟨B,P,F⟩ R E)
     (ι : {A C : Ty B} → E₁ A C → F A C) {h : Nat} :
     {A C : Ty B} → {op : E₁ A C} → Reply (rt.restrict (P₁ := P₁) ι) h op → Reply rt h (ι op)

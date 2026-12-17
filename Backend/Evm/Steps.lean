@@ -1,4 +1,5 @@
 import Backend.Evm.Typed
+import Sonatina.Backend.Machine
 
 /-!
 # Execution of placed fragments
@@ -19,10 +20,7 @@ abbrev Closed (n m : Nat) := Fragment n (some m) ⟨[], []⟩
 
 namespace Lower
 
-/-- Iteration has a concrete cost for every finite run but no static cap. -/
-def Within : Option Nat → Nat → Prop
-  | some b, g => g ≤ b
-  | none, _ => True
+abbrev Within := Backend.Within
 
 set_option backward.match.sparseCases false in
 def plus : Option Nat → Option Nat → Option Nat

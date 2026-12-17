@@ -1,3 +1,4 @@
+import Sonatina.Backend
 import Sonatina.Analysis.Consumer
 import Sonatina.Analysis.Exchange
 import Sonatina.Binding.Label
@@ -589,3 +590,26 @@ theorem swapPublic (T : Type) (a b : Nat) :
     (show (entry T).Eqv (entry T) from (.refl _, .refl _)) π (a, ⟨⟩) (b, ⟨⟩)
 
 end Sonatina.Checks.Universes.Labels
+
+namespace Sonatina.Checks.Universes
+open Sequent Backend
+
+/-- Receipt computation commutes with target selection even when sort,
+value, resource, stop and receipt levels are all independent. -/
+theorem selectedReceipt {L : Sig.{u,a,b}} {V : L.Base → Type v}
+    {R : Type r} {E : Type w} {M : TargetMachine}
+    {A : Ty L.Base} {Γ : Ctx L.Base} {rt : Runtime M L V R E}
+    {ops : PureOp L V} {read : M.Env → Env V Γ} {encode : Val V A → M.Ret}
+    {Metrics : Type c} (C : Compiler.{u,a,b,v,r,w,y} M rt ops read encode Metrics)
+    {base : Driver.Artifact C.target} (pool : List (C.Eligible base))
+    (cost : Driver.Artifact C.target → Nat)
+    {Q P : Relational.Out R E (ExitVal V [A]) → Type y} {cd : M.Env} {sent world}
+    (ref : rt.Refines sent cd world)
+    (source : Command.Verify ops rt.spec true Q base.source (read cd) sent)
+    (clean : Clean rt Q)
+    (winner : Command.Verify ops rt.spec false P
+      (Candidate.choose cost pool).winner.term.source (read cd) sent) :
+    (C.runSelected pool cost cd ref source clean winner).receipt =
+      (source.total rt.ev).2.2 := rfl
+
+end Sonatina.Checks.Universes

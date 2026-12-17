@@ -12,11 +12,11 @@ name = "Prelude"
 
 [[lean_lib]]
 name = "Sonatina"
-roots = ["Sonatina.Core", "Sonatina.Binding", "Sonatina.Sequent", "Sonatina.Analysis", "Sonatina.Analysis.Discover", "Sonatina.Resources", "Sonatina.Driver", "Sonatina.Dialects", "Sonatina.Checks"]
+roots = ["Sonatina.Core", "Sonatina.Binding", "Sonatina.Sequent", "Sonatina.Analysis", "Sonatina.Analysis.Discover", "Sonatina.Resources", "Sonatina.Driver", "Sonatina.Backend", "Sonatina.Bounce", "Sonatina.Dialects", "Sonatina.Checks"]
 
 [[lean_lib]]
 name = "Backend"
-roots = ["Backend.Evm", "Backend.Evm.Checks.EvmMachine", "Backend.Evm.Checks.Typed", "Backend.Evm.Checks.Dialects", "Backend.Evm.Checks.Spill", "Backend.Evm.Checks.Spill.State", "Backend.Evm.Checks.Calls", "Backend.Evm.Checks.Calls.Storage", "Backend.Evm.Checks.Calls.Depth"]
+roots = ["Backend.Reg", "Backend.Reg.Checks", "Backend.Checks.CrossTarget", "Backend.Evm", "Backend.Evm.Checks.EvmMachine", "Backend.Evm.Checks.Typed", "Backend.Evm.Checks.Dialects", "Backend.Evm.Checks.Spill", "Backend.Evm.Checks.Spill.State", "Backend.Evm.Checks.Calls", "Backend.Evm.Checks.Calls.Storage", "Backend.Evm.Checks.Calls.Depth"]
 
 [[lean_lib]]
 name = "SonatinaExamples"

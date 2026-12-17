@@ -1,4 +1,5 @@
 import Backend.Evm.Lower.Simulation
+import Sonatina.Backend.Program
 
 set_option autoImplicit false
 set_option genInjectivity false
@@ -44,6 +45,15 @@ structure StateProgram (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ
 variable {input : Input Γ} {d : Command L [A] Γ} {encode : Val V A → Bytes}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool}
 
+/-- Successful assembly fixes the emitted code of this verified program. -/
+def StateProgram.toProgram (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode)
+    (asm : assemble p.fragment = some code) :
+    Backend.Program.{u,p,e,0,r,err,q} evmMachine rt ops input.read encode d where
+  code := code
+  bound := p.gas
+  sound := @p.sound _ asm
+  abort := @p.abort _ asm
+
 theorem StateProgram.soundFree (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode)
     (asm : assemble p.fragment = some code) (cd : CallData) {sent z sent' w}
     (verify : Command.Verify ops rt.spec tot Q d (input.read cd) sent) (ha : d.isAcyclic)
@@ -51,9 +61,8 @@ theorem StateProgram.soundFree (p : StateProgram.{u,p,e,r,err,q} rt ops input d 
     (ref : rt.Refines sent cd w) :
     ∃ g w', Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g
       (.returned (encode (ExitVal.get z)) w'.storage w'.logs) ∧
-      rt.Refines sent' cd w' ∧ rt.Change sent sent' w w' := by
-  obtain ⟨path⟩ := (d.evalFree_rel rt.machine ops ha (input.read cd) sent _).mpr run
-  exact p.sound asm cd verify path ref
+      rt.Refines sent' cd w' ∧ rt.Change sent sent' w w' :=
+  (p.toProgram asm).soundFree cd verify ha run ref
 
 theorem StateProgram.framed [PRSA R] {Bad : E → Type b}
     (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode) (law : Framing rt Bad)
@@ -68,10 +77,9 @@ theorem StateProgram.framed [PRSA R] {Bad : E → Type b}
       (¬ rt.Allowed sent .log → w'.logs = w.logs) ∧
       Nonempty (d.eval (ElgotModel.rel rt.machine ops) (input.read cd) whole (.inr (z,whole'))) ∧
       Nonempty (PRSA.Sep sent' frame whole') := by
-  obtain ⟨g,dst,le,ends,ref',ch⟩ := p.sound asm cd verify run (law.restrict σ ref)
-  obtain ⟨t,sep,path⟩ := d.localEval law.locality ops (input.read cd) σ run
-  exact ⟨g,dst,t,le,ends,ref',law.rejoin σ sep ref ref' ch,
-    ends.frame.1,ends.frame.2,⟨path⟩,⟨sep⟩⟩
+  obtain ⟨g,dst,t,le,ends,fresh,joined,kept,path,sep⟩ :=
+    (p.toProgram asm).framed law cd σ w ref verify run
+  exact ⟨g,dst,t,le,ends,fresh,joined,kept.1,kept.2,path,sep⟩
 
 theorem StateProgram.framedAbort [PRSA R] {Bad : E → Type b}
     (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode) (law : Framing rt Bad)
@@ -82,9 +90,8 @@ theorem StateProgram.framedAbort [PRSA R] {Bad : E → Type b}
     (run : d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inl e))
     (clean : rt.Reverts e data) :
     ∃ g, Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g (.reverted data) ∧
-      Nonempty (d.eval (ElgotModel.rel rt.machine ops) (input.read cd) whole (.inl e)) := by
-  obtain ⟨g,le,ends⟩ := p.abort asm cd verify run clean (law.restrict σ ref)
-  exact ⟨g,le,ends,⟨d.localEval law.locality ops (input.read cd) σ run (law.revertsSafe e data clean)⟩⟩
+      Nonempty (d.eval (ElgotModel.rel rt.machine ops) (input.read cd) whole (.inl e)) :=
+  (p.toProgram asm).framedAbort law cd σ w ref verify run clean
 
 def close (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Command L [A] Γ)
     (rc : ReturnCode A) (x : Lowered rt ops (.last rc) d) :

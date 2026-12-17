@@ -25,27 +25,18 @@ def pureOps {B : Type u} (sig : Id → Ty B × Ty B) : PureOp (CallOp.sig sig) V
   fun op => nomatch op
 
 def runtimeWith (P : Ty L.Base → Ty L.Base → Type p') (rt : Runtime L R E) (T : CallTable (L := L) sig (@ops) rt.spec) :
-    Runtime ⟨L.Base,P,CallOp sig⟩ R E where
-  machine := T.machine rt.ev
-  spec := T.spec
-  ev := T.evidence rt.ev
-  Refines := rt.Refines
-  Change := rt.Change
-  Reverts := rt.Reverts
-  Allowed := rt.Allowed
-  allowedMono := rt.allowedMono
-  refl := rt.refl
-  trans := rt.trans
+    Runtime ⟨L.Base,P,CallOp sig⟩ R E :=
+  Backend.Runtime.ofCallsWith P rt T
 
 abbrev runtime (rt : Runtime L R E) (T : CallTable (L := L) sig (@ops) rt.spec) :
     Runtime (CallOp.sig sig) R E :=
-  runtimeWith (L := L) (CallOp.sig sig).Pure rt T
+  Backend.Runtime.ofCalls rt T
 
 def framing (rt : Runtime L R E) (T : CallTable (L := L) sig (@ops) rt.spec)
     [PRSA R] {Bad : E → Type b} (law : Framing rt Bad)
     (classify : ∀ e, Bad e ⊕ PLift (Bad e → False)) :
     Framing (runtime rt T) Bad :=
-  ⟨law.revertsSafe, T.localMachine rt.ev law.locality classify, law.restrict, law.rejoin⟩
+  Backend.Framing.ofCalls rt T law classify
 
 def twice {B : Type u} (a : B) (f : Id) :
     Command (CallOp.sig (types Id a)) [.base a] [.base a] :=

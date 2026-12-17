@@ -6,7 +6,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ## Scoreboard
 
-**Base** M6-4 B2 (`630615e`). The scoreboard includes the [M6-5 (post-630615e)](../architecture/verification.md#how-do-internal-calls-return).
+**Base** M6-5 (`4b2fa42`). [M6-6](../architecture/verification.md#what-must-a-backend-prove) exercises the shared backend contract on two targets. The audit counts are unchanged.
 
 | Severity | Total | Closed | Partial | Open / Planned / Deferred |
 |---|---:|---:|---:|---:|
@@ -133,4 +133,5 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | 2026-12-17 | `050dd9c` | M6-3 | Closed `P2-09`, `P2-28` and `P3-06`. [Bounded discovery](../../ROADMAP.md#3-test-the-sequentialization-hypothesis), guarded deletion and per-slot collapse. All 14 baseline streams match. |
 | 2026-12-17 | `c0309a1` | M6-4 B1 | [Core frame refinement](../../EvmBridge/Bridge.lean) through serialized code, exact gas and return or revert bytes. P2-05, P3-11 and P3-12 remain partial. |
 | 2026-12-17 | `630615e` | M6-4 B2 | Closed `P2-05` and `P3-12`. [Forward frame refinement](../../EvmBridge/Full.lean) covers the full emitted set. `P3-11` retains only backend cleanup. |
-| 2026-12-17 | M6-5 (post-630615e) | M6-5 | Closed `P1-10` and `P2-01` with typed internal calls, [shared subroutines](../../Backend/Evm/Lower/Calls.lean), [structured failures](../../Backend/Evm/Reject.lean) and unused-handler elimination. |
+| 2026-12-17 | `4b2fa42` | M6-5 | Closed `P1-10` and `P2-01` with typed internal calls, [shared subroutines](../../Backend/Evm/Lower/Calls.lean), [structured failures](../../Backend/Evm/Reject.lean) and unused-handler elimination. |
+| 2026-12-17 | M6-6 (post-4b2fa42) | M6-6 | [Shared execution and framing](../architecture/verification.md#what-must-a-backend-prove), [register control target](../../Backend/Reg.lean), [cross-target selection](../../Backend/Checks/CrossTarget.lean) and [Cancun adapter](../../EvmBridge/Target.lean). |

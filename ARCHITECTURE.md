@@ -98,7 +98,19 @@ A frontend must give source semantics, a representation of inputs and exits, and
 
 ### What can two targets share?
 
-A [`Driver.Target`](Sonatina/Driver.lean) supplies a source-indexed certificate type, a partial lowering, a partial emitter and a measurement function. [`Driver.Artifact`](Sonatina/Driver.lean) ties the emitted code and cached metrics to **the same successful lowering**. [`Driver.failedUnselectable`](Sonatina/Driver.lean) excludes failed emissions from every certified pool, regardless of cost. A [non-EVM check](Sonatina/Checks/Driver.lean) emits a natural number and ranks equivalent sums by operand count. [`Typed.Driver.Target.asTarget`](Backend/Evm/Driver.lean) uses a closed fragment, checked assembly and EVM measurements. Each backend still owes the behavioral meaning of its lowering certificate.
+[`Driver.Target`](Sonatina/Driver.lean) lowers, emits and measures. [`Driver.Artifact`](Sonatina/Driver.lean) ties the code and cached metrics to the same successful lowering. [`Driver.failedUnselectable`](Sonatina/Driver.lean) excludes failed artifacts from every certified pool. [`Backend.Compiler`](Sonatina/Backend/Compiler.lean) supplies the missing execution guarantee for each artifact, including its cost ceiling. Both [the EVM adapter](Backend/Evm/Driver.lean) and [the register compiler](Backend/Reg/Lower.lean) meet this contract.
+
+[`TargetMachine`](Sonatina/Backend/Machine.lean) describes confined execution from a target entry and the observations retained on return or abort. [`Backend.Runtime`](Sonatina/Backend/Machine.lean) relates a heterogeneous interpretation of the source sorts and resources to the target world. [`Backend.Program`](Sonatina/Backend/Program.lean) takes the input decoder and result encoder as parameters. The [verification contract](docs/architecture/verification.md#what-must-a-backend-prove) explains which evidence follows a rewrite to the selected code.
+
+| Target choice | [EVM](Backend/Evm/Lower/Interface.lean) | [Register machine](Backend/Reg/Machine.lean) |
+|---|---|---|
+| Inputs and values | Calldata and stack words | Register file with tagged values |
+| Internal return | Byte offset on the stack | Saved registers, destination and continuation |
+| Cost | Gas with an optional static ceiling | Steps of a structured block execution |
+| Normal observation | Bytes, storage and logs | Tagged value and storage |
+| Abort | Revert bytes | Natural-number code |
+
+The [cross-target check](Backend/Checks/CrossTarget.lean) shares one typed term and one list of certified edits. Stack occupancy, register allocation, program size and the decision to share code remain local to each target. The compiled [import checks](scripts/check_axioms.lean) separate the two target trees transitively. Only the independent comparison module needs both.
 
 ### How does a frontend combine operations?
 
@@ -113,7 +125,7 @@ A dialect supplies operation families over the frontend’s own base sorts. [`Si
 
 [`PureOp.sum`](Sonatina/Dialects/Compose.lean) combines pure interpretations. [`Sig.sumRequests`](Sonatina/Dialects/Compose.lean) moves the effect tag to the index of a container coproduct. [`Sig.sumMachine`](Sonatina/Dialects/Compose.lean), [`Sig.sumSpec`](Sonatina/Dialects/Compose.lean), [`Sig.sumEvidence`](Sonatina/Dialects/Compose.lean) and [`Sig.sumLocal`](Sonatina/Dialects/Compose.lean) use the same dispatch for [Aberlé’s shared runtime](docs/architecture/verification.md#how-do-providers-share-a-runtime). The runtime construction shares effect-symbol and contract universe levels across the two providers. The [syntax embeddings](Sonatina/Checks/Universes.lean) permit independent symbol levels.
 
-[`Lower.PureCompiler.sum`](Backend/Evm/Dialects/Compose.lean) combines primitive compilers. [`Lower.EffectCompiler.sum`](Backend/Evm/Dialects/Compose.lean) gives each compiler the [restriction](Backend/Evm/Dialects/Compose.lean) of the composite runtime to its requests. This keeps one world relation, access policy and definition of clean rollback. The [heterogeneous check](Sonatina/Checks/Dialects.lean) uses Boolean keys, natural-number words and bounded amounts. The current EVM [layout](Backend/Evm/Lower/Layout.lean) still represents every base slot by a word.
+[`Lower.PureCompiler.sum`](Backend/Evm/Dialects/Compose.lean) combines primitive compilers. [`Lower.EffectCompiler.sum`](Backend/Evm/Dialects/Compose.lean) gives each compiler the [`Runtime.restrict`](Sonatina/Backend/Machine.lean) projection of the composite runtime to its requests. This keeps one world relation, access policy and definition of clean rollback. The [heterogeneous check](Sonatina/Checks/Dialects.lean) uses Boolean keys, natural-number words and bounded amounts. The current EVM [layout](Backend/Evm/Lower/Layout.lean) still represents every base slot by a word.
 
 ### What does the EVM backend supply?
 

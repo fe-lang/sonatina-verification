@@ -8,29 +8,33 @@ universe u p e r err b q
 namespace Sonatina.Typed.Lower
 open Prelude Sonatina.Binding Sonatina.Sequent
 
-universe w z
+/-- One EVM frame starts at PC zero with no operand stack. Normal outcomes
+expose storage and logs, while the machine tracks memory during execution. -/
+abbrev evmMachine : Backend.TargetMachine where
+  Code := List Opcode
+  Env := CallData
+  World := World
+  Access := Access
+  Ret := Bytes
+  Abort := Bytes
+  Outcome := Outcome
+  returned data w := .returned data w.storage w.logs
+  aborted := .reverted
+  EndsIn cd code allowed w := Machine.EndsIn cd code allowed ⟨0, [], w⟩
+  endsIn_mono incl run := run.mono incl
+  Preserved P w w' :=
+    (∀ k, ¬ P (.sstore k) → w'.storage k = w.storage k) ∧ (¬ P .log → w'.logs = w.logs)
+  endsIn_frame run := run.frame
+
 variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
 
-structure Runtime (L : Sig) (R : Type r) (E : Type err) where
-  machine : Container.Machine (Eff L V) R E
-  spec : Container.DepPoly.{_,_,w,z} ((Eff L V).runtime R E)
-  ev : Container.Evidence spec machine
-  Refines : R → CallData → World → Prop
-  Change : R → R → World → World → Prop
-  Reverts : E → Bytes → Prop
-  Allowed : R → Access → Prop
-  allowedMono : ∀ {s t a b}, Change s t a b → ∀ q, Allowed t q → Allowed s q
-  refl : ∀ {s st}, Change s s st st
-  trans : ∀ {s t u a b c}, Change s t a b → Change t u b c → Change s u a c
+abbrev Runtime (L : Sig) (R : Type r) (E : Type err) :=
+  Backend.Runtime evmMachine L V R E
 
 variable {R : Type r} {E : Type err} {rt : Runtime L R E}
 
-structure Framing (rt : Runtime L R E) [PRSA R] (Bad : E → Type b) where
-  revertsSafe : ∀ e data, rt.Reverts e data → Bad e → False
-  locality : rt.machine.Local Bad
-  restrict : ∀ {s f t cd st}, PRSA.Sep s f t → rt.Refines t cd st → rt.Refines s cd st
-  rejoin : ∀ {s s' f t t' cd st st'}, PRSA.Sep s f t → PRSA.Sep s' f t' →
-    rt.Refines t cd st → rt.Refines s' cd st' → rt.Change s s' st st' → rt.Refines t' cd st'
+abbrev Framing (rt : Runtime L R E) [PRSA R] (Bad : E → Type b) :=
+  Backend.Framing rt Bad
 
 structure PureCode (ops : PureOp L V) (op : L.Pure A B) (h : Nat) where
   code : Closed (h + width A) (h + width B)

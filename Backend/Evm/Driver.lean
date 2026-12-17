@@ -1,6 +1,7 @@
 import Backend.Evm.Lower.Footprint
 import Backend.Evm.Typed
-import Sonatina.Driver
+import Sonatina.Backend.Compiler
+import Backend.Evm.Lower.Program
 
 /-! # Assembling and measuring typed EVM programs -/
 
@@ -109,3 +110,29 @@ theorem encodedBytes (a : Artifact T.asTarget) : (encode a.code).length = a.byte
   exact (assemble_length (f := T.fragment p) e).trans size
 
 end Sonatina.Driver.Artifact
+
+namespace Sonatina.Typed.Driver
+open Sequent Lower
+universe u p e r err q
+variable {L : Sig.{u,p,e}} {R : Type r} {E : Type err} {Γ : Ctx L.Base} {A : Ty L.Base}
+    (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (encode : Val V A → Bytes)
+    (lower : (d : Command L [A] Γ) → Checked (StateProgram.{u,p,e,r,err,q} rt ops input d encode))
+
+/-- Assemble the given lowering and retain its exact byte count, peak
+stack height and optional gas bound. -/
+def stateTarget : Target (Command L [A] Γ) (Option Nat) where
+  Lowered d := StateProgram.{u,p,e,r,err,q} rt ops input d encode
+  lower := lower
+  fragment p := p.fragment
+  gas p := p.gas
+
+/-- Selection keeps the actual assembly and its cached gas bound together. -/
+def compiler :
+    Backend.Compiler.{u,p,e,0,r,err,q} evmMachine rt ops input.read encode (Metrics (Option Nat)) where
+  target := (stateTarget rt ops input encode lower).asTarget
+  bound := Metrics.gas
+  certify a := by
+    obtain ⟨p,_,asm,_,_,gas⟩ := a.assembled
+    exact ⟨⟨p.toProgram asm,rfl,gas⟩⟩
+
+end Sonatina.Typed.Driver

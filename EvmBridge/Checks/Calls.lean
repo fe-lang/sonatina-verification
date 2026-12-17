@@ -1,4 +1,4 @@
-import EvmBridge.Full
+import EvmBridge.Target
 import Backend.Evm.Lower.Calls
 import Backend.Evm.Lower.Pure
 import Backend.Evm.Dialects.WordArith
@@ -41,10 +41,15 @@ theorem linkedCalls {T : Table} {answer : Nat} (p : Linked T)
          (Ξ σ σ₀ gas A I)) := by
   obtain ⟨out,path,post⟩ := proof.total (runtime (silent L) T).ev
   cases post.down
-  obtain ⟨g,dst,_,ends,_,same⟩ := p.sound asm cd (w := World.entry st) proof path True.intro
+  let program := p.toProgram asm
+  obtain ⟨g,dst,_,ends,_,same⟩ := program.sound cd (w := World.entry st) proof path True.intro
+  change Machine.EndsIn cd code (fun _ => False) ⟨0, [], World.entry st⟩ g
+    (.returned (beBytes 32 answer) dst.storage dst.logs) at ends
   rw [same.1, same.2] at ends
-  refine ⟨g,ends,endsIn_to_Ξ_full σ σ₀ gas A I size bytes env store ?_ ends⟩
-  exact ⟨fun _ h => False.elim h, fun h => False.elim h⟩
+  have perm : PermRel (fun _ => False) I := ⟨fun _ h => h.elim, fun h => h.elim⟩
+  exact ⟨g,ends,program.toOracle cancunBridge (cd := cd) (P := fun _ => False)
+    (w := World.entry st) (i := I) (state := ⟨σ,σ₀,gas,A⟩)
+    ⟨rfl,size,bytes,env,store,perm⟩ ends⟩
 
 private def inc (x : Nat) := wrap256 (1 + x)
 
