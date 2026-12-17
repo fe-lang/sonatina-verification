@@ -48,7 +48,7 @@ The exponent is the normalized input word. -/
 def expected (f : CallEnv.Fields Nat) : Option Nat :=
   if wrap256 f.calldatasize < 4 then none else
   if wrap256 (wrap256 (f.calldataload 0) / 2^224) = 0x442b7ffb then
-    if wrap256 f.calldatasize = 36 then
+    if (36 ≤ wrap256 f.calldatasize ∧ wrap256 f.calldatasize < 2^255 + 4) then
       if wrap256 f.callvalue = 0 then
         if wrap256 (f.calldataload 4) < 256 then some (2^wrap256 (f.calldataload 4)) else none
       else none
@@ -61,13 +61,13 @@ open Sonatina.Typed.Lower (callFields)
 followed by one big-endian exponent. -/
 theorem expectedABI (cd : CallData) (h : cd.size < wordMod) :
     expected (callFields cd) =
-      if cd.size = 36 ∧ readBE 4 cd.bytes = 0x442b7ffb ∧
+      if (36 ≤ cd.size ∧ cd.size < 2^255 + 4) ∧ readBE 4 cd.bytes = 0x442b7ffb ∧
           wrap256 cd.callvalue = 0 ∧ cd.word 4 < 256 then some (2^cd.word 4) else none := by
   unfold expected
   rw [ABI.size cd h, ABI.pick, ABI.arg, ABI.value]
-  by_cases ok : cd.size = 36 ∧ readBE 4 cd.bytes = 0x442b7ffb ∧
+  by_cases ok : (36 ≤ cd.size ∧ cd.size < 2^255 + 4) ∧ readBE 4 cd.bytes = 0x442b7ffb ∧
       wrap256 cd.callvalue = 0 ∧ cd.word 4 < 256
-  · have long : ¬ cd.size < 4 := ok.1.symm ▸ (by decide : ¬ 36 < 4)
+  · have long : ¬ cd.size < 4 := Nat.not_lt_of_ge (Nat.le_trans (by decide) ok.1.1)
     rw [if_pos ok, if_neg long, if_pos ok.2.1, if_pos ok.1, if_pos ok.2.2.1, if_pos ok.2.2.2]
   · rw [if_neg ok]
     by_cases short : cd.size < 4
@@ -75,7 +75,7 @@ theorem expectedABI (cd : CallData) (h : cd.size < wordMod) :
     rw [if_neg short]
     by_cases sel : readBE 4 cd.bytes = 0x442b7ffb
     · rw [if_pos sel]
-      by_cases len : cd.size = 36
+      by_cases len : 36 ≤ cd.size ∧ cd.size < 2^255 + 4
       · rw [if_pos len]
         by_cases paid : wrap256 cd.callvalue = 0
         · rw [if_pos paid]
@@ -124,9 +124,12 @@ private def matchSize : Command L [W] [W] :=
     (.muTilde (.cut (.prim .eq (.pair (.prim .div (.pair .var (.left .nil) (.const (.literal (2^224)))))
         (.left .nil) (.const (.literal 0x442b7ffb)))) (.left (.right .nil))
       (.caseSum bad (.right .nil) (.drop
-        (.cut (.prim .eq (.pair .var (.left .nil) (.const (.literal 36)))) (.left .nil)
-          (.caseSum bad .nil (.drop
-            (.perform (.inl .calldataload) (.const (.literal 4)) .nil (.muTilde paid)))))))))
+        (.cut (.prim .lt (.pair .var (.left .nil) (.const (.literal 36)))) (.both .nil)
+          (.caseSum (.drop
+            (.cut (.prim .lt (.pair .var (.left .nil) (.const (.literal (2^255+4))))) (.left .nil)
+              (.caseSum bad .nil (.drop
+                (.perform (.inl .calldataload) (.const (.literal 4)) .nil (.muTilde paid))))))
+            (.left .nil) bad))))))
 
 private def shape : Command L [W] [] :=
   .perform (.inl .calldatasize) .unit .nil (.muTilde
@@ -146,9 +149,11 @@ private def verifyBody (s : State) :
     (P := wrap256 (wrap256 (s.fields.calldataload 0) / 2^224) = 0x442b7ffb)
     (fun he => .drop ?_) (fun h => fail (if_neg h)))))
   rw [if_pos he]
-  refine .cut (checked (P := wrap256 s.fields.calldatasize = 36)
-    (fun he' => .drop ?_) (fun h => fail (if_neg h)))
-  rw [if_pos he']
+  refine .cut (checked (P := wrap256 s.fields.calldatasize < 36)
+    (fun h => fail (if_neg (fun ok => Nat.not_lt_of_ge ok.1 h))) (fun lo => .drop ?_))
+  refine .cut (checked (P := wrap256 s.fields.calldatasize < 2^255 + 4)
+    (fun hi => .drop ?_) (fun h => fail (if_neg (fun ok => h ok.2))))
+  rw [if_pos (And.intro (Nat.le_of_not_lt lo) hi)]
   refine readField (.muTilde (readField (.muTilde (.cut (checked (P := wrap256 s.fields.callvalue = 0)
     (fun hv => .drop ?_) (fun h => fail (if_neg h)))))))
   rw [if_pos hv]
@@ -194,7 +199,7 @@ instructions on either path. -/
 theorem runABI (cd : CallData) (w : World) (h : cd.size < wordMod) :
     ∃ g, Backend.Within artifact.val.metrics.gas g ∧
       Machine.EndsIn cd artifact.val.code (fun _ => False) ⟨0,[],w⟩ g
-        (outcome w (if cd.size = 36 ∧ readBE 4 cd.bytes = 0x442b7ffb ∧
+        (outcome w (if (36 ≤ cd.size ∧ cd.size < 2^255 + 4) ∧ readBE 4 cd.bytes = 0x442b7ffb ∧
           wrap256 cd.callvalue = 0 ∧ cd.word 4 < 256 then some (2^cd.word 4) else none)) := by
   rw [← expectedABI cd h]
   exact run cd w
@@ -214,7 +219,7 @@ theorem runPacked (cd : CallData) (w : World) (sel n : Nat)
   rw [pick, arg] at run
   by_cases ok : sel = 0x442b7ffb ∧ wrap256 cd.callvalue = 0 ∧ n < 256
   · rw [if_pos ok]
-    rw [if_pos (And.intro len ok)] at run
+    rw [if_pos (And.intro (show 36 ≤ cd.size ∧ cd.size < 2^255+4 by rw [len]; decide) ok)] at run
     exact run
   · rw [if_neg ok]
     rw [if_neg (fun x => ok x.2)] at run

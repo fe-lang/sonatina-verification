@@ -5,7 +5,7 @@ The [core design brief](CHARTER.md#core-design-brief) and [formation rules](docs
 ## Planned compiler milestones
 
 - **0.0.x** develops the IR and its implementation together. Each iteration should leave a reusable compiler operation, a statement of its laws and a client that can expose a wrong result. Use [verified rewrites](#1-compose-verified-ir-terms) to exercise the calculus. Use the requirements of future [frontend and backend clients](ARCHITECTURE.md#frontend-and-backend-interfaces) to test the design before stabilizing those APIs.
-- **0.1.0** covers the scalar Stele runtime through typed EVM bytecode. [M6-7a](#scalar-stele-runtime-m6-7a) elaborates named programs into the shared IR. M6-7b will isolate EquiVM in `SteleBridge`, ingest its unmodified Truth, Pow and Reuse declarations, compare runs with `Stele.Interp`, then prove `Stele.runtimeRefinement` via [Cancun refinement](docs/architecture/verification.md#which-encoded-programs-refine-a-cancun-frame). Report differential tests and sufficient-gas proofs separately.
+- **0.1.0** covers three [scalar Stele runtimes](#scalar-stele-runtime-m6-7a). The [source bridge](docs/architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) connects the unmodified EquiVM specifications to Cancun execution of the compiled bytecode. The proofs cover both permission modes and give sufficient frame gas for each program.
 
 ### After the scalar runtime
 
@@ -81,16 +81,20 @@ The [backend contract](docs/architecture/verification.md#what-must-a-backend-pro
 
 [`CrossTarget.scopedSource`](Backend/Checks/CrossTarget.lean) builds the shared expression in the two-target comparison with inferred supports. [`Builder.mergeFrame`](Sonatina/Checks/Frontend.lean) checks an asymmetric join with Boolean and numeric locals. [`Builder.captured`](Sonatina/Checks/Frontend.lean) checks a loop that captures its bound and carries only its counter.
 
-The [scalar dispatcher](docs/architecture/verification.md#what-does-stele-elaboration-establish) targets three local contract declarations. [`Stele.truth`](Frontend/Stele/Contracts.lean) tests Boolean return and nonpayability, [`Stele.pow`](Frontend/Stele/Contracts.lean) tests a bounded loop, and [`Stele.reuse`](Frontend/Stele/Contracts.lean) tests a checked arithmetic transition called from a storage update. The [source interpreter and refinement relation](CITATIONS.md#pinned-lean-dependencies) remain external to this checkpoint.
+The [scalar dispatcher](docs/architecture/verification.md#what-does-stele-elaboration-establish) targets a Boolean nonpayable return, a bounded exponentiation loop and two methods sharing checked arithmetic across a storage update. The [ingestion equations](SteleBridge/Ingest.lean) identify these inputs with the pinned declarations, including the computed selectors and Reuse storage layout.
 
-The [runtime sweep](SonatinaExamples/Checks/Stele.lean) measures local machine gas from fresh memory. The [independent byte interpreter](scripts/check_evm_bytes.py) checks 1,324 calls, including every valid exponent at 232 + 85 × n gas. Both Reuse rows refer to the same 224-byte dispatcher. The write charge uses the conservative 22,100 gas bound.
+The [runtime sweep](SonatinaExamples/Checks/Stele.lean) measures local machine gas from fresh memory. The [independent byte interpreter](scripts/check_evm_bytes.py) checks 1,332 calls, including every valid exponent at 254 + 85 × n gas. Both Reuse rows refer to one dispatcher. Its store is charged a conservative 22,100 gas.
 
 | Assembled result | Bytes | Peak words | Successful input and gas | Reverting input and gas |
 |---|---:|---:|---|---|
-| [`Truth.runABI`](SonatinaExamples/Stele/Truth.lean) | 99 | 4 | Zero value, 126 | Nonzero value, 113 |
-| [`Pow.runABI`](SonatinaExamples/Stele/Pow.lean) | 162 | 5 | Exponents 0, 5, 255 cost 232, 657, 21,907 | Exponent 256, 144 |
-| [`Reuse.readOnly`](SonatinaExamples/Stele/Execution.lean) | 224 | 5 | `f(7)`, 254 | `f(2^255)`, 171 |
-| [`Reuse.store`](SonatinaExamples/Stele/Execution.lean) | 224 | 5 | `g(7)`, 22,375 | `g(2^255)`, 202 |
+| [`Truth.runABI`](SonatinaExamples/Stele/Truth.lean) | 85 | 3 | Zero value, 103 | Nonzero value, 90 |
+| [`Pow.runABI`](SonatinaExamples/Stele/Pow.lean) | 206 | 5 | Exponents 0, 5, 255 cost 254, 679, 21,929 | Exponent 256, 166 |
+| [`Reuse.readOnly`](SonatinaExamples/Stele/Execution.lean) | 269 | 5 | `f(7)`, 276 | `f(2^255)`, 193 |
+| [`Reuse.store`](SonatinaExamples/Stele/Execution.lean) | 269 | 5 | `g(7)`, 22,397 | `g(2^255)`, 224 |
+
+### Pinned runtime refinement (M6-7b)
+
+[`Truth.refines`](SteleBridge/Truth.lean) and [`Pow.refines`](SteleBridge/Pow.lean) cover arbitrary accounts. [`Reuse.refines`](SteleBridge/Reuse.lean) assumes the executing account exists, including when a static execution reaches the store. The [observations and gas theorems](docs/architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) apply to every input with representable calldata size. The separate [interpreter comparison](scripts/stele_diff.lean) exercises 27 messages. Deployment and general refinement of arbitrary source declarations remain open.
 
 ## Checked in Lean
 

@@ -58,7 +58,7 @@ private theorem execute (a : Driver.Artifact compiler.target) (src : a.source = 
 
 def answer (cd : CallData) (w : World) : Outcome :=
   let v := 2 * cd.word 4 + 1
-  if cd.size = 36 ∧ wrap256 cd.callvalue = 0 ∧ v < wordMod then
+  if (36 ≤ cd.size ∧ cd.size < 2^255 + 4) ∧ wrap256 cd.callvalue = 0 ∧ v < wordMod then
     if readBE 4 cd.bytes = fId then .returned (beBytes 32 v) w.storage w.logs
     else if readBE 4 cd.bytes = gId then
       .returned [] (Machine.store w.storage 0 v) w.logs
@@ -88,8 +88,8 @@ theorem expectedABI (cd : CallData) (w : World) (h : cd.size < wordMod) :
   unfold expected valid answer
   dsimp only
   rw [he,len,inv]
-  by_cases size : cd.size = 36
-  · rw [if_neg (show ¬ cd.size < 4 from size.symm ▸ (by decide : ¬ 36 < 4)), if_pos size]
+  by_cases size : (36 ≤ cd.size ∧ cd.size < 2^255 + 4)
+  · rw [if_neg (show ¬ cd.size < 4 from Nat.not_lt_of_ge (Nat.le_trans (by decide) size.1)), if_pos size]
     by_cases val : wrap256 cd.callvalue = 0
     · rw [if_pos val]
       by_cases fits : 2 * cd.word 4 + 1 < wordMod
@@ -100,11 +100,11 @@ theorem expectedABI (cd : CallData) (w : World) (h : cd.size < wordMod) :
           by_cases g : readBE 4 cd.bytes = gId
           · rw [if_pos g,if_pos g,resume,if_neg f]; rfl
           · rw [if_neg g,if_neg g]; rfl
-      · rw [if_neg fits,if_neg (fun (ok : cd.size = 36 ∧ wrap256 cd.callvalue = 0 ∧ 2 * cd.word 4 + 1 < wordMod) => fits ok.2.2)]
+      · rw [if_neg fits,if_neg (fun (ok : (36 ≤ cd.size ∧ cd.size < 2^255 + 4) ∧ wrap256 cd.callvalue = 0 ∧ 2 * cd.word 4 + 1 < wordMod) => fits ok.2.2)]
         split <;> first | rfl | split <;> rfl
-    · rw [if_neg val,if_neg (fun (ok : cd.size = 36 ∧ wrap256 cd.callvalue = 0 ∧ 2 * cd.word 4 + 1 < wordMod) => val ok.2.1)]
+    · rw [if_neg val,if_neg (fun (ok : (36 ≤ cd.size ∧ cd.size < 2^255 + 4) ∧ wrap256 cd.callvalue = 0 ∧ 2 * cd.word 4 + 1 < wordMod) => val ok.2.1)]
       split <;> first | rfl | split <;> rfl
-  · rw [if_neg size,if_neg (fun (ok : cd.size = 36 ∧ wrap256 cd.callvalue = 0 ∧ 2 * cd.word 4 + 1 < wordMod) => size ok.1)]
+  · rw [if_neg size,if_neg (fun (ok : (36 ≤ cd.size ∧ cd.size < 2^255 + 4) ∧ wrap256 cd.callvalue = 0 ∧ 2 * cd.word 4 + 1 < wordMod) => size ok.1)]
     split <;> first | rfl | split <;> first | rfl | split <;> rfl
 
 /-- Both selectors execute one assembled dispatcher with one callee.
@@ -128,13 +128,13 @@ theorem readOnly (cd : CallData) (w : World) (h : cd.size < wordMod)
 
 /-- The forwarding entry returns no bytes and changes exactly the designated
 slot. The frame follows from confinement of every intermediate access. -/
-theorem store (cd : CallData) (w : World) (size : cd.size = 36)
+theorem store (cd : CallData) (w : World) (size : (36 ≤ cd.size ∧ cd.size < 2^255 + 4))
     (method : readBE 4 cd.bytes = gId) (free : wrap256 cd.callvalue = 0)
     (fits : 2 * cd.word 4 + 1 < wordMod) :
     ∃ gas st, Machine.EndsIn cd artifact.val.code (allowed cd) ⟨0,[],w⟩ gas
       (.returned [] st w.logs) ∧ st 0 = 2 * cd.word 4 + 1 ∧
       ∀ q, q ≠ 0 → st q = w.storage q := by
-  obtain ⟨g,done⟩ := runABI cd w (size.symm ▸ (by decide : 36 < wordMod))
+  obtain ⟨g,done⟩ := runABI cd w (Nat.lt_trans size.2 (by decide))
   have out : answer cd w =
       .returned [] (Machine.store w.storage 0 (2 * cd.word 4 + 1)) w.logs := by
     unfold answer

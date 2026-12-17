@@ -34,6 +34,10 @@ roots = ["PreludeTests.Prelude", "PreludeTests.Relation", "PreludeTests.Containe
 name = "EvmBridge"
 roots = ["EvmBridge", "EvmBridge.Checks"]
 
+[[lean_lib]]
+name = "SteleBridge"
+roots = ["SteleBridge", "SteleBridge.Checks"]
+
 [[require]]
 name = "evmlean"
 git = "https://github.com/lefterislazar/EVMLean.git"

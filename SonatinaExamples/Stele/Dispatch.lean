@@ -22,7 +22,7 @@ def resume (id : Nat) : Relational.Out State Unit Nat → Relational.Out State U
   | .inr (r,s) => if id = fId then .inr ((32,r),s) else .inr ((0,0),s.put 0 r)
 
 def valid (s : State) : Relational.Out State Unit (Nat × Nat) :=
-  if wrap256 s.fields.calldatasize = 36 then resume (sel s) (invokeF (s.fields.calldataload 4) s)
+  if 36 ≤ wrap256 s.fields.calldatasize ∧ wrap256 s.fields.calldatasize < 2^255+4 then resume (sel s) (invokeF (s.fields.calldataload 4) s)
   else .inl ()
 
 def expected (s : State) : Relational.Out State Unit (Nat × Nat) :=
@@ -84,9 +84,11 @@ def verify (s : State) (grant : sel s = gId → s.writes 0 = true) :
       | inl f => exact if_pos f
       | inr g => rw [if_pos g]; split <;> rfl
     rw [eq,valid]
-    refine .drop (.cut (branch (P := wrap256 s.fields.calldatasize = 36)
-      (fun len => .drop ?_) (fun h => stop ⟨if_neg h⟩)))
-    rw [if_pos len]
+    refine .drop (.cut (branch (P := wrap256 s.fields.calldatasize < 36)
+      (fun h => stop ⟨if_neg (fun ok => Nat.not_lt_of_ge ok.1 h)⟩) (fun lo => .drop ?_)))
+    refine .cut (branch (P := wrap256 s.fields.calldatasize < 2^255+4)
+      (fun hi => .drop ?_) (fun h => stop ⟨if_neg (fun ok => h ok.2)⟩))
+    rw [if_pos (And.intro (Nat.le_of_not_lt lo) hi)]
     refine read (.muTilde (.perform ⟨⟩ ?_ ?_))
     · intro e post
       have h : invokeF (s.fields.calldataload 4) s = .inl e := post.down

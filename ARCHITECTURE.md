@@ -104,7 +104,9 @@ A frontend must give source semantics, a representation of inputs and exits, and
 
 [`Frontend.ifThenElse`](Sonatina/Frontend.lean) routes each arm’s updated frame to one join. [`Frontend.whileLoop`](Sonatina/Frontend.lean) carries the mutable frame around the back edge and captures read-only locals. The caller chooses the frame type and dialect. [`Universes.scopedRequest`](Sonatina/Checks/Universes.lean) checks a pure conversion feeding an effect with independent sort, operation and value levels.
 
-[Stele](docs/architecture/verification.md#what-does-stele-elaboration-establish) chooses scalar representations and ABI rules in its own library. The [shared builders](Sonatina/Frontend.lean) depend only on the sequent language. Only a client such as [the cross-target check](Backend/Checks/CrossTarget.lean) chooses which backend will execute an elaborated command.
+[Stele](docs/architecture/verification.md#what-does-stele-elaboration-establish) chooses scalar representations and ABI rules in its own library. The [shared builders](Sonatina/Frontend.lean) depend only on the sequent language. A client such as [the cross-target check](Backend/Checks/CrossTarget.lean) chooses the backend.
+
+Two external libraries connect compiler results to the [pinned semantics](CITATIONS.md#pinned-lean-dependencies). [EvmBridge](EvmBridge.lean) relates target executions to Cancun frames. [SteleBridge](SteleBridge.lean) imports that result, the compiled [Stele examples](SonatinaExamples/Stele.lean) and EquiVM’s source declarations. It proves [runtime refinement](docs/architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) using the source big-step relation. Neither oracle enters the default build. The [checker](scripts/check_axioms.lean) replays the core first and each bridge in dependency order, rejecting cycles and unauthorized imports.
 
 ### What can two targets share?
 

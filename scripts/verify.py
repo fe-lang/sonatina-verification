@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Build external verification targets separately and omit them from native
 # probes. The checker derives replay partitions from its module policy.
-BRIDGES = ["EvmBridge"]
+BRIDGES = ["EvmBridge", "SteleBridge"]
 
 ARTIFACT_SUFFIXES = (
     ".olean.private.hash",
@@ -129,6 +129,8 @@ def check_lakefile() -> tuple[list[str], list[str]]:
         for bridge in BRIDGES:
             if bridge not in libs:
                 raise ValueError(f"missing verification target `{bridge}`")
+            if bridge in cfg.get("defaultTargets", []):
+                raise ValueError(f"external bridge `{bridge}` in `defaultTargets`")
         for name in libs:
             if name not in BRIDGES and name not in cfg.get("defaultTargets", []):
                 raise ValueError(f"missing `{name}` in `defaultTargets`")
@@ -703,6 +705,8 @@ def main() -> int:
     for mode, size in (("rank", 1000), ("rank", 10000), ("lower", 9000), ("lower", 15000)):
         if rc := run_step("stack", [*LEAN, "--run", "scripts/prototype_audit.lean", mode, str(size)]):
             return rc
+    if rc := run_step("stele-differential", [*LEAN, "--run", "scripts/stele_diff.lean"]):
+        return rc
     if rc := native_probe([lib for lib in libs if lib not in BRIDGES]):
         return rc
     print("VERIFICATION PASSED (kernel replay SKIPPED)." if args.skip_leanchecker else "ALL VERIFICATION GATES PASSED.")

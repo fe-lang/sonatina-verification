@@ -125,9 +125,9 @@ Lean checks [semantic substitution and principal cut reduction](docs/architectur
 
 The [prototype audit](docs/notes/prototype-audit.md) gives checked counterexamples and replay commands. The [acceptance criteria](ROADMAP.md#audit-acceptance-criteria) cover execution, resource ownership and the proof connecting an optimized command to the source.
 
-The [0.1.0 goal](ROADMAP.md#planned-compiler-milestones) is a Stele frontend using EquiVM as a source oracle and an EVM backend checked against EVMLean. Fe is a planned production frontend.
+The [0.1.0 runtime proofs](docs/architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) connect three EquiVM declarations to Cancun execution of Sonatina’s emitted bytes. [Truth](SteleBridge/Truth.lean) returns a Boolean, [Pow](SteleBridge/Pow.lean) loops over an unsigned exponent and [Reuse](SteleBridge/Reuse.lean) calls a shared procedure before updating storage. All three cover trailing calldata and static frames. Reuse assumes the executing account exists.
 
-Use `import Sonatina.Sequent` for the IR, `import Sonatina.Core` for general compiler operations and `import Backend.Evm` for the target model. Run `lake build EvmBridge` to check the [pinned Cancun semantics](CITATIONS.md#related-work-and-target-specifications) separately. Run `python3 scripts/verify.py` for the build including the bridge, axiom and import audits, single-pass kernel replay, bytecode sweeps and stack probes. See the [workspace guidelines](AGENTS.md) and [source and dependency references](CITATIONS.md).
+Use `import Sonatina.Sequent` for the IR, `import Sonatina.Core` for compiler operations and `import Backend.Evm` for the target model. The default build excludes both [external oracles](CITATIONS.md#pinned-lean-dependencies). Run `lake build SteleBridge` for the proofs and `lake env lean --run scripts/stele_diff.lean` for the separate interpreter comparison. The [full gate](scripts/verify.py) also checks imports, axioms, partitioned kernel replay, bytecode sweeps and stack depth. See the [workspace guidelines](AGENTS.md).
 
 ## Acknowledgments and LLM disclosure
 

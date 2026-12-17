@@ -387,7 +387,11 @@ private def dispatch {A : Sonatina.Sequent.Ty Unit}
     let size : P [W,W] := var (.there .here)
     let selector := prim (L := L) .div (pair (var .here) (lit (2^224)))
     let dec ← arm t
-    let yes := enforce (prim .eq (pair size (lit (4 + 32 * t.params.length)))) dec
+    -- The modern decoder compares the argument length as a signed
+    -- word. Trailing data is valid, a negative argument length is not.
+    let yes := if t.params.isEmpty then dec else
+      branch (prim .lt (pair size (lit (4 + 32 * t.params.length)))) fail
+        (enforce (prim .lt (pair size (lit (2^255 + 4)))) dec)
     return branch (prim .eq (pair selector (lit t.selector))) yes (← dispatch arm ts)
 
 private def runtime {A : Sonatina.Sequent.Ty Unit} (c : ContractDecl)
@@ -503,11 +507,13 @@ private def sharedDispatcher (x : Param) (arms : List Forward) :
         (prim .lt (pair (var .here) (liftP (lit 2)))) invoke
     | .address => require (.inl (.inr (.inr .revert)))
         (prim .lt (pair (var .here) (liftP (lit (2^160))))) invoke
-  let exactSize : TCmd Lc [Pair] [W,W] :=
-    require (.inl (.inr (.inr .revert)))
-      (prim .eq (pair (var (.there .here)) (liftP (lit 36))))
-      (call (.inl (.inl .calldataload)) (liftP (lit 4)) arg)
-  let dispatch := join (liftC (known arms)) (drop exactSize)
+  let size : TProd Lc W [W,W] := var (.there .here)
+  let decode : TCmd Lc [Pair] [W,W] :=
+    branch (prim .lt (pair size (liftP (lit 36)))) (liftC fail)
+      (require (.inl (.inr (.inr .revert)))
+        (prim .lt (pair size (liftP (lit (2^255 + 4)))))
+        (call (.inl (.inl .calldataload)) (liftP (lit 4)) arg))
+  let dispatch := join (liftC (known arms)) (drop decode)
   let sel : TCmd Lc [Pair] [W,W] :=
     letBind (prim .div (pair (var .here) (liftP (lit (2^224)))))
       (Sonatina.Frontend.rename (.keep (.skip (.keep .nil))) dispatch)

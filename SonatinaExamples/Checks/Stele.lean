@@ -68,21 +68,23 @@ def sweep : Bool :=
   let g := beBytes 4 Reuse.gId
   let word := beBytes 32
   let out := fun n => some (word n)
-  mixed && (encode t.code).length == 99 && t.metrics.peak == 4 && t.metrics.gas == some 126 &&
-  (encode p.code).length == 162 && p.metrics.peak == 5 &&
-  (encode r.code).length == 224 && r.metrics.peak == 5 && shared r.code &&
-  sample t.code sel 126 (out 1) && sample t.code sel 113 none (value := 1) &&
-  sample t.code (sel ++ [0]) 89 none && sample t.code (beBytes 4 123) 68 none &&
-  [0,1,5,10,255].all (fun n => sample p.code (pow ++ word n) (232 + 85*n) (out (2^n))) &&
-  sample p.code (pow ++ word 256) 144 none &&
-  sample p.code (pow ++ word 2) 121 none (value := 1) &&
-  sample p.code pow 89 none && sample p.code (beBytes 4 123 ++ word 2) 68 none &&
+  mixed && (encode t.code).length == 85 && t.metrics.peak == 3 && t.metrics.gas == some 103 &&
+  (encode p.code).length == 206 && p.metrics.peak == 5 &&
+  (encode r.code).length == 269 && r.metrics.peak == 5 && shared r.code &&
+  sample t.code sel 103 (out 1) && sample t.code sel 90 none (value := 1) &&
+  sample t.code (sel ++ [0]) 103 (out 1) && sample t.code (beBytes 4 123) 66 none &&
+  [0,1,5,10,255].all (fun n => sample p.code (pow ++ word n) (254 + 85*n) (out (2^n))) &&
+  sample p.code (pow ++ word 256) 166 none &&
+  sample p.code (pow ++ word 2) 143 none (value := 1) &&
+  sample p.code pow 92 none && sample p.code (beBytes 4 123 ++ word 2) 68 none &&
   [7,2^255 - 1].all (fun v =>
-    sample r.code (f ++ word v) 254 (out (2*v+1)) &&
-    sample r.code (g ++ word v) 22375 (some []) (2*v+1)) &&
-  sample r.code (f ++ word (2^255)) 171 none && sample r.code (g ++ word (2^255)) 202 none &&
-  sample r.code (g ++ word 7) 179 none (value := 1) &&
+    sample r.code (f ++ word v) 276 (out (2*v+1)) &&
+    sample r.code (g ++ word v) 22397 (some []) (2*v+1)) &&
+  sample r.code (f ++ word (2^255)) 193 none && sample r.code (g ++ word (2^255)) 224 none &&
+  sample r.code (g ++ word 7) 201 none (value := 1) &&
   sample r.code f 100 none && sample r.code (beBytes 4 123 ++ word 7) 91 none &&
-  [t.code,p.code,r.code].all (fun code => sample code [0,0,0] 31 none)
+  sample p.code (pow ++ word 5 ++ [99]) 679 (out 32) &&
+  sample r.code (g ++ word 7 ++ [0]) 22397 (some []) 15 &&
+  sample t.code [0,0,0] 29 none && [p.code,r.code].all (fun code => sample code [0,0,0] 31 none)
 
 end SonatinaExamples.Checks.Stele

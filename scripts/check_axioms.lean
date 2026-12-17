@@ -7,7 +7,7 @@ import LeanChecker.Replay
 Inspects compiled `.olean` environments directly via memoized transitive axiom collection
 (self-checked against `Lean.collectAxioms`), banned primitive checks (`sorryAx`, `ofReduce*`,
 `trustCompiler`, `axiom`, `@[implemented_by]`, `@[extern]`, `@[csimp]`, `unsafe`, `opaque`,
-and non-`EvmBridge` `noncomputable`), `Prelude` self-sufficiency, test/check import isolation,
+and `noncomputable` outside bridges), `Prelude` self-sufficiency, test/check import isolation,
 workspace coverage, partitioned kernel replay, and semantic verification of
 ``[`Symbol`](Path/To/Module.lean)`` references in tracked Markdown files.
 
@@ -59,7 +59,20 @@ private def policy (m : Name) : Option Policy :=
   | `EvmBridge => some {
       imports := [`Prelude, `Sonatina, `Backend, `Frontend, `EvmBridge]
       propAxioms := ``Classical.choice :: constructive, bridge := true, oracleImports := [`Ethereum, `Mathlib] }
+  | `SteleBridge => some {
+      imports := [`Prelude, `Sonatina, `Backend, `Frontend, `SonatinaExamples, `EvmBridge, `SteleBridge]
+      propAxioms := ``Classical.choice :: constructive, bridge := true
+      oracleImports := [`Stele, `ABI, `EVM, `Ethereum, `Mathlib, `Examples] }
   | _ => none
+
+/-- A package may need other toolchain modules transitively. Direct package
+imports and all references to the oracles themselves must be authorized.
+Only the source declarations of the three external examples are admitted. -/
+private def Policy.external (rule : Policy) (m : Name) (direct : Bool) : Bool :=
+  let root := m.getRoot
+  let oracle := [`Stele, `ABI, `EVM, `Examples, `Ethereum, `Mathlib].contains root
+  root == `Init || (rule.bridge && ((!direct && !oracle) || rule.oracleImports.contains root) &&
+    (root != `Examples || [`Examples.Truth.Spec, `Examples.Pow.Spec, `Examples.Reuse.Spec].contains m))
 
 def isPropSort : Expr → Bool
   | .sort .zero => true
@@ -202,7 +215,7 @@ def checkImportWalls (built : NameSet) (graph : Imports) : Array String := Id.ru
     for m in deps do
       let root := m.getRoot
       if !built.contains m then
-        if root == `Init || rule.bridge then continue
+        if rule.external m ((graph[modName]?.getD #[]).contains m) then continue
         unless reported.contains root do
           failures := failures.push s!"[IMPORT WALL] {modName} reaches external module `{m}` ({root})"
           reported := reported.insert root
@@ -785,7 +798,14 @@ private def partitions (built : NameSet) : IO (Array Partition) := do
     if isBridge m then roots := roots.insert m.getRoot
     else core := core.insert m
   let mut parts : Array Partition := #[⟨none, core⟩]
-  for root in roots.toList.mergeSort Name.lt do
+  -- Stable Kahn order on the bridge policies. A row includes its own
+  -- namespace for internal imports, which are replayed together.
+  let mut pending := roots.toList.mergeSort Name.lt
+  for _ in [:pending.length] do
+    let some root := pending.find? (fun b => (policy b).any fun rule =>
+      rule.imports.all fun dep => dep == b || !pending.contains dep)
+      | throw <| IO.userError s!"cycle in bridge replay dependencies: {pending}"
+    pending := pending.erase root
     if root == `core then throw <| IO.userError "reserved replay partition name: core"
     parts := parts.push ⟨some root, built.filter (·.getRoot == root)⟩
   let mut seen : NameSet := {}
@@ -834,11 +854,13 @@ A bridge can use checked core modules and its oracle's dependencies. -/
 private def checkBase (lib : System.FilePath) (built : NameSet) (p : Partition)
     (m : Name) (direct : Bool) : IO Unit := do
   if isBridge m then
-    throw <| IO.userError s!"{p.label} replay base contains bridge module: {m}"
+    unless built.contains m && p.bridge.any (fun b =>
+        m.getRoot != b && (policy b).any (·.imports.contains m.getRoot)) do
+      throw <| IO.userError s!"{p.label} replay base contains forbidden bridge module: {m}"
   checkInit lib m
   if let some root := p.bridge then
-    if direct && !built.contains m && m.getRoot != `Init then
-      unless (policy root).any (·.oracleImports.contains m.getRoot) do
+    if !built.contains m then
+      unless (policy root).any (·.external m direct) do
         throw <| IO.userError s!"{root} replay forbids external import {m}"
   else if built.contains m || m.getRoot != `Init then
     throw <| IO.userError s!"core replay requires a toolchain Init base, found {m}"
