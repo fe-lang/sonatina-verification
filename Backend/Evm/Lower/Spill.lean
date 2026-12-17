@@ -44,7 +44,9 @@ mutual
       (Take.{u,p,e,r,err,q} rt ops ex n pl k → Search α) → Search α
     | _, _, _, ex, n, _, .covar i, adj, done =>
       resume path .stackReach (fun x => done ⟨n,x.block,by
-        intro ρ a sent Q tot _ cd out st data path ref _ _ _ t code pc stop placed hits next
+        intro ρ a sent Q tot _
+        refine ⟨?_,fun timeout => by cases timeout⟩
+        intro cd out st data path ref _ _ _ t code pc stop placed hits next
         cases path.down.down
         have run := x.sound [] rfl a cd t st (rt.Allowed sent) placed hits next
         rw [nilR] at run
@@ -109,9 +111,13 @@ end
 private def resident {pl : Slots Γ} {d : Command L D Γ} (x : Cmd rt ops ex n pl d) :
     Mixed rt ops ex n 0 (Slots.place pl) d :=
   ⟨x.slots,x.block,by
-    intro ρ sent Q tot v s hs cd out st data run ref ok held
+    intro ρ sent Q tot v s hs
     cases List.length_eq_zero_iff.mp hs
-    exact x.sound _ v run ref ok held.slots⟩
+    refine ⟨?_,?_⟩
+    · intro cd out st data run ref ok held
+      exact (x.sound _ v).run run ref ok held.slots
+    · intro cd st k timeout ref held
+      exact (x.sound _ v).progress timeout ref held.slots⟩
 
 private def close {d : Command L [A] Γ} (safe : SpillSafe rt 64)
     (input : Input Γ) (rc : ReturnCode A)
@@ -144,20 +150,32 @@ private def close {d : Command L [A] Γ} (safe : SpillSafe rt 64)
           entry.sound cd (rt.Allowed sent) w (input.read cd) (StackRanged.nil.reachesIn enter)
         obtain ⟨_,le,spill⟩ := write saveAt
         obtain ⟨ref',ch⟩ := safe.preserve ref st logs (fun a ha => pr a (.inl ha))
-        obtain ⟨dst,change,keep,done⟩ := sound _ v hs path ref' clean held
+        obtain ⟨dst,change,keep,done⟩ := (sound _ v hs).run path ref' clean held
           ((StackRanged.nil.reachesIn enter).reachesIn spill)
           (a := fun _ => (0,0)) bodyAt True.intro (fun h => False.elim (h rfl))
         exact ⟨dst,changes.trans ch change,
           ((Keeps.save pr).widen (Nat.le_refl _) (maxL _ _)).trans
             (keep.widen (Nat.zero_le _) (maxR _ _)),
           Finishes.prepend (enter.mono fun _ h => h.elim) (Finishes.step spill le done)⟩
-      refine some ⟨maxNat entry.slots slots, f, cap, maxNat entry.slots slots, ?_, ?_⟩
+      refine some ⟨maxNat entry.slots slots, f, cap, maxNat entry.slots slots, ?_, ?_, ?_⟩
       · intro code asm cd sent z sent' w Q tot v path ref
         obtain ⟨dst,ch,kept,g,le,ends⟩ := start asm cd (data := []) v path ref True.intro
         exact ⟨g,dst,le,ends,ch.1,ch.2,kept.high⟩
       · intro code asm cd sent e data w Q tot v path clean ref
         obtain ⟨_,_,_,done⟩ := start asm cd (data := data) v path ref clean
         exact done
+      · intro code asm cd sent w Q tot v ref k timeout
+        obtain ⟨_,load,rest⟩ := Placed.before (assemble_placed asm)
+        obtain ⟨_,saveAt,bodyAt⟩ := Placed.before rest
+        have enter := input.sound cd w load
+        obtain ⟨u,s,hs,write,held,pr,st,logs⟩ :=
+          entry.sound cd (rt.Allowed sent) w (input.read cd) (StackRanged.nil.reachesIn enter)
+        obtain ⟨_,le,spill⟩ := write saveAt
+        obtain ⟨ref',ch⟩ := safe.preserve ref st logs (fun a ha => pr a (.inl ha))
+        exact Spends.before (enter.mono fun _ no => no.elim) (Spends.before spill <|
+          ((sound _ v hs).progress timeout ref' held ((StackRanged.nil.reachesIn enter).reachesIn spill)
+            (a := fun _ => (0,0)) bodyAt True.intro (fun h => False.elim (h rfl))).mono
+            (rt.allowedMono ch))
 
 def lower (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler (rt.protect 64))
     (safe : SpillSafe rt 64) (limit : Nat) (w : Fin 32) (input : Input Γ)
@@ -220,7 +238,7 @@ def compileSpillingExcept (compiler : PureCompiler (L := L) ops) (effects : Effe
   return ⟨p.fragment,p.gas,slots,by
     intro code asm cd sent z sent' w Q tot v path ref
     obtain ⟨g,dst,le,ends,valid,ch,_⟩ := p.sound asm cd v path ref
-    exact ⟨g,dst,le,ends,valid,ch⟩,p.abort⟩
+    exact ⟨g,dst,le,ends,valid,ch⟩,p.abort,p.progress⟩
 
 def compileSpilling (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler (rt.protect 64))
     (safe : SpillSafe rt 64) (stackLimit : Nat) (w : Fin 32) (input : Input Γ)

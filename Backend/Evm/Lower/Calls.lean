@@ -87,9 +87,9 @@ def finishRoutine (rt : Runtime L R E) (T : CallTable (L := L) sig (@ops) rt.spe
       change T.machine (L := L) (P := (CallOp.sig sig).Pure) rt.ev (⟨.call f,x⟩,sent) = out at eq
       rw [eq] at path
       have sim := @sound (ret :: suffix) (congrArg Nat.succ len) (x,⟨⟩) sent _ true (T.verify f x sent)
-      change Implements _ _ _ _ ((enc (sig f).1 x ++ []) ++ _) _ _ at sim
+      change Implements _ _ _ _ ((enc (sig f).1 x ++ []) ++ _) _ _ _ _ _ at sim
       rw [nilR] at sim
-      obtain ⟨dst,change,done⟩ := sim (data := data) path ref (by cases out <;> exact clean)
+      obtain ⟨dst,change,done⟩ := sim.run (data := data) path ref (by cases out <;> exact clean)
       refine ⟨dst,by cases out <;> exact change,?_⟩
       have res := done (fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl))
       cases out <;> exact res.weaken (fun _ => True.intro)
@@ -181,12 +181,16 @@ structure Object (n : Nat) (I : List Nat)
   needs : List Opcode → Addresses I → Prop
   sound : ∀ {code pc stop i}, Placed body code pc stop i → needs code i → spec code pc
 
-def Executes (rt : Runtime L R E) (rc : ReturnCode Z) (code : List Opcode) (pc : Nat)
-    (s : List Nat) (sent : R) (f : Relational.Comp R E (ExitVal V [Z])) : Prop :=
-  ∀ {cd out st data}, f sent out → rt.Refines sent cd st → good rt data out →
+structure Executes (rt : Runtime L R E) (rc : ReturnCode Z) (code : List Opcode) (pc : Nat)
+    (s : List Nat) (sent : R) (f : Relational.Comp R E (ExitVal V [Z]))
+    (fuel : Fuel.Run R E (ExitVal V [Z])) (depth : Nat) : Prop where
+  run : ∀ {cd out st data}, f sent out → rt.Refines sent cd st → good rt data out →
     ∃ dst, changes rt cd sent st dst out ∧
       Finishes cd code (rt.Allowed sent) ⟨pc,s,st⟩ none
         (result (.last rc) [] (fun _ => (0,0)) data out) dst
+
+  progress : ∀ {cd st k}, fuel sent (k + depth) = none → rt.Refines sent cd st →
+    Spends cd code (rt.Allowed sent) ⟨pc,s,st⟩ k
 
 abbrev Main (rt : Runtime L R E) (ops : PureOp L V) (rc : ReturnCode Z)
     (d : Command L [Z] Γ) (I : List Nat) :=
@@ -194,6 +198,7 @@ abbrev Main (rt : Runtime L R E) (ops : PureOp L V) (rc : ReturnCode Z)
     ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V [Z]) → Type q} {tot : Bool},
       Command.Verify ops rt.spec tot Q d ρ sent →
       Executes rt rc code pc (stack ρ) sent (d.eval (ElgotModel.rel rt.machine ops) ρ)
+        (d.eval (ElgotModel.fuel rt.machine ops) ρ) (loopDepth d)
 
 abbrev Tail (rt : Runtime L R E) (ops : PureOp L V) (rc : ReturnCode Z)
     (k : Consumer L B [Z] Δ) (I : List Nat) :=
@@ -201,6 +206,7 @@ abbrev Tail (rt : Runtime L R E) (ops : PureOp L V) (rc : ReturnCode Z)
     ∀ (ρ : Env V Δ) (x : Val V B) {sent} {Q : Relational.Out R E (ExitVal V [Z]) → Type q} {tot : Bool},
       Consumer.Verify ops rt.spec tot Q k ρ x sent →
       Executes rt rc code pc (enc B x ++ stack ρ) sent (k.eval (ElgotModel.rel rt.machine ops) ρ x)
+        (k.eval (ElgotModel.fuel rt.machine ops) ρ x) (bodyDepth k)
 
 variable {d : Command L [Z] Γ}
 
@@ -226,10 +232,13 @@ def tail (l : Taken rt ops (.last rc) k) : Checked {x : Tail rt ops rc k [] // �
     | some => exact .error ⟨[],.exitHeightMismatch⟩
     | none =>
       refine .ok ⟨⟨body,fun _ _ => True,?_⟩,fun _ => True.intro⟩
-      intro code pc stop i p _ ρ x sent Q tot v cd out st data path ref clean
+      intro code pc stop i p _ ρ x sent Q tot v
       have sim := @sound [] rfl ρ x sent Q tot v
       rw [nilR] at sim
-      obtain ⟨dst,ch,done⟩ := sim path ref clean
+      refine ⟨?_,fun timeout ref => sim.progress timeout ref (a := fun _ => (0,0)) p
+        True.intro (fun h => False.elim (h rfl))⟩
+      intro cd out st data path ref clean
+      obtain ⟨dst,ch,done⟩ := sim.run path ref clean
       exact ⟨dst,ch,(done (fun _ => (0,0)) p True.intro
         (fun ne => False.elim (ne rfl))).weaken (fun _ => True.intro)⟩
 
@@ -248,34 +257,49 @@ def invoke {p : Producer L A Γ} {c : Cover Γ Δ Θ}
   body := (site w base (ctxWidth Δ) arg.code).seq (.parallel .nil wiring) next.body
   needs code i := Offers base code (wiring.split i).1.1 ∧ next.needs code (wiring.split i).2
   sound := by
-    rintro code pc stop i placed ⟨⟨entry,dest,hit,mark,callee⟩,req⟩ ρ sent Q tot v cd out st data run ref ok
+    rintro code pc stop i placed ⟨⟨entry,dest,hit,mark,callee⟩,req⟩ ρ sent Q tot v
     obtain ⟨m,first,last⟩ := placed.parallel
     cases v with
     | perform pre _ further =>
       let x := p.evalVal V ops (c.split ρ).1
       let suffix := stack (c.split ρ).2
-      have ev (ret : Nat) : Runs arg.code cd (ret :: stack ρ) (enc A x ++ ret :: suffix) arg.gas := by
+      have ev {cd : CallData} (ret : Nat) : Runs arg.code cd (ret :: stack ρ) (enc A x ++ ret :: suffix) arg.gas := by
         have h := @arg.sound cd [] rfl (ret,ρ)
         rw [nilR,nilR] at h
         exact @h
-      have call := runSite fits first hit mark callee (stack_length ρ)
-        (stack_length (c.split ρ).2) (x := x) ev (sent := sent) (data := data) rfl ref
-      change Relational.resume (k.eval (ElgotModel.rel rt.machine ops) (c.split ρ).2)
-        (rt.machine (⟨op,x⟩,sent)) out at run
-      have post := rt.ev (⟨op,x⟩,sent) pre
-      cases eq : rt.machine (⟨op,x⟩,sent) with
-      | inl e =>
-        rw [eq] at run call
-        cases run.down.down
-        exact call ok
-      | inr pair =>
-        rcases pair with ⟨y,t⟩
-        rw [eq] at run call post
-        obtain ⟨w',⟨valid,change⟩,_,_,go⟩ := call True.intro
-        obtain ⟨dst,changed,done⟩ :=
-          next.sound last req _ y (further y t post) run valid ok
-        exact ⟨dst,changes.trans change changed,Finishes.prepend (b := none) go
-          (done.mono (rt.allowedMono change))⟩
+      refine ⟨?_,?_⟩
+      · intro cd out st data run ref ok
+        have call := runSite fits first hit mark callee (stack_length ρ)
+          (stack_length (c.split ρ).2) (x := x) (ev (cd := cd)) (sent := sent) (data := data) rfl ref
+        change Relational.resume (k.eval (ElgotModel.rel rt.machine ops) (c.split ρ).2)
+          (rt.machine (⟨op,x⟩,sent)) out at run
+        have post := rt.ev (⟨op,x⟩,sent) pre
+        cases eq : rt.machine (⟨op,x⟩,sent) with
+        | inl e =>
+          rw [eq] at run call
+          cases run.down.down
+          exact call ok
+        | inr pair =>
+          rcases pair with ⟨y,t⟩
+          rw [eq] at run call post
+          obtain ⟨w',⟨valid,change⟩,_,_,go⟩ := call True.intro
+          obtain ⟨dst,changed,done⟩ :=
+            (next.sound last req _ y (further y t post)).run run valid ok
+          exact ⟨dst,changes.trans change changed,Finishes.prepend (b := none) go
+            (done.mono (rt.allowedMono change))⟩
+      · intro cd st k' timeout ref
+        change Fuel.resume (k.eval (ElgotModel.fuel rt.machine ops) (c.split ρ).2)
+          (rt.machine (⟨op,x⟩,sent)) _ = none at timeout
+        have post := rt.ev (⟨op,x⟩,sent) pre
+        cases eq : rt.machine (⟨op,x⟩,sent) with
+        | inl e => rw [eq] at timeout; contradiction
+        | inr pair =>
+          rcases pair with ⟨y,t⟩
+          rw [eq] at timeout post
+          obtain ⟨_,⟨valid,change⟩,_,_,go⟩ := runSite fits first hit mark callee (stack_length ρ)
+            (stack_length (c.split ρ).2) (x := x) (ev (cd := cd)) (data := []) eq ref True.intro
+          exact Spends.before go (((next.sound last req _ y (further y t post)).progress timeout valid).mono
+            (rt.allowedMono change))
 
 /-- Append one shared body, discharging one import. The remaining
 requirements can be discharged by further applications of this rule. -/
@@ -301,13 +325,19 @@ def link (main : Main.{u,p,e,r,err,q} rt ops rc d [])
   sound := by
     intro code asm cd sent z sent' w _ _ v path ref
     obtain ⟨_,loader,sites⟩ := (assemble_placed asm).before
-    obtain ⟨dst,ch,_,_,go⟩ := main.sound sites (closed code) _ v (data := []) path ref True.intro
+    obtain ⟨dst,ch,_,_,go⟩ := (main.sound sites (closed code) _ v).run (data := []) path ref True.intro
     exact ⟨_,dst,True.intro,((input.sound cd w loader).mono (fun _ no => no.elim)).ends go,ch⟩
   abort := by
     intro code asm cd sent e data w _ _ v path clean ref
     obtain ⟨_,loader,sites⟩ := (assemble_placed asm).before
-    obtain ⟨_,_,_,_,halt⟩ := main.sound sites (closed code) _ v (data := data) path ref clean
+    obtain ⟨_,_,_,_,halt⟩ := (main.sound sites (closed code) _ v).run (data := data) path ref clean
     exact ⟨_,True.intro,((input.sound cd w loader).mono (fun _ no => no.elim)).ends halt⟩
+
+  progress := by
+    intro code asm cd sent w _ _ v ref k timeout
+    obtain ⟨_,loader,sites⟩ := (assemble_placed asm).before
+    exact Spends.before ((input.sound cd w loader).mono (fun _ no => no.elim))
+      ((main.sound sites (closed code) _ v).progress timeout ref)
 
 /-- Compile an actual call operand with the same producer traversal used
 by ordinary requests. The import cover chooses a new or shared entry. -/

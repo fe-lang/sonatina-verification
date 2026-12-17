@@ -14,7 +14,7 @@ open Sonatina Stele EvmBridge Ethereum
 open SonatinaExamples.Stele.Reuse (artifact runABI allowed answer fId gId)
 open _root_.Reuse (cContract fTransition gTransition)
 
-def ownerPresent : StorageWF := fun σ I => ∃ acc, σ.get? I.codeOwner = some acc
+abbrev ownerPresent := SteleBridge.ownerPresent
 
 private abbrev seed := World.entry (fun _ => wordMod)
 

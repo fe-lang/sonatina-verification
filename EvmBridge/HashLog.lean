@@ -103,11 +103,15 @@ private theorem pushed {owner : AccountAddress} {init : LogSeries}
   unfold LogsRel at *
   simp [lr]
 
-theorem log_sim {n : Fin 5} {init : LogSeries} (a : AtStep cd code m s (.log n) t)
+theorem log_sim_debit {n : Fin 5} {init : LogSeries} (a : AtStep cd code m s (.log n) t)
     (perm : s.executionEnv.perm = true)
     (sr : StorageRel s.executionEnv.codeOwner m.world.storage s.accountMap)
     (lr : LogsRel s.executionEnv.codeOwner init m.world.logs s.substate) :
-    WorldSim init code s ((Opcode.log n).gasBound m.world.activeWords m.stack) t := by
+    WorldSim init code s ((Opcode.log n).gasBound m.world.activeWords m.stack) t ∧
+    ∀ next, Xstep (D_J s.executionEnv.code 0) s = .ok (next, none) →
+      next.accountMap = s.accountMap ∧
+      next.machineState.gasAvailable.toNat + (Opcode.log n).gasBound m.world.activeWords m.stack =
+        s.machineState.gasAvailable.toNat := by
   have he := a.exec
   rw [Machine.exec] at he
   split at he <;> try contradiction
@@ -134,14 +138,27 @@ theorem log_sim {n : Fin 5} {init : LogSeries} (a : AtStep cd code m s (.log n) 
   simp only [if_neg bound, charge, ho, hl, a.rel.memory.read,
     Sat256.subNat_toNat, perm, not_true_eq_false, if_false] at hop
   split at hop
-  · exact .inl ⟨by omega, hop⟩
+  · exact ⟨.inl ⟨by omega, hop⟩, fun _ ok => by rw [hop] at ok; contradiction⟩
   · split at hop
-    · exact .inl ⟨by omega, hop⟩
-    · refine .inr ⟨_, _, _, hop, Nat.le_refl _, ?_, rfl, fun _ _ => rfl,
+    · exact ⟨.inl ⟨by omega, hop⟩, fun _ ok => by rw [hop] at ok; contradiction⟩
+    · refine ⟨.inr ⟨_, _, _, hop, Nat.le_refl _, ?_, rfl, fun _ _ => rfl,
           rfl, by omega, ⟨a.ranged, a.rel.code_eq, a.advance rfl, rfl, a.rel.memory, ?_⟩, sr,
-          pushed lr ⟨tail.take n.val,memReadBytes m.world.memory off len⟩⟩
+          pushed lr ⟨tail.take n.val,memReadBytes m.world.memory off len⟩⟩, ?_⟩
       · simp only [Sat256.subNat_toNat]
         omega
       · exact (highWater _ wr.head wr.tail.head).trans (congrArg (fun n => maxNat n _) a.rel.active)
+      · intro next ok
+        rw [hop] at ok
+        cases ok
+        refine ⟨rfl, ?_⟩
+        simp only [Sat256.subNat_toNat]
+        omega
+
+theorem log_sim {n : Fin 5} {init : LogSeries} (a : AtStep cd code m s (.log n) t)
+    (perm : s.executionEnv.perm = true)
+    (sr : StorageRel s.executionEnv.codeOwner m.world.storage s.accountMap)
+    (lr : LogsRel s.executionEnv.codeOwner init m.world.logs s.substate) :
+    WorldSim init code s ((Opcode.log n).gasBound m.world.activeWords m.stack) t :=
+  (log_sim_debit a perm sr lr).1
 
 end EvmBridge

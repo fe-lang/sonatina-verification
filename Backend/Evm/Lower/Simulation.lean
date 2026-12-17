@@ -1,4 +1,4 @@
-import Backend.Evm.Lower.Block
+import Backend.Evm.Lower.Progress
 
 set_option autoImplicit false
 set_option genInjectivity false
@@ -39,7 +39,7 @@ variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
   {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
   {code : List Opcode} {cd : CallData} {pc stop n m g h : Nat} {b : Option Nat}
   {allowed : Access → Prop} {st midSt dst : World} {s t F : List Nat}
-variable {ex : Exits h D} {sent : R}
+variable {ex : Exits h D} {sent : R} {watch : E → Prop}
 
 theorem dropStack (ρ : Env V Δ) (F : List Nat) :
     (stack ρ ++ F).drop (ctxWidth Δ) = F := by
@@ -69,42 +69,67 @@ def result {S : Type u} {D : Ctx S} (ex : Exits h D) (F : List Nat) (a : Targets
 
 /-- Simulation at one admitted source state. Only the successful or cleanly
 reverting paths require a target run. All transfers preserve the pinned suffix. -/
-def Implements (rt : Runtime L R E) (ex : Exits h D) (F : List Nat) (x : Block n)
-    (s : List Nat) (sent : R) (f : Relational.Comp R E (ExitVal V D)) : Prop :=
-  ∀ {cd out st data}, f sent out → rt.Refines sent cd st → good rt data out →
+structure Implements (rt : Runtime L R E) (ex : Exits h D) (F : List Nat) (x : Block n)
+    (s : List Nat) (sent : R) (f : Relational.Comp R E (ExitVal V D))
+    (fuel : Fuel.Run R E (ExitVal V D)) (depth : Nat) (watch : E → Prop) : Prop where
+  run : ∀ {cd out st data}, f sent out → rt.Refines sent cd st → good rt data out →
     ∃ dst, changes rt cd sent st dst out ∧
       ∀ a, x.Valid cd (rt.Allowed sent) s a (result ex F a data out) st dst
+  progress : ∀ {cd st k}, fuel sent (k + depth) = none → rt.Refines sent cd st →
+    ∀ {a code pc stop}, Placed x.body code pc stop (project x.live a) →
+      Hits code x.live a → (x.falls ≠ none → (a 0).2 = stop) →
+      Spends cd code (rt.Allowed sent) ⟨pc,s,st⟩ k
+
+  trap : ∀ {cd st e}, f sent (.inl e) → watch e → rt.Refines sent cd st →
+    ∀ {a code pc stop}, Placed x.body code pc stop (project x.live a) →
+      Hits code x.live a → (x.falls ≠ none → (a 0).2 = stop) →
+      AtStore cd code (rt.Allowed sent) ⟨pc,s,st⟩
 
 theorem Implements.pure {x : Block n} {z : ExitVal V D}
     (ok : ∀ cd a st allowed, x.Valid cd allowed s a (ex.exit F a z) st st) :
-    Implements rt ex F x s sent (Relational.ret z) := by
+    Implements rt ex F x s sent (Relational.ret z) (Fuel.ret z) 0 watch := by
+  refine ⟨?_,(fun timeout => by cases timeout),fun h => by cases h.down.down⟩
   intro cd out st data run ref _
   cases run.down.down
   exact ⟨st, ⟨ref, rt.refl⟩, fun a => @ok cd a st (rt.Allowed sent)⟩
 
 theorem Implements.prepend {x : Block n} {f : Relational.Comp R E (ExitVal V D)}
-    {p : Closed m n} (ok : Implements rt ex F x t sent f) (run : ∀ cd, Runs p cd s t g) :
-    Implements rt ex F (x.before p g) s sent f := by
-  intro cd out st data h ref admit
-  obtain ⟨st', change, done⟩ := ok h ref admit
-  exact ⟨st', change, fun a => Block.Valid.before (done a) run⟩
+    {u : Fuel.Run R E (ExitVal V D)} {i : Nat}
+    {p : Closed m n} (ok : Implements rt ex F x t sent f u i watch) (run : ∀ cd, Runs p cd s t g) :
+    Implements rt ex F (x.before p g) s sent f u i watch := by
+  constructor
+  · intro cd out st data h ref admit
+    obtain ⟨st', change, done⟩ := ok.run h ref admit
+    exact ⟨st', change, fun a => Block.Valid.before (done a) run⟩
+  · intro cd st k timeout ref a code pc stop p hits adj
+    obtain ⟨_,first,last⟩ := p.before
+    exact Spends.before ((run cd st first).mono (fun _ no => no.elim))
+      (ok.progress timeout ref last hits adj)
+  · intro cd st e path mark ref a code pc stop p hits adj
+    obtain ⟨_,first,last⟩ := p.before
+    exact AtStore.before ((run cd st first).mono (fun _ no => no.elim))
+      (ok.trap path mark ref last hits adj)
 
 /-- Code with an erased proof at its enclosing exits. -/
 structure Chunk (n : Nat) (spec : Block n → Prop) where
   block : Block n
   sound : spec block
 
-abbrev Lowered (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (d : Command L D Γ) :=
+abbrev Lowered (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (d : Command L D Γ)
+    (watch : E → Prop := fun _ => False) :=
   Chunk (height h Γ) fun x =>
     ∀ {F : List Nat}, F.length = h → ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
       Command.Verify ops rt.spec tot Q d ρ sent →
       Implements rt ex F x (stack ρ ++ F) sent (d.eval (ElgotModel.rel rt.machine ops) ρ)
+        (d.eval (ElgotModel.fuel rt.machine ops) ρ) (loopDepth d) watch
 
-abbrev Taken (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (k : Consumer L A D Γ) :=
+abbrev Taken (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (k : Consumer L A D Γ)
+    (watch : E → Prop := fun _ => False) :=
   Chunk (height h Γ + width A) fun x =>
     ∀ {F : List Nat}, F.length = h → ∀ (ρ : Env V Γ) (a : Val V A) {sent}
       {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
       Consumer.Verify ops rt.spec tot Q k ρ a sent →
       Implements rt ex F x (enc A a ++ (stack ρ ++ F)) sent (k.eval (ElgotModel.rel rt.machine ops) ρ a)
+        (k.eval (ElgotModel.fuel rt.machine ops) ρ a) (bodyDepth k) watch
 
 end Sonatina.Typed.Lower

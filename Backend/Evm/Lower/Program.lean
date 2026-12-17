@@ -42,8 +42,28 @@ structure StateProgram (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ
     rt.Reverts e data → rt.Refines sent cd w →
     ∃ g, Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g (.reverted data)
 
+  /-- A fuel timeout after accounting for first visits to loop headers
+  certifies a confined prefix spending the requested gas. -/
+  progress : ∀ {code}, assemble fragment = some code → ∀ cd {sent w}
+    {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
+    Command.Verify ops rt.spec tot Q d (input.read cd) sent →
+    rt.Refines sent cd w → ∀ {k : Nat},
+    d.eval (ElgotModel.fuel rt.machine ops) (input.read cd) sent (k + loopDepth d) = none →
+    Spends cd code (rt.Allowed sent) ⟨0,[],w⟩ k
+
 variable {input : Input Γ} {d : Command L [A] Γ} {encode : Val V A → Bytes}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool}
+
+/-- Divergence supplies prefixes at every finite budget, without a
+termination assumption or any reliance on the finiteness of machine states. -/
+theorem StateProgram.diverges (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode)
+    (asm : assemble p.fragment = some code) (cd : CallData) {sent w}
+    (verify : Command.Verify ops rt.spec tot Q d (input.read cd) sent)
+    (ref : rt.Refines sent cd w)
+    (div : ∀ i, d.eval (ElgotModel.fuel rt.machine ops) (input.read cd) sent i = none)
+    (k : Nat) :
+    ∃ g m, k ≤ g ∧ Machine.ReachesIn cd code (rt.Allowed sent) ⟨0,[],w⟩ g m :=
+  p.progress asm cd verify ref (div _)
 
 /-- Successful assembly fixes the emitted code of this verified program. -/
 def StateProgram.toProgram (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode)
@@ -93,9 +113,20 @@ theorem StateProgram.framedAbort [PRSA R] {Bad : E → Type b}
       Nonempty (d.eval (ElgotModel.rel rt.machine ops) (input.read cd) whole (.inl e)) :=
   (p.toProgram asm).framedAbort law cd σ w ref verify run clean
 
-def close (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Command L [A] Γ)
-    (rc : ReturnCode A) (x : Lowered rt ops (.last rc) d) :
-    Option (StateProgram rt ops input d rc.encode) := by
+/-- The static interpreter flags a forbidden write. The monitored compiler
+must point to the corresponding instruction in the same assembled program. -/
+structure Monitored (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
+    (d : Command L [A] Γ) (encode : Val V A → Bytes) (watch : E → Prop)
+    extends StateProgram.{u,p,e,r,err,q} rt ops input d encode where
+  trap : ∀ {code}, assemble fragment = some code → ∀ cd {sent e w}
+    {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
+    Command.Verify ops rt.spec tot Q d (input.read cd) sent →
+    d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inl e) →
+    watch e → rt.Refines sent cd w → AtStore cd code (rt.Allowed sent) ⟨0,[],w⟩
+
+def closeWatching {watch : E → Prop} (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Command L [A] Γ)
+    (rc : ReturnCode A) (x : Lowered rt ops (.last rc) d watch) :
+    Option (Monitored rt ops input d rc.encode watch) := by
   rcases x with ⟨⟨mask, fall, body, gas⟩, sound⟩
   cases mask with
   | cons => exact none
@@ -103,11 +134,11 @@ def close (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Comman
     cases fall with
     | some => exact none
     | none =>
-      refine some ⟨input.code.before body, plus (some input.gas) gas, 0, ?_, ?_⟩
+      refine some ⟨⟨input.code.before body, plus (some input.gas) gas, 0, ?_, ?_, ?_⟩, ?_⟩
       · intro code asm cd sent z sent' w Q tot verify run ref
         have sim := @sound [] rfl (input.read cd) sent Q tot verify
         rw [nilR] at sim
-        obtain ⟨dst, changed, done⟩ := sim (data := []) run ref True.intro
+        obtain ⟨dst, changed, done⟩ := sim.run (data := []) run ref True.intro
         obtain ⟨_,start,p⟩ := Placed.before (assemble_placed asm)
         obtain ⟨g,le,path⟩ := Finishes.prepend
           ((input.sound cd w start).mono (fun _ h => h.elim))
@@ -116,10 +147,29 @@ def close (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Comman
       · intro code asm cd sent e data w Q tot verify run clean ref
         have sim := @sound [] rfl (input.read cd) sent Q tot verify
         rw [nilR] at sim
-        obtain ⟨_,_,done⟩ := sim run ref clean
+        obtain ⟨_,_,done⟩ := sim.run run ref clean
         obtain ⟨_,start,p⟩ := Placed.before (assemble_placed asm)
         exact Finishes.prepend
           ((input.sound cd w start).mono (fun _ h => h.elim))
           (done (fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl)))
+
+      · intro code asm cd sent w Q tot verify ref k timeout
+        have sim := @sound [] rfl (input.read cd) sent Q tot verify
+        rw [nilR] at sim
+        obtain ⟨_,start,p⟩ := Placed.before (assemble_placed asm)
+        exact Spends.before ((input.sound cd w start).mono (fun _ h => h.elim))
+          (sim.progress timeout ref (a := fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl)))
+
+      · intro code asm cd sent e w Q tot verify run mark ref
+        have sim := @sound [] rfl (input.read cd) sent Q tot verify
+        rw [nilR] at sim
+        obtain ⟨_,start,p⟩ := Placed.before (assemble_placed asm)
+        exact AtStore.before ((input.sound cd w start).mono (fun _ h => h.elim))
+          (sim.trap run mark ref (a := fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl)))
+
+def close (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Command L [A] Γ)
+    (rc : ReturnCode A) (x : Lowered rt ops (.last rc) d) :
+    Option (StateProgram rt ops input d rc.encode) :=
+  (closeWatching rt ops input d rc x).map Monitored.toStateProgram
 
 end Sonatina.Typed.Lower

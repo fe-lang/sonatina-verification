@@ -1,0 +1,111 @@
+import SteleBridge.ElabValue
+
+/-! # Literals, local variables, environment and scalar storage reads -/
+
+set_option autoImplicit false
+set_option genInjectivity false
+
+namespace SteleBridge.Elab
+open Sonatina Sonatina.Sequent Sonatina.Binding Sonatina.Frontend Prelude
+open Frontend.Stele Frontend.Stele.Internal Builder
+
+private theorem readSim (w : Context) (op : L.Eff .one W) (ty : Frontend.Stele.Ty)
+    (e : Stele.Expr) {n x} (rep : Represents ty n x)
+    (step : machineFor w.p (⟨op,⟨⟩⟩,w.st) = .inr (n,w.st))
+    (eval : Stele.evalExpr? w.cfg w.fr w.evm e = .ok x) : Sim w (request op ty) e := by
+  intro Γ D s ρ sync k d fuel out ok run
+  unfold request at ok
+  dsimp only at ok
+  cases ks : k (.skip (Thin.id _)) (.word ty (var .here)) <;> rw [ks] at ok <;> cases ok
+  rename_i t
+  rw [cmd_call,prod_unit] at run
+  simp only [Fuel.request,step,Fuel.resume] at run
+  refine .inr ⟨W :: Γ,.skip (Thin.id _),.word ty (var .here),t,(n,ρ),x,ks,
+    Thin.selectId _,eval,?_,?_⟩
+  · rw [Rep,prod_var]
+    exact rep
+  · obtain ⟨lt,rep⟩ := rep
+    cases ty with
+    | uint256 => exact run
+    | bool | address =>
+      rw [Decode.unpack] at rep
+      split at rep
+      next bound =>
+        rw [decoded,enforce,cmd_branch,prod_prim,prod_pair,prod_lit,prod_var] at run
+        have lt_test (a : Nat) (small : a < wordMod) (h : n < a) :
+            ops .lt (n,wrap256 a) = .inr ⟨⟩ := by
+          change (if wrap256 n < wrap256 (wrap256 a) then Sum.inr () else Sum.inl ()) = _
+          rw [wrap256_of_lt small,wrap256_of_lt small,wrap256_of_lt lt,if_pos h]
+          rfl
+        rw [show All.lookup (P := Val V) (xs := W :: Γ) (a := W) (n,ρ) .here = n from rfl,lt_test _ (by decide) bound] at run
+        exact run
+      next => cases rep
+
+theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checked e = true)
+    (leaf : scalarLeaf e = true ∨ (∃ b, e = .boolLit b))
+    (notRange : ∀ t x, e ≠ .inRange t x) : Sim w (expr w.slots e checked) (source e) := by
+  cases e with
+  | intLit n =>
+    intro Γ D s ρ sync k d fuel out el run
+    have lt : n < wordMod := of_decide_eq_true ok
+    change (if checked && decide (n ≥ wordMod) then pure fail else
+      k (.id _) (.word .uint256 (lit n))) = Except.ok d at el
+    simp only [show decide (n ≥ wordMod) = false from decide_eq_false (Nat.not_le_of_lt lt),
+      Bool.and_false,Bool.false_eq_true,↓reduceIte] at el
+    refine .inr ⟨Γ,.id _,.word .uint256 (lit n),d,ρ,.int n,el,Thin.selectId _,?_,?_,run⟩
+    · rw [source,Stele.evalExpr?]; rfl
+    · rw [Rep,prod_lit,wrap256_of_lt lt]
+      exact ⟨lt,rfl⟩
+  | boolLit b =>
+    intro Γ D s ρ sync k d fuel out el run
+    refine .inr ⟨Γ,.id _,.word .bool (lit (if b then 1 else 0)),d,ρ,.bool b,el,
+      Thin.selectId _,?_,?_,run⟩
+    · rw [source,Stele.evalExpr?]; rfl
+    · rw [Rep,prod_lit]
+      cases b <;> exact ⟨by decide,rfl⟩
+  | var name =>
+    intro Γ D s ρ sync k d fuel out el run
+    change (findVar s name >>= fun v => k (.id _) (.word v.1.ty (var v.2))) = .ok d at el
+    cases h : findVar s name <;> rw [h] at el
+    · cases el
+    next a =>
+      obtain ⟨x,found,rep⟩ := sync.find h
+      refine .inr ⟨Γ,.id _,.word a.1.ty (var a.2),d,ρ,x,el,Thin.selectId _,?_,?_,run⟩
+      · rw [source,Stele.evalExpr?,found]; rfl
+      · rw [Rep,prod_var]; exact rep
+  | env a =>
+    cases a with
+    | caller =>
+      exact readSim w (.inl .caller) .address _ w.sender
+        (by cases hp : w.p <;> rfl) (by rw [source,Stele.evalExpr?]; rfl)
+    | callvalue =>
+      exact readSim w (.inl .callvalue) .uint256 _ w.value
+        (by cases hp : w.p <;> rfl) (by rw [source,Stele.evalExpr?]; rfl)
+  | storage name =>
+    intro Γ D s ρ sync k d fuel out el run
+    change (slot w.slots name >>= fun v =>
+      k (.skip (Thin.id _)) (.word v.ty (var .here)) >>= fun t =>
+        Except.ok (call (L := L) (.inr (.inl .load)) (lit v.slot) (decoded v.ty t))) = .ok d at el
+    cases h : slot w.slots name <;> rw [h] at el
+    · cases el
+    next entry =>
+      obtain ⟨ty,lt,eq⟩ := w.storageRead h
+      let n := wrap256 (w.st.store entry.slot)
+      change (k (.skip (Thin.id _)) (.word entry.ty (var .here)) >>= fun t =>
+        Except.ok (call (L := L) (.inr (.inl .load)) (lit entry.slot) (decoded entry.ty t))) = .ok d at el
+      rw [ty] at el
+      cases ks : k (.skip (Thin.id _)) (.word .uint256 (var .here)) <;>
+        rw [ks] at el <;> cases el
+      rename_i t
+      rw [cmd_call,prod_lit,wrap256_of_lt lt] at run
+      have req : machineFor w.p (⟨.inr (.inl .load),entry.slot⟩,w.st) = .inr (n,w.st) := by
+        cases w.p <;> simp [machineFor,machine,Static.machine,step,Static.step,n,wrap256_of_lt lt] <;> rfl
+      simp only [Fuel.request,req,Fuel.resume] at run
+      refine .inr ⟨W :: Γ,.skip (Thin.id _),.word .uint256 (var .here),t,(n,ρ),.int n,ks,
+        Thin.selectId _,eq,?_,run⟩
+      rw [Rep,prod_var]
+      exact ⟨Nat.mod_lt _ (by decide),rfl⟩
+  | inRange t a => exact (notRange t a rfl).elim
+  | unary | binary => rcases leaf with h|⟨_,h⟩ <;> cases h
+
+end SteleBridge.Elab

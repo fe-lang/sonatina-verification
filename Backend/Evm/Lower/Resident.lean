@@ -68,20 +68,26 @@ structure Plan (h : Nat) (spec : Nat → Block h → Prop) where
   block : Block h
   sound : spec slots block
 
-def SimAt (rt : Runtime L R E) (ex : Exits 0 D) (n slots : Nat) (entry : World → Prop)
+structure SimAt (rt : Runtime L R E) (ex : Exits 0 D) (n slots : Nat) (entry : World → Prop)
     (x : Block h) (s : List Nat) (sent : R)
-    (f : Relational.Comp R E (ExitVal V D)) : Prop :=
-  ∀ {cd out st data}, f sent out → rt.Refines sent cd st → good rt data out →
+    (f : Relational.Comp R E (ExitVal V D)) (u : Fuel.Run R E (ExitVal V D)) (depth : Nat) : Prop where
+  run : ∀ {cd out st data}, f sent out → rt.Refines sent cd st → good rt data out →
     entry st → StackRanged s →
     ∀ {a : Targets} {code pc stop}, Placed x.body code pc stop (project x.live a) →
       Hits code x.live a → (x.falls ≠ none → (a 0).2 = stop) →
       ∃ dst, changes rt cd sent st dst out ∧ Keeps n slots st dst ∧
         Finishes cd code (rt.Allowed sent) ⟨pc,s,st⟩ x.gas (result ex [] a data out) dst
 
+  progress : ∀ {cd st k}, u sent (k + depth) = none → rt.Refines sent cd st →
+    entry st → StackRanged s →
+    ∀ {a : Targets} {code pc stop}, Placed x.body code pc stop (project x.live a) →
+      Hits code x.live a → (x.falls ≠ none → (a 0).2 = stop) →
+      Spends cd code (rt.Allowed sent) ⟨pc,s,st⟩ k
+
 abbrev Sim (rt : Runtime L R E) (ex : Exits 0 D) (n slots : Nat) (pl : Slots Γ)
     (ρ : Env V Γ) (x : Block h) (s : List Nat) (sent : R)
-    (f : Relational.Comp R E (ExitVal V D)) :=
-  SimAt rt ex n slots (fun w => SlotsHold n w ρ pl) x s sent f
+    (f : Relational.Comp R E (ExitVal V D)) (u : Fuel.Run R E (ExitVal V D)) (depth : Nat) :=
+  SimAt rt ex n slots (fun w => SlotsHold n w ρ pl) x s sent f u depth
 
 abbrev Cmd (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D) (n : Nat)
     (pl : Slots Γ) (d : Command L D Γ) :=
@@ -89,6 +95,7 @@ abbrev Cmd (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D) (n : Nat)
     ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
       Command.Verify ops rt.spec tot Q d ρ sent →
       Sim rt ex n slots pl ρ x [] sent (d.eval (ElgotModel.rel rt.machine ops) ρ)
+        (d.eval (ElgotModel.fuel rt.machine ops) ρ) (loopDepth d)
 
 abbrev Take (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D) (n : Nat)
     (pl : Slots Γ) (k : Consumer L A D Γ) :=
@@ -96,24 +103,38 @@ abbrev Take (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D) (n : Nat)
     ∀ (ρ : Env V Γ) (a : Val V A) {sent} {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
       Consumer.Verify ops rt.spec tot Q k ρ a sent →
       Sim rt ex n slots pl ρ x (enc A a) sent (k.eval (ElgotModel.rel rt.machine ops) ρ a)
+        (k.eval (ElgotModel.fuel rt.machine ops) ρ a) (bodyDepth k)
 
 theorem Sim.feed {p : Producer L A Γ} {c : Cover Γ Δ Θ} {pl : Slots Θ} {ρ : Env V Θ}
     {x : Block (0+width A)} {f : Relational.Comp R E (ExitVal V D)}
+    {u : Fuel.Run R E (ExitVal V D)} {i : Nat}
     (safe : SpillSafe rt 64) (arg : Read ops p (c.split pl).1 0)
     (next : Sim rt ex n slots (c.split pl).2 (c.split ρ).2 x
-      (enc A (p.evalVal V ops (c.split ρ).1)) sent f) :
-    Sim rt ex n slots pl ρ (x.before arg.code arg.gas) [] sent f := by
-  intro cd out st data path ref ok hold _ a code pc stop placed hits adj
-  obtain ⟨_,start,tail⟩ := placed.before
-  obtain ⟨w,read,mem,store,logs⟩ :=
-    arg.sound cd (rt.Allowed sent) (s := []) rfl _ (hold.split c).1
-  obtain ⟨valid,ch⟩ := safe.preserve ref store logs (fun j _ => congrFun mem j)
-  obtain ⟨g,le,run⟩ := read start
-  rw [nilR] at run
-  have keep : Keeps n slots st w := .scratch fun j _ => congrFun mem j
-  obtain ⟨dst,change,kept,done⟩ := next path valid ok
-    ((hold.split c).2.keep keep (Nat.le_refl _)) (StackRanged.nil.reachesIn run) tail hits adj
-  exact ⟨dst,changes.trans ch change,keep.trans kept,Finishes.step run le done⟩
+      (enc A (p.evalVal V ops (c.split ρ).1)) sent f u i) :
+    Sim rt ex n slots pl ρ (x.before arg.code arg.gas) [] sent f u i := by
+  constructor
+  · intro cd out st data path ref ok hold _ a code pc stop placed hits adj
+    obtain ⟨_,start,tail⟩ := placed.before
+    obtain ⟨w,read,mem,store,logs⟩ :=
+      arg.sound cd (rt.Allowed sent) (s := []) rfl _ (hold.split c).1
+    obtain ⟨valid,ch⟩ := safe.preserve ref store logs (fun j _ => congrFun mem j)
+    obtain ⟨g,le,run⟩ := read start
+    rw [nilR] at run
+    have keep : Keeps n slots st w := .scratch fun j _ => congrFun mem j
+    obtain ⟨dst,change,kept,done⟩ := next.run path valid ok
+      ((hold.split c).2.keep keep (Nat.le_refl _)) (StackRanged.nil.reachesIn run) tail hits adj
+    exact ⟨dst,changes.trans ch change,keep.trans kept,Finishes.step run le done⟩
+  · intro cd st k timeout ref hold _ a code pc stop placed hits adj
+    obtain ⟨_,start,tail⟩ := placed.before
+    obtain ⟨w,read,mem,store,logs⟩ :=
+      arg.sound cd (rt.Allowed sent) (s := []) rfl _ (hold.split c).1
+    obtain ⟨valid,ch⟩ := safe.preserve ref store logs (fun j _ => congrFun mem j)
+    obtain ⟨g,le,run⟩ := read start
+    rw [nilR] at run
+    have keep : Keeps n slots st w := .scratch fun j _ => congrFun mem j
+    exact Spends.before run ((next.progress timeout valid
+      ((hold.split c).2.keep keep (Nat.le_refl _)) (StackRanged.nil.reachesIn run) tail hits adj).mono
+      (rt.allowedMono ch))
 
 end Spill
 end Sonatina.Typed.Lower

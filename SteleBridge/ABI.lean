@@ -37,7 +37,7 @@ private theorem readInjective (n : Nat) (xs ys : Bytes)
           Nat.mod_eq_of_lt (readBE_lt n ys)] at lo
         rw [hi, ih xs ys (Nat.succ.inj x) (Nat.succ.inj y) lo]
 
-private theorem selectorEq (I : Ethereum.ExecutionEnv) (sel : ByteArray) (n : Nat)
+theorem selectorEq (I : Ethereum.ExecutionEnv) (sel : ByteArray) (n : Nat)
     (len : sel.data.toList.length = 4) (id : readBE 4 sel.data.toList = n) :
     (sel == I.calldata.extract 0 4) = true ↔
       4 ≤ (frameData I).size ∧ readBE 4 (frameData I).bytes = n := by
@@ -89,7 +89,7 @@ theorem dispatchReuse (I : Ethereum.ExecutionEnv) :
   cases hx : ((⟨#[0xb3,0xde,0x64,0x8b]⟩ : ByteArray) == I.calldata.extract 0 4) <;>
     cases hy : ((⟨#[0xe4,0x20,0x26,0x4a]⟩ : ByteArray) == I.calldata.extract 0 4) <;> simp [← f, ← g, hx, hy]
 
-private theorem bytesWord (bs : Bytes) (h : 32 ≤ bs.length) :
+theorem bytesWord (bs : Bytes) (h : 32 ≤ bs.length) :
     (ABI.bytesToWord (bs.take 32)).toNat = readBE 32 bs := by
   unfold ABI.bytesToWord
   rw [fromByteArray_readBE]

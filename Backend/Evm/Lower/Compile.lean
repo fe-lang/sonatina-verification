@@ -15,25 +15,44 @@ variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
   {code : List Opcode} {cd : CallData} {pc stop n m g h : Nat} {b : Option Nat}
   {allowed : Access → Prop} {st midSt dst : World} {s t F : List Nat}
 
+variable {watch : E → Prop}
+
+/-- Both kinds of reply can expose an exceptional stop at a store. -/
+def Reply.detects {op : L.Eff A B} (watch : E → Prop) : Reply rt h op → Prop
+  | .fallible code _ _ _ => Detects rt watch op h code
+  | .abort code _ _ => Detects rt watch op h code
+
+abbrev Observed (rt : Runtime L R E) (watch : E → Prop) (op : L.Eff A B) (h : Nat) :=
+  {rep : Reply rt h op // rep.detects watch}
+
+abbrev Observers (rt : Runtime L R E) (watch : E → Prop) :=
+  {A B : Ty L.Base} → (op : L.Eff A B) → (h : Nat) → Option (Observed rt watch op h)
+
+def EffectCompiler.unwatched (effects : EffectCompiler rt) : Observers rt (fun _ => False) :=
+  fun op h => (effects op h).map fun u => ⟨u.reply,by
+    cases u.reply <;> intro cd x sent e w pre step no <;> exact False.elim no⟩
+
 private def request {α : Type} {op : L.Eff A B}
     {p : Producer L A Γ} {w : Cover Γ Δ Θ} {k : Consumer L B D Δ} {ex : Exits h D}
-    (arg : Feed ops p w h) (u : EffectCode rt op (height h Δ))
-    (next : (Taken.{u,p,e,r,err,q} rt ops ex k → Search α) → Search α)
-    (done : Lowered.{u,p,e,r,err,q} rt ops ex (.perform op p w k) → Search α) : Search α :=
-  match u.reply with
-  | .fallible code gas sound stops =>
-    .more fun _ => next fun c => .more fun _ => done (returning arg code gas sound stops c)
-  | .abort body gas sound =>
-    .more fun _ => done (aborting arg body gas sound)
+    (arg : Feed ops p w h) (u : Observed rt watch op (height h Δ))
+    (next : (Taken.{u,p,e,r,err,q} rt ops ex k watch → Search α) → Search α)
+    (done : Lowered.{u,p,e,r,err,q} rt ops ex (.perform op p w k) watch → Search α) : Search α :=
+  by
+    rcases u with ⟨rep, detect⟩
+    cases rep with
+    | fallible code gas sound stops =>
+      exact .more fun _ => next fun c => .more fun _ => done (returning arg code gas sound stops detect c)
+    | abort body gas sound =>
+      exact .more fun _ => done (aborting arg body gas detect sound)
 
 /-! Every descent and resumption returns control to the trampoline. The
 exit stack is extended only when entering a join or a loop body. -/
 mutual
-  def consumer {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops)
-      (effects : EffectCompiler rt) (w : Fin 32) :
+  def consumerWatching {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops)
+      (effects : Observers rt watch) (w : Fin 32) :
       {A : Ty L.Base} → {D Γ : Ctx L.Base} → {h : Nat} → (ex : Exits h D) →
       (k : Consumer L A D Γ) → Bool →
-      (Taken.{u,p,e,r,err,q} rt ops ex k → Search α) → Search α
+      (Taken.{u,p,e,r,err,q} rt ops ex k watch → Search α) → Search α
     | _, _, _, _, ex, .covar i, adj, done =>
       resume path .stackReach (fun x => done ⟨x.block,by
         intro F hf ρ a sent Q tot v
@@ -43,26 +62,26 @@ mutual
       .more fun _ => done ⟨⟨[],none,revertCode,some 4⟩,by
         intro F hf ρ a; exact PEmpty.elim a⟩
     | _, _, _, _, ex, .split mask d, adj, done => .more fun _ =>
-      command (.split :: path) compiler effects w ex d adj fun x => resume path .stackReach done (unpack mask x)
+      commandWatching (.split :: path) compiler effects w ex d adj fun x => resume path .stackReach done (unpack mask x)
     | _, _, _, _, ex, .muTilde d, adj, done => .more fun _ =>
-      command (.muTilde :: path) compiler effects w ex d adj fun x => .more fun _ => done (receive x)
+      commandWatching (.muTilde :: path) compiler effects w ex d adj fun x => .more fun _ => done (receive x)
     | _, _, _, _, ex, .drop d, adj, done => .more fun _ =>
-      command (.drop :: path) compiler effects w ex d adj fun x => resume path .stackReach done (discard x)
+      commandWatching (.drop :: path) compiler effects w ex d adj fun x => resume path .stackReach done (discard x)
     | _, _, _, _, ex, .caseSum l c r, adj, done => .more fun _ =>
-      consumer (.caseLeft :: path) compiler effects w ex l false fun x => .more fun _ =>
-        consumer (.caseRight :: path) compiler effects w ex r adj fun y => resumeChecked done (choice path w x c y)
+      consumerWatching (.caseLeft :: path) compiler effects w ex l false fun x => .more fun _ =>
+        consumerWatching (.caseRight :: path) compiler effects w ex r adj fun y => resumeChecked done (choice path w x c y)
 
-  def command {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops)
-      (effects : EffectCompiler rt) (w : Fin 32) :
+  def commandWatching {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops)
+      (effects : Observers rt watch) (w : Fin 32) :
       {D Γ : Ctx L.Base} → {h : Nat} → (ex : Exits h D) → (d : Command L D Γ) →
-      Bool → (Lowered.{u,p,e,r,err,q} rt ops ex d → Search α) → Search α
+      Bool → (Lowered.{u,p,e,r,err,q} rt ops ex d watch → Search α) → Search α
     | _, _, h, ex, .cut p c k, adj, done => .more fun _ =>
-      consumer (.cut :: path) compiler effects w ex k adj fun target => .more fun _ =>
+      consumerWatching (.cut :: path) compiler effects w ex k adj fun target => .more fun _ =>
         producer path compiler p c h fun x => .more fun _ => done (cut x target)
     | _, _, _, ex, .join (Δ := Δ) d c k, adj, done => .more fun _ =>
-      command (.joinLeft :: path) compiler effects w (.push Δ ex) d true fun x => .more fun _ =>
+      commandWatching (.joinLeft :: path) compiler effects w (.push Δ ex) d true fun x => .more fun _ =>
         let live := fun (_ : Unit) =>
-          consumer (.joinRight :: path) compiler effects w ex k adj fun y =>
+          consumerWatching (.joinRight :: path) compiler effects w ex k adj fun y =>
             resumeChecked done (joinCut path c x y)
         match x.block.bypass with
         | none => live ()
@@ -71,14 +90,33 @@ mutual
           | none => live ()
           | some dead => resume path .stackReach done (bypassJoin c x y dead.down)
     | _, _, h, ex, .loop (Δ := Δ) p c k, _, done => .more fun _ =>
-      consumer (.loop :: path) compiler effects w (.push Δ ex) k false fun x => .more fun _ =>
+      consumerWatching (.loop :: path) compiler effects w (.push Δ ex) k false fun x => .more fun _ =>
         producer path compiler p c h fun arg => resumeChecked done (iterate path arg x)
     | _, _, h, ex, .perform (Δ := Δ) op p c k, adj, done =>
       match effects op (height h Δ) with
       | none => reject path .unsupportedEffectOp
       | some u => .more fun _ => producer path compiler p c h fun arg =>
-        request arg u (consumer (.perform :: path) compiler effects w ex k adj) done
+        request arg u (consumerWatching (.perform :: path) compiler effects w ex k adj) done
 end
+
+def consumer {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops)
+      (effects : EffectCompiler rt) (w : Fin 32) :
+      {A : Ty L.Base} → {D Γ : Ctx L.Base} → {h : Nat} → (ex : Exits h D) →
+      (k : Consumer L A D Γ) → Bool →
+      (Taken.{u,p,e,r,err,q} rt ops ex k → Search α) → Search α :=
+  consumerWatching path compiler (EffectCompiler.unwatched effects) w
+
+def command {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops)
+      (effects : EffectCompiler rt) (w : Fin 32) :
+      {D Γ : Ctx L.Base} → {h : Nat} → (ex : Exits h D) → (d : Command L D Γ) →
+      Bool → (Lowered.{u,p,e,r,err,q} rt ops ex d → Search α) → Search α :=
+  commandWatching path compiler (EffectCompiler.unwatched effects) w
+
+def compileWatching (compiler : PureCompiler (L := L) ops) (effects : Observers rt watch)
+    (w : Fin 32) (input : Input Γ) (d : Command L [A] Γ) (rc : ReturnCode A) :
+    Checked (Monitored.{u,p,e,r,err,q} rt ops input d rc.encode watch) := do
+  let x ← (commandWatching [] compiler effects w (.last rc) d false (fun x => .done (.ok x))).run
+  checked [] .danglingImport (closeWatching rt ops input d rc x)
 
 def compileToExcept (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler rt)
     (w : Fin 32) (input : Input Γ) (d : Command L [A] Γ) (rc : ReturnCode A) :

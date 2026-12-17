@@ -65,9 +65,13 @@ def aliasLet {pl : Slots Θ} (c : Cover [A] Γ Θ) {d : Command L D (A :: Γ)}
     cases ver with
     | cut sub => cases sub with
       | muTilde body =>
-        intro cd out st data path ref ok hold
-        have pair := hold.split c
-        exact x.sound _ body path ref ok ⟨pair.1.1,pair.1.2.1,pair.2⟩⟩
+        refine ⟨?_,?_⟩
+        · intro cd out st data path ref ok hold
+          have pair := hold.split c
+          exact (x.sound _ body).run path ref ok ⟨pair.1.1,pair.1.2.1,pair.2⟩
+        · intro cd st i timeout ref hold
+          have pair := hold.split c
+          exact (x.sound _ body).progress timeout ref ⟨pair.1.1,pair.1.2.1,pair.2⟩⟩
 
 def aliasSplit {pl : Slots Θ} (c : Cover [.tensor A B] Γ Θ)
     (mask : Thin Δ [A,B]) {d : Command L D (Δ ++ Γ)}
@@ -78,10 +82,15 @@ def aliasSplit {pl : Slots Θ} (c : Cover [.tensor A B] Γ Θ)
     cases ver with
     | cut sub => cases sub with
       | split body =>
-        intro cd out st data path ref ok hold
-        have pair := hold.split c
-        exact x.sound _ body path ref ok
-          (holdFields (v := (c.split ρ).1.1) mask pair.1.2.1 pair.1.1 pair.2)⟩
+        refine ⟨?_,?_⟩
+        · intro cd out st data path ref ok hold
+          have pair := hold.split c
+          exact (x.sound _ body).run path ref ok
+            (holdFields (v := (c.split ρ).1.1) mask pair.1.2.1 pair.1.1 pair.2)
+        · intro cd st i timeout ref hold
+          have pair := hold.split c
+          exact (x.sound _ body).progress timeout ref
+            (holdFields (v := (c.split ρ).1.1) mask pair.1.2.1 pair.1.1 pair.2)⟩
 
 def aliasDrop {pl : Slots Θ} (c : Cover [A] Γ Θ) {d : Command L D Γ}
     (x : Cmd rt ops ex n (c.split pl).2 d) :
@@ -91,34 +100,52 @@ def aliasDrop {pl : Slots Θ} (c : Cover [A] Γ Θ) {d : Command L D Γ}
     cases ver with
     | cut sub => cases sub with
       | drop body =>
-        intro cd out st data path ref ok hold
-        exact x.sound _ body path ref ok (hold.split c).2⟩
+        refine ⟨?_,?_⟩
+        · intro cd out st data path ref ok hold
+          exact (x.sound _ body).run path ref ok (hold.split c).2
+        · intro cd st i timeout ref hold
+          exact (x.sound _ body).progress timeout ref (hold.split c).2⟩
 
 variable {pl : Slots Γ}
 
 private theorem saveBefore {pl' : Slots Δ} {ρ : Env V Γ} {δ : Env V Δ}
-    {sent : R} {f : Relational.Comp R E (ExitVal V D)} {x : Block 0}
+    {sent : R} {f : Relational.Comp R E (ExitVal V D)}
+    {u : Fuel.Run R E (ExitVal V D)} {depth : Nat} {x : Block 0}
     {xs : List Nat} {size : Nat} (safe : SpillSafe rt 64)
     (op : Save n size 0) (len : xs.length = size)
     (bind : ∀ {u}, Stored u n xs → SlotsHold (n+size) u ρ pl → SlotsHold (n+size) u δ pl')
-    (next : Sim rt ex (n+size) slots pl' δ x [] sent f) :
-    Sim rt ex n (maxNat (n+size) slots) pl ρ (x.before op.code op.gas) xs sent f := by
-  intro cd out st data path ref ok hold range a code pc stop placed hits adj
-  obtain ⟨_,first,rest⟩ := Placed.before placed
-  have live : StackRanged (xs ++ []) := by rw [nilR]; exact range
-  obtain ⟨mid,run,payload,pr,storage,logs⟩ :=
-    op.sound (s := []) len rfl live cd (rt.Allowed sent) st
-  rw [nilR] at run
-  obtain ⟨g,le,step⟩ := run first
-  obtain ⟨ref',ch⟩ := safe.preserve ref storage logs
-    (fun i bound => pr i (.inl (Nat.lt_of_lt_of_le bound (Nat.le_add_right _ _))))
-  have keeps := Keeps.save pr
-  obtain ⟨dst,change,preserved,finish⟩ := next path ref' ok
-    (bind payload (hold.keep keeps (Nat.le_add_right _ _))) StackRanged.nil rest hits adj
-  exact ⟨dst,changes.trans ch change,
-    (keeps.widen (Nat.le_refl _) (maxL _ _)).trans
-      (preserved.widen (Nat.le_add_right _ _) (maxR _ _)),
-    Finishes.step step le finish⟩
+    (next : Sim rt ex (n+size) slots pl' δ x [] sent f u depth) :
+    Sim rt ex n (maxNat (n+size) slots) pl ρ (x.before op.code op.gas) xs sent f u depth := by
+  constructor
+  · intro cd out st data path ref ok hold range a code pc stop placed hits adj
+    obtain ⟨_,first,rest⟩ := Placed.before placed
+    have live : StackRanged (xs ++ []) := by rw [nilR]; exact range
+    obtain ⟨mid,run,payload,pr,storage,logs⟩ :=
+      op.sound (s := []) len rfl live cd (rt.Allowed sent) st
+    rw [nilR] at run
+    obtain ⟨g,le,step⟩ := run first
+    obtain ⟨ref',ch⟩ := safe.preserve ref storage logs
+      (fun i bound => pr i (.inl (Nat.lt_of_lt_of_le bound (Nat.le_add_right _ _))))
+    have keeps := Keeps.save pr
+    obtain ⟨dst,change,preserved,finish⟩ := next.run path ref' ok
+      (bind payload (hold.keep keeps (Nat.le_add_right _ _))) StackRanged.nil rest hits adj
+    exact ⟨dst,changes.trans ch change,
+      (keeps.widen (Nat.le_refl _) (maxL _ _)).trans
+        (preserved.widen (Nat.le_add_right _ _) (maxR _ _)),
+      Finishes.step step le finish⟩
+  · intro cd st k timeout ref hold range a code pc stop placed hits adj
+    obtain ⟨_,first,rest⟩ := Placed.before placed
+    have live : StackRanged (xs ++ []) := by rw [nilR]; exact range
+    obtain ⟨mid,run,payload,pr,storage,logs⟩ :=
+      op.sound (s := []) len rfl live cd (rt.Allowed sent) st
+    rw [nilR] at run
+    obtain ⟨g,le,step⟩ := run first
+    obtain ⟨ref',ch⟩ := safe.preserve ref storage logs
+      (fun i bound => pr i (.inl (Nat.lt_of_lt_of_le bound (Nat.le_add_right _ _))))
+    have keeps := Keeps.save pr
+    exact Spends.before step ((next.progress timeout ref'
+      (bind payload (hold.keep keeps (Nat.le_add_right _ _))) StackRanged.nil rest hits adj).mono
+      (rt.allowedMono ch))
 
 def receive {d : Command L D (A :: Γ)} (safe : SpillSafe rt 64)
     (x : Cmd (Γ := A :: Γ) rt ops ex (n + width A) (n, pl) d) :
@@ -142,14 +169,21 @@ def unpack (safe : SpillSafe rt 64) (mask : Thin Δ [A,B]) {d : Command L D (Δ 
       exact saveBefore safe op (encLength _ _) (holdFields (v := a) mask (Nat.le_refl _)) (x.sound _ sub)⟩
 
 private theorem pureBefore {ρ : Env V Γ} {sent : R} {f : Relational.Comp R E (ExitVal V D)}
+    {u : Fuel.Run R E (ExitVal V D)} {depth : Nat}
     {i j g : Nat} {p : Closed i j} {x : Block j} {s t : List Nat}
-    (next : Sim rt ex n slots pl ρ x t sent f) (run : ∀ cd, Runs p cd s t g) :
-    Sim rt ex n slots pl ρ (x.before p g) s sent f := by
-  intro cd out st data path ref ok hold range a code pc stop placed hits adj
-  obtain ⟨_,first,rest⟩ := Placed.before placed
-  have step := run cd st first
-  obtain ⟨dst,ch,keep,finish⟩ := next path ref ok hold (StackRanged.reachesIn range step) rest hits adj
-  exact ⟨dst,ch,keep,Finishes.prepend (step.mono (fun _ h => h.elim)) finish⟩
+    (next : Sim rt ex n slots pl ρ x t sent f u depth) (run : ∀ cd, Runs p cd s t g) :
+    Sim rt ex n slots pl ρ (x.before p g) s sent f u depth := by
+  constructor
+  · intro cd out st data path ref ok hold range a code pc stop placed hits adj
+    obtain ⟨_,first,rest⟩ := Placed.before placed
+    have step := run cd st first
+    obtain ⟨dst,ch,keep,finish⟩ := next.run path ref ok hold (StackRanged.reachesIn range step) rest hits adj
+    exact ⟨dst,ch,keep,Finishes.prepend (step.mono (fun _ h => h.elim)) finish⟩
+  · intro cd st k timeout ref hold range a code pc stop placed hits adj
+    obtain ⟨_,first,rest⟩ := Placed.before placed
+    have step := run cd st first
+    exact Spends.before (step.mono (fun _ h => h.elim))
+      (next.progress timeout ref hold (StackRanged.reachesIn range step) rest hits adj)
 
 def discard {d : Command L D Γ} (x : Cmd rt ops ex n pl d) :
     Option (Take rt ops ex n pl (.drop (A := A) d)) := do
@@ -172,6 +206,7 @@ private abbrev Arm (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D)
       Consumer.Verify ops rt.spec tot Q k ρ a sent →
       Sim rt ex n slots pl ρ x (zeros (m - width A) ++ enc A a) sent
         (k.eval (ElgotModel.rel rt.machine ops) ρ a)
+        (k.eval (ElgotModel.fuel rt.machine ops) ρ a) (bodyDepth k)
 
 private def arm {k : Consumer L A D Γ} (x : Take rt ops ex n pl k)
     (m : Nat) (fits : width A ≤ m) : Option (Arm rt ops ex n pl k m) := do
@@ -198,26 +233,45 @@ def choice (path : Trail) {pl : Slots Θ} {l : Consumer L A D Γ} {r : Consumer 
       intro ρ v sent Q tot ver
       cases ver with
       | inl sub =>
-        intro cd out st data path ref ok hold range t code pc stop placed hits _
-        obtain ⟨_,_,_,_,_,test,left,_⟩ := Block.paths placed
-        obtain ⟨dst,ch,kept,finish⟩ := a.sound _ _ sub path ref ok (hold.split c).1
-          range.tail left (u.hits hits).1 (by rw [eq]; intro h; exact False.elim (h rfl))
-        refine ⟨dst,ch,kept.widen (Nat.le_refl _) (maxL _ _),
-          Finishes.prepend (test.runJumpiZero ?_ cd st) (finish.weaken worstLeft)⟩
-        rw [len,zlen,encLength,diffAdd (maxL _ _)]
-        exact (Nat.zero_add _).symm
-      | inr sub =>
-        intro cd out st data path ref ok hold range t code pc stop placed hits adj
-        obtain ⟨_,_,_,hit,mark,test,_,right⟩ := Block.paths placed
-        obtain ⟨dst,ch,kept,finish⟩ := b.sound _ _ sub path ref ok (hold.split c).2
-          range.tail right (u.hits hits).2 adj
-        refine ⟨dst,ch,kept.widen (Nat.le_refl _) (maxR _ _),
-          Finishes.prepend (test.runJumpiNonzero ?_ hit (x := 1) (by decide) cd st)
-            ((Finishes.prepend (runDest mark ?_ cd st) finish).weaken worstRight)⟩
-        · rw [len,zlen,encLength,diffAdd (maxR _ _)]
+        refine ⟨?_,?_⟩
+        · intro cd out st data path ref ok hold range t code pc stop placed hits _
+          obtain ⟨_,_,_,_,_,test,left,_⟩ := Block.paths placed
+          obtain ⟨dst,ch,kept,finish⟩ := (a.sound _ _ sub).run path ref ok (hold.split c).1
+            range.tail left (u.hits hits).1 (by rw [eq]; intro h; exact False.elim (h rfl))
+          refine ⟨dst,ch,kept.widen (Nat.le_refl _) (maxL _ _),
+            Finishes.prepend (test.runJumpiZero ?_ cd st) (finish.weaken worstLeft)⟩
+          rw [len,zlen,encLength,diffAdd (maxL _ _)]
           exact (Nat.zero_add _).symm
-        · rw [len,zlen,encLength,diffAdd (maxR _ _)]
-          exact Nat.le_trans (Nat.le_of_eq (Nat.zero_add _).symm) right.entry⟩
+        · intro cd st k timeout ref hold range t code pc stop placed hits _
+          obtain ⟨_,_,_,_,_,test,left,_⟩ := Block.paths placed
+          refine Spends.before (test.runJumpiZero ?_ cd st)
+            ((a.sound _ _ sub).progress (timeout_mono (maxL _ _) timeout) ref (hold.split c).1
+              range.tail left (u.hits hits).1 (by rw [eq]; intro h; exact False.elim (h rfl)))
+          rw [len,zlen,encLength,diffAdd (maxL _ _)]
+          exact (Nat.zero_add _).symm
+      | inr sub =>
+        refine ⟨?_,?_⟩
+        · intro cd out st data path ref ok hold range t code pc stop placed hits adj
+          obtain ⟨_,_,_,hit,mark,test,_,right⟩ := Block.paths placed
+          obtain ⟨dst,ch,kept,finish⟩ := (b.sound _ _ sub).run path ref ok (hold.split c).2
+            range.tail right (u.hits hits).2 adj
+          refine ⟨dst,ch,kept.widen (Nat.le_refl _) (maxR _ _),
+            Finishes.prepend (test.runJumpiNonzero ?_ hit (x := 1) (by decide) cd st)
+              ((Finishes.prepend (runDest mark ?_ cd st) finish).weaken worstRight)⟩
+          · rw [len,zlen,encLength,diffAdd (maxR _ _)]
+            exact (Nat.zero_add _).symm
+          · rw [len,zlen,encLength,diffAdd (maxR _ _)]
+            exact Nat.le_trans (Nat.le_of_eq (Nat.zero_add _).symm) right.entry
+        · intro cd st k timeout ref hold range t code pc stop placed hits adj
+          obtain ⟨_,_,_,hit,mark,test,_,right⟩ := Block.paths placed
+          refine Spends.before ((test.runJumpiNonzero ?_ hit (x := 1) (by decide) cd st).trans
+            (runDest mark ?_ cd st))
+            ((b.sound _ _ sub).progress (timeout_mono (maxR _ _) timeout) ref (hold.split c).2
+              range.tail right (u.hits hits).2 adj)
+          · rw [len,zlen,encLength,diffAdd (maxR _ _)]
+            exact (Nat.zero_add _).symm
+          · rw [len,zlen,encLength,diffAdd (maxR _ _)]
+            exact Nat.le_trans (Nat.le_of_eq (Nat.zero_add _).symm) right.entry⟩
   else .error ⟨path.reverse, .exitHeightMismatch⟩
 
 end Sonatina.Typed.Lower.Spill

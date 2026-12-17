@@ -1,4 +1,5 @@
 import SteleBridge.ABI
+import SteleBridge.Cells
 
 /-! Source executions after successful ABI decoding. The arithmetic statements
 use natural inputs and results, with no wrapping inside Stele's integer evaluator. -/
@@ -170,31 +171,10 @@ theorem gOverflow (evm : EVM.State) (n : Nat) (h : evm.executionEnv.weiValue.toN
       (locals := args "v" n) (argVals := [.int n]) ?_ rfl rfl (fOverflow evm n h large))))
   simp [evalExpr?, evalExprs?, EvalResult.ofOption, EvalResult.bind, bind, pure, args]
 
-/-- A full-width Solidity storage leaf replaces the whole little-endian word. -/
 private theorem wholeSlot (evm : EVM.State) (x : Nat) :
     storageLocStore evm Reuse.sLoc (.int x) =
-      some (Stele.EVM.storageStore evm evm.executionEnv.codeOwner ⟨0⟩ (Ethereum.UInt256.ofNat x)) := by
-  let v := Ethereum.UInt256.ofNat x
-  have val : EVM.wordOfInt x = v := by
-    rw [EVM.wordOfInt, if_neg (by omega)]
-    rfl
-  have bytes : (EVM.Word.toBytesLEWithSizeProof v).1 = (Sonatina.beBytes 32 v.toNat).reverse := by
-    have h := congrArg (fun a : ByteArray => a.data.toList.reverse) (EvmBridge.word_bytes v)
-    simpa [EVM.Word.toBytesLEWithSizeProof, Ethereum.UInt256.toByteArray, BE,
-      Ethereum.toBytesBigEndian, ByteArray.zeroes] using h
-  unfold storageLocStore storageLocWriteWord Reuse.sLoc
-  simp only [valueToWord, val, bind, Option.bind, pure]
-  congr 2
-  apply congrArg Ethereum.UInt256.mk
-  apply Fin.ext
-  change Ethereum.fromBytes' (List.take (0 : Fin 32).val _ ++ List.take (32 : Fin 33).val _
-        ++ List.drop ((0 : Fin 32).val + (32 : Fin 33).val) _) = v.toNat
-  rw [show (0 : Fin 32).val = 0 from rfl, show (32 : Fin 33).val = 32 from rfl,
-    List.take_zero, List.nil_append, List.drop_eq_nil_of_le (by
-      rw [(EVM.Word.toBytesLEWithSizeProof _).2]),
-    List.append_nil, List.take_of_length_le (by rw [(EVM.Word.toBytesLEWithSizeProof v).2]),
-    bytes, EvmBridge.fromBytes_readBE, Sonatina.length_beBytes, Sonatina.readBE_beBytes,
-    Nat.mod_eq_of_lt (show v.toNat < 256 ^ 32 from v.val.isLt)]
+      some (Stele.EVM.storageStore evm evm.executionEnv.codeOwner ⟨0⟩ (Ethereum.UInt256.ofNat x)) :=
+  Cells.write evm _ x
 
 private theorem assign (evm : EVM.State) (n : Nat) :
     assignStorageRef? cConfig (resumed n) evm .storage Reuse.sRef (.int (↑(2 * n + 1 : Nat))) =

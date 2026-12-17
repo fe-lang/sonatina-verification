@@ -297,6 +297,8 @@ def Links (x : Block n) (k : Block h) (y : Block n) : Prop :=
       (∀ {g}, Within x.gas g → Within y.gas g) ∧
       (b.2 ≤ code.length → ∃ start, Placed k.body code start stop (project k.live a) ∧ Hits code k.live a ∧
         (k.falls ≠ none → (a 0).2 = stop) ∧
+        (∀ {s : List Nat}, s.length = h → ∀ cd st allowed,
+          ∃ g, Machine.ReachesIn cd code allowed ⟨b.2,s,st⟩ g ⟨start,s,st⟩) ∧
         ∀ {cd allowed st} {s : List Nat} {r dst g}, s.length = h → Within x.gas g →
         Finishes cd code allowed ⟨start,s,st⟩ k.gas r dst →
         ∃ bound, Finishes cd code allowed ⟨b.2,s,st⟩ bound r dst ∧
@@ -313,7 +315,9 @@ theorem Block.bindValid {l : List (Option Nat)} {fall : Bool}
   unfold Union.cover at left right
   rw [u.route a] at left right
   obtain ⟨hl, hr⟩ := u.hits hits
-  refine ⟨(b,mid), mid, left, ⟨hit, hl⟩, fun _ => rfl, fun le => skipBound le, fun _ => ⟨_, right, hr, adj, ?_⟩⟩
+  refine ⟨(b,mid), mid, left, ⟨hit, hl⟩, fun _ => rfl, fun le => skipBound le, fun _ =>
+    ⟨_, right, hr, adj, fun len cd st _ =>
+      ⟨1,runDest mark (len.symm ▸ right.entry) cd st⟩, ?_⟩⟩
   intro cd allowed st s r dst g len le next
   have step := runDest (allowed := allowed) (s := s) mark (len.symm ▸ right.entry) cd st
   exact ⟨_, Finishes.prepend step next, fun h => addBound le h⟩
@@ -328,7 +332,8 @@ theorem Block.inlineValid {l : List (Option Nat)}
   unfold Union.cover at left right
   rw [u.route a] at left right
   obtain ⟨hl, hr⟩ := u.hits hits
-  refine ⟨(0,mid), mid, left, hl, fun _ => rfl, fun le => skipBound le, fun _ => ⟨_, right, hr, adj, ?_⟩⟩
+  refine ⟨(0,mid), mid, left, hl, fun _ => rfl, fun le => skipBound le, fun _ =>
+    ⟨_, right, hr, adj, fun _ _ _ _ => ⟨0,.refl _⟩, ?_⟩⟩
   intro cd allowed st s r dst g _ le next
   exact ⟨_, next, fun h => addBound le h⟩
 

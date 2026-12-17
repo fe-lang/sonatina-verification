@@ -5,7 +5,7 @@ The [core design brief](CHARTER.md#core-design-brief) and [formation rules](docs
 ## Planned compiler milestones
 
 - **0.0.x** develops the IR and its implementation together. Each iteration should leave a reusable compiler operation, a statement of its laws and a client that can expose a wrong result. Use [verified rewrites](#1-compose-verified-ir-terms) to exercise the calculus. Use the requirements of future [frontend and backend clients](ARCHITECTURE.md#frontend-and-backend-interfaces) to test the design before stabilizing those APIs.
-- **0.1.0** covers three [scalar Stele runtimes](#scalar-stele-runtime-m6-7a). The [source bridge](docs/architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) connects the unmodified EquiVM specifications to Cancun execution of the compiled bytecode. The proofs cover both permission modes and give sufficient frame gas for each program.
+- **0.1.0** closes [automatic scalar runtime certification](#automatic-runtime-certificates-m6-7c) against EquiVM and Cancun EVMLean. The [three pinned runtimes](#pinned-runtime-refinement-m6-7b) also have functional and sufficient-gas proofs.
 
 ### After the scalar runtime
 
@@ -94,7 +94,20 @@ The [runtime sweep](SonatinaExamples/Checks/Stele.lean) measures local machine g
 
 ### Pinned runtime refinement (M6-7b)
 
-[`Truth.refines`](SteleBridge/Truth.lean) and [`Pow.refines`](SteleBridge/Pow.lean) cover arbitrary accounts. [`Reuse.refines`](SteleBridge/Reuse.lean) assumes the executing account exists, including when a static execution reaches the store. The [observations and gas theorems](docs/architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) apply to every input with representable calldata size. The separate [interpreter comparison](scripts/stele_diff.lean) exercises 27 messages. Deployment and general refinement of arbitrary source declarations remain open.
+[`Truth.refines`](SteleBridge/Truth.lean) and [`Pow.refines`](SteleBridge/Pow.lean) cover arbitrary accounts. [`Reuse.refines`](SteleBridge/Reuse.lean) assumes the executing account exists, including when a static execution reaches the store. The [observations and gas theorems](docs/architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) apply to every input with representable calldata size. These proofs retain the specialized single-word return path for Truth and Pow and the shared internal procedure in Reuse.
+
+### Automatic runtime certificates (M6-7c)
+
+[`SteleBridge.compile_refines`](SteleBridge/Compiler.lean) certifies every successful [scalar compilation](SteleBridge/Admission.lean) given selector agreement. Full-word storage requires an existing owner. [`compile_refines_stateless`](SteleBridge/Compiler.lean) removes this requirement for empty storage declarations. Both cover dynamic and static frames, including checked arithmetic failures and nontermination. The [proof boundary](docs/architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) specifies the accepted syntax and gas observations.
+
+| Compiled certificate | Bytes | Peak stack words | Behavior exercised |
+|---|---:|---:|---|
+| [`Auto.truth`](SteleBridge/Auto.lean) | 94 | 3 | Boolean result through the scalar-or-void return convention |
+| [`Auto.power`](SteleBridge/Auto.lean) | 265 | 7 | Checked product and increment in a loop |
+| [`Auto.counter`](SteleBridge/Auto.lean) | 505 | 5 | Vault deposit, branching loop and getter over two independent slots |
+| [`Auto.spin`](SteleBridge/Auto.lean) | 98 | 3 | A selected infinite loop exhausts every finite gas budget |
+
+The [differential suite](scripts/stele_diff.lean) compares 48 messages independently of proof construction. Calls outside the specialized Reuse proof, deployment and dynamic ABI data remain open.
 
 ## Checked in Lean
 

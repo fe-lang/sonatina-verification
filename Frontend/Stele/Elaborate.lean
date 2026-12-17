@@ -15,62 +15,66 @@ set_option genInjectivity false
 namespace Frontend.Stele
 open Sonatina.Frontend Sonatina.Binding Prelude
 
-private abbrev Ctx := Sonatina.Sequent.Ctx Unit
-private abbrev P := TProd L W
-private abbrev B := TProd L Bit
-private abbrev C := TCmd L
-private abbrev Checked := Except SteleError
-private abbrev Locals (Γ : Ctx) := List (Param × Elem W Γ)
-private abbrev Slots := List StorageDecl
+/- Implementation of the scalar elaborator. The source simulation uses these
+definitions to reason about open blocks before the dispatcher closes them. -/
+namespace Internal
+
+abbrev Ctx := Sonatina.Sequent.Ctx Unit
+abbrev P := TProd L W
+abbrev B := TProd L Bit
+abbrev C := TCmd L
+abbrev Checked := Except SteleError
+abbrev Locals (Γ : Ctx) := List (Param × Elem W Γ)
+abbrev Slots := List StorageDecl
 
 variable {Γ D Δ : Ctx}
 
-private def findVar (s : Locals Γ) (x : String) : Checked (Param × Elem W Γ) :=
+def findVar (s : Locals Γ) (x : String) : Checked (Param × Elem W Γ) :=
   match s.find? (fun b => b.1.name == x) with
   | some v => .ok v
   | none => .error (.unknownLocal x)
 
-private def shift (i : Thin Γ Δ) (s : Locals Γ) : Locals Δ :=
+def shift (i : Thin Γ Δ) (s : Locals Γ) : Locals Δ :=
   s.map fun (p,x) => (p,i.embed x)
 
-private def pushVar (v : Param) (s : Locals Γ) : Locals (W :: Γ) :=
+def pushVar (v : Param) (s : Locals Γ) : Locals (W :: Γ) :=
   (v,.here) :: shift (.skip (Thin.id Γ)) (s.filter fun x => x.1.name != v.name)
 
-private def slot (slots : Slots) (x : String) : Checked StorageDecl :=
+def slot (slots : Slots) (x : String) : Checked StorageDecl :=
   match slots.find? (fun b => b.name == x) with
   | some v => .ok v
   | none => .error (.unknownSlot x)
 
-private def check (t a : Ty) : Checked Unit :=
+def check (t a : Ty) : Checked Unit :=
   if t = a then .ok () else .error (.expected t a)
 
-private def lit : Nat → P Γ
+def lit : Nat → P Γ
   | 0 => const .zero
   | 1 => const .one
   | n => const (.literal n)
 
-private def fail : C D Γ := perform (.inr (.inr .revert)) unit absurd
+def fail : C D Γ := perform (.inr (.inr .revert)) unit absurd
 
-private def enforce (p : B Γ) (d : C D Γ) := branch p d fail
+def enforce (p : B Γ) (d : C D Γ) := branch p d fail
 
 /-- `inv` records whether true is represented by the left branch. -/
-private inductive Value (Γ : Ctx) where
+inductive Value (Γ : Ctx) where
   | word (ty : Ty) (p : P Γ)
   | test (inv : Bool) (p : B Γ)
 
-private def Value.guard : Value Γ → Checked (Bool × B Γ)
+def Value.guard : Value Γ → Checked (Bool × B Γ)
   | .test inv p => .ok (inv,p)
   | .word t p => do check .bool t; return (true,prim .iszero p)
 
-private def choose (b : Bool × B Γ) (yes no : C D Γ) : C D Γ :=
+def choose (b : Bool × B Γ) (yes no : C D Γ) : C D Γ :=
   match b.1 with
   | false => branch b.2 yes no
   | true => branch b.2 no yes
 
-private abbrev Next (Γ D : Ctx) := ∀ {Δ : Ctx}, Thin Γ Δ → Value Δ → Checked (C D Δ)
-private abbrev Eval := ∀ {Γ D : Ctx}, Locals Γ → Next Γ D → Checked (C D Γ)
+abbrev Next (Γ D : Ctx) := ∀ {Δ : Ctx}, Thin Γ Δ → Value Δ → Checked (C D Δ)
+abbrev Eval := ∀ {Γ D : Ctx}, Locals Γ → Next Γ D → Checked (C D Γ)
 
-private def asWord (v : Value Γ)
+def asWord (v : Value Γ)
     (k : ∀ {Δ : Ctx}, Thin Γ Δ → Ty → P Δ → Checked (C D Δ)) : Checked (C D Γ) :=
   match v with
   | .word t p => k (.id _) t p
@@ -79,12 +83,12 @@ private def asWord (v : Value Γ)
     return join (choose (inv,b) (returnVal (lit 1)) (returnVal (lit 0)))
       (Sonatina.Frontend.bind body)
 
-private def asCond (e : Eval) (s : Locals Γ)
+def asCond (e : Eval) (s : Locals Γ)
     (k : ∀ {Δ : Ctx}, Thin Γ Δ → Bool × B Δ → Checked (C D Δ)) : Checked (C D Γ) :=
   e s fun i x => do k i (← x.guard)
 
 set_option backward.match.sparseCases false in
-private def binary (op : BinaryOp) (checked : Bool) (t u : Ty) (a b : P Γ) (k : Next Γ D) :
+def binary (op : BinaryOp) (checked : Bool) (t u : Ty) (a b : P Γ) (k : Next Γ D) :
     Checked (C D Γ) := do
   check t u
   let arg := pair a b
@@ -124,7 +128,7 @@ private def binary (op : BinaryOp) (checked : Bool) (t u : Ty) (a b : P Γ) (k :
       return if checked then join guard (drop d) else d
     | _ => throw (.unsupported "binary operator")
 
-private def strictOp (op : BinaryOp) (checked : Bool) (x y : Eval) : Eval :=
+def strictOp (op : BinaryOp) (checked : Bool) (x y : Eval) : Eval :=
   fun s k => x s fun i a => asWord a fun j t l =>
     let ij := i.comp j
     y (shift ij s) fun m b => asWord b fun n u r =>
@@ -132,7 +136,7 @@ private def strictOp (op : BinaryOp) (checked : Bool) (x y : Eval) : Eval :=
       binary op checked t u (rename mn l) r fun p => k ((ij.comp mn).comp p)
 
 /-- The right operand is evaluated only on the non-short-circuiting edge. -/
-private def shortCircuit (isOr : Bool) (x y : Eval) : Eval :=
+def shortCircuit (isOr : Bool) (x y : Eval) : Eval :=
   fun s k => asCond x s fun i g => do
     let rhs ← asCond (D := W :: _) y (shift i s) fun _ c =>
       .ok (choose c (returnVal (lit 1)) (returnVal (lit 0)))
@@ -140,18 +144,18 @@ private def shortCircuit (isOr : Bool) (x y : Eval) : Eval :=
     let d := if isOr then choose g (returnVal (lit 1)) rhs else choose g rhs (returnVal (lit 0))
     return join d (Sonatina.Frontend.bind tail)
 
-private def decoded (t : Ty) (d : C D (W :: Γ)) : C D (W :: Γ) :=
+def decoded (t : Ty) (d : C D (W :: Γ)) : C D (W :: Γ) :=
   match t with
   | .uint256 => d
   | .bool => enforce (prim .lt (pair (var .here) (lit 2))) d
   | .address => enforce (prim .lt (pair (var .here) (lit (2^160)))) d
 
-private def request (op : L.Eff .one W) (ty : Ty) : Eval :=
+def request (op : L.Eff .one W) (ty : Ty) : Eval :=
   fun {_ _} _ k => do return call op unit (decoded ty (← k (.skip (.id _)) (.word ty (var .here))))
 
 /-- A checked affine expression with positive literal multiplier admits
 one bound on the input. The constants are evaluated as naturals. -/
-private def affine (x : Eval) (a b : Nat) : Eval :=
+def affine (x : Eval) (a b : Nat) : Eval :=
   fun s k => x s fun i v => asWord v fun j t p => do
     check .uint256 t
     let limit := (Sonatina.wordMod - 1 - b) / a + 1
@@ -162,7 +166,7 @@ private def affine (x : Eval) (a b : Nat) : Eval :=
         enforce (prim .lt (pair p (lit limit))) d
 
 set_option backward.match.sparseCases false in
-private def scalarLeaf : Expr → Bool
+def scalarLeaf : Expr → Bool
   | .intLit n => decide (n < Sonatina.wordMod)
   | .var _ | .env _ | .storage _ | .inRange _ _ => true
   | _ => false
@@ -172,13 +176,13 @@ set_option backward.match.sparseCases false in
 every intermediate word would be wrong if a later operator could bring
 an overflowed value back into range. Admit scalar operands, explicit inner
 checks, and the nonnegative affine form with a single exact bound. -/
-private def checkable : Expr → Bool
+def checkable : Expr → Bool
   | .binary .add (.binary .mul x (.intLit _)) (.intLit _) => scalarLeaf x
   | .binary _ a b => scalarLeaf a && scalarLeaf b
   | _ => true
 
 set_option backward.match.sparseCases false in
-private def expr (slots : Slots) : Expr → Bool → Eval
+def expr (slots : Slots) : Expr → Bool → Eval
   | .intLit n, checked => fun _ k => do
     if checked && decide (n ≥ Sonatina.wordMod) then return fail
     k (.id _) (.word .uint256 (lit n))
@@ -207,24 +211,24 @@ private def expr (slots : Slots) : Expr → Bool → Eval
         k (i.comp j) (.word t p)
   | .inRange _ _, _ => fun _ _ => .error (.unsupported "non-uint256 range check")
 
-private abbrev Tail (D : Ctx) := ∀ {Γ}, Locals Γ → Checked (C D Γ)
+abbrev Tail (D : Ctx) := ∀ {Γ}, Locals Γ → Checked (C D Γ)
 
-private def frame : List Param → Sonatina.Sequent.Ty Unit
+def frame : List Param → Sonatina.Sequent.Ty Unit
   | [] => .one
   | [_] => W
   | _ :: b :: rest => .tensor W (frame (b :: rest))
 
-private def field (v : Param) (s : Locals Γ) : Checked (P Γ) := do
+def field (v : Param) (s : Locals Γ) : Checked (P Γ) := do
   let x ← findVar s v.name
   check v.ty x.1.ty
   return var x.2
 
-private def pack (s : Locals Γ) : (vs : List Param) → Checked (TProd L (frame vs) Γ)
+def pack (s : Locals Γ) : (vs : List Param) → Checked (TProd L (frame vs) Γ)
   | [] => .ok unit
   | [v] => field v s
   | v :: b :: vs => do return pair (← field v s) (← pack s (b :: vs))
 
-private def unpack (k : Tail D) :
+def unpack (k : Tail D) :
     (vs : List Param) → {Γ : Ctx} → Locals Γ → Checked (TCons L (frame vs) D Γ)
   | [], _, s => do return drop (← k s)
   | [v], _, s => do return Sonatina.Frontend.bind (← k (pushVar v s))
@@ -235,37 +239,37 @@ private def unpack (k : Tail D) :
     let tail ← unpack k (w :: u :: vs) scope
     return splitPair (cut (var (.there .here)) tail)
 
-private def resume (vs : List Param) (i : Elem (frame vs) D) : Tail D :=
+def resume (vs : List Param) (i : Elem (frame vs) D) : Tail D :=
   fun s => do return cut (← pack s vs) (covar i)
 
-private inductive Exit (D : Ctx) where
+inductive Exit (D : Ctx) where
   | scalar (t : Option Ty) (i : Elem W D)
   | envelope (t : Option Ty) (i : Elem Pair D)
 
-private def Exit.ty : Exit D → Option Ty
+def Exit.ty : Exit D → Option Ty
   | .scalar ty _ | .envelope ty _ => ty
 
-private def Exit.lift {a} : Exit D → Exit (a :: D)
+def Exit.lift {a} : Exit D → Exit (a :: D)
   | .scalar t i => .scalar t (.there i)
   | .envelope t i => .envelope t (.there i)
 
-private def Exit.send (ret : Exit D) (p : P Γ) : C D Γ :=
+def Exit.send (ret : Exit D) (p : P Γ) : C D Γ :=
   match ret with
   | .scalar _ i => cut p (covar i)
   | .envelope t i => cut (pair (lit (if t.isSome then 32 else 0)) p) (covar i)
 
-private structure Block where
+structure Block where
   writes : List String
   run : ∀ {Γ D}, Locals Γ → Exit D → Tail D → Checked (C D Γ)
   returns : Bool
 
-private def sequence (x y : Block) : Block :=
+def sequence (x y : Block) : Block :=
   ⟨x.writes ++ y.writes, fun s ret k => x.run s ret fun t => y.run t ret k,x.returns || y.returns⟩
 
-private def locals (names : List String) (s : Locals Γ) : List Param :=
+def locals (names : List String) (s : Locals Γ) : List Param :=
   (s.filter fun p => names.contains p.1.name).map Prod.fst
 
-private def branchBlock (test : Eval) (yes no : Block) : Block :=
+def branchBlock (test : Eval) (yes no : Block) : Block :=
   ⟨yes.writes ++ no.writes, fun s ret k => asCond test s fun i cond => do
     let scope := shift i s
     if yes.returns && no.returns then
@@ -276,7 +280,7 @@ private def branchBlock (test : Eval) (yes no : Block) : Block :=
     let right ← no.run scope ret.lift (resume vs .here)
     return join (choose cond left right) tail,yes.returns && no.returns⟩
 
-private def loopBlock (test : Eval) (body : Block) : Block :=
+def loopBlock (test : Eval) (body : Block) : Block :=
   ⟨body.writes, fun s ret k => do
     let vs := locals body.writes s
     let init ← pack s vs
@@ -291,13 +295,13 @@ private def loopBlock (test : Eval) (body : Block) : Block :=
     return join (loop init step) tail,false⟩
 
 set_option backward.match.sparseCases false in
-private def setLocal (x : String) (value : Eval) (asType : Option Ty) (decl : Bool) : Block :=
+def setLocal (x : String) (value : Eval) (asType : Option Ty) (decl : Bool) : Block :=
   ⟨[x], fun s _ k => value s fun i v => asWord v fun j t p => do
     if !decl then check (← findVar s x).1.ty t
     if let some ty := asType then check ty t
     return letBind p (← k (pushVar ⟨x,t⟩ (shift (i.comp j) s))),false⟩
 
-private def setSlot (slots : Slots) (name : String) (value : Eval) : Block :=
+def setSlot (slots : Slots) (name : String) (value : Eval) : Block :=
   ⟨[], fun s _ k => value s fun i v => asWord v fun j t p => do
     let entry ← slot slots name
     check entry.ty t
@@ -305,24 +309,24 @@ private def setSlot (slots : Slots) (name : String) (value : Eval) : Block :=
       (drop (← k (shift (i.comp j) s))),false⟩
 
 set_option backward.match.sparseCases false in
-private def returning (x : Eval) : Block :=
+def returning (x : Eval) : Block :=
   ⟨[], fun s ret _ => x s fun _ v => asWord v fun _ t p => do
     let some r := ret.ty | throw .invalidReturn
     check r t
     return ret.send p,true⟩
 
-private def done (ret : Exit D) : Tail D :=
+def done (ret : Exit D) : Tail D :=
   fun _ => match ret.ty with
   | none => .ok (ret.send (lit 0))
   | some _ => .error .invalidReturn
 
 set_option backward.match.sparseCases false in
 mutual
-  private def stmts (slots : Slots) : List Stmt → Block
+  def stmts (slots : Slots) : List Stmt → Block
     | [] => ⟨[],fun s _ k => k s,false⟩
     | x :: xs => sequence (stmt slots x) (stmts slots xs)
 
-  private def stmt (slots : Slots) : Stmt → Block
+  def stmt (slots : Slots) : Stmt → Block
     | .letDecl name ty x => setLocal name (expr slots x false) ty true
     | .assign .localVar name x => setLocal name (expr slots x false) none false
     | .assign .storage name x => setSlot slots name (expr slots x false)
@@ -337,29 +341,29 @@ mutual
       ⟨[],fun _ _ _ => .error (.unsupported "internal call outside shared dispatcher"),false⟩
 end
 
-private def body (c : ContractDecl) (f : FunctionDecl) (ret : Exit D) (s : Locals Γ) : Checked (C D Γ) :=
+def body (c : ContractDecl) (f : FunctionDecl) (ret : Exit D) (s : Locals Γ) : Checked (C D Γ) :=
   (stmts c.storage f.body).run s ret (done ret)
 
-private def decodeParams (c : ContractDecl) (f : FunctionDecl) (ret : Exit D) :
+def decodeParams (c : ContractDecl) (f : FunctionDecl) (ret : Exit D) :
     List Param → Nat → {Γ : Ctx} → Locals Γ → Checked (C D Γ)
   | [], _, _, s => body c f ret s
   | x :: xs, off, _, s => do
     let tail ← decodeParams c f ret xs (off + 32) (pushVar x s)
     return call (.inl .calldataload) (lit off) (decoded x.ty tail)
 
-private def validateParams : List Param → Checked Unit
+def validateParams : List Param → Checked Unit
   | [] => .ok ()
   | p :: ps => if ps.any (fun q => p.name == q.name) then .error (.duplicate p.name)
     else validateParams ps
 
-private def validateSlots : Slots → Checked Unit
+def validateSlots : Slots → Checked Unit
   | [] => .ok ()
   | s :: slots =>
     if s.slot ≥ Sonatina.wordMod then .error (.invalidSlot s.slot)
     else if slots.any (fun t => s.slot == t.slot || s.name == t.name) then .error (.duplicate s.name)
     else validateSlots slots
 
-private def validateTransitions : List TransitionDecl → Checked Unit
+def validateTransitions : List TransitionDecl → Checked Unit
   | [] => .ok ()
   | t :: ts => do
     if t.selector ≥ 2^32 || ts.any (fun u => u.selector == t.selector) then
@@ -368,19 +372,19 @@ private def validateTransitions : List TransitionDecl → Checked Unit
     validateParams t.params
     validateTransitions ts
 
-private def validateFunctions : List FunctionDecl → Checked Unit
+def validateFunctions : List FunctionDecl → Checked Unit
   | [] => .ok ()
   | f :: fs => do
     if fs.any (fun g => g.name == f.name) then throw (.duplicate f.name)
     validateParams f.params
     validateFunctions fs
 
-private def validate (c : ContractDecl) : Checked Unit := do
+def validate (c : ContractDecl) : Checked Unit := do
   validateSlots c.storage
   validateFunctions c.functions
   validateTransitions c.transitions
 
-private def dispatch {A : Sonatina.Sequent.Ty Unit}
+def dispatch {A : Sonatina.Sequent.Ty Unit}
     (arm : TransitionDecl → Checked (C [A] [W,W])) : List TransitionDecl → Checked (C [A] [W,W])
   | [] => .ok fail
   | t :: ts => do
@@ -394,7 +398,7 @@ private def dispatch {A : Sonatina.Sequent.Ty Unit}
         (enforce (prim .lt (pair size (lit (2^255 + 4)))) dec)
     return branch (prim .eq (pair selector (lit t.selector))) yes (← dispatch arm ts)
 
-private def runtime {A : Sonatina.Sequent.Ty Unit} (c : ContractDecl)
+def runtime {A : Sonatina.Sequent.Ty Unit} (c : ContractDecl)
     (arm : TransitionDecl → Checked (C [A] [W,W])) :
     Except SteleError (Sonatina.Sequent.Command L [A] []) := do
   validate c
@@ -402,6 +406,10 @@ private def runtime {A : Sonatina.Sequent.Ty Unit} (c : ContractDecl)
   let loaded := call (L := L) (.inl .calldataload) (lit 0) d
   let guard := branch (L := L) (prim .lt (pair (var .here) (lit 4))) fail loaded
   return TCmd.closed (call (.inl .calldatasize) unit guard)
+
+end Internal
+open Internal
+variable {Γ D Δ : Ctx}
 
 /-- The dispatcher for contracts with a single scalar result per entry.
 Use the length-tagged dispatcher for a mixture of scalar and void returns. -/

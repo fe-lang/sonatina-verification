@@ -14,6 +14,9 @@ set_option autoImplicit false
 namespace SteleBridge
 open Sonatina EvmBridge Stele
 
+/-- Scalar storage execution needs an account, with no constraint on its contents. -/
+def ownerPresent : StorageWF := fun σ I => ∃ acc, σ.get? I.codeOwner = some acc
+
 /-- The five shared inputs of Stele execution and Cancun Ξ, in oracle order. -/
 noncomputable abbrev Tx := Ethereum.AccountMap × Ethereum.AccountMap ×
   Ethereum.UInt256 × Ethereum.Substate × Ethereum.ExecutionEnv

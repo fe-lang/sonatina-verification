@@ -141,4 +141,44 @@ theorem rollback :
       = some (4,.reverted []) := (rfl)
 
 end Stop
+
+namespace Progress
+
+private abbrev L := WordArith.sig ()
+private abbrev ops : PureOp L V := WordArith.nat (w := ()) (V := V) rfl
+private abbrev emit := compileUnit.{0,0,0,0,0,0} (rt := silent L)
+  (compileWord ()) (fun _ _ => none) ⟨0,by decide⟩ .empty
+
+/-- Both loop bodies immediately break. The first visit consumes source
+fuel but no target gas, which explains the depth allowance in progress. -/
+private def nested : Command L [.one] [] :=
+  .loop .unit .nil (.drop (.loop .unit .nil (.covar (.there (.there .here)))))
+
+theorem firstVisits :
+    nested.eval (ElgotModel.fuel (silent L).machine ops) ⟨⟩ () 1 = none ∧
+    (emit nested).bind (fun p => assemble p.fragment) = some [.stop] :=
+  ⟨rfl, by decide +kernel⟩
+
+theorem noGas (cd : CallData) (P : Access → Prop) (w : World) {g t}
+    (path : Machine.ReachesIn cd [.stop] P ⟨0,[],w⟩ g t) : g = 0 := by
+  cases path with
+  | refl => rfl
+  | step eq => cases eq
+
+private def spin : Command L [.one] [] := .loop .unit .nil (.covar .here)
+
+private theorem timeout (i : Nat) :
+    spin.eval (ElgotModel.fuel (silent L).machine ops) ⟨⟩ () i = none := by
+  induction i with
+  | zero => rfl
+  | succ i ih => exact ih
+
+/-- Every back-edge of the assembled loop traverses a charged header. -/
+theorem prefixes (cd : CallData) (w : World) (k : Nat) :
+    ∃ g t, k ≤ g ∧ Machine.ReachesIn cd [.jumpdest, .push ⟨0,by decide⟩ 0, .jump]
+      (fun _ => False) ⟨0,[],w⟩ g t :=
+  ((emit spin).get (by decide +kernel)).diverges (by decide +kernel) cd
+    (Command.Verify.trivial ops spin ⟨⟩ ()) (w := w) True.intro timeout k
+
+end Progress
 end Sonatina.Checks.Dialects

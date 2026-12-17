@@ -14,7 +14,7 @@ open Sonatina Ethereum Ethereum.EVM
 variable {cd : CallData} {code : List Opcode} {P : Access → Prop}
   {m n : Machine} {s : State} {g fuel : Nat} {out : Outcome} {st : Sonatina.Storage}
 
-private theorem passive_sim {t : Sonatina.Step} (len : (encode code).length < wordMod)
+theorem passive_sim {t : Sonatina.Step} (len : (encode code).length < wordMod)
     (rel : StateRel code m s) (env : EnvRel cd s.executionEnv)
     (step : m.step cd code = some t) (ok : ∀ k, m.access code = some k → False) :
     Sim code s (m.gasBound code) t := by

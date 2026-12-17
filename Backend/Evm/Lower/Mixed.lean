@@ -26,27 +26,40 @@ abbrev Mixed (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D)
       Command.Verify ops rt.spec tot Q d ρ sent → ∀ {s : List Nat}, s.length = h →
       SimAt rt ex n slots (fun w => Located n w s ρ pl) x s sent
         (d.eval (ElgotModel.rel rt.machine ops) ρ)
+        (d.eval (ElgotModel.fuel rt.machine ops) ρ) (loopDepth d)
 
 private def extend {pl : Placement Θ} {p : Producer L A Γ} {d : Command L D (A :: Δ)}
     (safe : SpillSafe rt 64) (c : Cover Γ Δ Θ) (arg : MixedRead ops p (c.split pl).1 h)
     (next : Mixed (Γ := A :: Δ) rt ops ex n (h+width A) (.onStack h, (c.split pl).2) d) :
     Mixed rt ops ex n h pl (.cut p c (.muTilde d)) :=
   ⟨next.slots,next.block.before arg.code arg.gas, by
-    intro ρ sent Q tot v s hs cd out st data path ref ok held ranged a code pc stop placed hits adj
+    intro ρ sent Q tot v s hs
     cases v with
     | cut sub => cases sub with
       | muTilde body =>
-        obtain ⟨_,first,tail⟩ := Placed.before placed
-        have pair := held.split c
-        obtain ⟨t,read,mem,store,logs⟩ := arg.run cd (rt.Allowed sent) hs _ pair.1
-        obtain ⟨valid,ch⟩ := safe.preserve ref store logs (fun j _ => congrFun mem j)
-        obtain ⟨g,le,run⟩ := read first
-        let value := p.evalVal V ops (c.split ρ).1
-        obtain ⟨dst,change,kept,done⟩ := next.sound _ body (pushed (encLength _ value) hs)
-          path valid ok ⟨⟨[],s,hs,rfl⟩,pair.2.push _ (fun j _ => congrFun mem j)⟩
-          (ranged.reachesIn run) tail hits adj
-        exact ⟨dst,changes.trans ch change,(Keeps.scratch (fun j _ => congrFun mem j)).trans kept,
-          Finishes.step run le done⟩⟩
+        refine ⟨?_,?_⟩
+        · intro cd out st data path ref ok held ranged a code pc stop placed hits adj
+          obtain ⟨_,first,tail⟩ := Placed.before placed
+          have pair := held.split c
+          obtain ⟨t,read,mem,store,logs⟩ := arg.run cd (rt.Allowed sent) hs _ pair.1
+          obtain ⟨valid,ch⟩ := safe.preserve ref store logs (fun j _ => congrFun mem j)
+          obtain ⟨g,le,run⟩ := read first
+          let value := p.evalVal V ops (c.split ρ).1
+          obtain ⟨dst,change,kept,done⟩ := (next.sound _ body (pushed (encLength _ value) hs)).run
+            path valid ok ⟨⟨[],s,hs,rfl⟩,pair.2.push _ (fun j _ => congrFun mem j)⟩
+            (ranged.reachesIn run) tail hits adj
+          exact ⟨dst,changes.trans ch change,(Keeps.scratch (fun j _ => congrFun mem j)).trans kept,
+            Finishes.step run le done⟩
+        · intro cd st k timeout ref held ranged a code pc stop placed hits adj
+          obtain ⟨_,first,tail⟩ := Placed.before placed
+          have pair := held.split c
+          obtain ⟨t,read,mem,store,logs⟩ := arg.run cd (rt.Allowed sent) hs _ pair.1
+          obtain ⟨valid,ch⟩ := safe.preserve ref store logs (fun j _ => congrFun mem j)
+          obtain ⟨g,le,run⟩ := read first
+          let value := p.evalVal V ops (c.split ρ).1
+          refine Spends.before run (Spends.mono ?_ (rt.allowedMono ch))
+          exact (next.sound _ body (pushed (encLength _ value) hs)).progress timeout valid
+            ⟨⟨[],s,hs,rfl⟩,pair.2.push _ (fun j _ => congrFun mem j)⟩ (ranged.reachesIn run) tail hits adj⟩
 
 private def deliver {pl : Placement Θ} {p : Producer L A Γ}
     (safe : SpillSafe rt 64) (c : Cover Γ [] Θ) (arg : MixedRead ops p (c.split pl).1 h)
@@ -55,7 +68,9 @@ private def deliver {pl : Placement Θ} {p : Producer L A Γ}
   let e := congrArg (· + width A) (Nat.zero_add h)
   let pop := cast (congr (congrArg Closed e) rfl) clear.code
   ⟨n,(target.block.before pop clear.gas).before arg.code arg.gas,by
-    intro ρ sent Q tot _ s hs cd out st data path ref _ held _ a code pc stop placed hits adj
+    intro ρ sent Q tot _ s hs
+    refine ⟨?_,fun timeout => by cases timeout⟩
+    intro cd out st data path ref _ held _ a code pc stop placed hits adj
     cases path.down.down
     obtain ⟨_,first,rest⟩ := Placed.before placed
     obtain ⟨_,drop,last⟩ := Placed.before rest
@@ -96,8 +111,11 @@ def takeMixed {pl : Slots Γ} {d : Command L D (A :: Γ)}
     intro ρ v sent Q tot proof
     cases proof with
     | muTilde body =>
-      intro cd out st data path ref ok holds
-      exact x.sound _ body ((encLength _ v).trans (Nat.zero_add _).symm) path ref ok
-        ⟨⟨[],[],rfl,(nilR _).symm⟩,holds.located _⟩⟩
+      have sim := x.sound _ body ((encLength _ v).trans (Nat.zero_add _).symm)
+      refine ⟨?_,?_⟩
+      · intro cd out st data path ref ok holds
+        exact sim.run path ref ok ⟨⟨[],[],rfl,(nilR _).symm⟩,holds.located _⟩
+      · intro cd st k timeout ref holds
+        exact sim.progress timeout ref ⟨⟨[],[],rfl,(nilR _).symm⟩,holds.located _⟩⟩
 
 end Sonatina.Typed.Lower.Spill

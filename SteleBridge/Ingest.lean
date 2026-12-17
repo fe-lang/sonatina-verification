@@ -17,29 +17,29 @@ open Frontend.Stele
 namespace Ingest
 
 set_option backward.match.sparseCases false in
-private def integer : ABI.IntType → Except String Ty
+def integer : ABI.IntType → Except String Ty
   | .uint bits => if bits.val = 256 then .ok .uint256 else .error "expected uint256"
   | _ => .error "signed integer"
 
 set_option backward.match.sparseCases false in
-private def scalar : ABI.ElemType → Except String Ty
+def scalar : ABI.ElemType → Except String Ty
   | .int i => integer i
   | .bool => .ok .bool
   | .address => .ok .address
   | _ => .error "unsupported scalar type"
 
 set_option backward.match.sparseCases false in
-private def abi : ABI.ABIType → Except String Ty
+def abi : ABI.ABIType → Except String Ty
   | .elem t => scalar t
   | _ => .error "non-scalar ABI type"
 
 set_option backward.match.sparseCases false in
-private def localType : Stele.StorageType → Except String Ty
+def localType : Stele.StorageType → Except String Ty
   | .elem t => scalar t
   | _ => .error "non-scalar storage or internal type"
 
 set_option backward.match.sparseCases false in
-private def binary : Stele.BinaryOp → Except String BinaryOp
+def binary : Stele.BinaryOp → Except String BinaryOp
   | .add => .ok .add
   | .sub => .ok .sub
   | .mul => .ok .mul
@@ -57,7 +57,7 @@ private def binary : Stele.BinaryOp → Except String BinaryOp
   | .exp => .error "exponentiation"
   | _ => .error "bitwise operation"
 
-private def refName (r : Stele.StorageRef) : Except String String :=
+def refName (r : Stele.StorageRef) : Except String String :=
   if r.steps.isEmpty then .ok r.base else .error "non-scalar reference"
 
 set_option backward.match.sparseCases false in
@@ -83,7 +83,7 @@ def expr : Stele.Expr → Except String Expr
   | .transient .. => .error "transient"
   | _ => .error "unsupported scalar expression"
 
-private def location : Stele.VarOrigin → Except String Location
+def location : Stele.VarOrigin → Except String Location
   | .localVar => .ok .localVar
   | .storage => .ok .storage
   | .transient => .error "transient"
@@ -112,23 +112,23 @@ mutual
 end
 
 set_option backward.match.sparseCases false in
-private def resultType {α : Type} (read : α → Except String Ty) :
+def resultType {α : Type} (read : α → Except String Ty) :
     List α → Except String (Option Ty)
   | [] => .ok none
   | [t] => some <$> read t
   | _ => .error "multi-return"
 
-private def function (f : Stele.FunctionDecl) : Except String FunctionDecl := do
+def function (f : Stele.FunctionDecl) : Except String FunctionDecl := do
   let params ← f.params.mapM fun p => return ⟨p.name, ← localType p.ty⟩
   return ⟨f.name, params, ← resultType localType f.returnType, ← block f.body⟩
 
-private def transition (f : Stele.TransitionDecl) (sel : Nat) :
+def transition (f : Stele.TransitionDecl) (sel : Nat) :
     Except String TransitionDecl := do
   let params ← f.params.mapM fun p => return ⟨p.name, ← abi p.ty⟩
   return ⟨⟨f.name, params, ← resultType abi f.returnType, ← block f.body⟩, sel⟩
 
 set_option backward.match.sparseCases false in
-private def storage (layout : Stele.StorageLayout) (d : Stele.StorageDecl) :
+def storage (layout : Stele.StorageLayout) (d : Stele.StorageDecl) :
     Except String StorageDecl := do
   let ty ← localType d.ty
   let some (.leaf loc) := layout ⟨d.name, []⟩ | throw "no scalar slot in storage layout"

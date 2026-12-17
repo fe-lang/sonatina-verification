@@ -1,0 +1,148 @@
+import SteleBridge.Admission
+
+/-! # Concrete scalar sources and independently checked selector tables -/
+
+set_option autoImplicit false
+set_option genInjectivity false
+
+namespace SteleBridge.Fixtures
+
+open Stele
+
+def truthLayout : Layout := ⟨fun _ => none, [0x9e9f51d2]⟩
+
+def checkedPow : ContractDecl :=
+  { Pow.powContract with transitions := [
+    { Pow.powTransition with body := [
+      .require (.binary .eq (.env .callvalue) (.intLit 0)),
+      .require (.binary .lt (.var "n") (.intLit 256)),
+      .letDecl "r" (some Pow.uint256) (.intLit 1),
+      .letDecl "i" (some Pow.uint256) (.intLit 0),
+      .while (.binary .lt (.var "i") (.var "n")) [
+        .letDecl "r" (some Pow.uint256) (.inRange Reuse.uint256Int
+          (.binary .mul (.var "r") (.intLit 2))),
+        .letDecl "i" (some Pow.uint256) (.inRange Reuse.uint256Int
+          (.binary .add (.var "i") (.intLit 1))) ],
+      .return [.var "r"] ] } ] }
+
+def checkedPowLayout : Layout := ⟨fun _ => none, [0x442b7ffb]⟩
+
+private def total : StorageRef := { base := "total" }
+private def count : StorageRef := { base := "count" }
+
+def deposit : TransitionDecl :=
+  { name := "deposit"
+    params := [{ name := "amount", ty := Pow.uint256 }]
+    returnType := [Pow.uint256]
+    body := [
+      .require (.binary .eq (.env .callvalue) (.intLit 0)),
+      .assign .storage total (.inRange Reuse.uint256Int
+        (.binary .add (.storage total) (.var "amount"))),
+      .return [.storage total] ] }
+
+/-- The first round credits two units, subsequent rounds one. The loop
+counter is local, while both balances are persistent. -/
+def step : TransitionDecl :=
+  { name := "step"
+    params := [{ name := "k", ty := Pow.uint256 }]
+    returnType := []
+    body := [
+      .require (.binary .eq (.env .callvalue) (.intLit 0)),
+      .while (.binary .gt (.var "k") (.intLit 0)) [
+        .ite (.binary .eq (.storage count) (.intLit 0))
+          [.assign .storage total (.inRange Reuse.uint256Int
+            (.binary .add (.storage total) (.intLit 2)))]
+          [.assign .storage total (.inRange Reuse.uint256Int
+            (.binary .add (.storage total) (.intLit 1)))],
+        .assign .storage count (.inRange Reuse.uint256Int
+          (.binary .add (.storage count) (.intLit 1))),
+        .assign .localVar { base := "k" } (.inRange Reuse.uint256Int
+          (.binary .sub (.var "k") (.intLit 1))) ],
+      .return [] ] }
+
+def get : TransitionDecl :=
+  { name := "get"
+    params := []
+    returnType := [Pow.uint256]
+    body := [.return [.storage total]] }
+
+def vault : ContractDecl :=
+  { name := "Vault"
+    storage := [{ name := "total", ty := .elem (.int Reuse.uint256Int) },
+                { name := "count", ty := .elem (.int Reuse.uint256Int) }]
+    ctor := { params := [], body := [] }
+    transitions := [deposit, step, get] }
+
+private def wordLoc (slot : Ethereum.UInt256) : StorageAddr :=
+  .leaf { slot := slot, offset := ⟨0,by decide⟩, size := ⟨32,by decide⟩,
+          hbound := by decide, type := .int Reuse.uint256Int }
+
+def vaultStorage : StorageLayout := fun ref =>
+  if !ref.steps.isEmpty then none
+  else if ref.base == "total" then some (wordLoc ⟨⟨0,by decide⟩⟩)
+  else if ref.base == "count" then some (wordLoc ⟨⟨1,by decide⟩⟩)
+  else none
+
+def vaultLayout : Layout := ⟨vaultStorage, [0xb6b55f25, 0x3a1cde75, 0x6d4ce63c]⟩
+
+def spin : ContractDecl :=
+  { name := "Spin"
+    storage := []
+    ctor := { params := [], body := [] }
+    transitions := [{ name := "spin", params := [], returnType := [],
+                      body := [.while (.boolLit true) []] }] }
+
+def spinLayout : Layout := ⟨fun _ => none, [0xf0acd7d5]⟩
+
+theorem truthAgrees : truthLayout.Agrees truthContract := by
+  change [(Ethereum.KEC (String.toByteArray (Stele.transitionSigStr truthTransition))).extract 0 4] = _
+  rw [truthSelector]
+  rfl
+
+theorem checkedPowAgrees : checkedPowLayout.Agrees checkedPow := by
+  change [(Ethereum.KEC (String.toByteArray (Stele.transitionSigStr Pow.powTransition))).extract 0 4] = _
+  rw [powSelector]
+  rfl
+
+theorem vaultAgrees : vaultLayout.Agrees vault := by
+  have dep : transitionSigStr deposit = "deposit(uint256)" := by
+    simp [transitionSigStr, ABI.printSignature, transitionSignature, deposit, Pow.uint256,
+      ABI.abiToSigStr, ABI.elemToSigStr, ABI.intTypeToSigStr, show Nat.repr 256 = "256" by decide +kernel]
+    decide +kernel
+  have st : transitionSigStr step = "step(uint256)" := by
+    simp [transitionSigStr, ABI.printSignature, transitionSignature, step, Pow.uint256,
+      ABI.abiToSigStr, ABI.elemToSigStr, ABI.intTypeToSigStr, show Nat.repr 256 = "256" by decide +kernel]
+    decide +kernel
+  simp only [Layout.Agrees, vault, List.map_cons, List.map_nil, dep, st]
+  decide +kernel
+
+theorem spinAgrees : spinLayout.Agrees spin := by unfold Layout.Agrees; decide +kernel
+
+private theorem extract {α : Type} (r : Except String α) (h : r.toOption.isSome) :
+    r = .ok (r.toOption.get h) := by
+  cases r with
+  | ok => rfl
+  | error => cases h
+
+
+def truthCode : List Sonatina.Opcode :=
+  (compile truthLayout truthContract).toOption.get (by decide +kernel)
+
+theorem truthCompiled : compile truthLayout truthContract = .ok truthCode := extract _ _
+
+def checkedPowCode : List Sonatina.Opcode :=
+  (compile checkedPowLayout checkedPow).toOption.get (by decide +kernel)
+
+theorem checkedPowCompiled : compile checkedPowLayout checkedPow = .ok checkedPowCode := extract _ _
+
+def vaultCode : List Sonatina.Opcode :=
+  (compile vaultLayout vault).toOption.get (by decide +kernel)
+
+theorem vaultCompiled : compile vaultLayout vault = .ok vaultCode := extract _ _
+
+def spinCode : List Sonatina.Opcode :=
+  (compile spinLayout spin).toOption.get (by decide +kernel)
+
+theorem spinCompiled : compile spinLayout spin = .ok spinCode := extract _ _
+
+end SteleBridge.Fixtures
