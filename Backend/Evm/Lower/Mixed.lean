@@ -1,0 +1,103 @@
+import Backend.Evm.Lower.Resident
+
+/-!
+# Mixed stack and memory operands
+
+In straight-line tails the live stack window stays pinned below the
+temporaries. Pure bindings extend it without changing any earlier
+location. The exit releases the window beneath its payload. A deeper
+read than the selected window permits declines this placement.
+-/
+set_option autoImplicit false
+set_option genInjectivity false
+
+universe u p e r err q
+namespace Sonatina.Typed.Lower.Spill
+open Prelude Binding Sequent
+
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+    {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
+    {ex : Exits 0 D} {n h : Nat}
+
+abbrev Mixed (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D)
+    (n h : Nat) (pl : Placement Γ) (d : Command L D Γ) :=
+  Plan h fun slots x =>
+    ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
+      Command.Verify ops rt.spec tot Q d ρ sent → ∀ {s : List Nat}, s.length = h →
+      SimAt rt ex n slots (fun w => Located n w s ρ pl) x s sent
+        (d.eval (ElgotModel.rel rt.machine ops) ρ)
+
+private def extend {pl : Placement Θ} {p : Producer L A Γ} {d : Command L D (A :: Δ)}
+    (safe : SpillSafe rt 64) (c : Cover Γ Δ Θ) (arg : MixedRead ops p (c.split pl).1 h)
+    (next : Mixed (Γ := A :: Δ) rt ops ex n (h+width A) (.onStack h, (c.split pl).2) d) :
+    Mixed rt ops ex n h pl (.cut p c (.muTilde d)) :=
+  ⟨next.slots,next.block.before arg.code arg.gas, by
+    intro ρ sent Q tot v s hs cd out st data path ref ok held ranged a code pc stop placed hits adj
+    cases v with
+    | cut sub => cases sub with
+      | muTilde body =>
+        obtain ⟨_,first,tail⟩ := Placed.before placed
+        have pair := held.split c
+        obtain ⟨t,read,mem,store,logs⟩ := arg.run cd (rt.Allowed sent) hs _ pair.1
+        obtain ⟨valid,ch⟩ := safe.preserve ref store logs (fun j _ => congrFun mem j)
+        obtain ⟨g,le,run⟩ := read first
+        let value := p.evalVal V ops (c.split ρ).1
+        obtain ⟨dst,change,kept,done⟩ := next.sound _ body (pushed (encLength _ value) hs)
+          path valid ok ⟨⟨[],s,hs,rfl⟩,pair.2.push _ (fun j _ => congrFun mem j)⟩
+          (ranged.reachesIn run) tail hits adj
+        exact ⟨dst,changes.trans ch change,(Keeps.scratch (fun j _ => congrFun mem j)).trans kept,
+          Finishes.step run le done⟩⟩
+
+private def deliver {pl : Placement Θ} {p : Producer L A Γ}
+    (safe : SpillSafe rt 64) (c : Cover Γ [] Θ) (arg : MixedRead ops p (c.split pl).1 h)
+    {i : Elem A D} (target : Arrival ex i) (clear : Release 0 (width A) h) :
+    Mixed rt ops ex n h pl (.cut p c (.covar i)) :=
+  let e := congrArg (· + width A) (Nat.zero_add h)
+  let pop := cast (congr (congrArg Closed e) rfl) clear.code
+  ⟨n,(target.block.before pop clear.gas).before arg.code arg.gas,by
+    intro ρ sent Q tot _ s hs cd out st data path ref _ held _ a code pc stop placed hits adj
+    cases path.down.down
+    obtain ⟨_,first,rest⟩ := Placed.before placed
+    obtain ⟨_,drop,last⟩ := Placed.before rest
+    obtain ⟨t,read,mem,store,logs⟩ := arg.run cd (rt.Allowed sent) hs _ (held.split c).1
+    obtain ⟨valid,ch⟩ := safe.preserve ref store logs (fun j _ => congrFun mem j)
+    obtain ⟨g,le,run⟩ := read first
+    let value := p.evalVal V ops (c.split ρ).1
+    have trim : Runs _ cd _ _ _ := Runs.reindex
+      (clear.sound cd (encLength _ value) hs (F := []) rfl) e rfl
+    rw [nilR s] at trim
+    have done := target.sound [] rfl value cd a t (rt.Allowed sent) last hits adj
+    exact ⟨t,⟨valid,ch⟩,.scratch (fun j _ => congrFun mem j),
+      Finishes.step run le (Finishes.prepend ((trim t drop).mono fun _ bad => bad.elim) done)⟩⟩
+
+set_option backward.match.sparseCases false in
+def mixed {α : Type} (compiler : PureCompiler (L := L) ops) (safe : SpillSafe rt 64)
+    (w : Fin 32) (ex : Exits 0 D) (n : Nat) (limit : Nat) (adj : Bool) :
+    {Γ : Ctx L.Base} → (h : Nat) → (pl : Placement Γ) → (d : Command L D Γ) →
+    (Mixed.{u,p,e,r,err,q} rt ops ex n h pl d → Search α) → Search α
+  | _, h, pl, .cut (A := A) p c (.covar i), done =>
+    match transfer w ex i adj, release 0 (width A) h with
+    | some x, some pop => .more fun _ => mixedProducer compiler p (c.split pl).1 h fun arg =>
+        .more fun _ => done (deliver safe c arg x pop)
+    | _, _ => .done none
+  | _, h, pl, .cut (A := A) (Δ := Δ) p c (.muTilde d), done =>
+    if h + width A ≤ limit ∧ 0 < width A then
+      .more fun _ => mixed compiler safe w ex n limit adj (Γ := A :: Δ) (h + width A)
+        (.onStack h,(c.split pl).2) d fun x => .more fun _ =>
+        mixedProducer compiler p (c.split pl).1 h fun arg =>
+          .more fun _ => done (extend safe c arg x)
+    else .done none
+  | _, _, _, _, _ => .done none
+
+def takeMixed {pl : Slots Γ} {d : Command L D (A :: Γ)}
+    (x : Mixed (Γ := A :: Γ) rt ops ex n (0+width A) (.onStack 0, Slots.place pl) d) :
+    Take rt ops ex n pl (.muTilde d) :=
+  ⟨x.slots,x.block,by
+    intro ρ v sent Q tot proof
+    cases proof with
+    | muTilde body =>
+      intro cd out st data path ref ok holds
+      exact x.sound _ body ((encLength _ v).trans (Nat.zero_add _).symm) path ref ok
+        ⟨⟨[],[],rfl,(nilR _).symm⟩,holds.located _⟩⟩
+
+end Sonatina.Typed.Lower.Spill

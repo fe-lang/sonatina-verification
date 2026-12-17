@@ -25,6 +25,7 @@ structure StateProgram (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ
     (d : Command L [A] Γ) (encode : Val V A → Bytes := output A) where
   fragment : Fragment 0 none ⟨[], []⟩
   gas : Option Nat
+  spillSlots : Nat
   sound : ∀ {code}, assemble fragment = some code → ∀ cd {sent z sent' w}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
     Command.Verify ops rt.spec tot Q d (input.read cd) sent →
@@ -95,7 +96,7 @@ def close (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Comman
     cases fall with
     | some => exact none
     | none =>
-      refine some ⟨input.code.before body, plus (some input.gas) gas, ?_, ?_⟩
+      refine some ⟨input.code.before body, plus (some input.gas) gas, 0, ?_, ?_⟩
       · intro code asm cd sent z sent' w Q tot verify run ref
         have sim := @sound [] rfl (input.read cd) sent Q tot verify
         rw [nilR] at sim

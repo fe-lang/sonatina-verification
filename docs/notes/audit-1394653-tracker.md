@@ -6,15 +6,15 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ## Scoreboard
 
-**Base commit** `c22111e` · **Working tree** [M6-1](../../ROADMAP.md#milestone-vi-track-a--shared-runway-m6-1) · P2-09 advances to partial.
+**Base commit** `7c52b3f` · **Working tree** [M6-2](../../ROADMAP.md#milestone-vi-front-1--evm-placement-m6-2) · P1-04 closed.
 
 | Severity | Total | Closed | Partial | Open / Planned / Deferred |
 |---|---:|---:|---:|---:|
 | **P0** | 3 | **3** | 0 | 0 |
-| **P1** | 12 | **9** | 0 | 3 |
+| **P1** | 12 | **10** | 0 | 2 |
 | **P2** | 30 | **18** | 3 | 9 |
 | **P3** | 14 | **1** | 6 | 7 |
-| **Total** | **59** | **31** | **9** | **19** |
+| **Total** | **59** | **32** | **9** | **18** |
 
 - **Pre-Milestone VI blockers:** **22 / 22 closed** (3/3 P0, 6/6 P1, 13/13 P2) + ERC-20 `transfer` exit test passed (`a008046`).
 - **Completed remediation waves:**
@@ -24,7 +24,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
   - **`5dc5919` — Wave R3a:** McBride §§6, 7 & 9 — unified `Sep (ov : Bool)` (`P2-14`), usage-masked `Consumer.split` (`P2-19`), `HSub` (`P1-07`: 512 binders 181 s → 459 ns; 4k cuts 183 ms → 0.22 ms), distinct-support `cutCase`/`factorJoin` (`P2-20`).
   - **`c22111e` — Wave R3b:** Unified `Bool`-indexed partial/total `Command.Verify` with `loopCount`, `total`, `toFreeDep`, `run_toFreeDep`, `raise`, and `caseSum` (`P1-09`, `P2-11`, `P3-05`); 10-hole [Context.lean](../../Sonatina/Sequent/Context.lean) with `plugCongr` and `plugThinnedCongr` (`P1-08`); `Script.agreement` and `Command.evalFree_agreement` (`P2-20`); relational [Contextual.Tests](../../Sonatina/Core/Contextual.lean) and `Tests.ofModel` (`P1-09`); −111 net lines deleting `Program`/`rounds`/`path` boilerplate across `Triangle`, `StorageLoop`, and `Erc20`.
 - **Milestone VI fronts:**
-  - **Front 1 — Backend spilling & placement (`P1-04`):** Disjoint memory spill frame inside `Backend.Evm.Lower` without leaking EVM limits into `Sonatina.*`.
+  - **Front 1 — Backend spilling & placement (`P1-04`):** [Verified stack and memory placement](../architecture/verification.md#where-do-live-values-go-beyond-dup16) stays inside the EVM backend.
   - **Front 2 — Forward-only `EvmBridge` (`P2-05`, `P3-11`, `P3-12`):** Forward simulation from `Backend.Evm` (`Machine.EndsIn`, `World`, `Outcome`) to pinned Cancun `EVMLean` (`Ethereum.EVM.Ξ`), isolated inside `EvmBridge`.
   - **Front 3 — Bounded VSDG discovery + `Sonatina.Driver` + dialect slices (`P2-09`, `P2-28`, `P3-06`):** The [shared driver](../../Sonatina/Driver.lean) and [dialect coproducts](../../Sonatina/Dialects/Compose.lean) support preparation and dispatch. Generalized rewrite discovery, per-slot comparisons and multi-site search remain open.
   - **Front 4 — Calls (`P1-10`), diagnostics (`P2-01`), and first frontends (`Stele` → `Fe`, `P3-08`):** Target-independent calls, structured `Except Reject` diagnostics, shared `Sonatina.Frontend` co-de Bruijn elaboration helpers, and API extraction checkpoints.
@@ -41,14 +41,14 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ---
 
-## P1 — Architectural & Scalability Blockers (9 / 12 Closed)
+## P1 — Architectural & Scalability Blockers (10 / 12 Closed)
 
 | ID | Summary | Timing | Status | Commit / Target | Verified Evidence / Remaining Scope |
 |---|---|---|---|---|---|
 | **P1-01** | Every block contract fixes memory to empty | Before | **Closed** | `a8966ba`, `a008046` | [Steps.lean](../../Backend/Evm/Steps.lean) frames `Runs`/`RunsWith` over `World` with `memoryGasCap`; [Interface.lean](../../Backend/Evm/Lower/Interface.lean) refines `World`; ERC-20 `KECCAK256`/`LOG3` use framed scratch memory. |
 | **P1-02** | Lossy 1-word `pack` stack invariant & ad-hoc `.muTilde` shortcuts | Before | **Closed** | `a008046` | [Layout.lean](../../Backend/Evm/Lower/Layout.lean) defines recursive `width`/`enc`/`encInj`; `pack`, `singleSlot`, `Flat`, `layoutOf`, `asWord`, `Unary`, `Compiler`, and both `.muTilde` shortcuts deleted; peeled `loopUnfold`, 3-word loops, 5-word `LOG3`, and payload sums lower. |
 | **P1-03** | Unframed exits (no handler captures) & closed `Command.loop` | Before | **Closed** | `a008046` | [Sequent.lean](../../Sonatina/Sequent.lean) adds `Cover` to `Command.loop`; [Simulation.lean](../../Backend/Evm/Lower/Simulation.lean) (`Exits.push Δ rest` + `dropStack`), [Control.lean](../../Backend/Evm/Lower/Control.lean), and [Requests.lean](../../Backend/Evm/Lower/Requests.lean) lower captured joins and open loops. |
-| **P1-04** | No spilling / placement beyond `DUP16`/`SWAP16` reach | VI+ | **Planned** | Milestone VI Front 1 | Unblocked by `P1-01` and `P1-03`. Add disjoint memory spill frame + verified placement internal to `Backend.Evm.Lower`. |
+| **P1-04** | No spilling / placement beyond `DUP16`/`SWAP16` reach | VI+ | **Closed** | M6-2 | [`Lower.compilePlaced`](../../Backend/Evm/Lower/Spill.lean) handles wide values and captured exits. [`State.highMemory`](../../Backend/Evm/Checks/Spill/State.lean) protects the caller’s upper memory at every reachable prefix. The EVM physical stack bound still applies. |
 | **P1-05** | Coarse machine outcome, word-list memory, untyped `Access` | Before | **Closed** | `a8966ba`, `a008046` | [EvmMachine.lean](../../Backend/Evm/EvmMachine.lean): `Memory := Nat → UInt8`, `World` (`logs`), `Outcome` (`returned Bytes`/`reverted Bytes`), `Access` (`sload`/`sstore`/`log`); `Reply.abort` and `ReturnCode` in [Interface.lean](../../Backend/Evm/Lower/Interface.lean). |
 | **P1-06** | Call environment readable only by eager entry loader | Before | **Closed** | `a8966ba`, `a008046` | `Refines : R → CallData → World → Prop`, `∀ cd` hoisted in `Lower.Returns`, byte-faithful `CallData` (`caller`, `callvalue`, `bytes`, `hash`); `CALLER`/`CALLDATALOAD` lowered as ordinary effects in [Erc20.lean](../../SonatinaExamples/Erc20.lean). |
 | **P1-07** | Θ(width²) simultaneous substitution (`Sub.divide`) | VI+ | **Closed** | `5dc5919` | `Sub.divide` deleted; McBride §9 `HSub` + `HSub.guard` + `hsub{P,K,C}_sound` in [Sequent.lean](../../Sonatina/Sequent.lean); 512-binder 181.35 s → 459 ns (159M → 3 allocs), 4k cuts 183 ms → 0.222 ms (824×). |
@@ -128,4 +128,5 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | 2026-12-16 | `a008046` | Wave R2b | Closed 5 P1 (`01, 02, 03, 05, 06`), 6 P2 (`06, 08, 10, 12, 29, 30`); partial `P2-11`, `P3-03/08/11`. **All 22/22 Pre-M6 blockers closed + ERC-20 `transfer` verified.** |
 | 2026-12-16 | `5dc5919` | Wave R3a | Closed `P1-07`, `P2-14`; partial `P2-19`, `P2-20`. McBride `Sep (ov : Bool)`, usage-masked `split`, `HSub` (824×–395,000× speedup). |
 | 2026-12-16 | `c22111e` | Wave R3b | Closed `P1-08`, `P1-09`, `P2-11`; partial `P2-20` (`Free.Agreement`), `P3-05` (`raise`/`caseSum`). Unified partial/total `Verify`, 10-hole `Context`, relational `Tests`, −111 lines across examples. |
-| 2026-12-16 | M6-1 (post-`c22111e`) | M6-1 | Generic driver and four composable slices. P2-09 is partial. [`StorageLoop.compileEffect`](../../SonatinaExamples/StorageLoop/Compiler.lean) composes storage and rollback. All 14 emitted byte streams match the base. |
+| 2026-12-16 | `7c52b3f` | M6-1 | Generic driver and four composable slices. P2-09 is partial. [`StorageLoop.compileEffect`](../../SonatinaExamples/StorageLoop/Compiler.lean) composes storage and rollback. All 14 emitted byte streams match the base. |
+| 2026-12-16 | M6-2 (post-7c52b3f) | M6-2 | Closed `P1-04`. [Placement checks](../../ROADMAP.md#milestone-vi-front-1--evm-placement-m6-2) cover wide environments, masked tensors, captured branches and loops, a framed store and two policies. All 14 byte streams match `7c52b3f`. |

@@ -13,6 +13,9 @@ open Prelude Sonatina.Binding Sonatina.Sequent
 abbrev V {B : Type u} (_ : B) := Nat
 variable {S : Type u}
 
+/-- First spill slot of each memory-resident occurrence in source order. -/
+abbrev Slots (Γ : Ctx S) := All (fun _ => Nat) Γ
+
 def width : Ty S → Nat
   | .zero | .one => 0
   | .base _ => 1

@@ -1,3 +1,4 @@
+import Backend.Evm.Lower.Footprint
 import Backend.Evm.Typed
 import Sonatina.Driver
 
@@ -15,6 +16,8 @@ structure Target (S : Type u) (G : Type v) where
   lower : (d : S) → Option (Lowered d)
   fragment : {d : S} → Lowered d → Fragment 0 none ⟨[], []⟩
   gas : {d : S} → Lowered d → G
+  /-- An optional exclusive byte ceiling on writes throughout execution. -/
+  memoryEnd : G → Option Nat := fun _ => none
 
 structure Metrics (G : Type v) where
   bytes : Nat
@@ -23,10 +26,38 @@ structure Metrics (G : Type v) where
 
 variable {S : Type u} {G : Type v} {O : Type z} {T : Target.{u,v,w} S G}
 
+/-- Check the final stream once, including the loader and terminal code. -/
+def assembleWithin (endByte : Option Nat) (f : Fragment 0 none ⟨[], []⟩) :
+    Option (List Opcode) :=
+  match endByte with
+  | none => assemble f
+  | some limit =>
+    match assemble f with
+    | none => none
+    | some code => if Lower.writesBelow limit code then some code else none
+
+theorem assembleWithin_spec {endByte : Option Nat} {f : Fragment 0 none ⟨[], []⟩}
+    {code} (ok : assembleWithin endByte f = some code) :
+    assemble f = some code ∧
+    ∀ limit, endByte = some limit → Lower.writesBelow limit code = true := by
+  cases endByte with
+  | none => exact ⟨ok,fun _ h => nomatch h⟩
+  | some limit =>
+    unfold assembleWithin at ok
+    cases eq : assemble f with
+    | none => rw [eq] at ok; cases ok
+    | some xs =>
+      rw [eq] at ok
+      change (if Lower.writesBelow limit xs then some xs else none) = some code at ok
+      split at ok
+      · cases ok
+        exact ⟨rfl,fun _ h => by cases h; assumption⟩
+      · cases ok
+
 def Target.asTarget (T : Target S G) : Sonatina.Driver.Target S (List Opcode) (Metrics G) where
   Lowered := T.Lowered
   lower := T.lower
-  finish p := assemble (T.fragment p)
+  finish p := assembleWithin (T.memoryEnd (T.gas p)) (T.fragment p)
   measure p _ := ⟨(T.fragment p).byteSize, (T.fragment p).maxStack, T.gas p⟩
 
 abbrev Artifact (T : Target S G) := Sonatina.Driver.Artifact T.asTarget
@@ -56,7 +87,18 @@ theorem assembled (a : Artifact T.asTarget) :
     ∃ p, T.lower a.source = some p ∧ assemble (T.fragment p) = some a.code ∧
       (T.fragment p).byteSize = a.bytes ∧ (T.fragment p).maxStack = a.peak ∧ T.gas p = a.gas := by
   obtain ⟨p,h,e,m⟩ := a.valid
-  exact ⟨p,h,e,congrArg Typed.Driver.Metrics.bytes m,congrArg Typed.Driver.Metrics.peak m,congrArg Typed.Driver.Metrics.gas m⟩
+  exact ⟨p,h,(Typed.Driver.assembleWithin_spec e).1,congrArg Typed.Driver.Metrics.bytes m,congrArg Typed.Driver.Metrics.peak m,congrArg Typed.Driver.Metrics.gas m⟩
+
+/-- The artifact protects every byte beyond its declared allocation at
+every reachable program point, even before an abort. -/
+theorem memoryFrame (a : Artifact T.asTarget) {limit : Nat}
+    (budget : T.memoryEnd a.gas = some limit) {cd w g m}
+    (path : Machine.Reaches cd a.code ⟨0,[],w⟩ g m) (i : Nat) (hi : limit ≤ i) :
+    m.world.memory i = w.memory i := by
+  obtain ⟨p,_,e,measured⟩ := a.valid
+  have limitOk := (Typed.Driver.assembleWithin_spec e).2 limit
+    ((congrArg T.memoryEnd (congrArg Typed.Driver.Metrics.gas measured)).trans budget)
+  exact Lower.writesBelow_sound limitOk path i hi
 
 theorem encodedBytes (a : Artifact T.asTarget) : (encode a.code).length = a.bytes := by
   obtain ⟨p, _, e, size, _⟩ := a.assembled

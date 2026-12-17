@@ -1,0 +1,94 @@
+import Backend.Evm.Lower.Resident
+
+/-!
+# Resumption with captured slots
+
+Only the state travels around the back-edge. Local binders in the body
+reuse the same allocation interval on the next iteration. The simulation
+re-establishes the caller's slot invariant on every such edge.
+-/
+
+set_option autoImplicit false
+set_option genInjectivity false
+
+universe u p e r err q
+
+namespace Sonatina.Typed.Lower.Spill
+open Prelude Binding Sequent
+
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+    {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
+    {ex : Exits 0 D} {sent : R} {n slots : Nat}
+
+theorem Sim.iter {l t : List (Option Nat)} {gas : Option Nat}
+    {body : Fragment (0 + width A) none ⟨[], ports l⟩}
+    {head : Fragment (0 + width A) none ⟨[], ports t⟩}
+    (link : Feedback (l := l) (t := t) body head)
+    {f : Val V A → Relational.Comp R E (ExitVal V (A :: D))}
+    {ρ : Env V Δ} {pl : Slots Δ} {Inv : Val V A → R → Type q}
+    (step : ∀ v s, Inv v s →
+      Sim rt (ex.pin pl) n slots pl ρ ⟨l, none, body, gas⟩ (enc A v) s (f v))
+    (advance : ∀ v s, Inv v s → ∀ w mid, f v s (.inr (.inl w,mid)) → Inv w mid)
+    (x : Val V A) (entry : Inv x sent) :
+    Sim rt ex n slots pl ρ ⟨t,none,head,none⟩ (enc A x) sent (Relational.iter f x) := by
+  intro cd out st data run ref ok hold range a code pc stop placed hits _
+  obtain ⟨addr, _, here, targets, enter⟩ := link placed hits
+  let inv := fun (v : Val V A × R) (z : Relational.Out R E (ExitVal V D)) =>
+    PLift (Inv v.1 v.2 → ∀ w, rt.Refines v.2 cd w → good rt data z → SlotsHold n w ρ pl →
+      StackRanged (enc A v.1) →
+      ∃ dst, changes rt cd v.2 w dst z ∧ Keeps n slots w dst ∧
+        Finishes cd code (rt.Allowed v.2) ⟨pc,enc A v.1,w⟩ none (result ex [] a data z) dst)
+  refine (Loop.elim (R := inv) ?_ ?_ run).down entry st ref ok hold range
+  · rintro ⟨v,s⟩ z path
+    refine ⟨?_⟩
+    intro own w valid clean kept bounded
+    have goodStep : good rt data (Relational.pack (A := Val V A) (.inl z)) := by
+      cases z <;> exact clean
+    obtain ⟨dst,ch,pr,done⟩ := step v s own path valid goodStep kept bounded here targets
+      (fun h => False.elim (h rfl))
+    obtain ⟨_,start⟩ := enter ((encLength A v).trans (Nat.zero_add _).symm) cd w (rt.Allowed s)
+    have last := (Finishes.prepend start done).weaken (a := none) (fun _ => True.intro)
+    cases z <;> exact ⟨dst,ch,pr,last⟩
+  · rintro ⟨v,s⟩ ⟨y,mid⟩ z path ih
+    refine ⟨?_⟩
+    intro own w valid clean kept bounded
+    obtain ⟨u,ch,pr,g,_,back⟩ := step v s own (data := data) path valid True.intro
+      kept bounded here targets (fun h => False.elim (h rfl))
+    change Machine.ReachesIn _ _ _ _ _ ⟨pc,enc A y ++ [],u⟩ at back
+    rw [nilR] at back
+    obtain ⟨dst,last,saved,done⟩ := ih.down (advance v s own y mid path) u ch.1 clean
+      (kept.keep pr (Nat.le_refl _)) (bounded.reachesIn back)
+    obtain ⟨_,start⟩ := enter ((encLength A v).trans (Nat.zero_add _).symm) cd w (rt.Allowed s)
+    exact ⟨dst,changes.trans ch.2 last,pr.trans saved,
+      (Finishes.prepend (start.trans back) (done.mono (rt.allowedMono ch.2))).weaken
+        (fun _ => True.intro)⟩
+
+def iterate {p : Producer L A Γ} {c : Cover Γ Δ Θ} {k : Consumer L A (A :: D) Δ}
+    {pl : Slots Θ} (safe : SpillSafe rt 64) (arg : Read ops p (c.split pl).1 0)
+    (child : Take rt ops (ex.pin (c.split pl).2) n (c.split pl).2 k) :
+    Option (Cmd rt ops ex n pl (.loop p c k)) := by
+  rcases child with ⟨slots,⟨live,fall,body,gas⟩,step⟩
+  cases fall with
+  | some => exact none
+  | none =>
+    refine (feedback (l := live) body).map ?_
+    rintro ⟨t,head,link⟩
+    refine ⟨slots, Block.before arg.code arg.gas ⟨t,none,head,none⟩,?_⟩
+    intro ρ sent Q tot v
+    refine Sim.feed (c := c) safe arg ?_
+    cases v with
+    | loop Inv entry bodyProof =>
+      exact Sim.iter (gas := gas) (Inv := Inv)
+        (f := k.eval (ElgotModel.rel rt.machine ops) (c.split ρ).2) link
+        (fun v s receipt => step _ v (bodyProof v s receipt))
+        (fun v s receipt _ _ path => (bodyProof v s receipt).run rt.ev path) _ entry
+    | loopCount Inv n entry bodyProof =>
+      refine Sim.iter (gas := gas) (Inv := fun a s => (i : Nat) × Inv i a s)
+        (f := k.eval (ElgotModel.rel rt.machine ops) (c.split ρ).2) link ?_ ?_ _ ⟨n,entry⟩
+      · rintro v s ⟨i, receipt⟩
+        exact step _ v (bodyProof i v s receipt)
+      · rintro v s ⟨i, receipt⟩ y mid path
+        have next : Prev Inv i y mid := (bodyProof i v s receipt).run rt.ev path
+        exact ⟨next.1, next.2.2⟩
+
+end Sonatina.Typed.Lower.Spill

@@ -93,6 +93,20 @@ theorem storeRefines {sent : Mem} {st : Storage} (ref : Refines sent st) (key v 
     exact ref slot word own
 
 /-- Primitive step shared by arbitrary providers that write a single normalized cell. -/
+theorem storeProtected (cd : CallData) (key v : Nat) {sent : Mem} {w : World} {h : Nat}
+    (reads : Prop) (own : sent (wrap256 key) ≠ none) (ref : Refines sent w.storage) :
+    ∃ w' : World, Refines (sent.set (wrap256 key) (wrap256 v)) w'.storage ∧
+      (∀ q, sent q = none → sent.set (wrap256 key) (wrap256 v) q = none ∧ w'.storage q = w.storage q) ∧
+      (∀ j, 64 ≤ j → w'.memory j = w.memory j) ∧
+      ∀ (s : List Nat), s.length = h →
+        RunsWith (.sstore (h := h)) cd (permits reads fun q => sent q ≠ none)
+          (key :: v :: s) w s w' (some 22100) := by
+  refine ⟨{w with storage := Machine.store w.storage key v}, storeRefines ref key v, ?_, fun _ _ => rfl,
+    fun _ hs => RunsWith.sstore hs w own⟩
+  intro slot free
+  have ne : slot ≠ wrap256 key := fun e => own (e ▸ free)
+  exact ⟨(PMap.set_other sent ne _).trans free, Machine.store_other w.storage ne v⟩
+
 theorem store (cd : CallData) (key v : Nat) {sent : Mem} {w : World} {h : Nat}
     (reads : Prop) (own : sent (wrap256 key) ≠ none) (ref : Refines sent w.storage) :
     ∃ w' : World, Refines (sent.set (wrap256 key) (wrap256 v)) w'.storage ∧
@@ -100,10 +114,14 @@ theorem store (cd : CallData) (key v : Nat) {sent : Mem} {w : World} {h : Nat}
       ∀ (s : List Nat), s.length = h →
         RunsWith (.sstore (h := h)) cd (permits reads fun q => sent q ≠ none)
           (key :: v :: s) w s w' (some 22100) := by
-  refine ⟨{w with storage := Machine.store w.storage key v}, storeRefines ref key v, ?_,
-    fun _ hs => RunsWith.sstore hs w own⟩
-  intro slot free
-  have ne : slot ≠ wrap256 key := fun e => own (e ▸ free)
-  exact ⟨(PMap.set_other sent ne _).trans free, Machine.store_other w.storage ne v⟩
+  obtain ⟨w', valid, change, _, path⟩ := storeProtected (h := h) cd key v reads own ref
+  exact ⟨w', valid, change, path⟩
+
+theorem spillSafe {ev : Container.Evidence r m} {reads : Prop} {clean : E → Bytes → Prop} :
+    Lower.SpillSafe (runtime ev reads clean) 64 where
+  preserve := by
+    intro s cd w t ref eq _ _
+    exact ⟨by change Refines s t.storage; rw [eq]; exact ref,
+      fun q h => ⟨h,congrFun eq q⟩⟩
 
 end Sonatina.Typed.WordStorage

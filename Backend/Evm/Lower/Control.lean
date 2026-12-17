@@ -50,12 +50,12 @@ theorem Implements.bind {d : Relational.Comp R E (ExitVal V (A :: D))}
       obtain ⟨dst, finish, done⟩ := handler v mid path rest ch.1 ok
       refine ⟨dst, changes.trans ch.2 finish, ?_⟩
       intro a code pc stop p hits adj
-      obtain ⟨b, _, l, hl, eq, _, resume⟩ := glue p hits adj
+      obtain ⟨b, _, l, hl, eq, _, _, handlerAt, hr, ha, resume⟩ := glue p hits adj
       obtain ⟨g, le, run⟩ := first (pushTarget b a) l hl (fun _ => eq)
       change Machine.ReachesIn _ _ _ _ _ ⟨b.2, enc A v ++ (stack ρ ++ F), m⟩ at run
       rw [eq] at run
       obtain ⟨_, done', lift⟩ := resume (pushed (encLength A v) (heightLen hf ρ)) le
-        (Block.Valid.mono (done a) (rt.allowedMono ch.2))
+        (Block.Valid.mono (done a) (rt.allowedMono ch.2) handlerAt hr ha)
       obtain ⟨a', le', last⟩ := done'
       refine ⟨g+a', lift le', ?_⟩
       generalize result ex F a data out = z at last ⊢

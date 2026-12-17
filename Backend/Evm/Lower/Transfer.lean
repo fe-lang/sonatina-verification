@@ -32,11 +32,12 @@ abbrev Arrival {S : Type u} {D : Ctx S} {A : Ty S} (ex : Exits h D) (i : Elem A 
       x.Valid cd allowed (enc A v ++ F) a (ex.exit F a (ExitVal.inject i v)) st st
 
 /-- Bypasses cannot fall into the adjacent handler. Each step releases the
-capture segment of one skipped label and shifts the import mask. -/
+stack segment of one skipped label and shifts the import mask. -/
 def bypass {S : Type u} {D : Ctx S} {A B : Ty S} (Δ : Ctx S)
-    {ex : Exits h D} {i : Elem A D} (target : Arrival ex i) (closed : target.block.falls = none)
+    {Γ : Ctx S} (saved : Slots Γ) {ex : Exits h D} {i : Elem A D}
+    (target : Arrival ex i) (closed : target.block.falls = none)
     (pop : Release h (width A) (ctxWidth Δ)) :
-    {y : Arrival (ex.push (A := B) Δ) (.there i) // y.block.falls = none} := by
+    {y : Arrival (ex.frame (A := B) Δ saved) (.there i) // y.block.falls = none} := by
   let tail : Block (h + width A) :=
     ⟨none :: target.block.live, target.block.falls, target.block.body, target.block.gas⟩
   have eq := congrArg (· + width A) (heightWidth h Δ).symm
@@ -70,19 +71,19 @@ def outer {S : Type u} (w : Fin 32) {A : Ty S} :
       obtain ⟨g,le,done⟩ := rc.sound place cd st v
       exact ⟨g, le, done.mono fun _ h => h.elim⟩⟩, rfl⟩
   | _, _, .last _, .there i => i.ofNil
-  | _, _, .push (n := j) Δ _, .here =>
+  | _, _, .frame (n := j) Δ _ _, .here =>
     some ⟨⟨⟨[some (height j Δ + width A)], none, .jump w, some 11⟩, by
       intro F hf v cd a st allowed code pc stop p hit _
       exact ⟨11, Nat.le_refl _, p.runJump (pushed (encLength A v) hf) hit.1 cd st⟩⟩,rfl⟩
-  | _, _, .push (n := n) Δ tail, .there i => do
+  | _, _, .frame (n := n) Δ saved tail, .there i => do
     let y ← outer w tail i
     let z ← release n (width A) (ctxWidth Δ)
-    return bypass Δ y.val y.property z
+    return bypass Δ saved y.val y.property z
 
 set_option backward.match.sparseCases false in
 def transfer {S : Type u} (w : Fin 32) {A : Ty S} :
     {h : Nat} → {D : Ctx S} → (ex : Exits h D) → (i : Elem A D) → Bool → Option (Arrival ex i)
-  | _, _, .push (n := j) Δ _, .here, true =>
+  | _, _, .frame (n := j) Δ _ _, .here, true =>
     some ⟨⟨[none], some (height j Δ + width A), .skip, some 0⟩, by
       intro F hf v cd a st allowed code pc stop p _ adj
       have eq : (a 0).2 = pc := (adj (fun h => nomatch h)).trans (Placed.skip p).symm

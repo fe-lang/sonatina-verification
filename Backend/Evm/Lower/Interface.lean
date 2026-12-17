@@ -109,3 +109,44 @@ def ReturnCode.unit {S : Type u} : ReturnCode (.one : Ty S) :=
   ⟨fun _ => [],.stop,0,fun p cd w _ => ⟨0, Nat.le_refl _, runStop p cd w⟩⟩
 
 end Sonatina.Typed.Lower
+
+namespace Sonatina.Typed.Lower
+open Sonatina.Sequent
+variable {L : Sig.{u,p,e}} {R : Type r} {E : Type err} {rt : Runtime L R E}
+
+/-- Spill code may change memory above the scratch area and the high-water mark.
+Effects must separately preserve this memory through Runtime.protect. -/
+structure SpillSafe (rt : Runtime L R E) (base : Nat) : Prop where
+  preserve : ∀ {s cd} {w w' : World}, rt.Refines s cd w → w'.storage = w.storage →
+    w'.logs = w.logs → (∀ a, a < base → w'.memory a = w.memory a) →
+    rt.Refines s cd w' ∧ rt.Change s s w w'
+
+/-- Restrict the world transition for the duration of a primitive. -/
+def Runtime.protect (rt : Runtime L R E) (base : Nat) : Runtime L R E :=
+  { rt with
+    Change := fun s t a b => rt.Change s t a b ∧ ∀ j, base ≤ j → b.memory j = a.memory j
+    allowedMono := fun h => rt.allowedMono h.1
+    refl := ⟨rt.refl,fun _ _ => rfl⟩
+    trans := fun h k => ⟨rt.trans h.1 k.1,fun j hj => (k.2 j hj).trans (h.2 j hj)⟩ }
+
+/-- A stricter memory footprint retains the caller's resource frame. -/
+def Framing.protect [Prelude.PRSA R] {Bad : E → Type b} (f : Framing rt Bad)
+    (base : Nat) : Framing (rt.protect base) Bad where
+  locality := f.locality
+  revertsSafe := f.revertsSafe
+  restrict := @fun _ _ _ cd _ => f.restrict (cd := cd)
+  rejoin := @fun _ _ _ _ _ cd _ _ σ σ' whole fresh ch =>
+    f.rejoin (cd := cd) σ σ' whole fresh ch.1
+
+def Reply.unprotect {h base : Nat} :
+    {A B : Ty L.Base} → {op : L.Eff A B} → Reply (rt.protect base) h op → Reply rt h op
+  | _, _, _, .abort f g ok => .abort f g ok
+  | _, _, _, .returning f g ok never => .returning f g (by
+      intro cd x s y t w pre run ref
+      obtain ⟨dst,valid,ch,path⟩ := ok cd x pre run ref
+      exact ⟨dst,valid,ch.1,path⟩) never
+
+def EffectCompiler.unprotect {base : Nat} (effects : EffectCompiler (rt.protect base)) :
+    EffectCompiler rt := fun op h => (effects op h).map fun p => ⟨p.reply.unprotect⟩
+
+end Sonatina.Typed.Lower

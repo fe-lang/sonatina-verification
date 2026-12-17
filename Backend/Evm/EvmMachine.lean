@@ -113,6 +113,10 @@ theorem memReadWord_writeWord (m : Memory) (off v : Nat) :
     memReadWord (memWriteWord m off v) off = wrap256 v := by
   rw [memReadWord, memReadBytes_writeWord, readBE_word]
 
+theorem memReadWord_writeWord_of_lt (m : Memory) (off : Nat) {v : Nat} (h : v < wordMod) :
+    memReadWord (memWriteWord m off v) off = v :=
+  (memReadWord_writeWord m off v).trans (wrap256_of_lt h)
+
 theorem memWriteBytes_outside (m : Memory) (a : Nat) (data : Bytes) {i : Nat}
     (outside : i < a ∨ a + data.length ≤ i) : memWriteBytes m a data i = m i := by
   unfold memWriteBytes
@@ -194,6 +198,33 @@ def Opcode.gasBound (aw : Nat) (s : List Nat) : Opcode → Nat
   | .push _ _ => 3
   | .dup _ => 3
   | .swap _ => 3
+
+/-- All stack values are representable by one word, independently of memory,
+storage, and the stack-height check. -/
+def StackRanged (xs : List Nat) : Prop := ∀ x ∈ xs, x < wordMod
+
+theorem StackRanged.nil : StackRanged [] := fun _ h => nomatch h
+
+theorem StackRanged.head {x : Nat} {xs : List Nat} (h : StackRanged (x :: xs)) :
+    x < wordMod := h _ (.head _)
+
+theorem StackRanged.cons {x : Nat} {xs : List Nat} (hx : x < wordMod) (ht : StackRanged xs) :
+    StackRanged (x :: xs) := by
+  intro y h
+  cases h with
+  | head => exact hx
+  | tail _ h => exact ht y h
+
+theorem StackRanged.tail {x : Nat} {xs : List Nat} (h : StackRanged (x :: xs)) : StackRanged xs :=
+  fun _ hx => h _ (.tail _ hx)
+
+theorem StackRanged.drop (n : Nat) {xs : List Nat} (h : StackRanged xs) : StackRanged (xs.drop n) := by
+  induction n generalizing xs with
+  | zero => exact h
+  | succ n ih =>
+    cases xs with
+    | nil => exact fun _ hx => nomatch hx
+    | cons _ xs => exact ih h.tail
 
 namespace Machine
 
@@ -718,7 +749,7 @@ def WorldClean (w : World) : Prop :=
 
 structure Ranged (m : Machine) : Prop where
   stack_len : m.stack.length ≤ 1024
-  stack_lt : ∀ x ∈ m.stack, x < wordMod
+  stack_lt : StackRanged m.stack
   clean : WorldClean m.world
 
 structure WellFormed (m : Machine) : Prop extends Ranged m where
@@ -790,42 +821,22 @@ private theorem le_maxNat (a b : Nat) : a ≤ maxNat a b := by
   · assumption
   · exact Nat.le_refl _
 
-private abbrev Words (xs : List Nat) : Prop := ∀ x ∈ xs, x < wordMod
-
-private theorem consWords {x : Nat} {xs : List Nat} (hx : x < wordMod) (ht : Words xs) :
-    Words (x :: xs) := by
-  intro y h
-  cases h with
-  | head => exact hx
-  | tail _ h => exact ht y h
-
-private theorem tailWords {x : Nat} {xs : List Nat} (h : Words (x :: xs)) : Words xs :=
-  fun _ hx => h _ (.tail _ hx)
-
-private theorem dropWords (n : Nat) {xs : List Nat} (h : Words xs) : Words (xs.drop n) := by
-  induction n generalizing xs with
-  | zero => exact h
-  | succ n ih =>
-    cases xs with
-    | nil => exact fun _ hx => nomatch hx
-    | cons _ xs => exact ih (tailWords h)
-
 private theorem plain_words {cd : CallData} {op : PlainOp} {s t : List Nat}
-    (hs : Words s) (eval : op.eval cd s = some t) : Words t := by
+    (hs : StackRanged s) (eval : op.eval cd s = some t) : StackRanged t := by
   cases op with
   | caller | callvalue | calldatasize =>
     cases eval
-    exact consWords (wrap256_lt _) hs
+    exact StackRanged.cons (wrap256_lt _) hs
   | pop =>
     cases s with
     | nil => cases eval
-    | cons => cases eval; exact tailWords hs
+    | cons => cases eval; exact hs.tail
   | iszero | calldataload =>
     cases s with
     | nil => cases eval
     | cons a s =>
       cases eval
-      refine consWords ?_ (tailWords hs)
+      refine StackRanged.cons ?_ hs.tail
       first
       | exact wrap256_lt _
       | change (if wrap256 a = 0 then 1 else 0) < wordMod
@@ -838,7 +849,7 @@ private theorem plain_words {cd : CallData} {op : PlainOp} {s t : List Nat}
       | nil => cases eval
       | cons b s =>
         cases eval
-        refine consWords ?_ (tailWords (tailWords hs))
+        refine StackRanged.cons ?_ hs.tail.tail
         first
         | exact wrap256_lt _
         | exact Nat.lt_of_le_of_lt (div_le _ _) (wrap256_lt _)
@@ -877,42 +888,41 @@ private theorem cleanWrite {w : World} (h : WorldClean w) (a v : Nat) :
   exact cleanExpand h a 32 i hi
 
 private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o : Opcode}
-    (hwf : m.Ranged) (hx : m.exec cd code o = some (.next m')) :
-    WorldClean m'.world ∧ Words m'.stack ∧
+    (hs : StackRanged m.stack) (hx : m.exec cd code o = some (.next m')) :
+    (WorldClean m.world → WorldClean m'.world) ∧ StackRanged m'.stack ∧
       (∀ k, m.world.storage k < wordMod → m'.world.storage k < wordMod) := by
-  have hs := hwf.stack_lt
   cases o with
   | stop => cases hx
   | ret | revert => rw [exec] at hx; split at hx <;> cases hx
   | plain op =>
     rw [exec] at hx
     cases e : op.eval cd m.stack <;> rw [e] at hx <;> cases hx
-    exact ⟨hwf.clean, plain_words hs e,fun _ h => h⟩
+    exact ⟨id, plain_words hs e, fun _ h => h⟩
   | mload =>
     rw [exec] at hx
     split at hx <;> cases hx
     rename_i a t eq
     rw [eq] at hs
-    exact ⟨cleanExpand hwf.clean a 32, consWords (readBE_lt 32 _) (tailWords hs),fun _ h => h⟩
+    exact ⟨fun h => cleanExpand h a 32, StackRanged.cons (readBE_lt 32 _) hs.tail, fun _ h => h⟩
   | mstore =>
     rw [exec] at hx
     split at hx <;> cases hx
     rename_i a v t eq
     rw [eq] at hs
-    exact ⟨cleanWrite hwf.clean a v,tailWords (tailWords hs),fun _ h => h⟩
+    exact ⟨fun h => cleanWrite h a v, hs.tail.tail, fun _ h => h⟩
   | keccak256 =>
     rw [exec] at hx
     split at hx <;> cases hx
     rename_i a n t eq
     rw [eq] at hs
-    exact ⟨cleanExpand hwf.clean a n, consWords (wrap256_lt _) (tailWords (tailWords hs)),fun _ h => h⟩
+    exact ⟨fun h => cleanExpand h a n, StackRanged.cons (wrap256_lt _) hs.tail.tail, fun _ h => h⟩
   | log topics =>
     rw [exec] at hx
     split at hx
     · rename_i a n t eq
       rw [eq] at hs
       split at hx <;> cases hx
-      exact ⟨cleanExpand hwf.clean a n,dropWords _ (tailWords (tailWords hs)),fun _ h => h⟩
+      exact ⟨fun h => cleanExpand h a n, StackRanged.drop _ hs.tail.tail, fun _ h => h⟩
     · cases hx
     · cases hx
   | sload =>
@@ -920,13 +930,13 @@ private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o
     split at hx <;> cases hx
     rename_i a t eq
     rw [eq] at hs
-    exact ⟨hwf.clean, consWords (wrap256_lt _) (tailWords hs),fun _ h => h⟩
+    exact ⟨id, StackRanged.cons (wrap256_lt _) hs.tail, fun _ h => h⟩
   | sstore =>
     rw [exec] at hx
     split at hx <;> cases hx
     rename_i k v t eq
     rw [eq] at hs
-    refine ⟨hwf.clean,tailWords (tailWords hs),?_⟩
+    refine ⟨id, hs.tail.tail, ?_⟩
     intro j hjlt
     change store m.world.storage k v j < wordMod
     by_cases hj : j = wrap256 k
@@ -936,35 +946,35 @@ private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o
     obtain ⟨_,_,_,eq,_,e⟩ := jump_eq_some hx
     cases e
     rw [eq] at hs
-    exact ⟨hwf.clean,tailWords hs,fun _ h => h⟩
+    exact ⟨id, hs.tail, fun _ h => h⟩
   | jumpi =>
     obtain ⟨_,_,_,eq,e⟩ := jumpi_eq_some hx
     rw [eq] at hs
     rcases e with ⟨_,e⟩ | ⟨_,_,_,e⟩ <;> cases e <;>
-      exact ⟨hwf.clean,tailWords (tailWords hs),fun _ h => h⟩
-  | jumpdest => cases hx; exact ⟨hwf.clean,hs,fun _ h => h⟩
-  | push0 => cases hx; exact ⟨hwf.clean,consWords zero_lt_wordMod hs,fun _ h => h⟩
+      exact ⟨id, hs.tail.tail, fun _ h => h⟩
+  | jumpdest => cases hx; exact ⟨id, hs, fun _ h => h⟩
+  | push0 => cases hx; exact ⟨id, StackRanged.cons zero_lt_wordMod hs, fun _ h => h⟩
   | push w v =>
     cases hx
     have hpv : v % 256 ^ (w.val + 1) < wordMod :=
       Nat.lt_of_lt_of_le (Nat.mod_lt v (Nat.pow_pos (by decide : 0 < 256))) (pow_256_le_wordMod w)
-    exact ⟨hwf.clean,consWords hpv hs,fun _ h => h⟩
+    exact ⟨id, StackRanged.cons hpv hs, fun _ h => h⟩
   | dup n =>
     rw [exec] at hx
     cases hv : nth? m.stack n.val <;> rw [hv] at hx <;> cases hx
-    exact ⟨hwf.clean,consWords (hs _ (nth?_mem hv)) hs,fun _ h => h⟩
+    exact ⟨id, StackRanged.cons (hs _ (nth?_mem hv)) hs, fun _ h => h⟩
   | swap n =>
     rw [exec] at hx
     cases e : exchange m.stack n.val <;> rw [e] at hx <;> cases hx
-    exact ⟨hwf.clean,exchange_lt e hs,fun _ h => h⟩
+    exact ⟨id, exchange_lt e hs, fun _ h => h⟩
 
 private theorem step_range {cd : CallData} {code : List Opcode} {m m' : Machine}
     (hwf : m.Ranged) (hs : m.step cd code = some (.next m')) :
     m'.Ranged ∧ ∀ k, m.world.storage k < wordMod → m'.world.storage k < wordMod := by
   obtain ⟨_, _, _, hx, hb⟩ := step_eq_some hs
   obtain ⟨rfl, hlen⟩ := bounded_next hb
-  obtain ⟨clean, stack, st⟩ := exec_wf hwf hx
-  exact ⟨⟨hlen, stack, clean⟩, st⟩
+  obtain ⟨clean, stack, st⟩ := exec_wf hwf.stack_lt hx
+  exact ⟨⟨hlen, stack, clean hwf.clean⟩, st⟩
 
 theorem Ranged.step {cd : CallData} {code : List Opcode} {m m' : Machine}
     (hwf : m.Ranged) (hs : m.step cd code = some (.next m')) : m'.Ranged :=
@@ -1063,4 +1073,26 @@ theorem Ends.det {cd : CallData} {code : List Opcode} {m : Machine} {g₁ g₂ :
       exact ⟨congrArg _ hg,hr⟩
 
 end Machine
+
+namespace StackRanged
+
+variable {cd : CallData} {code : List Opcode} {m n : Machine} {g : Nat}
+
+theorem step (h : StackRanged m.stack) (hs : m.step cd code = some (.next n)) :
+    StackRanged n.stack := by
+  obtain ⟨_, _, _, hx, hb⟩ := Machine.step_eq_some hs
+  obtain ⟨rfl, _⟩ := Machine.bounded_next hb
+  exact (Machine.exec_wf h hx).2.1
+
+theorem reaches (h : StackRanged m.stack) (hr : Machine.Reaches cd code m g n) :
+    StackRanged n.stack := by
+  induction hr with
+  | refl _ => exact h
+  | step hs _ ih => exact ih (h.step hs)
+
+theorem reachesIn {allowed : Access → Prop} (h : StackRanged m.stack)
+    (hr : Machine.ReachesIn cd code allowed m g n) : StackRanged n.stack :=
+  h.reaches hr.toReaches
+
+end StackRanged
 end Sonatina

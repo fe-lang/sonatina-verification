@@ -248,11 +248,11 @@ private def Feed.pair {p : Producer L A Γ} {v : Cover Γ Ξ Θ} {q : Producer L
     rw [cat (enc A _)]
     exact Runs.reindex path rfl e world placed⟩
 
-private def padding (h : Nat) : (n : Nat) → Closed h (h+n)
+def padding (h : Nat) : (n : Nat) → Closed h (h+n)
   | 0 => .skip
   | n+1 => .before (padding h n) .push0
 
-private theorem runPadding {cd : CallData} {s : List Nat} (hs : s.length = h) (n : Nat) :
+theorem runPadding {cd : CallData} {s : List Nat} (hs : s.length = h) (n : Nat) :
     Runs (padding h n) cd s (zeros n ++ s) (n*2) := by
   induction n with
   | zero =>
@@ -264,11 +264,11 @@ private theorem runPadding {cd : CallData} {s : List Nat} (hs : s.length = h) (n
     intro _ _ _ w p
     exact Runs.then ih (Runs.push0 (pushed (zlen n) hs)) w p
 
-private def tagWord (h : Nat) : Bool → Closed h (h + 1)
+def tagWord (h : Nat) : Bool → Closed h (h + 1)
   | false => .push0
   | true => .push ⟨0, by decide⟩ 1
 
-private theorem runTag {cd : CallData} {s : List Nat} (hs : s.length = h) (b : Bool) :
+theorem runTag {cd : CallData} {s : List Nat} (hs : s.length = h) (b : Bool) :
     Runs (tagWord h b) cd s (b.toNat :: s) (if b then 3 else 2) := by
   cases b
   · exact Runs.push0 hs
@@ -293,7 +293,7 @@ private def Feed.injection {w : Cover Γ Δ Θ} {p : Producer L A Γ}
     exact Runs.reindex (Runs.then (Runs.then (x.sound cd hf ρ) (runPadding payload n))
       (runTag (pushed (zlen n) payload) tag)) rfl e world placed⟩
 
-private theorem tagSize {a b : Nat} (le : a ≤ b) : a + (b-a) + 1 = b + 1 :=
+theorem tagSize {a b : Nat} (le : a ≤ b) : a + (b-a) + 1 = b + 1 :=
   congrArg Nat.succ ((Nat.add_comm _ _).trans (diffAdd le))
 
 set_option backward.match.sparseCases false in

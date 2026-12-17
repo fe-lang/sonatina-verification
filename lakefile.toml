@@ -16,7 +16,7 @@ roots = ["Sonatina.Core", "Sonatina.Binding", "Sonatina.Sequent", "Sonatina.Anal
 
 [[lean_lib]]
 name = "Backend"
-roots = ["Backend.Evm", "Backend.Evm.Checks.EvmMachine", "Backend.Evm.Checks.Typed", "Backend.Evm.Checks.Dialects"]
+roots = ["Backend.Evm", "Backend.Evm.Checks.EvmMachine", "Backend.Evm.Checks.Typed", "Backend.Evm.Checks.Dialects", "Backend.Evm.Checks.Spill", "Backend.Evm.Checks.Spill.State"]
 
 [[lean_lib]]
 name = "SonatinaExamples"

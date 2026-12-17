@@ -15,6 +15,25 @@ The [target and dialect contracts](ARCHITECTURE.md#frontend-and-backend-interfac
 - [`StorageLoop.compileEffect`](SonatinaExamples/StorageLoop/Compiler.lean) combines storage and abort under the write-only policy. [`Slots.writeOnly`](Backend/Evm/Checks/Dialects.lean) rejects a load that [succeeds under read permission](Backend/Evm/Checks/Dialects.lean). [`Fields.unaligned`](Backend/Evm/Checks/Dialects.lean) executes a composed calldata and arithmetic program at a one-byte offset.
 - [`StoreCap`](Sonatina/Dialects/KVStorage.lean) recognizes a particular storage injection even when a [second identical slice](Sonatina/Checks/Dialects.lean) is present. Using this projection in [`PrivateWrite.find`](Sonatina/Analysis/PrivateWrite.lean) remains open for M6-3. See the [audit register](docs/notes/audit-1394653-tracker.md) for the remaining search and frontend work.
 
+### Milestone VI, Front 1 — EVM placement (M6-2)
+
+[Verified placement](docs/architecture/verification.md#where-do-live-values-go-beyond-dup16) lets the EVM backend store immutable bindings above the two scratch words. [`Lower.compilePlaced`](Backend/Evm/Lower/Spill.lean) reports the reserved word count, and [`Artifact.memoryFrame`](Backend/Evm/Driver.lean) protects all higher bytes throughout execution for a target with a checked write ceiling. The five existing clients use zero spill slots across 14 byte streams.
+
+The table gives encoded bytes, physical peak including input loading, reserved slots, static gas ceiling and gas charged by the local machine. The entry policy is 14 words unless specified. Inputs are consecutive words starting at 1, except for a zero bypass flag, an initial loop count of two, and caller 12 in the policy comparison.
+
+| Kernel check | Bytes | Peak | Slots | Gas ceiling | Gas used | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [`Spill.flatCosts`](Backend/Evm/Checks/Spill.lean) | 202 | 21 | 9 | 775 | 427 | 229 |
+| [`Spill.tensorCosts`](Backend/Evm/Checks/Spill.lean) | 318 | 21 | 40 | 4,109 | 625 | 19 |
+| [`Spill.resumeCosts`](Backend/Evm/Checks/Spill.lean) | 278 | 21 | 20 | 1,976 | 537 | 210 |
+| [`Spill.bypassCosts`](Backend/Evm/Checks/Spill.lean) | 278 | 21 | 20 | 1,976 | 341 | 0 |
+| [`State.twoRounds`](Backend/Evm/Checks/Spill/State.lean) | 282 | 20 | 21 | Unbounded | 826 | 342 |
+| [`State.stored`](Backend/Evm/Checks/Spill/State.lean) | 316 | 19 | 18 | 24,522 | 22,716 | 171 |
+| [`Spill.stackPolicy`](Backend/Evm/Checks/Spill.lean), limit 14 | 153 | 13 | 0 | 419 | 419 | 78 |
+| [`Spill.memoryPolicy`](Backend/Evm/Checks/Spill.lean), limit 6 | 157 | 6 | 8 | 805 | 364 | 78 |
+
+[`Spill.flatExecution`](Backend/Evm/Checks/Spill.lean) quantifies over calldata and storage. [`State.loopRuns`](Backend/Evm/Checks/Spill/State.lean) uses a decreasing counter and 18 captures. [`State.storeRuns`](Backend/Evm/Checks/Spill/State.lean) rejoins an arbitrary disjoint caller frame. [`Spill.wideBypass`](Backend/Evm/Checks/Spill.lean) transfers a 19-word payload past a 20-word capture with a single PUSH2 and JUMP.
+
 ## Checked in Lean
 
 | Scope | Evidence and limits |
@@ -165,7 +184,7 @@ The storage guard runs **after** the countdown. [`StorageLoop.machine`](Sonatina
 
 **Stack layouts.** [`Lower.encInj`](Backend/Evm/Lower/Layout.lean) proves that the word sequence identifies the payload at its type. [`Lower.Implements`](Backend/Evm/Lower/Simulation.lean) specializes [`Lower.Block.Valid`](Backend/Evm/Lower/Block.lean) to the enclosing stack frame and exit layout. At input 3, the open loop returns 9 in 332 gas ([`Payloads.openLoop`](SonatinaExamples/Checks/Lower.lean)). A capturing join adds the retained input and returns 12 in 356 gas ([`Payloads.capturedJoin`](SonatinaExamples/Checks/Lower.lean)). Checks also cover [`Payloads.threeWordLoop`](SonatinaExamples/Checks/Lower.lean), the peeled pair-state loop ([`Payloads.peeledStep`](SonatinaExamples/Checks/Lower.lean)), a shared pair ([`Payloads.pairBinder`](SonatinaExamples/Checks/Lower.lean)), a five-word operand ([`Payloads.fiveWordOperand`](SonatinaExamples/Checks/Lower.lean)) and distinct sum payload widths ([`Payloads.asymmetricSum`](SonatinaExamples/Checks/Lower.lean)).
 
-**Open boundaries.** Measure normalization time on wide, heavily permuted interfaces. Extend stack placement beyond the available DUP and SWAP depths with spilling or register allocation. Self-reference inside `Fragment.block` and static bounds for loops remain open. On-chain alias checks, failing storage operations, callbacks and refinement of encoded bytes against EVMLean remain open.
+**Open boundaries.** Measure normalization time on wide, heavily permuted interfaces. Compare placement policies across regions and investigate streaming input loaders for environments approaching the physical stack bound. Self-reference inside `Fragment.block` and static bounds for loops remain open. On-chain alias checks, failing storage operations, callbacks and refinement of encoded bytes against EVMLean remain open.
 
 ### 5. Validate target behavior and portability
 

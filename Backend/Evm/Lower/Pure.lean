@@ -21,6 +21,7 @@ variable {L : Sig.{u,p,e}} {Γ : Ctx L.Base} {ops : PureOp L V}
 structure Program (answer : CallData → Nat) where
   fragment : Fragment 0 none ⟨[], []⟩
   gas : Nat
+  spillSlots : Nat
   confined : ∀ {code}, assemble fragment = some code → ∀ cd st,
     ∃ g, g ≤ gas ∧ Machine.EndsIn cd code (fun _ => False) ⟨0, [], World.entry st⟩ g
       (.returned (beBytes 32 (answer cd)) st [])
@@ -63,7 +64,7 @@ def compileWith (compiler : PureCompiler (L := L) ops) (width : Fin 32) (input :
     Option (Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd)))) := do
   let ⟨p, bound, eq⟩ ← compileState (rt := silent L) compiler (fun _ _ => none)
     width input d (d.acyclicOfStraight hd)
-  return ⟨p.fragment, bound, by
+  return ⟨p.fragment, bound, p.spillSlots, by
     intro code asm cd st
     have run := Container.Machine.runCongr (d.evalRunPure (LawfulModel.free L V ops) hd (input.read cd))
       (Homotopy.refl (silent L).machine) ()
