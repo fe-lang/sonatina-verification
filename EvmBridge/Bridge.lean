@@ -23,7 +23,7 @@ def Matches (available : UInt256) (g : Nat) (out : Outcome) (result : FrameResul
   | .reverted data =>
     ∃ gas', result = .ok (.revert gas' ⟨data.toArray⟩) ∧ gas'.toNat + g = available.toNat
 
-private noncomputable def fresh (σ σ₀ : AccountMap) (gas : UInt256) (A : Substate) (I : ExecutionEnv) : State :=
+noncomputable def fresh (σ σ₀ : AccountMap) (gas : UInt256) (A : Substate) (I : ExecutionEnv) : State :=
   { (default : State) with
     accountMap := σ
     σ₀ := σ₀
@@ -34,7 +34,7 @@ private noncomputable def fresh (σ σ₀ : AccountMap) (gas : UInt256) (A : Sub
 variable {cd : CallData} {code : List Opcode} {allowed : Access → Prop}
   {st : Sonatina.Storage} {g : Nat} {out : Outcome}
 
-private theorem entry_rel (σ σ₀ : AccountMap) (gas : UInt256) (A : Substate) (I : ExecutionEnv)
+theorem entry_rel (σ σ₀ : AccountMap) (gas : UInt256) (A : Substate) (I : ExecutionEnv)
     (bytes : I.code = codeBytes code) :
     StateRel code ⟨0, [], World.entry st⟩ (fresh σ σ₀ gas A I) := by
   refine ⟨Machine.Ranged.entry st, bytes, ?_, rfl, ?_, rfl⟩

@@ -30,7 +30,7 @@ theorem push_sim {w : Fin 32} {v : Nat} (a : AtStep cd code m s (.push w v) t) :
   split at hop
   · exact .inl ⟨by assumption, hop⟩
   · rename_i h
-    refine .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt h), rfl, by decide, rfl,
+    refine .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt h), rfl, rfl, rfl, rfl, by decide,
       a.ranged, a.rel.code_eq, ?_, ?_, a.rel.memory, a.rel.active⟩
     · change s.machineState.pc + UInt256.ofNat (w.val+1+1) =
         UInt256.ofNat (offset code (m.pc + 1))
@@ -51,7 +51,7 @@ theorem push0_sim (a : AtStep cd code m s .push0 t) : Sim code s 2 t := by
   split at hop
   · exact .inl ⟨by assumption, hop⟩
   · rename_i h
-    exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt h), rfl, by decide, rfl,
+    exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt h), rfl, rfl, rfl, rfl, by decide,
       a.ranged, a.rel.code_eq, a.advance rfl, congrArg (List.cons _) a.rel.stack,
       a.rel.memory, a.rel.active⟩
 
@@ -68,7 +68,7 @@ theorem jumpdest_sim (a : AtStep cd code m s .jumpdest t) : Sim code s 1 t := by
   split at hop
   · exact .inl ⟨by assumption, hop⟩
   · rename_i h
-    exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt h), rfl, by decide, rfl,
+    exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt h), rfl, rfl, rfl, rfl, by decide,
       a.ranged, a.rel.code_eq, a.advance rfl, a.rel.stack, a.rel.memory, a.rel.active⟩
 
 /-- Only the taken edge requires a valid destination. -/
@@ -89,7 +89,7 @@ theorem jump_sim (valid : Destinations code) (a : AtStep cd code m s .jump t) :
   · exact .inl ⟨by assumption, hop⟩
   · rename_i hg
     rw [if_neg (by omega)] at hop
-    exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt hg), rfl, by decide, rfl,
+    exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt hg), rfl, rfl, rfl, rfl, by decide,
       a.ranged, a.rel.code_eq, congrArg UInt256.ofNat (jumpTarget_spec hj).1.symm, rfl,
       a.rel.memory, a.rel.active⟩
 
@@ -107,7 +107,7 @@ theorem jumpi_sim (valid : Destinations code) (a : AtStep cd code m s .jumpi t) 
     · have zero : (UInt256.ofNat flag != ⟨0⟩) = false := by subst flag; rfl
       simp only [zero, Bool.false_eq_true, false_and, if_false] at hop
       rw [if_neg (by omega)] at hop
-      exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt hg), rfl, by decide, rfl,
+      exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt hg), rfl, rfl, rfl, rfl, by decide,
         a.ranged, a.rel.code_eq, a.advance rfl, rfl, a.rel.memory, a.rel.active⟩
     · have good : (D_J s.executionEnv.code 0).contains (UInt256.ofNat dest) := by
         rw [a.rel.code_eq]; exact Array.contains_iff_mem.mpr (valid hj)
@@ -121,7 +121,7 @@ theorem jumpi_sim (valid : Destinations code) (a : AtStep cd code m s .jumpi t) 
         rfl
       simp only [good, not_true_eq_false, and_false, if_false, nz, if_true] at hop
       rw [if_neg (by omega)] at hop
-      exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt hg), rfl, by decide, rfl,
+      exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt hg), rfl, rfl, rfl, rfl, by decide,
         a.ranged, a.rel.code_eq, congrArg UInt256.ofNat (jumpTarget_spec hj).1.symm, rfl,
         a.rel.memory, a.rel.active⟩
 

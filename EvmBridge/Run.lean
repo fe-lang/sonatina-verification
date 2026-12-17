@@ -31,10 +31,10 @@ theorem reachesIn_sim (sim : Simulates cd code) (rel : StateRel code m s)
   | @step m mid n g step _ _ ih =>
     obtain _ | f := fuel
     · exact False.elim (Nat.not_lt_zero _ enough)
-    rcases sim rel step with ⟨low, oog⟩ | ⟨next, h, he, paid, tail⟩
+    rcases sim rel step with ⟨low, oog⟩ | ⟨next, h, he, paid, _, _, _, tail⟩
     · rw [rel.code_eq] at oog
       exact .inl ⟨Nat.lt_add_right _ low, Xstep_X_X_except f _ _ _ oog⟩
-    · obtain ⟨rfl, pos, _, nextRel⟩ := tail
+    · obtain ⟨rfl, pos, nextRel⟩ := tail
       rw [rel.code_eq] at he
       have nextX : runX code (f+1) s = runX code f next :=
         Xstep_X_X_continue f _ _ _ _ he rfl
@@ -67,7 +67,7 @@ theorem endsIn_sim (sim : Simulates cd code) (rel : StateRel code m s)
   · exact .inl ⟨Nat.lt_add_right _ low, oog⟩
   obtain _ | f := f
   · exact False.elim (Nat.not_lt_zero _ hf)
-  rcases sim hr stop with ⟨low, oog⟩ | ⟨last, h, he, paid, halt⟩
+  rcases sim hr stop with ⟨low, oog⟩ | ⟨last, h, he, paid, _, _, _, halt⟩
   · rw [hr.code_eq] at oog
     exact .inl ⟨by omega, hx.trans (Xstep_X_X_except f _ _ _ oog)⟩
   · change h = some (output out) at halt

@@ -78,7 +78,7 @@ private theorem zero_word (a : Nat) :
 variable {cd : CallData} {code : List Opcode} {m : Machine} {s : State}
   {o : Opcode} {t : Sonatina.Step}
 
-private noncomputable def stackResult (s : State) (g : Nat) (xs : List Nat) :
+noncomputable def stackResult (s : State) (g : Nat) (xs : List Nat) :
     Except ExecutionException (State × Option (HaltCause × ByteArray)) :=
   if s.machineState.gasAvailable.toNat < g then .error .OutOfGass
   else .ok ({s with
@@ -87,7 +87,7 @@ private noncomputable def stackResult (s : State) (g : Nat) (xs : List Nat) :
     machineState.pc := s.machineState.pc + ⟨1⟩
     machineState.execLength := s.machineState.execLength + 1 }, none)
 
-private theorem stackSim {xs : List Nat} {g : Nat}
+theorem stackSim {xs : List Nat} {g : Nat}
     (a : AtStep cd code m s o t) (sz : o.size = 1) (pos : 0 < g)
     (out : t = m.advance xs)
     (run : xs.length ≤ 1024 → Xstep (D_J s.executionEnv.code 0) s = stackResult s g xs) :
@@ -99,7 +99,7 @@ private theorem stackSim {xs : List Nat} {g : Nat}
   split at step
   · exact .inl ⟨by assumption, step⟩
   · rename_i h
-    exact .inr ⟨_, _, step, Nat.sub_add_cancel (Nat.le_of_not_gt h), rfl, pos, rfl,
+    exact .inr ⟨_, _, step, Nat.sub_add_cancel (Nat.le_of_not_gt h), rfl, rfl, rfl, rfl, pos,
       ranged, a.rel.code_eq, a.advance sz, rfl, a.rel.memory, a.rel.active⟩
 
 /-- Fixed-cost arithmetic, comparisons and POP. -/

@@ -1,5 +1,6 @@
 import EvmBridge
 import EvmBridge.Checks.Fixture
+import EvmBridge.Checks.Cancun
 
 /-! The compiler supplies the confined path. The deterministic local gas
 calculation sharpens its static bound for each arm. -/

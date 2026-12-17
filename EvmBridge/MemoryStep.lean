@@ -9,7 +9,7 @@ open Sonatina Ethereum Ethereum.EVM
 
 variable {cd : CallData} {code : List Opcode} {m : Machine} {s : State} {t : Sonatina.Step}
 
-private theorem highWater (aw : UInt256) {off len : Nat} (ho : off < wordMod)
+theorem highWater (aw : UInt256) {off len : Nat} (ho : off < wordMod)
     (hl : len < wordMod) :
     (UInt256.ofNat (MachineState.M aw.toNat off len)).toNat =
       maxNat aw.toNat (memWords off len) := by
@@ -25,7 +25,7 @@ private theorem highWater (aw : UInt256) {off len : Nat} (ho : off < wordMod)
       have : 32 < UInt256.size := by decide
       omega
 
-private theorem expansion_eq (aw : UInt256) {off len : Nat} (ho : off < wordMod)
+theorem expansion_eq (aw : UInt256) {off len : Nat} (ho : off < wordMod)
     (hl : len < wordMod) :
     Cₘ (UInt256.ofNat (MachineState.M aw.toNat off len)) - Cₘ aw =
       expansion aw.toNat off len := by
@@ -44,7 +44,7 @@ theorem stop_sim (a : AtStep cd code m s .stop t) :
   have hop := step_stop s a.decoded
   dsimp only at hop
   rw [if_neg bound] at hop
-  exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.zero_le _), rfl⟩
+  exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.zero_le _), rfl, rfl, rfl, rfl⟩
 
 theorem ret_sim (a : AtStep cd code m s .ret t) :
     Sim code s (Opcode.ret.gasBound m.world.activeWords m.stack) t := by
@@ -73,7 +73,7 @@ theorem ret_sim (a : AtStep cd code m s .ret t) :
   split at hop
   · exact .inl ⟨by assumption, hop⟩
   · rename_i hg
-    refine .inr ⟨_, _, hop, ?_, rfl⟩
+    refine .inr ⟨_, _, hop, ?_, rfl, rfl, rfl, rfl⟩
     simp only [GasConstants.Gzero, Sat256.subNat_zero, Sat256.subNat_toNat]
     exact Nat.sub_add_cancel (Nat.le_of_not_lt hg)
 
@@ -104,7 +104,7 @@ theorem revert_sim (a : AtStep cd code m s .revert t) :
   split at hop
   · exact .inl ⟨by assumption, hop⟩
   · rename_i hg
-    refine .inr ⟨_, _, hop, ?_, rfl⟩
+    refine .inr ⟨_, _, hop, ?_, rfl, rfl, rfl, rfl⟩
     simp only [GasConstants.Gzero, Sat256.subNat_zero, Sat256.subNat_toNat]
     exact Nat.sub_add_cancel (Nat.le_of_not_lt hg)
 
@@ -136,7 +136,7 @@ theorem mload_sim (a : AtStep cd code m s .mload t) :
   · exact .inl ⟨by omega, hop⟩
   · split at hop
     · exact .inl ⟨by omega, hop⟩
-    · refine .inr ⟨_, _, hop, ?_, rfl, by omega, rfl, a.ranged, a.rel.code_eq, a.advance rfl,
+    · refine .inr ⟨_, _, hop, ?_, rfl, rfl, rfl, rfl, by omega, a.ranged, a.rel.code_eq, a.advance rfl,
                     rfl, a.rel.memory, ?_⟩
       · simp only [Sat256.subNat_toNat]
         omega
@@ -170,7 +170,7 @@ theorem mstore_sim (a : AtStep cd code m s .mstore t) :
   · exact .inl ⟨by omega, hop⟩
   · split at hop
     · exact .inl ⟨by omega, hop⟩
-    · refine .inr ⟨_, _, hop, ?_, rfl, by omega, rfl, a.ranged, a.rel.code_eq, a.advance rfl,
+    · refine .inr ⟨_, _, hop, ?_, rfl, rfl, rfl, rfl, by omega, a.ranged, a.rel.code_eq, a.advance rfl,
                     rfl, ?_, ?_⟩
       · simp only [Sat256.subNat_toNat]
         omega

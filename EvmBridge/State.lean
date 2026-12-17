@@ -56,8 +56,10 @@ def Sim (code : List Opcode) (s : State) (g : Nat) (t : Sonatina.Step) : Prop :=
     Xstep (D_J s.executionEnv.code 0) s = .error .OutOfGass) ∨
   ∃ s' h, Xstep (D_J s.executionEnv.code 0) s = .ok (s', h) ∧
     s'.machineState.gasAvailable.toNat + g = s.machineState.gasAvailable.toNat ∧
+    s'.executionEnv = s.executionEnv ∧ s'.accountMap = s.accountMap ∧
+    s'.substate.logSeries = s.substate.logSeries ∧
     match t with
-    | .next n => h = none ∧ 0 < g ∧ s'.executionEnv = s.executionEnv ∧ StateRel code n s'
+    | .next n => h = none ∧ 0 < g ∧ StateRel code n s'
     | .halt o => h = some (output o)
 
 def AtStep (cd : CallData) (code : List Opcode) (m : Machine) (s : State)

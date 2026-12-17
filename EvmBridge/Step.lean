@@ -12,10 +12,11 @@ namespace EvmBridge
 
 open Sonatina Ethereum Ethereum.EVM
 
-theorem step_sim {cd : CallData} {code : List Opcode} {m : Machine} {s : State} {t : Sonatina.Step}
-    (core : Core code) (len : (encode code).length < wordMod)
+variable {cd : CallData} {code : List Opcode} {m : Machine} {s : State} {t : Sonatina.Step}
+
+theorem atStep (len : (encode code).length < wordMod)
     (rel : StateRel code m s) (h : m.step cd code = some t) :
-    Sim code s (m.gasBound code) t := by
+    ∃ o, AtStep cd code m s o t := by
   obtain ⟨o, u, atPC, exec, bounded⟩ := Machine.step_eq_some h
   have eq : u = t := by
     cases t with
@@ -25,12 +26,12 @@ theorem step_sim {cd : CallData} {code : List Opcode} {m : Machine} {s : State} 
       | next => rw [Machine.bounded] at bounded; split at bounded <;> cases bounded
       | halt => exact Option.some.inj bounded
   subst u
-  have a : AtStep cd code m s o t :=
-    ⟨rel, atPC, by rw [rel.code_eq, rel.pc]; exact decode_offset len atPC, exec, h⟩
+  exact ⟨o, rel, atPC, by rw [rel.code_eq, rel.pc]; exact decode_offset len atPC, exec, h⟩
+
+theorem core_sim {o : Opcode} (len : (encode code).length < wordMod)
+    (b : B1 o) (a : AtStep cd code m s o t) :
+    Sim code s (o.gasBound m.world.activeWords m.stack) t := by
   have valid : Destinations code := fun {_ _} => jump_mem len
-  have b := core _ _ atPC
-  delta Machine.gasBound
-  rw [atPC]
   cases o with
   | plain => exact plain_sim b a
   | stop => exact stop_sim a
@@ -46,5 +47,14 @@ theorem step_sim {cd : CallData} {code : List Opcode} {m : Machine} {s : State} 
   | ret => exact ret_sim a
   | revert => exact revert_sim a
   | log | keccak256 | sload | sstore => exact False.elim b
+
+theorem step_sim
+    (core : Core code) (len : (encode code).length < wordMod)
+    (rel : StateRel code m s) (h : m.step cd code = some t) :
+    Sim code s (m.gasBound code) t := by
+  obtain ⟨o, a⟩ := atStep len rel h
+  delta Machine.gasBound
+  rw [a.atPC]
+  exact core_sim len (core _ _ a.atPC) a
 
 end EvmBridge

@@ -117,7 +117,7 @@ An [open loop](docs/architecture/sequents.md#how-does-a-loop-bind-its-back-edge)
 
 The [transfer command](SonatinaExamples/Erc20/Source.lean) reads the call environment, dispatches on the selector and checks the balances. On success it returns the word 1 and emits a `Transfer` event, even on a self-transfer. [`Erc20.transferCorrect`](SonatinaExamples/Erc20.lean) proves the specified updates and reverts for word-sized balances, assuming [distinct slots for distinct participants](SonatinaExamples/Erc20/Compiler.lean). The hash function is a parameter.
 
-Run `python3 scripts/check_evm_bytes.py` to exercise the assembled examples in an [independent bytecode interpreter](scripts/check_evm_bytes.py). It checks access sequences as well as outcomes. The [Cancun bridge](docs/architecture/verification.md#which-encoded-programs-refine-a-cancun-frame) proves exact gas and payloads for core instructions. The transfer example also uses storage, call data, hashing and logs, which remain outside that theorem.
+Run `python3 scripts/check_evm_bytes.py` to exercise the assembled examples in an [independent bytecode interpreter](scripts/check_evm_bytes.py). It checks access sequences as well as outcomes. The [Cancun bridge](docs/architecture/verification.md#which-encoded-programs-refine-a-cancun-frame) proves payload agreement and a sufficient gas budget for every emitted opcode on terminating, confined traces under its entry assumptions. The [compiled account checks](EvmBridge/Checks/Cancun.lean) cover storage updates, log emission, revert and a static lookup.
 
 ## Development and verification
 
