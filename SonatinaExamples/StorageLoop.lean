@@ -1,5 +1,6 @@
 import SonatinaExamples.StorageLoop.Compiler
-import Sonatina.Core.Choice
+import Backend.Evm.Lower
+import Backend.Evm.Driver
 
 /-! # Selecting a storage loop or rollback implementation
 
@@ -21,6 +22,7 @@ structure Input where
   frame : Mem
   whole : Mem
   split : PRSA.Sep (PMap.single 0 old : Mem) frame whole
+  grants : Access → Prop
 
 def Input.sent (x : Input) : Mem := PMap.single 0 x.old
 def Input.n (x : Input) : Nat := wrap256 (x.cd.word 0)
@@ -29,7 +31,20 @@ def Input.flag (x : Input) : Flag := if wrap256 (x.cd.word 32) = 0 then .inl () 
 theorem Input.bound (x : Input) : x.n < wordMod := Nat.mod_lt _ (by decide : 0 < wordMod)
 theorem Input.owns (x : Input) : x.sent 0 ≠ none := fun eq => nomatch eq
 
-def Input.allowed (x : Input) := Storage.permits fun q => x.sent q ≠ none ∧ x.frame q = none
+/-- Ownership and the caller's write permission are independent requirements.
+The same policy admits both the original and a write-free alternative. -/
+def Input.allowed (x : Input) (a : Access) :=
+  WordStorage.permits False (fun q => x.sent q ≠ none ∧ x.frame q = none) a ∧ x.grants a
+
+theorem Input.permits (x : Input) (write : x.grants (.sstore 0)) (a : Access) (h : runtime.Allowed x.sent a) : x.allowed a := by
+  refine ⟨WordStorage.permitsFrame (reads := False) x.split a h, ?_⟩
+  cases a with
+  | log => exact False.elim h
+  | sload => exact h.1.elim
+  | sstore q =>
+    by_cases eq : q = 0
+    · cases eq; exact write
+    · exact (h (PMap.single_other (A := fun _ : Nat => Nat) eq x.old)).elim
 
 abbrev entry (st : Nat → Nat) : Machine := ⟨0, [], World.entry st⟩
 
@@ -39,78 +54,78 @@ structure Program where
   term : Command L [T] Γ
   observe : Input → Result
   runs : ∀ x, Nonempty (term.eval relation (input.read x.cd) x.sent (observe x))
+  checked : ∀ x : Input, Nonempty (Command.Verify ops spec (fun _ => Unit) term (input.read x.cd) x.sent)
 
 def loopProgram : Program :=
   ⟨_,Lower.wordFlag,count,fun x => result x.flag (writes x.n x.sent),
-    fun x => ⟨path x.n x.bound x.flag x.sent x.owns⟩⟩
+    fun x => ⟨path x.n x.bound x.flag x.sent x.owns⟩,
+    fun x => ⟨(verify (Heap.PointsTo.single 0 x.old) x.n x.bound x.flag).mapQ (fun _ _ => ())⟩⟩
 
 def rollbackProgram : Program :=
-  ⟨_,closed,writeAbort .zero,fun _ => .inl (.inr ()),
-    fun x => ⟨pathWriteAbort x.sent x.owns⟩⟩
+  ⟨_,.empty,writeAbort .zero,fun _ => .inl (.inr ()),
+    fun x => ⟨pathWriteAbort x.sent x.owns⟩,
+    fun x => ⟨(verifyWriteAbort (Heap.PointsTo.single 0 x.old)).mapQ (fun _ _ => ())⟩⟩
 
 def deadProgram : Program :=
-  ⟨_,closed,abort,fun _ => .inl (.inr ()),fun _ => ⟨⟨⟨rfl⟩⟩⟩⟩
+  ⟨_,.empty,abort,fun _ => .inl (.inr ()),fun _ => ⟨⟨⟨rfl⟩⟩⟩,
+    fun x => ⟨(verifyAbort x.sent).mapQ (fun _ _ => ())⟩⟩
 
 def lower (p : Program) :=
-  Lower.compileRel compilePure compileEffect ⟨0,by decide⟩ p.input p.term
+  Lower.compileRel.{_,_,_,_,_,0} compilePure compileEffect ⟨0,by decide⟩ p.input p.term
 
-structure Artifact where
-  source : Program
-  code : List Opcode
-  bytes : Nat
-  peak : Nat
-  gas : Option Nat
-  valid : ∃ p, lower source = some p ∧ assemble p.fragment = some code ∧
-    p.fragment.byteSize = bytes ∧ p.fragment.maxStack = peak ∧ p.gas = gas
+def target : Driver.Target Program (Option Nat) where
+  Lowered d := Lower.StateProgram.{_,_,_,_,_,0} runtime ops d.input d.term
+  lower := lower
+  fragment p := p.fragment
+  gas p := p.gas
 
-def prepare (d : Program) : Option {a : Artifact // a.source = d} :=
-  match h : lower d with
-  | none => none
-  | some p =>
-    match e : assemble p.fragment with
-    | none => none
-    | some code =>
-      some ⟨⟨d,code,p.fragment.byteSize,p.fragment.maxStack,p.gas,
-        ⟨p,h,e,rfl,rfl,rfl⟩⟩,rfl⟩
+abbrev Artifact := Driver.Artifact target
+abbrev prepare := target.prepare
 
-def tests : Contextual.Tests Artifact Result :=
-  ⟨Input,fun x a => a.source.observe x⟩
+/-- The comparison itself is restricted to calls that admit the source
+write. Ownership alone cannot authorize a write in a static call. -/
+def tests : Contextual.Tests Program Result :=
+  ⟨{x : Input // x.grants (.sstore 0)},fun x p => p.observe x.val⟩
 
-abbrev Eligible (base : Artifact) := Candidate tests base
+abbrev Eligible (base : Artifact) := Driver.Eligible tests base
 
 def compile {base : Artifact} (pool : List (Eligible base)) (cost : Artifact → Nat) :=
   (Candidate.choose cost pool).winner.term.code
 
 /-- Transport the complete local observation to the winner before invoking
 its lowering proof. No information about the winner's syntax is needed. -/
-private theorem selectedPath {base : Artifact} (c : Eligible base) (x : Input) {o : Result}
+private theorem selectedPath {base : Artifact} (c : Eligible base) (x : Input)
+    (write : x.grants (.sstore 0)) {o : Result}
     (eq : base.source.observe x = o) :
     Nonempty (c.term.source.term.eval relation (c.term.source.input.read x.cd) x.sent o) := by
-  have h : c.term.source.observe x = o := (c.correct x).symm.trans eq
+  have h : c.term.source.observe x = o := (c.correct ⟨x,write⟩).symm.trans eq
   exact h ▸ c.term.source.runs x
 
 private theorem success {base : Artifact} (c : Eligible base) (x : Input)
-    (st : Nat → Nat) (ref : Storage.Refines x.whole st) {s : Mem}
+    (st : Nat → Nat) (ref : WordStorage.Refines x.whole st) (write : x.grants (.sstore 0)) {s : Mem}
     (eq : base.source.observe x = .inr (.inl (0 : Nat),s)) :
     ∃ g st' whole', Machine.EndsIn x.cd c.term.code x.allowed (entry st) g (.returned (beBytes 32 0) st' []) ∧
-      Storage.Refines s st' ∧ Storage.Refines whole' st' ∧ Nonempty (PRSA.Sep s x.frame whole') ∧
+      WordStorage.Refines s st' ∧ WordStorage.Refines whole' st' ∧ Nonempty (PRSA.Sep s x.frame whole') ∧
       (∀ q, x.sent q = none → st' q = st q) := by
   obtain ⟨p,_,asm,_⟩ := c.term.valid
-  obtain ⟨run⟩ := selectedPath c x eq
-  obtain ⟨g,st',whole',_,ends,small,big,kept,_,sep⟩ :=
-    p.framed framing asm x.cd x.split st ref
-      (c.term.source.term.localEval localMachine ops _) run
-  exact ⟨g,st',whole',ends.mono (Storage.permitsFrame x.split),small,big,sep,kept⟩
+  obtain ⟨run⟩ := selectedPath c x write eq
+  obtain ⟨proof⟩ := c.term.source.checked x
+  obtain ⟨g,w,whole',_,ends,small,big,kept,logs,_,sep⟩ :=
+    p.framed framing asm x.cd x.split (World.entry st) ref proof run
+  rw [logs (fun bad => bad)] at ends
+  exact ⟨g,w.storage,whole',ends.mono (x.permits write),small,big,sep,
+    fun q free => kept q (fun own => own free)⟩
 
 private theorem reverted {base : Artifact} (c : Eligible base) (x : Input)
-    (st : Nat → Nat) (ref : Storage.Refines x.whole st)
+    (st : Nat → Nat) (ref : WordStorage.Refines x.whole st) (write : x.grants (.sstore 0))
     (eq : base.source.observe x = .inl (.inr ())) :
     ∃ g, Lower.Within c.term.gas g ∧ Machine.EndsIn x.cd c.term.code x.allowed (entry st) g (.reverted []) := by
   obtain ⟨p,_,asm,_,_,gas⟩ := c.term.valid
-  obtain ⟨run⟩ := selectedPath c x eq
-  obtain ⟨g,le,ends,_⟩ := p.framedAbort framing asm x.cd x.split st ref
-    (c.term.source.term.localEval localMachine ops _) run rfl
-  exact ⟨g,gas ▸ le,ends.mono (Storage.permitsFrame x.split)⟩
+  obtain ⟨run⟩ := selectedPath c x write eq
+  obtain ⟨proof⟩ := c.term.source.checked x
+  obtain ⟨g,le,ends,_⟩ := p.framedAbort framing asm x.cd x.split (World.entry st) ref
+    proof run (data := []) ⟨rfl,rfl⟩
+  exact ⟨g,gas ▸ le,ends.mono (x.permits write)⟩
 
 private abbrev caller (x : Input) (f : Mem) := PLift (f = x.frame)
 
@@ -153,7 +168,7 @@ def Expected (x : Input) (st : Nat → Nat) : Outcome → Prop
   | .returned bytes st' logs => x.flag = .inl () ∧ bytes = beBytes 32 0 ∧ logs = [] ∧
     wrap256 (st' 0) = wrap256 (finalWord x.old x.n) ∧
     (∀ q, x.sent q = none → st' q = st q) ∧
-    ∃ whole', Storage.Refines whole' st' ∧ Nonempty (PRSA.Sep (writes x.n x.sent) x.frame whole')
+    ∃ whole', WordStorage.Refines whole' st' ∧ Nonempty (PRSA.Sep (writes x.n x.sent) x.frame whole')
 
 /-- Data returned by the source proof, indexed by the actual terminal
 observation. A rollback still carries the number of discarded source writes. -/
@@ -167,9 +182,9 @@ def rollbackReady := (prepare rollbackProgram).get (by decide +kernel)
 section Countdown
 
 variable (pool : List (Eligible loopReady.val)) (cost : Artifact → Nat)
-  (x : Input) (st : Nat → Nat) (ref : Storage.Refines x.whole st)
+  (x : Input) (st : Nat → Nat) (ref : WordStorage.Refines x.whole st) (write : x.grants (.sstore 0))
 
-include ref in
+include ref write in
 private theorem executes :
     ∃ g out, Machine.EndsIn x.cd (compile pool cost) x.allowed (entry st) g out ∧
       Expected x st out := by
@@ -180,12 +195,12 @@ private theorem executes :
   | inl =>
     rw [h] at obs
     obtain ⟨g,dst,w,ends,localRef,wholeRef,sep,kept⟩ :=
-      success c x st ref (s := writes x.n x.sent) obs
+      success c x st ref write (s := writes x.n x.sent) obs
     exact ⟨g,.returned (beBytes 32 0) dst [],ends,h,rfl,rfl,localRef _ _ (completed x h).2.2.down,
       kept,w,wholeRef,sep⟩
   | inr =>
     rw [h] at obs
-    obtain ⟨g,_,ends⟩ := reverted c x st ref obs
+    obtain ⟨g,_,ends⟩ := reverted c x st ref write obs
     exact ⟨g,.reverted [],ends,h,rfl⟩
 
 /-- Determinism transports the framed source receipt to any derivation of
@@ -193,7 +208,7 @@ the winner's terminal observation, independently of its gas or layout. -/
 def receipt {g : Nat} {out : Outcome}
     (run : Machine.Ends x.cd (compile pool cost) (entry st) g out) : Ticket x st out := by
   have post : Expected x st out := by
-    obtain ⟨_,_,ends,h⟩ := executes pool cost x st ref
+    obtain ⟨_,_,ends,h⟩ := executes pool cost x st ref write
     exact (ends.toEnds.det run).2 ▸ h
   cases out with
   | reverted => exact ⟨(rolled x post.1).val,post⟩
@@ -203,22 +218,22 @@ def receipt {g : Nat} {out : Outcome}
 Its invariant records the sum of remaining iterations and completed writes. -/
 theorem receiptWrites {g : Nat} {out : Outcome}
     (run : Machine.Ends x.cd (compile pool cost) (entry st) g out) :
-    (receipt pool cost x st ref run).writes = x.n := by
+    (receipt pool cost x st ref write run).writes = x.n := by
   cases out with
   | reverted =>
-    have h := (receipt pool cost x st ref run).post
+    have h := (receipt pool cost x st ref write run).post
     exact (Nat.zero_add _).symm.trans (rolled x h.1).property.1
   | returned =>
-    have h := (receipt pool cost x st ref run).post
+    have h := (receipt pool cost x st ref write run).post
     exact (Nat.zero_add _).symm.trans (completed x h.1).2.1.total
 
-include ref in
+include ref write in
 theorem runSelected :
     ∃ g out, Expected x st out ∧
       ∃ done : Machine.EndsIn x.cd (compile pool cost) x.allowed (entry st) g out,
-        (receipt pool cost x st ref done.toEnds).writes = x.n := by
-  obtain ⟨g,out,done,post⟩ := executes pool cost x st ref
-  exact ⟨g,out,post,done,receiptWrites pool cost x st ref done.toEnds⟩
+        (receipt pool cost x st ref write done.toEnds).writes = x.n := by
+  obtain ⟨g,out,done,post⟩ := executes pool cost x st ref write
+  exact ⟨g,out,post,done,receiptWrites pool cost x st ref write done.toEnds⟩
 
 end Countdown
 
@@ -233,38 +248,33 @@ def rollbackReceipt (x : Input) :
   proof.run (provider x) run
 
 theorem runRollback (pool : List (Eligible rollbackReady.val)) (cost : Artifact → Nat)
-    (x : Input) (st : Nat → Nat) (ref : Storage.Refines x.whole st) :
+    (x : Input) (st : Nat → Nat) (ref : WordStorage.Refines x.whole st) (write : x.grants (.sstore 0)) :
     let c := (Candidate.choose cost pool).winner
-    Nonempty (Container.Framed Rolled x.frame (.inl (.inr ()))) ∧
+    x.allowed (.sstore 0) ∧ Nonempty (Container.Framed Rolled x.frame (.inl (.inr ()))) ∧
     ∃ g, Lower.Within c.term.gas g ∧ Machine.EndsIn x.cd c.term.code x.allowed (entry st) g (.reverted []) :=
-  ⟨⟨rollbackReceipt x⟩,reverted _ x st ref
+  ⟨x.permits write _ x.owns,⟨rollbackReceipt x⟩,reverted _ x st ref write
     (congrArg (fun p => p.observe x) rollbackReady.property)⟩
 
 def paired : Program :=
   ⟨_,Lower.wordFlag,unrolled,loopProgram.observe,fun x =>
-    (unroll ⟨x.n,x.flag,⟨⟩⟩ x.sent (loopProgram.observe x)).mp (loopProgram.runs x)⟩
-
-/-- Failed lowering, oversized stacks and out-of-range immediates leave
-the original assembled program as a selectable fallback. -/
-def admit {base : Artifact} (p : Program)
-    (law : ∀ x, base.source.observe x = p.observe x) : Option (Eligible base) := do
-  let a ← prepare p
-  return ⟨a.val,fun x => (law x).trans (congrArg (fun t => t.observe x) a.property.symm)⟩
+    (unroll ⟨x.n,x.flag,⟨⟩⟩ x.sent (loopProgram.observe x)).mp (loopProgram.runs x),
+    fun x => ⟨(verifyUnrolled (verify (Heap.PointsTo.single 0 x.old) x.n x.bound x.flag)).mapQ
+      (fun _ _ => ())⟩⟩
 
 def loopPool : List (Eligible loopReady.val) :=
-  (admit paired (fun x => congrArg (fun t => t.observe x) loopReady.property)).toList
+  (target.admit tests loopReady.property ⟨paired,fun _ => rfl⟩).toList
 
 def rollbackPool : List (Eligible rollbackReady.val) :=
-  (admit deadProgram (fun x => congrArg (fun t => t.observe x) rollbackReady.property)).toList
+  (target.admit tests rollbackReady.property ⟨deadProgram,fun _ => rfl⟩).toList
 
 def loopCode := loopReady.val.code
 def rollbackCode := rollbackReady.val.code
-def deadCode := compile rollbackPool Artifact.bytes
+def deadCode := compile rollbackPool (fun a => a.bytes)
 
 /-- This raw assembly is deliberately outside the candidate carrier.
 A clean stop cannot certify a preceding access to the retained slot. -/
 def unsafeCode : List Opcode :=
-  ((Lower.compileRel compilePure compileEffect ⟨0,by decide⟩ closed (writeAbort .one)).bind
+  ((Lower.compileRel.{_,_,_,_,_,0} compilePure compileEffect ⟨0,by decide⟩ .empty (writeAbort .one)).bind
     fun p => assemble p.fragment).get (by decide +kernel)
 
 end Sonatina.Examples.StorageLoop

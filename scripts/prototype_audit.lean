@@ -1,3 +1,4 @@
+import SonatinaExamples.Erc20
 import SonatinaExamples.Sharing
 import SonatinaExamples.Storage
 import SonatinaExamples.StorageLoop
@@ -29,6 +30,27 @@ private def output (program : Option (List Opcode)) : IO Unit := do
   let some code := program | throw (IO.userError "Lowering or assembly failed")
   IO.println s!"{encode code}"
 
+/-- Run the assembled artifact on both execution paths with a concrete
+interpretation of the mapping function. The byte sweep uses Keccak vectors. -/
+private def transfer : IO Unit := do
+  let st : Storage := fun i => if i == 10 then 100 else 5
+  for (dest,amount,gas) in [(20,30,50606),(10,30,4179),(20,101,2342)] do
+    let cd : CallData := ⟨10,0,beBytes 4 0xa9059cbb ++ beBytes 32 dest ++ beBytes 32 amount,
+      readBE 32⟩
+    let code := Examples.Erc20.code
+    let some (g,out) := Machine.run cd code code.length ⟨0,[],World.entry st⟩
+      | throw (IO.userError "transfer execution failed")
+    unless g == gas do throw (IO.userError s!"Unexpected transfer gas {g}")
+    match out with
+    | .returned data dst [event] =>
+      unless amount ≤ 100 && data == beBytes 32 1 &&
+          event.topics == [Examples.Erc20.topic,10,dest] && event.data == beBytes 32 amount &&
+          dst 10 == (if dest == 10 then 100 else 70) &&
+          dst 20 == (if dest == 10 then 5 else 35) do
+        throw (IO.userError "Unexpected transfer outcome")
+    | .reverted [] => unless amount > 100 do throw (IO.userError "Unexpected transfer revert")
+    | _ => throw (IO.userError "Unexpected event or revert data")
+
 open Sonatina.Examples in
 private def programs : IO Unit := do
   for d in [Sharing.unshared, Sharing.reuseOnly, Sharing.tailOnly, Sharing.shared] do
@@ -41,6 +63,8 @@ private def programs : IO Unit := do
   output ((StorageLoop.prepare StorageLoop.paired).map fun p => p.val.code)
   for code in [StorageLoop.rollbackCode, StorageLoop.deadCode, StorageLoop.unsafeCode] do
     output (some code)
+  transfer
+  output (some Erc20.code)
 
 namespace Stress
 

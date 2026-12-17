@@ -1,5 +1,7 @@
 import Sonatina.Analysis.PrivateWrite
 import Backend.Evm.EvmMachine
+import Sonatina.Sequent.Verify
+import Sonatina.Sequent.Fuel
 
 /-!
 # A private storage update under a caller frame
@@ -367,5 +369,66 @@ theorem winningTicket (c : Candidate tests baseline) (x : Input) (a : Admission 
   refine (transportTicket (sourceProof x a) (wholeReply c x a)).trans ?_
   unfold sourceProof
   exact transportTicket (a := a) _ (originalReply x a).symm
+
+/-! ## Command-level certificates for the physical storage operations -/
+
+/-- Each storage request has to return successfully on its sent heap.
+A request that depends on the caller's frame cannot supply this admission. -/
+def requirement : DepPoly ((Eff L V).runtime Mem Unit) where
+  Pre req := PLift (machine req ≠ .inl ())
+  Post req _ out := PLift (machine req = out)
+
+abbrev permitsCalls := requirement.frame (fun _ => PUnit.{1})
+
+def callEvidence : Evidence permitsCalls machine :=
+  Evidence.frame _ machineLocal (fun _ h _ failed _ => (h.down failed.down).elim)
+    (fun _ _ => ⟨rfl⟩)
+
+private def extendDelivered {x : Input} {a : Admission x} {small big : Out} {f : Mem}
+    (h : Delivered a small) (ext : LocalAt (fun _ => Unit) f small big) :
+    Delivered a big := by
+  cases small with
+  | inl => exact Empty.elim h
+  | inr r => rw [ext.down.eq]; exact h
+
+/-- The graph postcondition fixes the sent part of each reply. At the
+continuation, locality extends the remaining successful computation over
+the retained part without changing its receipt. -/
+private def permitTree {x : Input} {a : Admission x} :
+    (d : Free (Eff L V) (ExitVal V [T])) → (s : Mem) →
+    Delivered a (machine.run d s) → FreeDep permitsCalls (Delivered a) (d.thread s)
+  | .pure _, _, h => .pure h
+  | .request op k, s, h => by
+    change Delivered a ((Free.resume k (machine (op,s))).run machine) at h
+    have enabled : machine (op,s) ≠ .inl () := by
+      intro bad
+      rw [bad] at h
+      exact Empty.elim h
+    let pre : permitsCalls.Pre (op,s) :=
+      {left := s, right := PRSA.unit, sep := PRSA.idRight s, px := ⟨enabled⟩, qx := ⟨⟩}
+    refine .request pre ?_
+    intro outcome post
+    cases outcome with
+    | inl err => exact (enabled post.down.down).elim
+    | inr pair =>
+      obtain ⟨u,sep,eq⟩ := post
+      change PLift (machine (op,s) = .inr (pair.1,u)) at eq
+      rw [eq.down] at h
+      exact permitTree (k pair.1) pair.2 (extendDelivered h (machineLocal.run _ sep))
+
+/-- Verify the exact winning command and its routed operands. -/
+def certificate (c : Candidate tests baseline) (x : Input) (a : Admission x) :
+    Command.Verify ops permitsCalls (Delivered a) c.term.val.term.val
+      (c.term.val.thin.select (inputs x.cd)) x.sent :=
+  Command.Verify.ofFreeDep ops _ c.term.val.term.property _ _
+    (permitTree (eval c.term.val x.cd) x.sent
+      (Eq.rec (motive := fun out _ => Delivered a out)
+        (show Delivered a (.inr (success c x a).val) from winning c x a) (success c x a).property.symm))
+
+/-- The same provider specification discharges every invocation on the whole heap. -/
+def framedCertificate (c : Candidate tests baseline) (x : Input) (a : Admission x) :
+    Command.Verify ops permitsCalls (Framed (Delivered a) x.frame) c.term.val.term.val
+      (c.term.val.thin.select (inputs x.cd)) x.whole :=
+  (certificate c x a).frameIn x.split
 
 end Sonatina.Examples.Storage

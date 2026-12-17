@@ -2,7 +2,7 @@
 
 Sonatina is a **verified optimizing compiler under development in Lean 4**. Our goal is production infrastructure that language and backend authors can share. The first application is compiling smart contracts to the Ethereum Virtual Machine (EVM).
 
-Sonatina lowers [sequent terms](docs/architecture/sequents.md) to [typed EVM fragments](Backend/Evm/Typed.lean). The [same compiler](Backend/Evm/Lower.lean) handles [sharing across branches](#sharing-across-a-branch), [overwritten stores](#eliminating-an-overwritten-store) and [loops with rollback](#loops-and-rollback). Each example proves what the selected code does in a local EVM model.
+Sonatina lowers [sequent terms](docs/architecture/sequents.md) to [typed EVM fragments](Backend/Evm/Typed.lean). The [same compiler](Backend/Evm/Lower/Compile.lean) handles [sharing across branches](#sharing-across-a-branch), [overwritten stores](#eliminating-an-overwritten-store), [loops with rollback](#loops-and-rollback) and [ERC-20 transfer](#erc-20-transfer). Each example proves what the emitted code does in a local EVM model.
 
 [Design brief](CHARTER.md#core-design-brief) · [Architecture](ARCHITECTURE.md) · [Sequent language](docs/architecture/sequents.md) · [Roadmap](ROADMAP.md) · [Run the examples](#run-the-proof-of-concept)
 
@@ -14,7 +14,7 @@ A programmer may already have found a good way to short-circuit a test or share 
 
 1. The planned **frontend** translates the source into an [IR term](ARCHITECTURE.md#from-an-ir-term-to-a-verified-implementation) and establishes how it implements the source program.
 2. The **optimizer** proposes rewrites. Each [`Candidate`](Sonatina/Core/Choice.lean) carries a proof that the replacement preserves the [specified observations](ARCHITECTURE.md#contextual-equivalence).
-3. The **backend** determines which candidates it can compile. The [sharing compiler](SonatinaExamples/Sharing.lean) retains each successful assembly and ranks those programs by target costs.
+3. The **backend** determines which candidates it can compile. The [shared driver](Backend/Evm/Driver.lean) retains each successful assembly so the selector can rank programs by target costs.
 
 The examples start with sequent terms. For the sharing comparison we supply all four terms by hand, starting from the fully duplicated one. Sonatina has no VSDG translation or automatic search for those sharing choices.
 
@@ -35,7 +35,7 @@ cut : (Producer L A ∗ Consumer L A Δ) Γ → Command L Δ Γ
 
 The [signature](docs/architecture/sequents.md#judgments-and-rules) L names base types and separates pure operations from effectful ones. A [`Model`](Sonatina/Sequent.lean) gives these symbols meaning. An [Elgot model](docs/architecture/sequents.md#which-loop-outcomes-count) also interprets loops. The same term can run under different interpretations ([`LargeSharing.interpret`](Sonatina/Checks/Universes.lean)). Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment is a predicate over a list Γ of input types. A producer is pure. A consumer or command can also name alternative exits Δ. For example, `var : Producer L A [A]` reads one input and `covar i : Consumer L A Δ []` forwards its argument to exit `i`.
 
-At a cut, the separating conjunction `∗` routes each input to the producer, the consumer or both. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), each arm records exactly which inputs it needs. Only the selected arm runs. The interpreter ([`Command.eval`](Sonatina/Sequent.lean)) and substitution algorithm ([`Command.subst`](Sonatina/Sequent.lean)) use those same assignments. A `join` binds a local exit to a handler. The other exits bypass it.
+At a cut, the separating conjunction `∗` routes each input to the producer, the consumer or both. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), each arm records exactly which inputs it needs. Only the selected arm runs. The interpreter ([`Command.eval`](Sonatina/Sequent.lean)) and substitution algorithm ([`Command.subst`](Sonatina/Sequent.lean)) use those same assignments. A `join` binds a local exit to a handler. The other exits bypass it. A [loop](docs/architecture/sequents.md#how-does-a-loop-bind-its-back-edge) uses its head exit for the next state and keeps captured inputs available across iterations.
 
 A [cover](Sonatina/Binding.lean) records which subterms use a value. [`Cover.both`](Sonatina/Binding.lean) lets both children use the same occurrence. Two different occurrences can also name the same storage address. The [private-write analysis](docs/architecture/verification.md#private-writes) checks what the continuation can observe when those addresses alias.
 
@@ -63,7 +63,7 @@ From the repository root with [Lean 4.29.0](lean-toolchain), run `lake build`.
 
 ### Sharing across a branch
 
-In `if p then f(g(h(x))) else f(g′(h(x)))`, moving `h` before the branch and sharing `f` after it are independent choices. For each of the [four sequent terms](SonatinaExamples/Sharing.lean), [`Lower.compile`](Backend/Evm/Lower.lean) uses input occurrences and exit bindings to construct [typed EVM fragments](Backend/Evm/Typed.lean). [`assemble`](Backend/Evm/Typed.lean) resolves the jumps and checks immediate widths and stack bounds.
+In `if p then f(g(h(x))) else f(g′(h(x)))`, moving `h` before the branch and sharing `f` after it are independent choices. For each of the [four sequent terms](SonatinaExamples/Sharing.lean), [`Lower.compile`](Backend/Evm/Lower/Pure.lean) uses input occurrences and exit bindings to construct [typed EVM fragments](Backend/Evm/Typed.lean). [`assemble`](Backend/Evm/Typed.lean) resolves the jumps and checks immediate widths and stack bounds.
 
 Print the winning program’s byte count, peak stack height and gas bound for each of three objectives.
 
@@ -73,7 +73,7 @@ import SonatinaExamples.Sharing
 open Sonatina.Examples.Sharing
 #eval [bytes, worst, peak].map fun cost =>
   let a := (select cost).winner.term
-  (a.bytes, a.peak, a.worst)
+  (a.bytes, a.peak, a.gas)
 EOF
 ```
 
@@ -90,20 +90,20 @@ lake env lean --stdin <<'EOF'
 import SonatinaExamples.Storage
 open Sonatina Sonatina.Examples.Storage
 
-def demo (readKey : Nat) : Option (Nat × Nat × List Nat × Nat × Nat) := do
-  let cd : CallData := ⟨0, 96, fun offset => if offset = 32 then readKey else 0⟩
+def demo (readKey : Nat) : Option (Nat × Nat × Nat × Nat × Nat) := do
+  let cd := CallData.ofWords 0 0 [0, readKey, 0]
   let initial := fun slot : Nat => if slot = 0 then 13 else if slot = 1 then 37 else 19
-  let code ← compileFor (admit firstSource deletion).toList Artifact.gas cd
-  let (gas, result) ← Machine.run cd code code.length (entry initial)
-  let (words, final) ← result
-  return ((encode code).length, gas, words, final 0, final 2)
+  let code ← compileFor (admit firstSource deletion).toList (fun a => a.gas) cd
+  let (gas, .returned data final []) ← Machine.run cd code code.length (entry initial)
+    | none
+  return ((encode code).length, gas, readBE 32 data, final 0, final 2)
 
 #eval demo 1
 #eval demo 0
 EOF
 ```
 
-The first run gives `some (17, 24233, [37], 0, 19)`. The program returns 37, clears slot 0 and leaves slot 2 at 19. It saves six bytes and reduces the local gas bound by 22,111 ([`Storage.savings`](SonatinaExamples/Checks/Storage.lean)). The second call gives `none` because the read would observe the first write.
+The first run gives `some (17, 24233, 37, 0, 19)`. The program returns 37, clears slot 0 and leaves slot 2 at 19. It saves six bytes and reduces the local gas bound by 22,111 ([`Storage.savings`](SonatinaExamples/Checks/Storage.lean)). The second call gives `none` because the read would observe the first write.
 
 [`Storage.runSelected`](SonatinaExamples/Storage.lean) connects [Aberlé’s dependent specifications](docs/architecture/verification.md#how-is-a-request-verified) to the winning program’s execution. For admitted inputs and compatible storage, it preserves the caller’s receipt and excludes accesses to the retained frame at every step.
 
@@ -111,7 +111,13 @@ The first run gives `some (17, 24233, [37], 0, 19)`. The program returns 37, cle
 
 The [triangular sum](SonatinaExamples/Triangle.lean) carries a counter and accumulator on the stack. A nonzero second calldata word requests a revert. With counter 10 and guard 0, both programs return 55. Unrolling saves 60 model gas at a cost of 22 additional bytes. The [storage countdown](SonatinaExamples/StorageLoop.lean) makes the same unrolling choice, but both layouts pay for a jump after every write. See the [gas estimates and their assumptions](ROADMAP.md#loops-and-rollback).
 
-Run `python3 scripts/check_evm_bytes.py` to exercise all four examples in an [independent bytecode interpreter](scripts/check_evm_bytes.py). It checks access sequences as well as outcomes. A write to the caller’s slot can disappear from the final state on rollback and still violate the [access contract](docs/architecture/verification.md#what-does-a-selected-storage-loop-certify). Refinement of serialized bytes against EVMLean remains open.
+An [open loop](docs/architecture/sequents.md#how-does-a-loop-bind-its-back-edge) can capture an input and use it on every iteration. [`Payloads.openLoop`](SonatinaExamples/Checks/Lower.lean) adds 3 three times. [`Payloads.capturedJoin`](SonatinaExamples/Checks/Lower.lean) uses the same 3 in the handler after the loop, returning 12. A write to the caller’s slot can disappear from the final state on rollback and still violate the [access contract](docs/architecture/verification.md#what-does-a-selected-storage-loop-certify).
+
+### ERC-20 transfer
+
+The [transfer command](SonatinaExamples/Erc20/Source.lean) reads the call environment, dispatches on the selector and checks the balances. On success it returns the word 1 and emits a `Transfer` event, even on a self-transfer. [`Erc20.transferCorrect`](SonatinaExamples/Erc20.lean) proves the specified updates and reverts for word-sized balances, assuming [distinct slots for distinct participants](SonatinaExamples/Erc20/Compiler.lean). The hash function is a parameter.
+
+Run `python3 scripts/check_evm_bytes.py` to exercise the assembled examples in an [independent bytecode interpreter](scripts/check_evm_bytes.py). It checks access sequences as well as outcomes. Refinement of serialized bytes against EVMLean remains open.
 
 ## Development and verification
 

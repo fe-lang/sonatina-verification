@@ -226,7 +226,7 @@ private def consumerCost {T : Ty Structural.Base} {Δ Γ : Ctx Structural.Base} 
 private def cost {Δ Γ : Ctx Structural.Base} (d : Acyclic Structural Δ Γ) : Nat :=
   match d.val with
   | .cut _ _ c => consumerCost c
-  | .join _ _ _ | .loop _ _ => 1
+  | .join _ _ _ | .loop _ _ _ => 1
   | .perform op _ _ _ => nomatch op
 
 theorem cheaperTie :

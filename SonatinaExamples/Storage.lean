@@ -1,4 +1,6 @@
 import SonatinaExamples.Storage.Compiler
+import Backend.Evm.Driver
+import Backend.Evm.Lower
 
 /-!
 # Certified storage programs under a frame
@@ -16,38 +18,32 @@ namespace Sonatina.Examples.Storage
 
 open Prelude Sonatina.Sequent Sonatina.Typed
 
+open WordStorage (Refines)
+
+abbrev Code (d : Term) := Lower.StateProgram.{_,_,_,_,_,0} runtime ops (selectedInput d) d.term.val
+
+def lowerWith (width : Fin 32) (d : Term) : Option (Code d) :=
+  Lower.compileRel.{_,_,_,_,_,0} compilePure compileEffect width (selectedInput d) d.term.val
+
+def lower (d : Term) := lowerWith ⟨0, by decide⟩ d
+
+/-- This ranking compares only artifacts with a finite static gas bound. -/
+def bounded (d : Term) : Option ((p : Code d) × {b : Nat // p.gas = some b}) :=
+  Lower.compileState compilePure compileEffect ⟨0, by decide⟩ (selectedInput d) d.term.val d.term.property
+
 def emit (d : Term) : Option (List Opcode) :=
-  (lower d).bind fun p => assemble p.fragment
+  (bounded d).bind fun p => assemble p.1.fragment
 
-/-- Keep the assembly and metrics, with the intermediate fragment erased. -/
-structure Artifact where
-  source : Program
-  code : List Opcode
-  bytes : Nat
-  peak : Nat
-  gas : Nat
-  valid : ∃ p, lower source.val = some p ∧ assemble p.fragment = some code ∧
-    p.fragment.byteSize = bytes ∧ p.fragment.maxStack = peak ∧ p.gas = gas
+def target : Driver.Target Program Nat where
+  Lowered d := (p : Code d.val) × {b : Nat // p.gas = some b}
+  lower d := bounded d.val
+  fragment p := p.1.fragment
+  gas p := p.2.val
 
-def prepare (d : Program) : Option {a : Artifact // a.source = d} :=
-  match h : lower d.val with
-  | none => none
-  | some p =>
-    match e : assemble p.fragment with
-    | none => none
-    | some code =>
-      some ⟨⟨d, code, p.fragment.byteSize, p.fragment.maxStack, p.gas,
-        ⟨p, h, e, rfl, rfl, rfl⟩⟩, rfl⟩
+abbrev Artifact := Driver.Artifact target
+abbrev prepare := target.prepare
 
-theorem ready (a : Artifact) : emit a.source.val = some a.code := by
-  obtain ⟨p, ok, asm, _⟩ := a.valid
-  unfold emit
-  rw [ok]
-  exact asm
-
-theorem encodedBytes (a : Artifact) : (encode a.code).length = a.bytes := by
-  obtain ⟨p, _, asm, size, _⟩ := a.valid
-  exact (assemble_length (f := p.fragment) asm).trans size
+theorem ready (a : Artifact) : emit a.source.val = some a.code := a.ready
 
 private def prepared := (prepare baseline).get (by decide +kernel)
 
@@ -57,15 +53,8 @@ theorem firstSource : first.source = baseline := by
   unfold first
   exact prepared.property
 
-abbrev Eligible := Candidate (tests.pull Artifact.source) first
-
-/-- Neither failed lowering nor a failed assembly supplies a candidate. -/
-def admit {base : Artifact} {d : Program} (h : base.source = d) (c : Candidate tests d) :
-    Option (Candidate (tests.pull Artifact.source) base) := do
-  let a ← prepare c.term
-  return ⟨a.val, fun t =>
-    (congrArg (tests.observe t) h).trans ((c.correct t).trans
-      (congrArg (tests.observe t) a.property.symm))⟩
+abbrev Eligible := Driver.Eligible tests first
+abbrev admit {base : Artifact} {d : Program} (h : base.source = d) := target.admit tests h
 
 def select (cost : Artifact → Nat) := Candidate.choose cost (admit firstSource deletion).toList
 
@@ -103,7 +92,7 @@ def source (c : Eligible) : Candidate tests baseline :=
 abbrev entry (st : Nat → Nat) : Machine := ⟨0, [], World.entry st⟩
 
 /-- Permission is checked on every intermediate storage instruction. -/
-def allowed (x : Input) := permits fun q => x.sent q ≠ none ∧ x.frame q = none
+def allowed (x : Input) := WordStorage.permits True fun q => x.sent q ≠ none ∧ x.frame q = none
 
 /-- A proof along the actual provider indexed by the returned word and
 the caller's admission. Each request carries a retained-frame check. -/
@@ -122,6 +111,32 @@ private theorem wholeCell (x : Input) {q v : Nat} (own : x.sent q = some v) :
   rw [own, free] at sep
   exact sep.down.down.symm
 
+/-- A finite free run gives a relational execution. Its command verification
+supplies the admission for every instruction. The same command proof,
+framed internally, returns its receipt on the whole resource. -/
+theorem execute (c : Candidate tests baseline) (x : Input) (a : Admission x)
+    {p : Code c.term.val} {code : List Opcode} (asm : assemble p.fragment = some code)
+    (st : Nat → Nat) (ref : Refines x.whole st) :
+    let r := (success c x a).val
+    ∃ g st' whole', Lower.Within p.gas g ∧
+      Machine.EndsIn x.cd code (allowed x) (entry st) g (.returned (beBytes 32 r.1.get) st' []) ∧
+      Refines r.2 st' ∧ Refines whole' st' ∧
+      (∀ q, x.sent q = none → st' q = st q) ∧
+      machine.run (eval c.term.val x.cd) x.whole = .inr (r.1, whole') ∧
+      Nonempty (Container.Framed (Delivered a) x.frame (.inr (r.1, whole'))) := by
+  intro r
+  let bridge := fun (s : Mem) (o : Out) =>
+    Command.evalFree_rel machine ops c.term.val.term.val c.term.val.term.property
+      ((selectedInput c.term.val).read x.cd) s o
+  obtain ⟨path⟩ := (bridge x.sent (.inr r)).mpr (success c x a).property
+  obtain ⟨g, dst, after, le, ends, part, full, kept, logs, big, _⟩ :=
+    p.framed framing asm x.cd x.split (World.entry st) ref (certificate c x a) path
+  rw [logs (fun bad => bad)] at ends
+  refine ⟨g, dst.storage, after, le, ends.mono (WordStorage.permitsFrame x.split),
+    part, full, fun q free => kept q (fun own => own free), (bridge _ _).mp big, ?_⟩
+  obtain ⟨lifted⟩ := big
+  exact ⟨(framedCertificate c x a).run callEvidence lifted⟩
+
 /-- Every eligible artifact comes with a checked lowering. The lowering
 restricts accesses to the sent heap. The input split then excludes the
 caller frame. Final ownership is checked against the source certificate. -/
@@ -132,14 +147,16 @@ theorem executes (c : Eligible) (x : Input) (a : Admission x)
       Machine.EndsIn x.cd c.term.code (allowed x) (entry st) g (.returned (beBytes 32 r.1.get) st' []) ∧
       Refines r.2 st' ∧ Refines whole' st' ∧ wrap256 (st' (i x.cd)) = 0 ∧
       (∀ q, x.sent q = none → st' q = st q) ∧
-      machine.run (eval c.term.source.val x.cd) x.whole = .inr (r.1, whole') := by
-  obtain ⟨p, ok, asm, _, _, gas⟩ := c.term.valid
+      machine.run (eval c.term.source.val x.cd) x.whole = .inr (r.1, whole') ∧
+      Nonempty (Container.Framed (Delivered a) x.frame (.inr (r.1, whole'))) := by
+  obtain ⟨p, _, asm, _, _, gas⟩ := c.term.valid
   obtain ⟨g, st', whole', le, path, localRef, wholeRef, kept, run⟩ :=
-    execute ok asm x.cd x.split st ref (success (source c) x a).property
+    execute (source c) x a (p := p.1) asm st ref
+  have bound : p.1.gas = some c.term.gas := p.2.property.trans (congrArg some gas)
+  rw [bound] at le
   have written := finalCell (source c) x a (i x.cd)
   rw [← a.same, PMap.set_same] at written
-  exact ⟨g, st', whole', gas ▸ le,
-    path.mono (permitsFrame x.split),
+  exact ⟨g, st', whole', le, path,
     localRef, wholeRef, localRef _ _ written, kept, run⟩
 
 /-- An access at the end of any prefix, including a discarded read,
@@ -189,13 +206,14 @@ theorem runSelected (x : Input) (a : Admission x)
     ∃ g st' whole', g ≤ c.term.gas ∧
       Refines r.2 st' ∧ Refines whole' st' ∧
       machine.run (eval c.term.source.val x.cd) x.whole = .inr (r.1, whole') ∧
+      Nonempty (Container.Framed (Delivered a) x.frame (.inr (r.1, whole'))) ∧
       wrap256 (st' (i x.cd)) = 0 ∧
       (∀ q, x.sent q = none → st' q = st q) ∧
       ∃ done : Machine.EndsIn x.cd (compile pool cost) (allowed x) (entry st) g
           (.returned (beBytes 32 (wrap256 (st (j x.cd)))) st' []),
         (receipt pool cost x a st ref done.toEnds).ticket = a.ticket := by
   intro c r
-  obtain ⟨g, st', whole', bound, path, localRef, wholeRef, wrote, kept, wholeRun⟩ :=
+  obtain ⟨g, st', whole', bound, path, localRef, wholeRef, wrote, kept, wholeRun, framed⟩ :=
     executes c x a st ref
   have returned : r.1.get = wrap256 (st (j x.cd)) :=
     (winning (source c) x a).returned.trans (ref _ _ (wholeCell x a.ownJ)).symm
@@ -203,7 +221,7 @@ theorem runSelected (x : Input) (a : Admission x)
     (.returned (beBytes 32 r.1.get) st' []) at path
   rw [returned] at path
   exact ⟨⟨selectedProof pool cost x a⟩, accepts pool cost x a, path.toConfined,
-    g, st', whole', bound, localRef, wholeRef, wholeRun, wrote, kept, path,
+    g, st', whole', bound, localRef, wholeRef, wholeRun, framed, wrote, kept, path,
     receiptTicket pool cost x a st ref path.toEnds⟩
 
 end Sonatina.Examples.Storage

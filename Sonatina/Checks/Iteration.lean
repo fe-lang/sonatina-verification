@@ -2,7 +2,7 @@ import Sonatina.Sequent
 import Sonatina.Sequent.Fuel
 
 /-!
-# Finite, aborting and divergent executions of a closed loop
+# Finite, aborting and divergent executions of loops with and without captures
 -/
 
 set_option autoImplicit false
@@ -66,8 +66,8 @@ private def guardedStep := step
       (.left .nil)
       (.drop (.perform .revert .unit .nil .absurd))))
 
-def triangle : Command L [Word] [Word] := .loop start addStep
-def guarded : Command L [Word] [Word] := .loop start guardedStep
+def triangle : Command L [Word] [Word] := .loop start (.left .nil) addStep
+def guarded : Command L [Word] [Word] := .loop start (.left .nil) guardedStep
 
 private def classify (d : Command L [Word] [Word]) :=
   (@decide _ d.decidePure, @decide _ d.decideAcyclic)
@@ -90,26 +90,26 @@ theorem beforeOverflow : run guarded (2 ^ 255 + 1) 1 = none := rfl
 
 def peeled : Command L [Word] [Word] :=
   .join (.cut start (.left .nil) guardedStep) (.left .nil)
-    (.muTilde (.loop .var guardedStep))
+    (.muTilde (.loop .var (.left .nil) guardedStep))
 
-def unrolled : Command L [Word] [Word] := .loop start guardedStep.twice
+def unrolled : Command L [Word] [Word] := .loop start (.left .nil) guardedStep.twice
 
 theorem unfolding (n : Nat) :
     Fuel.Agree (guarded.eval (ElgotModel.fuel machine ops) ⟨n, ⟨⟩⟩)
       (peeled.eval (ElgotModel.fuel machine ops) ⟨n, ⟨⟩⟩) :=
-  Command.loopUnfold (LawfulElgotModel.fuel machine ops) start guardedStep ⟨n, ⟨⟩⟩
+  Command.loopUnfold (LawfulElgotModel.fuel machine ops) start (.left .nil) guardedStep ⟨n, ⟨⟩⟩
 
 theorem unrolling (n : Nat) :
     Relational.Agree (guarded.eval (ElgotModel.rel machine ops) ⟨n, ⟨⟩⟩)
       (unrolled.eval (ElgotModel.rel machine ops) ⟨n, ⟨⟩⟩) :=
-  Command.loopUnroll2 (LawfulElgotModel.rel machine ops) start guardedStep ⟨n, ⟨⟩⟩
+  Command.loopUnroll2 (LawfulElgotModel.rel machine ops) start (.left .nil) guardedStep ⟨n, ⟨⟩⟩
 
 /-- Unrolling preserves outcomes while changing the sufficient budget. -/
 theorem fewerSteps :
     run guarded 5 3 = none ∧ run unrolled 5 3 = some (.inr (.inl 15, ())) :=
   ⟨rfl, rfl⟩
 
-def forever : Command L [Word] [Word] := .loop .var (.covar .here)
+def forever : Command L [Word] [Word] := .loop .var (.left .nil) (.covar .here)
 
 theorem diverges (input fuel : Nat) : run forever input fuel = none := by
   induction fuel with
@@ -153,18 +153,80 @@ private def breaks (r : Route L [Word] [Word, Word]) := addStep.route (r.lift St
 
 theorem pushHandler (M : LawfulElgotModel L) (ρ : Env M.ValBase [Word])
     (r : Route L [Word] [Word, Word]) :
-    M.Rel ((Command.join (.loop start (breaks r)) (.left .nil) finish).eval M.toElgotModel ρ)
-      ((Command.loop start ((breaks r).onBreak finish)).eval M.toElgotModel ρ) :=
-  Command.loopJoin M start (breaks r) finish ρ
+    M.Rel ((Command.join (.loop start (.left .nil) (breaks r)) (.left .nil) finish).eval M.toElgotModel ρ)
+      ((Command.loop start (.left .nil) ((breaks r).onBreak .nil finish)).eval M.toElgotModel ρ) :=
+  Command.loopJoin M start (.left .nil) (breaks r) (.left .nil) finish ρ
 
 /-- Only the first of two word exits invokes the decrement handler. -/
 theorem handled :
-    run (.loop start ((breaks (Route.head (L := L) Word [Word])).onBreak finish)) 5 6 =
+    run (.loop start (.left .nil) ((breaks (Route.head (L := L) Word [Word])).onBreak .nil finish)) 5 6 =
       some (.inr (.inl 14, ())) := rfl
 
 theorem bypassed :
-    run (.loop start ((breaks (Route.weaken (L := L) Word [Word])).onBreak finish)) 5 6 =
+    run (.loop start (.left .nil) ((breaks (Route.weaken (L := L) Word [Word])).onBreak .nil finish)) 5 6 =
       some (.inr (.inl 15, ())) := rfl
+
+/-! ## Open loops and captured handlers -/
+
+/-- Add the captured word at every step. Only the counter and accumulator
+travel around the back edge. -/
+private def accumulate : Consumer L State [State, Word] [Word] :=
+  .split (.cut (.prim .test .var) (.both (.right (.right .nil)))
+    (.caseSum (.drop (.cut .var (.left .nil) (.covar (.there .here))))
+      (.right (.both (.right .nil)))
+      (.drop (.cut (.pair (.prim .dec .var) (.left (.right (.right .nil))) (.prim .add operands))
+        (.left (.left (.left .nil))) (.covar .here)))))
+
+private def scale : Command L [Word] [Word, Word] :=
+  .loop start (.right (.left .nil)) accumulate
+
+/-- The first input is invariant. Swapping the two equal-typed occurrences
+would leave the result unchanged, but would exceed this step budget. -/
+theorem captured :
+    scale.eval (ElgotModel.fuel machine ops) ⟨(5 : Nat), (3 : Nat), ⟨⟩⟩ () 4 =
+      some (.inr (.inl (15 : Nat), ())) := rfl
+
+theorem sharedInput :
+    run (.loop start (.both .nil) accumulate) 5 6 = some (.inr (.inl 25, ())) ∧
+    run (.loop start (.both .nil) accumulate.twice) 5 3 = some (.inr (.inl 25, ())) :=
+  ⟨rfl, rfl⟩
+
+/-- The peeled step and residual loop share the original input. -/
+theorem peelOpen (M : LawfulElgotModel L) (ρ : Env M.ValBase [Word]) :
+    M.Rel ((Command.loop start (.both .nil) accumulate).eval M.toElgotModel ρ)
+      ((Command.join (.cut start (.both .nil) accumulate) (.both .nil)
+        (.muTilde (.loop .var (.left (.right .nil)) accumulate))).eval M.toElgotModel ρ) :=
+  Command.loopUnfold M start (.both .nil) accumulate ρ
+
+private def dec : Producer L Word [Word] := .prim .dec .var
+private def recompute := scale.subst ⟨dec, .both .nil, Sub.identity (L := L) [Word]⟩
+private def hoisted := Command.cut dec (.both .nil) (.muTilde scale)
+
+/-- Compute `n-1` once, before the loop, instead of at each addition. -/
+theorem hoist (M : LawfulElgotModel L) (ρ : Env M.ValBase [Word]) :
+    M.Rel (recompute.eval M.toElgotModel ρ) (hoisted.eval M.toElgotModel ρ) :=
+  Command.loopHoist M dec (.both .nil) start (.right (.left .nil)) accumulate ρ
+
+theorem hoistResult :
+    run recompute 5 6 = some (.inr (.inl 20, ())) ∧
+    run hoisted 5 6 = some (.inr (.inl 20, ())) :=
+  ⟨rfl, rfl⟩
+
+private def localBreak := accumulate.route ((Route.head (L := L) Word [Word]).lift State)
+private def addInput : Consumer L Word [Word] [Word] :=
+  .muTilde (.cut (.prim .add operands) (.left (.left .nil)) (.covar .here))
+
+/-- Initializer, back-edge body and post-loop handler all use one occurrence. -/
+theorem captureHandler (M : LawfulElgotModel L) (ρ : Env M.ValBase [Word]) :
+    M.Rel ((Command.join (.loop start (.both .nil) localBreak) (.both .nil) addInput).eval
+        M.toElgotModel ρ)
+      ((Command.loop start (.both .nil) (localBreak.onBreak (.both .nil) addInput)).eval
+        M.toElgotModel ρ) :=
+  Command.loopJoin M start (.both .nil) localBreak (.both .nil) addInput ρ
+
+theorem captureHandlerResult :
+    run (.loop start (.both .nil) (localBreak.onBreak (.both .nil) addInput)) 5 6 =
+      some (.inr (.inl 30, ())) := rfl
 
 /-! ## Uniformity removes a dead loop-carried word -/
 
@@ -185,8 +247,8 @@ private def wideStep : Consumer L Wide [Wide, Word] [] :=
 Projecting it away preserves both the continuation and the returned sum. -/
 theorem removeScratch (M : LawfulElgotModel L) (ρ : Env M.ValBase [Word]) :
     M.Rel (triangle.eval M.toElgotModel ρ)
-      ((Command.loop wideStart wideStep).eval M.toElgotModel ρ) := by
-  refine Command.loopUniform M wideStart start addStep wideStep (fun x => x.1) ρ rfl ?_
+      ((Command.loop wideStart (.left .nil) wideStep).eval M.toElgotModel ρ) := by
+  refine Command.loopUniform M wideStart start (.left .nil) addStep wideStep (fun x => x.1) ρ rfl ?_
   intro x
   apply M.symm
   refine M.trans (M.bindCongr (addStep.evalRoute M widen ⟨⟩ x.1) (fun _ => M.refl _))

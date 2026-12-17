@@ -1,4 +1,5 @@
 import SonatinaExamples.Sharing
+import SonatinaExamples.Triangle
 
 /-!
 # Occurrences, explicit use and failed assembly
@@ -77,3 +78,125 @@ theorem overflowExcluded (cost : Artifact → Nat) : (select cost).winner.term.s
   failedUnselectable cost far widthFailure
 
 end Sonatina.Examples.Checks.Lower
+
+namespace Sonatina.Examples.Checks.Lower.Payloads
+
+open Prelude Sonatina.Sequent Sonatina.Binding Sonatina.Typed Sonatina.Examples.Triangle
+
+private def initial : Producer L State [Word] :=
+  .pair .var (.left .nil) (.prim .zero .unit)
+
+private def operands : Producer L State [Word, Word] :=
+  .pair .var (.left (.right .nil)) .var
+
+private def guard (body : Command L [Word] [Word]) : Term :=
+  .cut .var (.right (.left .nil)) (.caseSum (.drop body)
+    (.left .nil) (.drop (.perform .revert .unit .nil .absurd)))
+
+/-- A peeled step passes both returned words through a join and a binder. -/
+private def peeled : Command L [Word] [Word] :=
+  .join (.cut initial (.left .nil) step) (.left .nil)
+    (.muTilde (.loop .var (.left .nil) step))
+
+theorem peel (M : LawfulElgotModel L) (ρ : Env M.ValBase [Word]) :
+    M.Rel ((Command.loop initial (.left .nil) step).eval M.toElgotModel ρ)
+      (peeled.eval M.toElgotModel ρ) :=
+  Command.loopUnfold M initial (.left .nil) step ρ
+
+/-- Square the input by repeated addition, pinning the input below
+the two-word state until the loop exits. -/
+private def accumulate : Consumer L State [State, Word] [Word] :=
+  .split (.cut (.prim .test .var) (.both (.right (.right .nil)))
+    (.caseSum (.drop (.cut .var (.left .nil) (.covar (.there .here))))
+      (.right (.both (.right .nil)))
+      (.drop (.cut (.pair (.prim .dec .var) (.left (.right (.right .nil))) (.prim .add operands))
+        (.left (.left (.left .nil))) (.covar .here)))))
+
+private def square := Command.loop initial (.both .nil) accumulate
+
+/-- The same input is also captured by the handler after the loop. -/
+private def captured : Command L [Word] [Word] :=
+  let body := accumulate.route ((Route.head (L := L) Word [Word]).lift State)
+  .join (.loop initial (.both .nil) body) (.both .nil)
+    (.muTilde (.cut (.prim .add operands) (.left (.left .nil)) (.covar .here)))
+
+private abbrev Triple := Ty.tensor Word State
+
+/-- The step receives the accumulator, addend and counter in that order
+after splitting the inner pair. All three travel over the back edge. -/
+private def next : Producer L Triple [Word, Word, Word] :=
+  .pair (.prim .dec .var) (.right (.right (.left .nil)))
+    (.pair (.prim .add operands) (.left (.both .nil)) .var)
+
+private def triple : Command L [Word] [Word] :=
+  let body : Consumer L Triple [Triple, Word] [] :=
+    .split (.cut .var (.right (.left .nil)) (.split
+      (.cut (.prim .test .var) (.right (.right (.both .nil)))
+        (.caseSum (.drop (.cut .var (.left .nil) (.covar (.there .here))))
+          (.both (.right (.right .nil)))
+          (.drop (.cut next (.left (.left (.left .nil))) (.covar .here)))))))
+  .loop (.pair .var (.both .nil) (.pair (.prim .zero .unit) (.right .nil) .var))
+    (.left .nil) body
+
+/-- Both uses need a full copy of the pair, including its second word. -/
+private def sharedPair : Command L [Word] [Word] :=
+  .cut (.pair .var (.both .nil) (.prim .dec .var)) (.left .nil)
+    (.muTilde (.cut (.prim .add (.pair (.prim .add .var) (.both .nil) (.prim .add .var)))
+      (.left .nil) (.covar .here)))
+
+private def five : Command L [Word] [Word] :=
+  let pair : Producer L State [Word] := .pair .var (.both .nil) (.prim .dec .var)
+  let arg : Producer L (.tensor State (.tensor State Word)) [Word] :=
+    .pair pair (.both .nil) (.pair pair (.both .nil) .var)
+  let total : Producer L Word [State, Word, State] :=
+    .prim .add (.pair (.prim .add .var) (.left (.right (.right .nil)))
+      (.prim .add (.pair .var (.left (.right .nil)) (.prim .add .var))))
+  .cut arg (.left .nil) (.split (.cut .var (.right (.left .nil)) (.split
+    (.cut total (.left (.left (.left .nil))) (.covar .here)))))
+
+/-- The tag selects a one-word or a two-word payload. On the shorter
+path the case must remove padding without discarding the value. -/
+private def payload : Term :=
+  let send : Command L [.sum Word State, Word] [Word, Flag] :=
+    .cut .var (.right (.left .nil)) (.caseSum
+      (.drop (.cut (.inl (.prim .dec .var)) (.left .nil) (.covar .here)))
+      (.both .nil)
+      (.drop (.cut (.inr (.pair .var (.both .nil) .var)) (.left .nil) (.covar .here))))
+  .join send (.left (.left .nil)) (.caseSum (.covar .here) .nil
+    (.muTilde (.cut (.prim .add .var) (.left .nil) (.covar .here))))
+
+set_option backward.match.sparseCases false in
+/-- Record instruction count, encoded bytes, peak words, executed gas and
+returned bytes for the same compiled program on calldata `[3, flag]`. -/
+private def measure (d : Term) (flag : Nat := 0) : Option (Nat × Nat × Nat × Nat × Bytes) := do
+  let p ← lower d
+  let code ← assemble p.fragment
+  let cd := CallData.ofWords 0 0 [3, flag]
+  let (gas, .returned data _ []) ← Machine.run cd code 500 ⟨0, [], World.entry (fun _ => 0)⟩
+    | none
+  return (code.length, codeSize code, p.fragment.maxStack, gas, data)
+
+theorem peeledStep :
+    measure (guard peeled) = some (57, 66, 4, 232, beBytes 32 6) := by decide +kernel
+
+theorem openLoop :
+    measure (guard square) = some (49, 55, 6, 332, beBytes 32 9) := by decide +kernel
+
+theorem capturedJoin :
+    measure (guard captured) = some (56, 63, 7, 356, beBytes 32 12) := by decide +kernel
+
+theorem threeWordLoop :
+    measure (guard triple) = some (51, 57, 5, 342, beBytes 32 9) := by decide +kernel
+
+theorem pairBinder :
+    measure (guard sharedPair) = some (33, 37, 4, 88, beBytes 32 10) := by decide +kernel
+
+theorem fiveWordOperand :
+    measure (guard five) = some (64, 69, 6, 181, beBytes 32 13) := by decide +kernel
+
+theorem asymmetricSum :
+    measure payload 0 = some (36, 44, 4, 86, beBytes 32 2) ∧
+    measure payload 1 = some (36, 44, 4, 74, beBytes 32 6) :=
+  ⟨by decide +kernel, by decide +kernel⟩
+
+end Sonatina.Examples.Checks.Lower.Payloads

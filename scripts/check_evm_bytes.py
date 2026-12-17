@@ -10,6 +10,14 @@ from typing import NamedTuple, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 MOD = 1 << 256
+# Pinned Ethereum.KEC vectors for address || zero, each a big-endian word.
+# Unexpected mapping keys and preimages fail the check.
+SLOTS = {
+    0: 0xAD3228B676F7D3CD4284A5443F17F1962B36E491B30A40B2405849E597BA5FB5,
+    10: 0x3E9ABACA0AAD9EDE81F4474766C846D8539F70688E1C8F521BBE1597874E3DC4,
+    20: 0x9998FE8C12A1A1395171FC2449145BB1F0C273BFC80AB4EA62EB7A9CB439450C,
+}
+TRANSFER = 0xDDF252AD1BE2C89B69C2B068FC378DAA952BA7F163C4A11628F55A4DF523B3EF
 
 
 class Result(NamedTuple):
@@ -18,6 +26,7 @@ class Result(NamedTuple):
     accesses: list[tuple[str, int, int]]
     peak: int
     gas: int
+    logs: tuple[tuple[tuple[int, ...], bytes], ...] = ()
 
 
 def jump_targets(code: bytes) -> set[int]:
@@ -34,14 +43,28 @@ def jump_targets(code: bytes) -> set[int]:
     return targets
 
 
-def execute(code: bytes, args: tuple[int, ...], initial: dict[int, int], *, rounds: int = 0) -> Result:
+def execute(code: bytes, args: tuple[int, ...], initial: dict[int, int], *, rounds: int = 0,
+            calldata: Optional[bytes] = None, caller: int = 0, callvalue: int = 0) -> Result:
     targets = jump_targets(code)
-    calldata = b"".join(x.to_bytes(32, "big") for x in args)
+    if calldata is None:
+        calldata = b"".join(x.to_bytes(32, "big") for x in args)
     storage = initial.copy()
     accesses = []
     pc = peak = gas = 0
     stack = []
-    memory = None  # Only the terminal word store is admitted by this ABI.
+    logs = []
+    memory = bytearray()
+
+    def expand(off: int, size: int) -> int:
+        if size == 0 or off + size <= len(memory):
+            return 0
+        if off + size > 64:
+            raise ValueError("unexpected access beyond the two scratch words")
+        before = len(memory) // 32
+        after = (off + size + 31) // 32
+        memory.extend(bytes(32 * (after - before)))
+        return 3 * (after - before) + after**2 // 512 - before**2 // 512
+
     # Each countdown traverses at most one back-edge per round.
     for _ in range(len(code) * (1 + rounds)):
         op = code[pc]
@@ -63,9 +86,26 @@ def execute(code: bytes, args: tuple[int, ...], initial: dict[int, int], *, roun
         elif op == 0x03:  # SUB
             stack.append((stack.pop() - stack.pop()) % MOD)
             gas += 3
+        elif op == 0x04:  # DIV
+            a, b = stack.pop(), stack.pop()
+            stack.append(a // b if b else 0)
+            gas += 5
+        elif op in (0x10, 0x14):  # LT, EQ
+            a, b = stack.pop(), stack.pop()
+            stack.append(int(a < b if op == 0x10 else a == b))
+            gas += 3
         elif op == 0x15:  # ISZERO
             stack.append(int(stack.pop() == 0))
             gas += 3
+        elif op == 0x20:  # KECCAK256
+            off, size = stack.pop(), stack.pop()
+            gas += 30 + 6 * ((size + 31) // 32) + expand(off, size)
+            if (off, size) != (0, 64) or memory[32:] != bytes(32):
+                raise ValueError("invalid mapping preimage")
+            stack.append(SLOTS[int.from_bytes(memory[:32], "big")])
+        elif op in (0x33, 0x34, 0x36):  # CALLER, CALLVALUE, CALLDATASIZE
+            stack.append({0x33: caller, 0x34: callvalue, 0x36: len(calldata)}[op])
+            gas += 2
         elif op == 0x35:  # CALLDATALOAD
             offset = stack.pop()
             stack.append(int.from_bytes(calldata[offset : offset + 32].ljust(32, b"\0"), "big"))
@@ -74,10 +114,9 @@ def execute(code: bytes, args: tuple[int, ...], initial: dict[int, int], *, roun
             stack.pop()
             gas += 2
         elif op == 0x52:  # MSTORE
-            if stack.pop() != 0 or memory is not None:
-                raise ValueError("expected one store at offset zero")
-            memory = stack.pop().to_bytes(32, "big")
-            gas += 6  # Includes expansion to one word.
+            off = stack.pop()
+            gas += 3 + expand(off, 32)
+            memory[off : off + 32] = stack.pop().to_bytes(32, "big")
         elif op == 0x54:  # SLOAD
             key = stack.pop()
             stack.append(storage.get(key, 0) % MOD)
@@ -104,10 +143,14 @@ def execute(code: bytes, args: tuple[int, ...], initial: dict[int, int], *, roun
             i = -(op - 0x90 + 2)
             stack[-1], stack[i] = stack[i], stack[-1]
             gas += 3
+        elif op == 0xA3:  # LOG3
+            off, size = stack.pop(), stack.pop()
+            gas += 375 + 3 * 375 + size * 8 + expand(off, size)
+            logs.append((tuple(stack.pop() for _ in range(3)), bytes(memory[off : off + size])))
         elif op == 0xF3:  # RETURN
-            if (stack.pop(), stack.pop()) != (0, 32) or stack or memory is None:
+            if (stack.pop(), stack.pop()) != (0, 32) or stack or len(memory) < 32:
                 raise ValueError("expected a one-word return at offset zero")
-            return Result(memory, storage, accesses, peak, gas)
+            return Result(bytes(memory[:32]), storage, accesses, peak, gas, tuple(logs))
         elif op == 0xFD:  # REVERT
             if (stack.pop(), stack.pop()) != (0, 0):
                 raise ValueError("expected an empty revert")
@@ -212,6 +255,60 @@ def check_rollback(rollback: bytes, dead: bytes, unsafe: bytes) -> None:
     print(f"Pre-revert store {len(rollback)}/{len(dead)} bytes, gas {before.gas}/{after.gas}")
 
 
+def check_transfer(code: bytes) -> None:
+    selector = bytes.fromhex("a9059cbb")
+    rng = random.Random(0xA9059CBB)
+    peak = 0
+    count = 0
+
+    def transfer(caller: int, dest: int, amount: int, a: int, b: int) -> None:
+        nonlocal peak, count
+        arg = amount.to_bytes(32, "big")
+        data = selector + dest.to_bytes(32, "big") + arg
+        i, j = SLOTS[caller], SLOTS[dest]
+        initial = {j: b, i: a, 7: 999}
+        result = execute(code, (), initial, caller=caller, calldata=data)
+        trace = [("read", i, a)]
+        expected = initial.copy()
+        if a < amount:
+            cost = 2342
+        elif caller == dest:
+            cost = 4179
+        else:
+            trace.append(("read", j, b))
+            if b + amount >= MOD:
+                cost = 4570
+            else:
+                cost = 50606
+                expected[i], expected[j] = a - amount, b + amount
+                trace.extend([("write", i, expected[i]), ("write", j, expected[j])])
+        ok = a >= amount and (caller == dest or b + amount < MOD)
+        event = ((TRANSFER, caller, dest), arg)
+        if result != Result((1).to_bytes(32, "big") if ok else None, expected, trace,
+                            result.peak, cost, (event,) if ok else ()):
+            raise ValueError(f"transfer mismatch {caller=} {dest=} {amount=} {a=} {b=} {result}")
+        peak = max(peak, result.peak)
+        count += 1
+
+    for args in [(10, 20, 30, 100, 5), (10, 10, 30, 100, 5), (10, 20, 101, 100, 5),
+                 (10, 20, 30, 100, MOD - 1), (10, 10, 101, 100, 5), (20, 0, 0, 0, 0),
+                 (20, 10, MOD - 1, MOD - 1, 0), (10, 10, MOD - 1, MOD - 1, 0)]:
+        transfer(*args)
+    for _ in range(1024):
+        transfer(10, rng.choice(list(SLOTS)), *(rng.randrange(MOD) for _ in range(3)))
+    for data, value, cost in [(bytes(68), 0, 90), (selector + bytes(63), 0, 29),
+                              (selector + bytes(64), 1, 51),
+                              (selector + (1 << 160).to_bytes(32, "big") + bytes(32), 0, 129)]:
+        result = execute(code, (), {7: 999}, caller=10, calldata=data, callvalue=value)
+        if result != Result(None, {7: 999}, [], result.peak, cost):
+            raise ValueError(f"transfer ABI rejection {result}")
+        count += 1
+    if peak != 10:
+        raise ValueError(f"unexpected transfer peak {peak}")
+    print(f"ERC-20 {len(code)} bytes, peak {peak}, gas(distinct/self/underflow/overflow/selector) "
+          f"50606/4179/2342/4570/90, {count} runs")
+
+
 def check(output: str) -> None:
     programs = []
     for line in output.splitlines():
@@ -220,14 +317,15 @@ def check(output: str) -> None:
             raise ValueError("expected a list of byte values")
         programs.append(bytes(values))
     sizes = [len(code) for code in programs]
-    if sizes != [70, 63, 55, 48, 23, 17, 44, 66, 47, 70, 7, 3, 8]:
+    if sizes != [70, 63, 55, 48, 23, 17, 44, 66, 47, 70, 7, 3, 8, 313]:
         raise ValueError(f"unexpected program lengths {sizes}")
     check_sharing(programs[:4])
     check_storage(programs[4:6])
     check_triangle(*programs[6:8])
     for code in programs[8:10]:
         check_storage_loop(code)
-    check_rollback(*programs[10:])
+    check_rollback(*programs[10:13])
+    check_transfer(programs[13])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,117 @@
+import Backend.Evm.Lower.Simulation
+
+set_option autoImplicit false
+set_option genInjectivity false
+
+universe u p e r err b q
+
+namespace Sonatina.Typed.Lower
+open Prelude Sonatina.Binding Sonatina.Sequent
+
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+  {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
+  {code : List Opcode} {cd : CallData} {pc stop n m g h : Nat} {b : Option Nat}
+  {allowed : Access → Prop} {st midSt dst : World} {s t F : List Nat}
+
+set_option backward.match.sparseCases false in
+/-- External big-endian word ABI. A custom return fragment may give a
+different representation of the same sequent payload. -/
+def output {S : Type u} : (T : Ty S) → Val V T → Bytes
+  | .base _, w => beBytes 32 w
+  | .one, _ => []
+  | T, x => (enc T x).flatMap (beBytes 32)
+
+structure StateProgram (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
+    (d : Command L [A] Γ) (encode : Val V A → Bytes := output A) where
+  fragment : Fragment 0 none ⟨[], []⟩
+  gas : Option Nat
+  sound : ∀ {code}, assemble fragment = some code → ∀ cd {sent z sent' w}
+    {Q : Relational.Out R E (ExitVal V [A]) → Type q},
+    Command.Verify ops rt.spec Q d (input.read cd) sent →
+    d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inr (z,sent')) →
+    rt.Refines sent cd w →
+    ∃ g w', Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g
+      (.returned (encode (ExitVal.get z)) w'.storage w'.logs) ∧
+      rt.Refines sent' cd w' ∧ rt.Change sent sent' w w'
+  abort : ∀ {code}, assemble fragment = some code → ∀ cd {sent e data w}
+    {Q : Relational.Out R E (ExitVal V [A]) → Type q},
+    Command.Verify ops rt.spec Q d (input.read cd) sent →
+    d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inl e) →
+    rt.Reverts e data → rt.Refines sent cd w →
+    ∃ g, Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g (.reverted data)
+
+variable {input : Input Γ} {d : Command L [A] Γ} {encode : Val V A → Bytes}
+    {Q : Relational.Out R E (ExitVal V [A]) → Type q}
+
+theorem StateProgram.soundFree (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode)
+    (asm : assemble p.fragment = some code) (cd : CallData) {sent z sent' w}
+    (verify : Command.Verify ops rt.spec Q d (input.read cd) sent) (ha : d.isAcyclic)
+    (run : rt.machine.run (d.evalFree V ops ha (input.read cd)) sent = .inr (z, sent'))
+    (ref : rt.Refines sent cd w) :
+    ∃ g w', Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g
+      (.returned (encode (ExitVal.get z)) w'.storage w'.logs) ∧
+      rt.Refines sent' cd w' ∧ rt.Change sent sent' w w' := by
+  obtain ⟨path⟩ := (d.evalFree_rel rt.machine ops ha (input.read cd) sent _).mpr run
+  exact p.sound asm cd verify path ref
+
+theorem StateProgram.framed [PRSA R] {Bad : E → Type b}
+    (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode) (law : Framing rt Bad)
+    (asm : assemble p.fragment = some code)
+    (cd : CallData) {sent frame whole sent' : R} (σ : PRSA.Sep sent frame whole)
+    (w : World) (ref : rt.Refines whole cd w) {z}
+    (verify : Command.Verify ops rt.spec Q d (input.read cd) sent)
+    (run : d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inr (z,sent'))) :
+    ∃ g w' whole', Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g
+      (.returned (encode (ExitVal.get z)) w'.storage w'.logs) ∧ rt.Refines sent' cd w' ∧
+      rt.Refines whole' cd w' ∧ (∀ j, ¬ rt.Allowed sent (.sstore j) → w'.storage j = w.storage j) ∧
+      (¬ rt.Allowed sent .log → w'.logs = w.logs) ∧
+      Nonempty (d.eval (ElgotModel.rel rt.machine ops) (input.read cd) whole (.inr (z,whole'))) ∧
+      Nonempty (PRSA.Sep sent' frame whole') := by
+  obtain ⟨g,dst,le,ends,ref',ch⟩ := p.sound asm cd verify run (law.restrict σ ref)
+  obtain ⟨t,sep,path⟩ := d.localEval law.locality ops (input.read cd) σ run
+  exact ⟨g,dst,t,le,ends,ref',law.rejoin σ sep ref ref' ch,
+    ends.frame.1,ends.frame.2,⟨path⟩,⟨sep⟩⟩
+
+theorem StateProgram.framedAbort [PRSA R] {Bad : E → Type b}
+    (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode) (law : Framing rt Bad)
+    (asm : assemble p.fragment = some code)
+    (cd : CallData) {sent frame whole : R} (σ : PRSA.Sep sent frame whole)
+    (w : World) (ref : rt.Refines whole cd w) {e data}
+    (verify : Command.Verify ops rt.spec Q d (input.read cd) sent)
+    (run : d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inl e))
+    (clean : rt.Reverts e data) :
+    ∃ g, Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g (.reverted data) ∧
+      Nonempty (d.eval (ElgotModel.rel rt.machine ops) (input.read cd) whole (.inl e)) := by
+  obtain ⟨g,le,ends⟩ := p.abort asm cd verify run clean (law.restrict σ ref)
+  exact ⟨g,le,ends,⟨d.localEval law.locality ops (input.read cd) σ run (law.revertsSafe e data clean)⟩⟩
+
+def close (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Command L [A] Γ)
+    (rc : ReturnCode A) (x : Lowered rt ops (.last rc) d) :
+    Option (StateProgram rt ops input d rc.encode) := by
+  rcases x with ⟨⟨mask, fall, body, gas⟩, sound⟩
+  cases mask with
+  | cons => exact none
+  | nil =>
+    cases fall with
+    | some => exact none
+    | none =>
+      refine some ⟨input.code.before body, plus (some input.gas) gas, ?_, ?_⟩
+      · intro code asm cd sent z sent' w Q verify run ref
+        have sim := @sound [] rfl (input.read cd) sent Q verify
+        rw [nilR] at sim
+        obtain ⟨dst, changed, done⟩ := sim (data := []) run ref True.intro
+        obtain ⟨_,start,p⟩ := Placed.before (assemble_placed asm)
+        obtain ⟨g,le,path⟩ := Finishes.prepend
+          ((input.sound cd w start).mono (fun _ h => h.elim))
+          (done (fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl)))
+        exact ⟨g,dst,le,path,changed⟩
+      · intro code asm cd sent e data w Q verify run clean ref
+        have sim := @sound [] rfl (input.read cd) sent Q verify
+        rw [nilR] at sim
+        obtain ⟨_,_,done⟩ := sim run ref clean
+        obtain ⟨_,start,p⟩ := Placed.before (assemble_placed asm)
+        exact Finishes.prepend
+          ((input.sound cd w start).mono (fun _ h => h.elim))
+          (done (fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl)))
+
+end Sonatina.Typed.Lower

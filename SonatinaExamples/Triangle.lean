@@ -1,6 +1,7 @@
 import Sonatina.Sequent.Verify
 import Sonatina.Core.Choice
 import Backend.Evm.Lower
+import Backend.Evm.Driver
 
 /-!
 # Guarded triangular sums with an unrolled alternative
@@ -63,7 +64,7 @@ def step : Consumer L State [State, Word] [] :=
         (.left (.left .nil)) (.covar .here)))))
 
 def guarded (k : Consumer L State [State, Word] []) : Term :=
-  .cut .var (.right (.left .nil)) (.caseSum (.drop (.loop start k))
+  .cut .var (.right (.left .nil)) (.caseSum (.drop (.loop start (.left .nil) k))
     (.left .nil) (.drop (.perform .revert .unit .nil .absurd)))
 
 def original := guarded step
@@ -72,7 +73,7 @@ def unrolled := guarded step.twice
 theorem unrollCorrect (M : LawfulElgotModel L) (ρ : Env M.ValBase [Word,Flag]) :
     M.Rel (original.eval M.toElgotModel ρ) (unrolled.eval M.toElgotModel ρ) := by
   rcases ρ with ⟨n, (_ | _), _⟩
-  · exact Command.loopUnroll2 M start step ⟨n,⟨⟩⟩
+  · exact Command.loopUnroll2 M start (.left .nil) step ⟨n,⟨⟩⟩
   · exact M.refl _
 
 /-- Accumulating sum of the first n positive integers in word arithmetic. -/
@@ -192,7 +193,6 @@ theorem accounted (cd : CallData) {out : Out} (run : original.eval model (inputs
 private abbrev byte : Fin 32 := ⟨0, by decide⟩
 
 private def testCode (h : Nat) : Lower.PureCode (L := L) ops Arithmetic.test h where
-  args := .word
   code := .before .iszero .iszero
   gas := 6
   sound := by
@@ -200,7 +200,7 @@ private def testCode (h : Nat) : Lower.PureCode (L := L) ops Arithmetic.test h w
     have run : Runs (.before (.iszero (h := h)) .iszero) cd (x :: s)
         ((if wrap256 (if wrap256 x = 0 then 1 else 0) = 0 then 1 else 0) :: s) 6 :=
       Runs.then (Runs.iszero hs) (Runs.iszero hs)
-    change Runs _ _ _ (Lower.pack Flag (test x) :: s) _
+    change Runs _ _ _ (Lower.enc Flag (test x) ++ s) _
     unfold test
     by_cases hx : wrap256 x = 0
     · rw [if_pos hx] at run ⊢
@@ -209,43 +209,40 @@ private def testCode (h : Nat) : Lower.PureCode (L := L) ops Arithmetic.test h w
       exact run
 
 private def decrementCode (h : Nat) : Lower.PureCode (L := L) ops Arithmetic.dec h where
-  args := .word
   code := predWord
   gas := 9
   sound cd x s hs := by
-    have packEq (v : Val V Word) : Lower.pack Word v = v := rfl
-    have opEq : ops Arithmetic.dec x = dec x := rfl
-    change Runs _ cd (x :: s) (Lower.pack Word (ops Arithmetic.dec x) :: s) 9
-    rw [packEq, opEq, dec]
+    change Runs _ cd (x :: s) (dec x :: s) 9
     exact Runs.predWord (x := x) hs
 
 private def addCode (h : Nat) : Lower.PureCode (L := L) ops Arithmetic.add h where
-  args := .pair .word .word
   code := .add
   gas := 3
   sound _ x _ hs := Runs.add (x := x.1) (y := x.2) hs
 
 def compilePure : Lower.PureCompiler (L := L) ops
-  | _, _, .zero, _ => some ⟨.unit, .push0, 2, fun _ _ _ hs => Runs.push0 hs⟩
+  | _, _, .zero, _ => some ⟨.push0, 2, fun _ _ _ hs => Runs.push0 hs⟩
   | _, _, .test, h => some (testCode h)
   | _, _, .dec, h => some (decrementCode h)
   | _, _, .add, h => some (addCode h)
 
 def runtime : Lower.Runtime L Unit Unit where
   machine := machine
-  Refines _ _ := True
+  spec := DepPoly.trivial.{_,_,0,0} _
+  ev := fun _ _ => ⟨⟩
+  Refines _ _ _ := True
   Change _ _ a b := b = a
-  Reverts _ := True
+  Reverts _ data := data = []
   Allowed _ _ := False
   allowedMono _ _ h := h
   refl := rfl
   trans ab bc := bc.trans ab
 
 def effects : Lower.EffectCompiler runtime
-  | _, _, .revert, _ => some ⟨.unit, .zero⟩
+  | _, _, .revert, _ => some ⟨.emptyRevert (fun _ _ h => h)⟩
 
 def lower (d : Term) :=
-  Lower.compileRel (L := L) (ops := ops) compilePure effects byte Lower.wordFlag d
+  Lower.compileRel.{_,_,_,_,_,0} (L := L) (ops := ops) compilePure effects byte Lower.wordFlag d
 
 def emit (d : Term) : Option (List Opcode) :=
   (lower d).bind fun p => assemble p.fragment
@@ -266,45 +263,25 @@ def alternative : Candidate tests source :=
     (unrollCorrect (LawfulElgotModel.rel machine ops) (inputs cd) () (result cd)).mp
       (source.realizes cd)⟩, fun _ => rfl⟩
 
-structure Artifact where
-  program : Program
-  code : List Opcode
-  bytes : Nat
-  peak : Nat
-  valid : ∃ p, lower program.term = some p ∧ assemble p.fragment = some code ∧
-    p.fragment.byteSize = bytes ∧ p.fragment.maxStack = peak
+def target : Driver.Target Program (Option Nat) where
+  Lowered d := Lower.StateProgram.{_,_,_,_,_,0} runtime ops Lower.wordFlag d.term
+  lower d := lower d.term
+  fragment p := p.fragment
+  gas p := p.gas
 
-def prepare (d : Program) : Option {a : Artifact // a.program = d} :=
-  match h : lower d.term with
-  | none => none
-  | some p =>
-    match e : assemble p.fragment with
-    | none => none
-    | some code =>
-      some ⟨⟨d, code, p.fragment.byteSize, p.fragment.maxStack, ⟨p,h,e,rfl,rfl⟩⟩, rfl⟩
-
-theorem encodedBytes (a : Artifact) : (encode a.code).length = a.bytes := by
-  obtain ⟨p, _, asm, size, _⟩ := a.valid
-  exact (assemble_length (f := p.fragment) asm).trans size
+abbrev Artifact := Driver.Artifact target
+abbrev prepare := target.prepare
 
 private def prepared := (prepare source).get (by decide +kernel)
 
 def baseline : Artifact := prepared.val
 
-theorem baselineSource : baseline.program = source := by
+theorem baselineSource : baseline.source = source := by
   unfold baseline
   exact prepared.property
 
-abbrev Eligible := Candidate (tests.pull Artifact.program) baseline
-
-def admit {base : Artifact} {d : Program} (h : base.program = d) (c : Candidate tests d) :
-    Option (Candidate (tests.pull Artifact.program) base) := do
-  let a ← prepare c.term
-  return ⟨a.val, fun t =>
-    (congrArg (tests.observe t) h).trans ((c.correct t).trans
-      (congrArg (tests.observe t) a.property.symm))⟩
-
-def feasible := (admit baselineSource alternative).toList
+abbrev Eligible := Driver.Eligible tests baseline
+def feasible := (target.admit tests baselineSource alternative).toList
 
 def select (cost : Artifact → Nat) := Candidate.choose cost feasible
 
@@ -320,21 +297,22 @@ theorem runSelected (pool : List Eligible) (cost : Artifact → Nat) (cd : CallD
       ⟨0, [], World.entry st⟩ gas (expected cd st) := by
   let c := (Candidate.choose cost pool).winner
   obtain ⟨p, _, asm, _⟩ := c.term.valid
-  have same : result cd = c.term.program.output cd :=
+  have same : result cd = c.term.source.output cd :=
     (congrArg (tests.observe cd) baselineSource.symm).trans (c.correct cd)
-  obtain ⟨run⟩ := c.term.program.realizes cd
+  obtain ⟨run⟩ := c.term.source.realizes cd
   rw [← same] at run
   have checked := accounted cd (path cd)
+  have proof := Command.Verify.trivial (E := Unit) ops c.term.source.term (inputs cd) ()
   unfold expected
   generalize result cd = out at run checked
   cases out with
   | inl e =>
     rw [if_neg checked]
-    obtain ⟨g, _, ends⟩ := p.abort asm cd (st := st) run trivial trivial
+    obtain ⟨g, _, ends⟩ := p.abort asm cd (w := World.entry st) proof run (data := []) rfl trivial
     exact ⟨g, ends⟩
   | inr xs =>
-    obtain ⟨g, dst, _, ends, _, change⟩ := p.sound asm cd (st := st) run trivial
-    have eq : dst = st := change
+    obtain ⟨g, dst, _, ends, _, change⟩ := p.sound asm cd (w := World.entry st) proof run trivial
+    have eq : dst = World.entry st := change
     rw [eq] at ends
     rw [if_pos checked.1, ← checked.2]
     exact ⟨g, ends⟩

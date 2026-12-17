@@ -57,7 +57,7 @@ theorem invalid :
     execute baseline 10 1 = some (40, none) ∧
     execute twice 10 1 = some (40, none) := by decide +kernel
 
-theorem byteChoice : some (select Artifact.bytes).winner.term.code = emit original := by
+theorem byteChoice : some (select (fun a => a.bytes)).winner.term.code = emit original := by
   decide +kernel
 
 theorem gasChoice : some (select gasAtTen).winner.term.code = emit unrolled := by

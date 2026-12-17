@@ -552,8 +552,8 @@ mutual
       Relational.Local Bad (d.eval (ElgotModel.rel m ops) ρ)
     | _, _, .cut p w k, ρ =>
       k.localEval loc ops (w.split ρ).2 (p.evalVal V ops (w.split ρ).1)
-    | _, _, .loop p k, ρ =>
-      Relational.localIter (k.localEval loc ops ⟨⟩) (p.evalVal V ops ρ)
+    | _, _, .loop p w k, ρ =>
+      Relational.localIter (k.localEval loc ops (w.split ρ).2) (p.evalVal V ops (w.split ρ).1)
     | _, _, .perform op p w k, ρ =>
       Relational.localRequest loc ⟨op,p.evalVal V ops (w.split ρ).1⟩
         (k.localEval loc ops (w.split ρ).2)

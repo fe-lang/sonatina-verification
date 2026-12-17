@@ -1,4 +1,6 @@
 import Backend.Evm.Lower
+import Backend.Evm.Driver
+import Backend.Evm.Storage
 
 /-!
 # Label binding and checked EVM layout
@@ -29,12 +31,12 @@ with open operands. No arithmetic rewriting is needed. -/
 theorem subWrappers (args : Nat × Nat) (P : Nat → Prop)
     (h : P (wrap256 (wordMod + wrap256 args.1 - wrap256 args.2))) :
     P (conditionalWord true (difference args)) ∧
-    P (Lower.pack (B := Unit) (.base ()) (difference args)) :=
+    P ((Lower.enc (S := Unit) (.base ()) (difference args)).headD 0) :=
   ⟨h, h⟩
 
-theorem packedSub (args : Nat × Nat) (cd : CallData) (s : List Nat) :
+theorem encodedSub (args : Nat × Nat) (cd : CallData) (s : List Nat) :
     Runs (.sub (h := s.length)) cd (args.1 :: args.2 :: s)
-      (Lower.pack (B := Unit) (.base ()) (difference args) :: s) 3 :=
+      (Lower.enc (S := Unit) (.base ()) (difference args) ++ s) 3 :=
   Runs.sub (x := args.1) (y := args.2) rfl
 
 private abbrev w : Fin 32 := ⟨0, by decide⟩
@@ -161,6 +163,27 @@ theorem widened : (assemble (far ⟨1, by decide⟩)).map (fun code =>
     (nth? code 16, jumpTarget code 257)) =
       some (some (.push ⟨1, by decide⟩ 257), some 18) := rfl
 
+/-- The driver must reject a program that lowers but fails relocation.
+Widening the PUSH makes its encoded length available to the cost function. -/
+private def relocation : Driver.Target (Fin 32) Unit where
+  Lowered _ := Closed
+  lower w := some (far w)
+  fragment x := x
+  gas _ := ()
+
+theorem priceAfterAssembly :
+    (relocation.prepare w).isNone = true ∧
+    (relocation.prepare ⟨1, by decide⟩).map (fun x => x.val.bytes) = some 259 :=
+  by decide +kernel
+
+/-- A store-only provider grants no implicit read on a writable balance.
+Its key is taken from the normalized SSTORE operand. -/
+theorem writeOnly :
+    let allows := WordStorage.permits False (· = 7)
+    allows (.sstore (wrap256 (wordMod + 7))) ∧ ¬ allows (.sstore 8) ∧
+      ¬ allows (.sload 7) ∧ ¬ allows .log :=
+  ⟨rfl, show (8 : Nat) ≠ 7 by decide, fun h => h.1, fun h => h⟩
+
 theorem transientHeight :
     (edge 1023 w).maxStack = 1024 ∧
     assemble (edge 1023 w) = some [.push w 3, .jump, .jumpdest, .stop] ∧
@@ -192,7 +215,7 @@ when the displaced last byte occupies a newly allocated second word. -/
 theorem unalignedLoad (cd : CallData) (base : World) (x : Nat) :
     let after := { base.expand 1 32 with memory := memWriteWord base.memory 1 x }
     RunsWith (.before (.mstore (h := 0)) (.before (.push w 1) .mload))
-      cd (fun _ => False) [1, x] base [wrap256 x] (after.expand 1 32) 21 := by
+      cd (fun _ => False) [1, x] base [wrap256 x] (after.expand 1 32) (some 21) := by
   intro after
   rw [← memReadWord_writeWord base.memory 1 x]
   exact RunsWith.then (RunsWith.mstore (s := []) (x := 1) (y := x) rfl base)
@@ -211,7 +234,7 @@ theorem operationHeights :
 /-- Hash a 64-byte range without any event or storage permission. -/
 theorem hashScratch (cd : CallData) (base : World) :
     RunsWith (.keccak256 (h := 0)) cd (fun _ => False) [0, 64] base
-      [wrap256 (cd.hash (memReadBytes base.memory 0 64))] (base.expand 0 64) 48 :=
+      [wrap256 (cd.hash (memReadBytes base.memory 0 64))] (base.expand 0 64) (some 48) :=
   RunsWith.keccak256 (allowed := fun _ => False) (cd := cd) (x := 0) (y := 64) (s := []) rfl base
 
 /-- LOG3 appends one event after the caller's existing log, with topics
@@ -219,7 +242,7 @@ in stack order. Only logging is admitted. -/
 theorem threeTopics (cd : CallData) (base : World) (a b c : Nat) :
     RunsWith (.log (h := 0) ⟨3, by decide⟩) cd (· = .log) [1, 32, a, b, c] base []
       { base.expand 1 32 with logs := base.logs ++ [⟨[a, b, c], memReadBytes base.memory 1 32⟩] }
-      1762 :=
+      (some 1762) :=
   RunsWith.log ⟨3, by decide⟩ (x := 1) (y := 32) (cd := cd) (allowed := (· = .log))
     (topics := [a,b,c]) (s := []) rfl rfl base rfl
 
@@ -395,14 +418,14 @@ private def semantics : PureOp L Lower.V
   | _, _, .isz, x => if wrap256 x = 0 then (1 : Nat) else (0 : Nat)
   | _, _, .flagZero, x => Sum.elim (fun _ => (1 : Nat)) (fun _ => (0 : Nat)) x
 
-private def testZero (h : Nat) : Lower.Unary (L := L) semantics .isz h :=
+private def testZero (h : Nat) : Lower.PureCode (L := L) semantics .isz h :=
   ⟨.iszero, 3, fun _ _ _ hs => Runs.iszero hs⟩
 
 theorem wordModZero (cd : CallData) (st : Nat → Nat) :
     Machine.ReachesIn cd [.iszero] (fun _ => False) ⟨0, [wordMod], World.entry st⟩ 3 ⟨1, [1], World.entry st⟩ :=
   (testZero 0).sound cd wordMod [] rfl (World.entry st) (assemble_placed (code := [.iszero]) (f := (testZero 0).code) rfl)
 
-private def compiler : Lower.Compiler (L := L) semantics
+private def compiler : Lower.PureCompiler (L := L) semantics
   | _, _, .isz, h => some (testZero h)
   | _, _, .flagZero, _ => some ⟨.iszero, 3, by
       intro cd v t ht code pc stop st placed
@@ -509,7 +532,7 @@ private def ops : PureOp L Lower.V
   | _, _, .add, (x, y) => wrap256 (Nat.add x y)
 
 private def compiler : Lower.PureCompiler (L := L) ops
-  | _, _, .add, _ => some ⟨.pair .word .word, .add, 3, fun cd x _ hs => Runs.add (cd := cd) (x := x.1) (y := x.2) hs⟩
+  | _, _, .add, _ => some ⟨.add, 3, fun cd x _ hs => Runs.add (cd := cd) (x := x.1) (y := x.2) hs⟩
 
 private def input : Lower.Input [T] :=
   ⟨fun cd => (wrap256 (cd.word 0), ⟨⟩), .before .push0 .calldataload, 5,
@@ -523,7 +546,7 @@ private def triple : Command L [T] [T] :=
       (.left (.left .nil)) (.covar .here)))
 
 private def program :=
-  Lower.compilePureWith (L := L) (ops := ops) compiler w input triple trivial
+  Lower.compileWith (L := L) (ops := ops) compiler w input triple trivial
 
 private def code : List Opcode :=
   [.push0, .calldataload, .dup ⟨0, by decide⟩, .dup ⟨1, by decide⟩, .add,
@@ -535,7 +558,7 @@ theorem tripleResult (cd : CallData) (st : Nat → Nat) :
     let x := wrap256 (cd.word 0)
     ∃ g, g ≤ 33 ∧ Machine.Ends cd code ⟨0, [], World.entry st⟩ g
       (.returned (beBytes 32 (wrap256 (x + wrap256 (x + x)))) st []) :=
-  (program.get (by rfl)).sound (code := code) (by rfl) cd st
+  (program.get (by decide +kernel)).sound (code := code) (by rfl) cd st
 
 end Binary
 
@@ -553,22 +576,26 @@ private def machine : Container.Machine (Eff L V) Unit Unit
   | (⟨.read, x⟩, _) => .inr (.inl x, ())
 private def rt : Lower.Runtime L Unit Unit where
   machine := machine
-  Refines _ _ := True
+  spec := DepPoly.trivial.{_,_,0,0} _
+  ev := fun _ _ => ⟨⟩
+  Refines _ _ _ := True
   Change _ _ a b := b = a
-  Reverts _ := False
+  Reverts _ _ := False
   Allowed _ _ := False
   allowedMono _ _ h := h
   refl := rfl
   trans ab bc := bc.trans ab
+
+/-- The incoming word stays on the stack below a fresh left tag. -/
 private def read (n : Nat) : Lower.EffectCode rt Event.read n where
-  args := .word
-  reply := .returning .word (.before .pop .push0) 4 (by
-    intro x sent y sent' st step ref
+  reply := .returning .push0 (some 2) (by
+    intro cd x sent y sent' w _ step _
     change Sum.inr (Sum.inl x, ()) = (Sum.inr (y,sent') : Unit ⊕ (Val V Payload × Unit)) at step
     cases step
-    exact ⟨st, trivial, rfl, fun cd s hs =>
-      Runs.withWorld (Runs.then (Runs.pop hs) (Runs.push0 hs)) (World.entry st)⟩)
-    (fun _ _ _ eq => nomatch eq)
+    exact ⟨w, trivial, rfl, fun s hs =>
+      Runs.withWorld (Runs.push0 (s := x :: s) (congrArg Nat.succ hs)) w⟩)
+    (fun _ _ _ _ _ bad => bad.elim)
+
 private def effects : Lower.EffectCompiler rt
   | _, _, .read, h => some (read h)
 private def test : Command L [Word] [Word] :=
@@ -581,12 +608,72 @@ private def input : Lower.Input [Word] where
   gas := 5
   sound _ := Runs.then (Runs.push0 (s := []) rfl) (Runs.calldataload rfl)
 
-/-- Even when a later drop hides a payload, compiling its tag alone
-does not establish a supported reply layout. -/
+/-- Both the tag and the payload are dropped before the original word
+is returned. A missing request implementation still fails closed. -/
+theorem dropped :
+    ((Lower.compileRel.{_,_,_,_,_,0} (L := L) (ops := ops) (fun u => nomatch u) effects
+      w input test).bind fun p => assemble p.fragment) =
+      some [.push0, .calldataload, .dup ⟨0,by decide⟩, .push0, .pop, .pop,
+        .push0, .mstore, .push w 32, .push0, .ret] := by decide +kernel
+
 theorem rejected :
-    Lower.compileRel (L := L) (ops := ops) (fun u => nomatch u) effects
-      ⟨0, by decide⟩ input test = none := rfl
+    Lower.compileRel.{_,_,_,_,_,0} (L := L) (ops := ops) (rt := rt) (fun u => nomatch u)
+      (fun _ _ => none) w input test = none := (rfl)
 
 end Payload
+
+namespace Terminal
+
+open Sonatina.Sequent
+
+private inductive Op : Ty Unit → Ty Unit → Type where
+  | fail : Op .one .zero
+
+private abbrev L : Sig := ⟨Unit, fun _ _ => Empty, Op⟩
+private def ops : PureOp L Lower.V := fun op => nomatch op
+
+/-- The source owns the first byte of scratch memory as its diagnostic. -/
+private def diagnostic : Lower.Runtime L UInt8 Bytes where
+  machine q := .inl [q.2]
+  spec := Prelude.Container.DepPoly.trivial.{_,_,0,0} _
+  ev := fun _ _ => ⟨⟩
+  Refines byte _ world := world.memory 0 = byte
+  Change _ _ a b := b = a
+  Reverts := Eq
+  Allowed _ _ := False
+  allowedMono _ _ h := h
+  refl := rfl
+  trans ab bc := bc.trans ab
+
+private def effect : Lower.EffectCompiler diagnostic
+  | _, _, .fail, _ =>
+    some ⟨.abort (.before (.push w 1) (.before .push0 .revert)) (some 8) (by
+      intro cd _ byte e data world _ failed payload ref s hs code pc stop p
+      have out : [byte] = data := (Sum.inl.inj failed).trans payload
+      obtain ⟨_,size,p⟩ := p.before
+      obtain ⟨_,off,rev⟩ := p.before
+      have len := Runs.push (cd := cd) w 1 hs world size
+      have zero := Runs.push0 (cd := cd) (s := 1 :: s) (congrArg Nat.succ hs) world off
+      have endRun := runRevertSlice (allowed := fun _ => False) rev hs cd world 0 1
+      rw [← out, ← ref]
+      exact ⟨_, Nat.add_le_add_left (memoryGasCap world.activeWords 1) 5,
+        (len.trans zero).ends endRun⟩)⟩
+
+private def emit (d : Command L [.one] []) :=
+  (Lower.compileUnit.{_,_,_,_,_,0} (ops := ops) (fun op => nomatch op) effect w .empty d).bind
+    fun p => assemble p.fragment
+
+theorem emptyResult : emit (.cut .unit .nil (.covar .here)) = some [.stop] := by decide +kernel
+
+theorem abortByte (cd : CallData) (st : Storage) (byte : UInt8) :
+    let entry : Machine := ⟨0, [], { World.entry st with memory := fun i => if i = 0 then byte else 0, activeWords := 1 }⟩
+    (emit (.perform .fail .unit .nil .absurd)).bind (fun code => Machine.run cd code 3 entry) =
+      some (5, .reverted [byte]) := by
+  have assembled : emit (.perform .fail .unit .nil .absurd) =
+      some [.push w 1, .push0, .revert] := by decide +kernel
+  rw [assembled]
+  with_unfolding_all rfl
+
+end Terminal
 
 end Sonatina.Checks.Typed

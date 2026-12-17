@@ -607,7 +607,7 @@ variable {cd : CallData} {code : List Opcode} {m n : Machine} {P : Access → Pr
 /-- No assumptions about well-formedness, storage range, or the entry PC are needed. -/
 private theorem step_frame (hs : m.step cd code = some (.next n))
     (ok : ∀ a, m.access code = some a → P a) :
-    (∀ k, ¬ P (.sstore (wrap256 k)) → n.world.storage k = m.world.storage k) ∧
+    (∀ k, (¬ P (.sstore k) ∨ ¬ P (.sstore (wrap256 k))) → n.world.storage k = m.world.storage k) ∧
     (¬ P .log → n.world.logs = m.world.logs) := by
   obtain ⟨op, _, atPC, he, hb⟩ := step_eq_some hs
   obtain ⟨rfl,_⟩ := bounded_next hb
@@ -648,7 +648,7 @@ private theorem step_frame (hs : m.step cd code = some (.next n))
     refine ⟨fun k denied => store_other _ ?_ _, fun _ => rfl⟩
     intro hk
     rw [hk, wrap256_idempotent] at denied
-    exact denied (ok _ rfl)
+    exact denied.elim (fun d => d (ok _ rfl)) (fun d => d (ok _ rfl))
   | log =>
     rw [exec] at he
     split at he
@@ -659,14 +659,55 @@ private theorem step_frame (hs : m.step cd code = some (.next n))
 
 /-- Arbitrary prefixes preserve every protected key verbatim, including raw
 backing values above the modulus, and preserve all logs if logging is denied. -/
-theorem ReachesIn.frame (run : ReachesIn cd code P m g n) :
-    (∀ k, ¬ P (.sstore (wrap256 k)) → n.world.storage k = m.world.storage k) ∧
+private theorem ReachesIn.protectedSlots (run : ReachesIn cd code P m g n) :
+    (∀ k, (¬ P (.sstore k) ∨ ¬ P (.sstore (wrap256 k))) → n.world.storage k = m.world.storage k) ∧
     (¬ P .log → n.world.logs = m.world.logs) := by
   induction run with
   | refl => exact ⟨fun _ _ => rfl, fun _ => rfl⟩
   | step hs ok _ ih =>
     obtain ⟨slots,logs⟩ := step_frame hs ok
     exact ⟨fun k h => (ih.1 k h).trans (slots k h), fun h => (ih.2 h).trans (logs h)⟩
+
+theorem ReachesIn.frame (run : ReachesIn cd code P m g n) :
+    (∀ k, ¬ P (.sstore (wrap256 k)) → n.world.storage k = m.world.storage k) ∧
+    (¬ P .log → n.world.logs = m.world.logs) :=
+  ⟨fun k h => run.protectedSlots.1 k (.inr h), run.protectedSlots.2⟩
+
+/-- A raw key above the modulus is unreachable even if the wrapped key is writable. -/
+theorem ReachesIn.rawFrame (run : ReachesIn cd code P m g n) :
+    (∀ k, ¬ P (.sstore k) → n.world.storage k = m.world.storage k) ∧
+    (¬ P .log → n.world.logs = m.world.logs) :=
+  ⟨fun k h => run.protectedSlots.1 k (.inl h), run.protectedSlots.2⟩
+
+private theorem EndsIn.returnPrefix {data : Bytes} {st : Storage} {logs : List Log}
+    (run : EndsIn cd code P m g (.returned data st logs)) :
+    ∃ last gas, ReachesIn cd code P m gas last ∧ st = last.world.storage ∧ logs = last.world.logs := by
+  generalize eq : Outcome.returned data st logs = out at run
+  induction run with
+  | step hs allowed _ ih =>
+    obtain ⟨last, _, path, ok⟩ := ih eq
+    exact ⟨last, _, .step hs allowed path, ok⟩
+  | @halt last _ hs _ =>
+    cases eq
+    refine ⟨last, 0, .refl _, ?_⟩
+    obtain ⟨o, raw, _, he, hb⟩ := step_eq_some hs
+    cases raw with
+    | next => rw [bounded] at hb; split at hb <;> cases hb
+    | halt =>
+      cases hb
+      rcases exec_returned he with rfl | rfl
+      · cases he; exact ⟨rfl,rfl⟩
+      · rw [exec] at he
+        split at he <;> cases he
+        exact ⟨rfl,rfl⟩
+
+/-- Both successful terminals expose the storage and logs of their incoming prefix. -/
+theorem EndsIn.frame {data : Bytes} {st : Storage} {logs : List Log}
+    (run : EndsIn cd code P m g (.returned data st logs)) :
+    (∀ k, ¬ P (.sstore k) → st k = m.world.storage k) ∧
+    (¬ P .log → logs = m.world.logs) := by
+  obtain ⟨_, _, path, rfl, rfl⟩ := run.returnPrefix
+  exact path.rawFrame
 
 end Frame
 

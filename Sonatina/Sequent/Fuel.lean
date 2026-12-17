@@ -314,7 +314,7 @@ mutual
         (Sim.sum (k.simFuel m ops (w.split ρ).2) Sim.ret)
     | _, _, .perform op p w k, ρ => Sim.request (k.simFuel m ops (w.split ρ).2)
         (fun s => m (⟨op, p.evalVal V ops (w.split ρ).1⟩, s))
-    | _, _, .loop p k, ρ => Sim.iter (k.simFuel m ops ⟨⟩) (p.evalVal V ops ρ)
+    | _, _, .loop p w k, ρ => Sim.iter (k.simFuel m ops (w.split ρ).2) (p.evalVal V ops (w.split ρ).1)
 end
 
 /-- The finite-run relation is adequate at every outcome, including stops. -/
@@ -377,7 +377,7 @@ mutual
       cases m (q, s) with
       | inl _ => rfl
       | inr t => exact k.evalFree_fuel m ops h r.2 t.1 t.2 n
-    | _, _, .loop _ _, h, _, _, _ => False.elim h
+    | _, _, .loop _ _ _, h, _, _, _ => False.elim h
 end
 
 /-- For acyclic commands, the relational outcomes are exactly those of the

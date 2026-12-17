@@ -101,7 +101,7 @@ private def round (finish : Command Lang [Word,.one] []) : Consumer Lang Word [W
         (.both .nil) (.drop (.cut .var (.left .nil) (.covar .here)))))))
 
 def count (finish : Command Lang [Word,.one] []) : Command Lang [.one] [Word] :=
-  .loop .var (round finish)
+  .loop .var (.left .nil) (round finish)
 
 def sent : Mem := PMap.single false 9
 def frame : Mem := PMap.single true 77
@@ -326,7 +326,7 @@ section Unroll
 private abbrev top : Mem → Type := fun _ => PUnit
 
 private def grouped (finish : Command Lang [Word,.one] []) : Command Lang [.one] [Word] :=
-  .loop .var (round finish).twice
+  .loop .var (.left .nil) (round finish).twice
 
 private def groupedProof {finish : Command Lang [Word,.one] []}
     {Q : Out Mem Stop (ExitVal V [.one]) → Type} {ρ : Env V [Word]} :

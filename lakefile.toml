@@ -20,7 +20,7 @@ roots = ["Backend.Evm", "Backend.Evm.Checks.EvmMachine", "Backend.Evm.Checks.Typ
 
 [[lean_lib]]
 name = "SonatinaExamples"
-roots = ["SonatinaExamples.Sharing", "SonatinaExamples.Checks.Sharing", "SonatinaExamples.Checks.Lower", "SonatinaExamples.Storage", "SonatinaExamples.Checks.Storage", "SonatinaExamples.Triangle", "SonatinaExamples.Checks.Triangle", "SonatinaExamples.StorageLoop", "SonatinaExamples.Checks.StorageLoop"]
+roots = ["SonatinaExamples.Sharing", "SonatinaExamples.Checks.Sharing", "SonatinaExamples.Checks.Lower", "SonatinaExamples.Storage", "SonatinaExamples.Checks.Storage", "SonatinaExamples.Triangle", "SonatinaExamples.Checks.Triangle", "SonatinaExamples.StorageLoop", "SonatinaExamples.Checks.StorageLoop", "SonatinaExamples.Erc20.Source", "SonatinaExamples.Erc20.Safety", "SonatinaExamples.Erc20.Compiler", "SonatinaExamples.Erc20", "SonatinaExamples.Checks.Erc20"]
 
 [[lean_lib]]
 name = "PreludeTests"

@@ -199,6 +199,19 @@ def unrestricted (d : Command L D Γ) (ρ : Env V Γ) (t : R) (ops : PureOp L V)
       (fun _ => PUnit.{receipt+1}) d ρ t :=
   Command.Verify.trivial ops d ρ t
 
+/-- Unrolling a body that captures every input reuses the invariant at
+the same receipt level. The captured environment stays fixed. -/
+def unroll {A : Ty L.Base} (p : Producer L A Γ)
+    (body : Consumer L A (A :: D) Γ) (Inv : Val V A → R → Type receipt)
+    (start : Inv (p.evalVal V ops ρ) t)
+    (step : ∀ a u, Inv a u → Consumer.Verify ops S (D := A :: D) (StepPost Inv Q) body ρ a u) :
+    Command.Verify ops S Q (.loop p (.diag Γ) body.twice) ρ t := by
+  refine .loop Inv ?_ ?_
+  · rw [Sonatina.Binding.Cover.splitDiag]
+    exact start
+  · rw [Sonatina.Binding.Cover.splitDiag]
+    exact Consumer.Verify.twice (body := body) step
+
 /-- A join may carry more data than the final receipt. The lifted interface
 keeps the receipt universe independent of every runtime and contract level. -/
 theorem embedReceipt (ops : PureOp L V) (d : Command L D Γ) (ha : d.isAcyclic)
@@ -301,18 +314,18 @@ theorem fold (ρ : Env V [T]) :
   request.evalFold (LawfulModel.free L V ops) trivial ρ
 
 private def finish : Consumer L T [T,T] [] := .covar (.there .here)
-private def cycleOnce : Command L [T] [T] := .loop .var finish
+private def cycleOnce : Command L [T] [T] := .loop .var (.left .nil) finish
 
 theorem peel (ρ : Env V [T]) :
     model.Rel (cycleOnce.eval model.toElgotModel ρ)
       ((Command.join (.cut .var (.left .nil) finish) (.left .nil)
-        (.muTilde (.loop .var finish))).eval model.toElgotModel ρ) :=
-  Command.loopUnfold model .var finish ρ
+        (.muTilde (.loop .var (.left .nil) finish))).eval model.toElgotModel ρ) :=
+  Command.loopUnfold model .var (.left .nil) finish ρ
 
 theorem twice (ρ : Env V [T]) :
     model.Rel (cycleOnce.eval model.toElgotModel ρ)
-      ((Command.loop .var finish.twice).eval model.toElgotModel ρ) :=
-  Command.loopUnroll2 model .var finish ρ
+      ((Command.loop .var (.left .nil) finish.twice).eval model.toElgotModel ρ) :=
+  Command.loopUnroll2 model .var (.left .nil) finish ρ
 
 theorem agrees (ρ : Env V [T]) (s : PUnit.{2}) (o : Unit ⊕ ExitVal V [T] × PUnit.{2}) :
     Nonempty (cycleOnce.eval (ElgotModel.rel provider ops) ρ s o) ↔

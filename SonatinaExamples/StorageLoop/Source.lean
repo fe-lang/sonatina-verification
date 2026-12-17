@@ -49,21 +49,33 @@ def Bad : Stop → Type
   | .inl () => Unit
   | .inr () => Empty
 
-set_option backward.match.sparseCases false in
-def machine : Container.Machine (Eff L V) Mem Stop
-  | (⟨Op.store, x⟩, s) =>
-    Heap.machine.mapStop Sum.inl (.store (wrap256 x.1) (wrap256 x.2), s)
-  | (⟨Op.revert, _⟩, _) => .inl (.inr ())
+open Container
 
-def localMachine : machine.Local Bad := by
-  intro s frame whole σ req
-  cases req with
-  | mk op x =>
-    cases op with
-    | store =>
-      exact Container.Machine.Local.mapStop (Bad' := Bad) Sum.inl (fun _ _ => ())
-        Heap.machineLocal σ (.store (wrap256 x.1) (wrap256 x.2))
-    | revert => exact .inr ⟨⟨rfl⟩⟩
+/-- Storage and rollback share one heap. The sum tag chooses the provider
+before the request is run. Only the original heap error is a fault. -/
+private def parts : Bool → Container
+  | false => Heap.container Nat Nat
+  | true => ⟨Unit, fun _ => PEmpty⟩
+
+private def providers : (tag : Bool) → Container.Machine (parts tag) Mem Stop
+  | false => Heap.machine.mapStop Sum.inl
+  | true => fun _ => .inl (.inr ())
+
+private def locality : (tag : Bool) → (providers tag).Local Bad
+  | false => Heap.machineLocal.mapStop Sum.inl (fun _ _ => ())
+  | true => fun _ _ => .inr ⟨⟨rfl⟩⟩
+
+set_option backward.match.sparseCases false in
+private def calls : Impl (Eff L V) (Container.sigma parts)
+  | ⟨.store, x⟩ => Free.call (C := Container.sigma parts) ⟨false, Heap.Op.store (wrap256 x.1) (wrap256 x.2)⟩
+  | ⟨.revert, _⟩ => Free.call (C := Container.sigma parts) ⟨true, ()⟩
+
+def machine : Container.Machine (Eff L V) Mem Stop :=
+  (Container.Machine.copair providers).impl calls
+
+def localMachine : machine.Local Bad :=
+  Container.Machine.Local.impl (m := Container.Machine.copair providers)
+    (Container.Machine.Local.copair locality) calls
 
 abbrev relation := ElgotModel.rel machine ops
 abbrev Result := Relational.Out Mem Stop (ExitVal V [T])
@@ -91,16 +103,26 @@ def body : Consumer L State [State,Bit,T] [] :=
 
 def initial : Producer L State [T,Bit] := .pair .var (.left (.right .nil)) .var
 
-def countdown : Command L [Bit,T] [T,Bit] := .loop initial body
+def countdown : Command L [Bit,T] [T,Bit] := .loop initial (.left (.left .nil)) body
 
 def finish : Consumer L Bit [T] [] :=
   .caseSum (.drop (.cut (.const .zero) .nil (.covar .here))) .nil (.drop abort)
 
 def count : Command L [T] [T,Bit] := .join countdown (.left (.left .nil)) finish
 
+theorem storeResult (k v : Nat) (s : Mem) :
+    machine (⟨.store,(k,v)⟩,s) =
+      Sum.map Sum.inl id (Heap.storeOut (s (wrap256 k)) (s.set (wrap256 k) (wrap256 v))) := by
+  let key := wrap256 k
+  let value := wrap256 v
+  change (Free.resume (C := Container.sigma parts) (E := Stop) Free.pure
+    (Sum.map Sum.inl id (Heap.storeOut (s key) (s.set key value)))).run
+      (Container.Machine.copair providers) = _
+  cases s (wrap256 k) <;> rfl
+
 theorem storeStep {s : Mem} (k v : Nat) (own : s (wrap256 k) ≠ none) :
     machine (⟨.store,(k,v)⟩,s) = .inr ((),s.set (wrap256 k) (wrap256 v)) := by
-  change Sum.map Sum.inl id (Heap.storeOut (s (wrap256 k)) _) = _
+  rw [storeResult]
   cases h : s (wrap256 k) with
   | none => exact (own h).elim
   | some _ => rfl
@@ -122,19 +144,31 @@ def spec : DepPoly ((Eff L V).runtime Mem Stop) where
     | (⟨.store, _⟩, _), _, .inl _ => Empty
     | (⟨.revert, _⟩, _), _, o => abortPost o
 
-def evidence : Evidence spec machine := by
+private def contracts : (tag : Bool) → DepPoly ((parts tag).runtime Mem Stop)
+  | false => Heap.spec.mapStop Sum.inl
+  | true => ⟨fun _ => Unit, fun _ _ => abortPost⟩
+
+private def providerEvidence : (tag : Bool) → Evidence (contracts tag) (providers tag)
+  | false => Heap.evidence.mapStop Sum.inl
+  | true => fun _ _ => ()
+
+private def verifiedCalls : ImplDep spec (DepPoly.sigmaRuntime contracts) calls.thread := by
   intro req pre
   obtain ⟨⟨op, arg⟩, s⟩ := req
   cases op with
-  | revert => exact ()
+  | revert =>
+    refine .request pre ?_
+    intro o post
+    cases o <;> exact .pure post
   | store =>
-    obtain ⟨k, n⟩ := arg
-    obtain ⟨v, h⟩ := pre
-    have owned : s (wrap256 k) ≠ none := by
-      rw [h.cell]
-      exact fun p => nomatch p
-    rw [storeStep k n owned]
-    exact h.set (wrap256 n)
+    refine .request pre ?_
+    intro o post
+    cases o with
+    | inl => exact PEmpty.elim post.2
+    | inr => exact .pure post.down
+
+def evidence : Evidence spec machine :=
+  verifiedCalls.run (Evidence.copair (m := providers) (t := contracts) providerEvidence)
 
 def safe : ∀ req pre e, spec.Post req pre (.inl e) → Bad e → Empty := by
   intro req pre e post bad
@@ -248,20 +282,26 @@ def path (n : Nat) (h : n < wordMod) (b : Flag) (s : Mem) (own : s 0 ≠ none) :
   cases b <;> exact ⟨⟨rfl⟩⟩
 
 def unrolled : Command L [T] [T,Bit] :=
-  .join (.loop initial body.twice) (.left (.left .nil)) finish
+  .join (.loop initial (.left (.left .nil)) body.twice) (.left (.left .nil)) finish
 
 /-- The same stored words and rollback decision survive grouping the
 iterations in pairs. Only the number of executed back-edges changes. -/
 theorem unroll (ρ : Env V [T,Bit]) :
     Relational.Agree (count.eval relation ρ) (unrolled.eval relation ρ) := by
   have bodyLaw : Relational.Agree (countdown.eval relation ρ)
-      ((Command.loop initial body.twice).eval relation ρ) :=
-    Command.loopUnroll2 (LawfulElgotModel.rel machine ops) initial body ρ
+      ((Command.loop initial (.left (.left .nil)) body.twice).eval relation ρ) :=
+    Command.loopUnroll2 (LawfulElgotModel.rel machine ops) initial (.left (.left .nil)) body ρ
   change Relational.Agree
     (Relational.bind (countdown.eval relation _) (Sum.elim (finish.eval relation ⟨⟩) Relational.ret))
-    (Relational.bind ((Command.loop initial body.twice).eval relation _)
+    (Relational.bind ((Command.loop initial (.left (.left .nil)) body.twice).eval relation _)
       (Sum.elim (finish.eval relation ⟨⟩) Relational.ret))
   exact Relational.bindCongr bodyLaw (fun _ _ _ => Iff.rfl)
+
+/-- The loop body carries the same heap invariant across either half of a pair. -/
+def verifyUnrolled {ρ : Env V [T,Bit]} {s : Mem} {Q : Result → Type} :
+    Command.Verify ops spec Q count ρ s → Command.Verify ops spec Q unrolled ρ s
+  | .join mid (.loop inv entry step) post =>
+    .join mid (.loop inv entry (Consumer.Verify.twice (body := body) step)) post
 
 def Rolled : Result → Type
   | .inl (.inr ()) => Unit

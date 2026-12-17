@@ -17,12 +17,30 @@ namespace Sonatina.Typed
 
 abbrev Closed (n m : Nat) := Fragment n (some m) ⟨[], []⟩
 
+namespace Lower
+
+/-- Iteration has a concrete cost for every finite run but no static cap. -/
+def Within : Option Nat → Nat → Prop
+  | some b, g => g ≤ b
+  | none, _ => True
+
+set_option backward.match.sparseCases false in
+def plus : Option Nat → Option Nat → Option Nat
+  | some a, some b => some (a+b)
+  | _, _ => none
+
+theorem addBound {x y : Option Nat} {g h : Nat}
+    (l : Within x g) (r : Within y h) : Within (plus x y) (g+h) := by
+  cases x <;> cases y <;> first | exact True.intro | exact Nat.add_le_add l r
+
+end Lower
+
 /-- A placed transition with an upper bound on its charge. The actual
 charge can be smaller if a prefix has already paid for memory. -/
 def RunsWith {n m : Nat} (f : Closed n m) (cd : CallData) (allowed : Access → Prop)
-    (s : List Nat) (w : World) (t : List Nat) (w' : World) (bound : Nat) : Prop :=
+    (s : List Nat) (w : World) (t : List Nat) (w' : World) (bound : Option Nat) : Prop :=
   ∀ {code pc stop}, Placed f code pc stop ⟨⟩ →
-    ∃ g, g ≤ bound ∧ Machine.ReachesIn cd code allowed ⟨pc, s, w⟩ g ⟨stop, t, w'⟩
+    ∃ g, Lower.Within bound g ∧ Machine.ReachesIn cd code allowed ⟨pc, s, w⟩ g ⟨stop, t, w'⟩
 
 /-- An exact pure transition at any world and with no permissions. -/
 def Runs {n m : Nat} (f : Closed n m) (cd : CallData) (s t : List Nat) (gas : Nat) : Prop :=
@@ -49,7 +67,7 @@ private theorem step {a b : Machine} {o : Opcode}
   exact run
 
 theorem Runs.withWorld {f : Closed n m} (a : Runs f cd s t g) (w : World) :
-    RunsWith f cd allowed s w t w g :=
+    RunsWith f cd allowed s w t w (some g) :=
   fun p => ⟨g, Nat.le_refl _, (a w p).mono fun _ h => h.elim⟩
 
 /-- A cap for the expansion charge at any prior high-water mark. -/
@@ -69,14 +87,14 @@ namespace RunsWith
 
 variable {w w' w'' : World}
 
-theorem «then» {f : Closed n h} {q : Closed h m}
+theorem «then» {g g' : Option Nat} {f : Closed n h} {q : Closed h m}
     (a : RunsWith f cd allowed s w t w' g) (b : RunsWith q cd allowed t w' u w'' g') :
-    RunsWith (f.before q) cd allowed s w u w'' (g + g') := by
+    RunsWith (f.before q) cd allowed s w u w'' (Lower.plus g g') := by
   intro _ _ _ p
   obtain ⟨_, l, r⟩ := p.before
   obtain ⟨_, le, x⟩ := a l
   obtain ⟨_, le', y⟩ := b r
-  exact ⟨_, Nat.add_le_add le le', x.trans y⟩
+  exact ⟨_, Lower.addBound le le', x.trans y⟩
 
 theorem single {f : Closed n m} (o : Opcode) (peak : Nat)
     (op : Single f o peak) (start : s.length ≤ peak) (finish : t.length ≤ peak)
@@ -84,7 +102,7 @@ theorem single {f : Closed n m} (o : Opcode) (peak : Nat)
     (exec : ∀ (code : List Opcode) (pc : Nat),
       Machine.exec cd code ⟨pc, s, w⟩ o = some (.next ⟨pc + 1, t, w'⟩))
     (cost : o.gasBound w.activeWords s ≤ g) :
-    RunsWith f cd allowed s w t w' g := by
+    RunsWith f cd allowed s w t w' (some g) := by
   intro code pc stop p
   obtain ⟨atPc, rfl, limit⟩ := p.op op
   exact ⟨_, cost, step atPc (Nat.le_trans start limit) (Nat.le_trans finish limit)
@@ -92,21 +110,21 @@ theorem single {f : Closed n m} (o : Opcode) (peak : Nat)
 
 theorem sload (hs : s.length = h) (w : World) (ok : allowed (.sload (wrap256 x))) :
     RunsWith (.sload (h := h)) cd allowed (x :: s) w
-      (wrap256 (w.storage (wrap256 x)) :: s) w 2100 := by
+      (wrap256 (w.storage (wrap256 x)) :: s) w (some 2100) := by
   subst h
   exact single .sload _ .sload (Nat.le_refl _) (Nat.le_refl _)
     (fun _ h => Option.some.inj h ▸ ok) (fun _ _ => rfl) (Nat.le_refl _)
 
 theorem sstore (hs : s.length = h) (w : World) (ok : allowed (.sstore (wrap256 x))) :
     RunsWith (.sstore (h := h)) cd allowed (x :: y :: s) w s
-      { w with storage := Machine.store w.storage x y } 22100 := by
+      { w with storage := Machine.store w.storage x y } (some 22100) := by
   subst h
   exact single .sstore _ .sstore (Nat.le_refl _) (Nat.le_add_right _ 2)
     (fun _ h => Option.some.inj h ▸ ok) (fun _ _ => rfl) (Nat.le_refl _)
 
 theorem mstore (hs : s.length = h) (w : World) :
     RunsWith (.mstore (h := h)) cd allowed (x :: y :: s) w s
-      { w.expand x 32 with memory := memWriteWord w.memory x y } (3 + memoryGas (memWords x 32)) := by
+      { w.expand x 32 with memory := memWriteWord w.memory x y } (some (3 + memoryGas (memWords x 32))) := by
   subst h
   exact single (f := .mstore (h := s.length)) .mstore (s.length + 2) rfl
     (Nat.le_refl _) (Nat.le_add_right _ 2) (fun _ e => nomatch e)
@@ -114,7 +132,7 @@ theorem mstore (hs : s.length = h) (w : World) :
 
 theorem mload (hs : s.length = h) (w : World) :
     RunsWith (.mload (h := h)) cd allowed (x :: s) w
-      (memReadWord w.memory x :: s) (w.expand x 32) (3 + memoryGas (memWords x 32)) := by
+      (memReadWord w.memory x :: s) (w.expand x 32) (some (3 + memoryGas (memWords x 32))) := by
   subst h
   exact single (f := .mload (h := s.length)) .mload (s.length + 1) rfl
     (Nat.le_refl _) (Nat.le_refl _) (fun _ e => nomatch e)
@@ -123,7 +141,7 @@ theorem mload (hs : s.length = h) (w : World) :
 theorem keccak256 (hs : s.length = h) (w : World) :
     RunsWith (.keccak256 (h := h)) cd allowed (x :: y :: s) w
       (wrap256 (cd.hash (memReadBytes w.memory x y)) :: s) (w.expand x y)
-      (30 + 6 * ((y + 31) / 32) + memoryGas (memWords x y)) := by
+      (some (30 + 6 * ((y + 31) / 32) + memoryGas (memWords x y))) := by
   subst h
   exact single .keccak256 _ .keccak256 (Nat.le_refl _) (Nat.le_succ _) (fun _ e => nomatch e)
     (fun _ _ => rfl) (Nat.add_le_add_left (memoryGasCap w.activeWords (memWords x y)) _)
@@ -132,7 +150,7 @@ theorem log (n : Fin 5) {topics : List Nat} (hn : topics.length = n.val)
     (hs : s.length = h) (w : World) (ok : allowed .log) :
     RunsWith (.log (h := h) n) cd allowed (x :: y :: (topics ++ s)) w s
       { w.expand x y with logs := w.logs ++ [⟨topics, memReadBytes w.memory x y⟩] }
-      (375 + 375 * n.val + 8 * y + memoryGas (memWords x y)) := by
+      (some (375 + 375 * n.val + 8 * y + memoryGas (memWords x y))) := by
   subst h
   refine single (.log n) _ (.log n) ?_ (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ 2))
     (fun _ h => Option.some.inj h ▸ ok) ?_
@@ -307,6 +325,11 @@ private theorem terminal {f : Fragment h none ⟨[], []⟩} {w : World} {out : O
   rw [Machine.gasBound, atPc] at finish
   exact finish
 
+/-- The unit result commits the world without writing a memory slice. -/
+theorem runStop (p : Placed (.stop (h := 0)) code pc stop ⟨⟩) (cd : CallData) (w : World) :
+    Machine.EndsIn cd code allowed ⟨pc, [], w⟩ 0 (.returned [] w.storage w.logs) :=
+  terminal p .stop .stop rfl rfl rfl
+
 /-- A byte slice can begin at any offset. Returning it commits storage and logs. -/
 theorem runReturnSlice (p : Placed (.ret (h := h)) code pc stop ⟨⟩)
     (hs : s.length = h) (cd : CallData) (w : World) (off len : Nat) :
@@ -373,6 +396,7 @@ theorem runReturn (p : Placed returnWord code pc stop ⟨⟩)
   have zero := Runs.push0 (cd := cd) (s := [x]) rfl w first
   obtain ⟨g, le, write⟩ := RunsWith.mstore (allowed := allowed) (cd := cd) (s := [])
     (x := 0) (y := x) rfl w store
+  change g ≤ 6 at le
   have len := Runs.push (cd := cd) ⟨0, by decide⟩ 32 (s := []) rfl w' size
   have addr := Runs.push0 (cd := cd) (s := [32]) rfl w' off
   have last := ((len.trans addr).mono (fun _ h => h.elim)).ends finish
@@ -479,13 +503,13 @@ private theorem snocAppend (p : List Nat) (a : Nat) (t : List Nat) :
   | cons x xs ih => exact congrArg (List.cons x) ih
 
 /-- SWAP1 through SWAP(n+1) rotate just the selected prefix. -/
-private def rotate {h : Nat} : (n : Nat) → n < 16 → n + 1 < h → Closed h h
+def rotate {h : Nat} : (n : Nat) → n < 16 → n + 1 < h → Closed h h
   | 0, width, access => .swap ⟨0, width⟩ access
   | n + 1, width, access =>
     .before (rotate n (Nat.lt_of_succ_lt width) (Nat.lt_of_succ_lt access))
       (.swap ⟨n + 1, width⟩ access)
 
-private theorem rotateRuns (width : n < 16) (access : n + 1 < h) (p : List Nat)
+theorem rotateRuns (width : n < 16) (access : n + 1 < h) (p : List Nat)
     (hp : p.length = n + 1) (hs : (p ++ x :: s).length = h) :
     Runs (rotate n width access) cd (p ++ x :: s) (x :: (p ++ s)) ((n + 1) * 3) := by
   induction n generalizing p x s
@@ -542,7 +566,7 @@ private theorem positionSpec {x : S} : {Γ Θ : List S} → (w : Cover [x] Γ Θ
     exact ⟨s.1 :: p, t, congrArg Nat.succ hp, congrArg (List.cons s.1) l,
       congrArg (List.cons s.1) r⟩
 
-private theorem Runs.reindex {f : Closed n m} (run : Runs f cd s t g)
+theorem Runs.reindex {f : Closed n m} (run : Runs f cd s t g)
     {n' m' : Nat} (a : n = n') (b : m = m') :
     Runs (cast (congr (congrArg Closed a) b) f) cd s t g := by
   cases a

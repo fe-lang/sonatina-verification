@@ -13,6 +13,7 @@ set_option Elab.async false
 
 namespace Sonatina.Examples.Checks.Storage
 
+open Sonatina.Typed.WordStorage (Refines)
 open Prelude Sonatina.Sequent Sonatina.Examples.Storage Sonatina.Binding
 
 /-- Both storage candidates require interaction, and both have a finite request tree. -/
@@ -59,11 +60,18 @@ theorem originalCosts : metrics baseline = some (23, 4, 46344, 1, 2, 46344) := b
 theorem eliminatedCosts : metrics deletion.term = some (17, 3, 24233, 1, 1, 24233) := by decide +kernel
 
 theorem savings :
-    first.gas - (select Artifact.gas).winner.term.gas = 22111 ∧
-    first.bytes - (select Artifact.gas).winner.term.bytes = 6 := by decide +kernel
+    first.gas - (select (fun a => a.gas)).winner.term.gas = 22111 ∧
+    first.bytes - (select (fun a => a.gas)).winner.term.bytes = 6 := by decide +kernel
 
-theorem gasChoice : (select Artifact.gas).winner.term.source.val = eliminated := (rfl)
-theorem bytesChoice : (select Artifact.bytes).winner.term.source.val = eliminated := (rfl)
+theorem gasChoice : (select (fun a => a.gas)).winner.term.source.val = eliminated := (rfl)
+theorem bytesChoice : (select (fun a => a.bytes)).winner.term.source.val = eliminated := (rfl)
+/-- Pricing from cached sizes bounds the actual emitted bytes for any pool. -/
+theorem minimumBytes (pool : List Eligible) :
+    (encode (compile pool (fun a => a.bytes))).length ≤ (encode first.code).length := by
+  unfold compile
+  rw [Typed.Driver.Artifact.encodedBytes, first.encodedBytes]
+  exact (Candidate.choose (fun a => a.bytes) pool).least _ .here
+
 theorem keepSource : (select (fun _ => 0)).winner.term.source.val = original := (rfl)
 
 set_option backward.match.sparseCases false in
@@ -102,13 +110,13 @@ theorem overwriteDiverges :
     path noOverwrite eliminated = some (24233, beBytes 32 37, 13, 0, 19) := by decide +kernel
 
 private theorem chosenRun :
-    Machine.Ends sample.cd (select Artifact.gas).winner.term.code (entry state)
+    Machine.Ends sample.cd (select (fun a => a.gas)).winner.term.code (entry state)
       24233 (.returned (beBytes 32 37) (Machine.store state 0 0) []) :=
-  Machine.run_sound (select Artifact.gas).winner.term.code.length _ _ _ rfl
+  Machine.run_sound (select (fun a => a.gas)).winner.term.code.length _ _ _ rfl
 
 /-- Vary the admission while keeping the complete EVM run fixed. -/
 def actualReceipt (ticket : Nat) : Receipt (admission ticket) 37 :=
-  receipt (admit firstSource deletion).toList Artifact.gas sample (admission ticket) state initial chosenRun
+  receipt (admit firstSource deletion).toList (fun a => a.gas) sample (admission ticket) state initial chosenRun
 
 /-- The same postcondition admits a different ticket. Only executing
 the verification determines which one is paid. -/
@@ -117,7 +125,7 @@ theorem otherTicket (ticket : Nat) :
   ⟨{ actualReceipt ticket with ticket := ticket + 1 }, Nat.succ_ne_self _⟩
 
 theorem paid (ticket : Nat) : (actualReceipt ticket).ticket = ticket :=
-  receiptTicket (admit firstSource deletion).toList Artifact.gas sample (admission ticket) state initial chosenRun
+  receiptTicket (admit firstSource deletion).toList (fun a => a.gas) sample (admission ticket) state initial chosenRun
 
 /-- In this command one input supplies both store operands and stays
 live across the store. Storing the same payload exercises both DUPs. -/

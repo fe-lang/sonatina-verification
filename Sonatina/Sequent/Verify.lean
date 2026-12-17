@@ -72,10 +72,11 @@ mutual
         (first : Command.Verify (@ops) r (StepPost Mid Q) d (c.split ρ).1 t)
         (next : ∀ a t', Mid a t' → Consumer.Verify (@ops) r Q k (c.split ρ).2 a t') :
         Command.Verify (@ops) r Q (.join d c k) ρ t
-    | loop {A D Γ Q ρ t} {p : Producer L A Γ} {k : Consumer L A (A :: D) []}
-        (Inv : Val V A → R → Type q) (entry : Inv (p.evalVal V ops ρ) t)
-        (step : ∀ a t', Inv a t' → Consumer.Verify (@ops) r (StepPost Inv Q) k ⟨⟩ a t') :
-        Command.Verify (@ops) r Q (.loop p k) ρ t
+    | loop {A D Γ Δ Θ Q ρ t} {p : Producer L A Γ} {c : Cover Γ Δ Θ} {k : Consumer L A (A :: D) Δ}
+        (Inv : Val V A → R → Type q) (entry : Inv (p.evalVal V ops (c.split ρ).1) t)
+        (step : ∀ a t', Inv a t' →
+          Consumer.Verify (@ops) r (StepPost Inv Q) k (c.split ρ).2 a t') :
+        Command.Verify (@ops) r Q (.loop p c k) ρ t
 end
 
 variable {ops : PureOp L V} {r : DepPoly.{_,_,w,z} ((Eff L V).runtime R E)}
@@ -121,9 +122,9 @@ mutual
       .join (fun _ _ => PUnit)
         (Command.Verify.any ops (D := _ :: D) (StepPost.any give) d (c.split ρ).1 t)
         (fun b s _ => Consumer.Verify.any ops give k (c.split ρ).2 b s)
-    | D, _, _, give, .loop _ k, _, _ =>
+    | D, _, _, give, .loop _ c k, ρ, _ =>
       .loop (fun _ _ => PUnit) ⟨⟩
-        (fun b s _ => Consumer.Verify.any ops (D := _ :: D) (StepPost.any give) k ⟨⟩ b s)
+        (fun b s _ => Consumer.Verify.any ops (D := _ :: D) (StepPost.any give) k (c.split ρ).2 b s)
 end
 
 /-- Admit all requests and require no information about any outcome.
@@ -239,13 +240,20 @@ end
 
 /-- Reuse the step invariant for two rounds. A stop or outer exit from
 the first copy bypasses the second with its original receipt. -/
-def Consumer.Verify.twice {body : Consumer L A (A :: D) []}
+def Consumer.Verify.twice {body : Consumer L A (A :: D) Γ}
     {Inv : Val V A → R → Type q}
-    (step : ∀ a t, Inv a t → Consumer.Verify ops r (D := A :: D) (StepPost Inv Q) body ⟨⟩ a t) :
-    ∀ a t, Inv a t → Consumer.Verify ops r (D := A :: D) (StepPost Inv Q) body.twice ⟨⟩ a t :=
+    (step : ∀ a t, Inv a t → Consumer.Verify ops r (D := A :: D) (StepPost Inv Q) body ρ a t) :
+    ∀ a t, Inv a t → Consumer.Verify ops r (D := A :: D) (StepPost Inv Q) body.twice ρ a t :=
   let g : Routed ops (Route.weaken A D) Q (StepPost Inv Q) :=
     ⟨fun _ => id, fun _ _ _ => id⟩
-  fun a s h => .muTilde (.join Inv (.cut ((step a s h).route (g.lift Inv))) step)
+  fun a s h => by
+    refine .muTilde (.join Inv (.cut ?_) ?_)
+    · dsimp only [Cover.split]
+      rw [Cover.splitDiag, Cover.splitAllRight]
+      exact (step a s h).route (g.lift Inv)
+    · dsimp only [Cover.split]
+      rw [Cover.splitDiag]
+      exact step
 
 end Unroll
 
@@ -312,8 +320,8 @@ mutual
       runJoin (k := k.eval (ElgotModel.rel m ops) (c.split ρ).2)
         (Mid := Mid) (fun a s z _ run => (next a s z).run ev run)
         path.1 (first.run ev path.2.1) out path.2.2
-    | .loop (k := k) Inv entry step =>
-      runLoop (k := k.eval (ElgotModel.rel m ops) ⟨⟩) (Inv := Inv)
+    | .loop (k := k) (c := c) Inv entry step =>
+      runLoop (k := k.eval (ElgotModel.rel m ops) (c.split ρ).2) (Inv := Inv)
         (fun a s z _ run => (step a s z).run ev run) path entry
   termination_by structural h
 end
@@ -507,7 +515,7 @@ mutual
         (Command.Verify.ofFreeDep ops d ha.1 (c.split ρ).1 t
           (splitTree.{max s e v,v,v,rr,err,w,z,q} f x t h))
         (fun a u p => Consumer.Verify.ofFreeDep ops k ha.2 (c.split ρ).2 a u p)
-    | _, _, _, .loop _ _, ha, _, _, _ => False.elim ha
+    | _, _, _, .loop _ _ _, ha, _, _, _ => False.elim ha
 end
 
 section
@@ -599,7 +607,7 @@ mutual
         path.1 _ out path.2.2).trans
         ((congrArg (finish.{max s e v,v,v,rr,err,w,z,q} (Q := Q) ev f) first).trans
           (finishSplitTree.{max s e v,v,v,rr,err,w,z,q} ev f x t h))
-    | _, _, _, .loop _ _, ha, _, _, _, _, _ => False.elim ha
+    | _, _, _, .loop _ _ _, ha, _, _, _, _, _ => False.elim ha
 end
 
 /-- Running the embedding recovers exactly the original dependent receipt. -/

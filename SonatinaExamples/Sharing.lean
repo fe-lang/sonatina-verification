@@ -1,6 +1,7 @@
 import Sonatina.Sequent.Rel
 import Sonatina.Core.Choice
 import Backend.Evm.Lower
+import Backend.Evm.Driver
 
 /-!
 # Reuse and tail sharing under one observer
@@ -135,7 +136,7 @@ private abbrev eight : Fin 32 := ⟨7, by decide⟩
 
 /-- Each supplied instruction sequence is verified over an arbitrary
 untouched stack suffix, calldata, storage and placement. -/
-def compilePure : Lower.Compiler (L := L) ops
+def compilePure : Lower.PureCompiler (L := L) ops
   | _, _, .h, _ =>
     let copy := fun {n : Nat} => Fragment.dup (h := n + 1) ⟨0, by decide⟩ (Nat.succ_pos _)
     some ⟨.before (.before copy copy)
@@ -160,43 +161,19 @@ def compilePure : Lower.Compiler (L := L) ops
 def lower (d : Term) :=
   Lower.compile (L := L) (ops := ops) compilePure byte d.val (d.val.straightOf noEff d.property)
 
-def emit (d : Term) : Option (List Opcode) :=
-  (lower d).bind fun p => assemble p.fragment
+def target : Driver.Target Term Nat where
+  Lowered d := Lower.Program (fun cd => run d (Lower.inputs cd))
+  lower := lower
+  fragment p := p.fragment
+  gas p := p.gas
 
-/-- Ranking retains the emitted code and its costs. The lowering witness
-is erased, so the intermediate fragment can be released after assembly. -/
-structure Artifact where
-  source : Term
-  code : List Opcode
-  bytes : Nat
-  peak : Nat
-  worst : Nat
-  valid : ∃ p, lower source = some p ∧ assemble p.fragment = some code ∧
-    p.fragment.byteSize = bytes ∧ p.fragment.maxStack = peak ∧ p.gas = worst
+abbrev Artifact := Driver.Artifact target
+abbrev emit := target.emit
+abbrev prepare := target.prepare
 
-export Artifact (bytes peak worst)
-
-/-- Lower and assemble once. Either failure excludes the term before costing. -/
-def prepare (d : Term) : Option {a : Artifact // a.source = d} :=
-  match h : lower d with
-  | none => none
-  | some p =>
-    match e : assemble p.fragment with
-    | none => none
-    | some code =>
-      some ⟨⟨d, code, p.fragment.byteSize, p.fragment.maxStack, p.gas,
-        ⟨p, h, e, rfl, rfl, rfl⟩⟩, rfl⟩
-
-theorem ready (a : Artifact) : emit a.source = some a.code := by
-  obtain ⟨p, h, e, _⟩ := a.valid
-  unfold emit
-  rw [h]
-  exact e
-
-/-- The size used in ranking is the actual length of the encoding. -/
-theorem encodedBytes (a : Artifact) : (encode a.code).length = bytes a := by
-  obtain ⟨p, _, e, size, _⟩ := a.valid
-  exact (assemble_length (f := p.fragment) e).trans size
+abbrev bytes (a : Artifact) := a.bytes
+abbrev peak (a : Artifact) := a.peak
+abbrev worst (a : Artifact) := a.gas
 
 private def prepared := (prepare unshared).get (by decide +kernel)
 
@@ -206,15 +183,8 @@ theorem baselineSource : baseline.source = unshared := by
   unfold baseline
   exact prepared.property
 
-abbrev Eligible := Candidate (tests.pull Artifact.source) baseline
-
-/-- Lowering feasibility and semantic equivalence are separate obligations. -/
-def admit {base : Artifact} {d : Term} (h : base.source = d) (c : Candidate tests d) :
-    Option (Candidate (tests.pull Artifact.source) base) := do
-  let a ← prepare c.term
-  return ⟨a.val, fun t =>
-    (congrArg (tests.observe t) h).trans ((c.correct t).trans
-      (congrArg (tests.observe t) a.property.symm))⟩
+abbrev Eligible := Driver.Eligible tests baseline
+abbrev admit {base : Artifact} {d : Term} (h : base.source = d) := target.admit tests h
 
 /-- Every cost policy sees the same assembled alternatives and source. -/
 def feasible : List Eligible := alternatives.filterMap (admit baselineSource)
@@ -225,14 +195,11 @@ def compile (cost : Artifact → Nat) : List Opcode := (select cost).winner.term
 
 theorem emitsSelected (cost : Artifact → Nat) :
     emit (select cost).winner.term.source = some (compile cost) :=
-  ready (select cost).winner.term
+  (select cost).winner.term.ready
 
 theorem failedUnselectable (cost : Artifact → Nat) (d : Term) (h : emit d = none) :
-    (select cost).winner.term.source ≠ d := by
-  intro bad
-  have ok := emitsSelected cost
-  rw [bad, h] at ok
-  cases ok
+    (select cost).winner.term.source ≠ d :=
+  Driver.failedUnselectable feasible cost d h
 
 theorem sourceCorrect (c : Eligible) : Contextual.Equivalent tests unshared c.term.source :=
   fun ρ => (congrArg (tests.observe ρ) baselineSource.symm).trans (c.correct ρ)
@@ -251,6 +218,7 @@ theorem runCandidate (c : Eligible) (cd : CallData) (st : Nat → Nat) :
   obtain ⟨p, _, e, _, _, gas⟩ := c.term.valid
   have same : run unshared (Lower.inputs cd) = run c.term.source (Lower.inputs cd) :=
     sourceCorrect c (Lower.inputs cd)
+  unfold worst
   rw [same, ← gas]
   exact p.sound e cd st
 

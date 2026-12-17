@@ -1,0 +1,111 @@
+import Backend.Evm.Lower.Layout
+
+set_option autoImplicit false
+set_option genInjectivity false
+
+universe u p e r err b q
+
+namespace Sonatina.Typed.Lower
+open Prelude Sonatina.Binding Sonatina.Sequent
+
+universe w z
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+
+structure Runtime (L : Sig) (R : Type r) (E : Type err) where
+  machine : Container.Machine (Eff L V) R E
+  spec : Container.DepPoly.{_,_,w,z} ((Eff L V).runtime R E)
+  ev : Container.Evidence spec machine
+  Refines : R → CallData → World → Prop
+  Change : R → R → World → World → Prop
+  Reverts : E → Bytes → Prop
+  Allowed : R → Access → Prop
+  allowedMono : ∀ {s t a b}, Change s t a b → ∀ q, Allowed t q → Allowed s q
+  refl : ∀ {s st}, Change s s st st
+  trans : ∀ {s t u a b c}, Change s t a b → Change t u b c → Change s u a c
+
+variable {R : Type r} {E : Type err} {rt : Runtime L R E}
+
+structure Framing (rt : Runtime L R E) [PRSA R] (Bad : E → Type b) where
+  revertsSafe : ∀ e data, rt.Reverts e data → Bad e → False
+  locality : rt.machine.Local Bad
+  restrict : ∀ {s f t cd st}, PRSA.Sep s f t → rt.Refines t cd st → rt.Refines s cd st
+  rejoin : ∀ {s s' f t t' cd st st'}, PRSA.Sep s f t → PRSA.Sep s' f t' →
+    rt.Refines t cd st → rt.Refines s' cd st' → rt.Change s s' st st' → rt.Refines t' cd st'
+
+structure PureCode (ops : PureOp L V) (op : L.Pure A B) (h : Nat) where
+  code : Closed (h + width A) (h + width B)
+  gas : Nat
+  sound : ∀ (cd : CallData) (x : Val V A) (s : List Nat), s.length = h →
+    Runs code cd (enc A x ++ s) (enc B (ops op x) ++ s) gas
+
+abbrev PureCompiler (ops : PureOp L V) :=
+  {A B : Ty L.Base} → (op : L.Pure A B) → (h : Nat) → Option (PureCode ops op h)
+
+/-- A request can use both the environment and its particular source admission. -/
+def Returns (rt : Runtime L R E) (op : L.Eff A B) (h : Nat)
+    (code : Closed (h + width A) (h + width B)) (gas : Option Nat) : Prop :=
+  ∀ (cd : CallData) (x : Val V A) {sent y sent' w},
+    rt.spec.Pre (⟨op,x⟩,sent) →
+    rt.machine (⟨op,x⟩,sent) = .inr (y,sent') → rt.Refines sent cd w →
+    ∃ w', rt.Refines sent' cd w' ∧ rt.Change sent sent' w w' ∧
+      ∀ (s : List Nat), s.length = h →
+        RunsWith code cd (rt.Allowed sent) (enc A x ++ s) w (enc B y ++ s) w' gas
+
+inductive Reply (rt : Runtime L R E) (h : Nat) :
+    {A B : Ty L.Base} → L.Eff A B → Type (max u e) where
+  | returning {A B} {op : L.Eff A B}
+      (code : Closed (h + width A) (h + width B)) (gas : Option Nat)
+      (sound : Returns rt op h code gas)
+      (never : ∀ x sent e data, rt.machine (⟨op,x⟩,sent) = .inl e → rt.Reverts e data → False) :
+      Reply rt h op
+  | abort {A} {op : L.Eff A .zero} (body : Fragment (h + width A) none ⟨[],[]⟩)
+      (gas : Option Nat)
+      (sound : ∀ cd x {sent e data w}, rt.spec.Pre (⟨op,x⟩,sent) →
+        rt.machine (⟨op,x⟩,sent) = .inl e → rt.Reverts e data → rt.Refines sent cd w →
+        ∀ (s : List Nat), s.length = h → ∀ {code pc stop}, Placed body code pc stop ⟨⟩ →
+          ∃ g, Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent)
+            ⟨pc, enc A x ++ s, w⟩ g (.reverted data)) :
+      Reply rt h op
+
+def Reply.emptyRevert {h : Nat} {op : L.Eff A .zero}
+    (empty : ∀ e data, rt.Reverts e data → data = []) : Reply rt h op :=
+  .abort revertCode (some 4) (by
+    intro cd x sent e data w _ _ clean _ _ hs code pc stop p
+    cases empty _ _ clean
+    exact ⟨4,Nat.le_refl _,runRevert p (pushed (encLength _ x) hs) cd _⟩)
+
+structure EffectCode (rt : Runtime L R E) (op : L.Eff A B) (h : Nat) where
+  reply : Reply rt h op
+
+abbrev EffectCompiler (rt : Runtime L R E) :=
+  {A B : Ty L.Base} → (op : L.Eff A B) → (h : Nat) → Option (EffectCode rt op h)
+
+structure Input {S : Type u} (Γ : Ctx S) where
+  read : CallData → Env V Γ
+  code : Closed 0 (ctxWidth Γ)
+  gas : Nat
+  sound : ∀ cd, Runs code cd [] (stack (read cd)) gas
+
+/-- Closed commands need no loader. -/
+def Input.empty {S : Type u} : Input ([] : Ctx S) :=
+  ⟨fun _ => ⟨⟩, .skip, 0, by
+    intro _ _ _ _ _ p
+    cases p.skip
+    exact .refl _⟩
+
+/-- The external continuation chooses an ABI independently of internal jumps. -/
+structure ReturnCode {S : Type u} (A : Ty S) where
+  encode : Val V A → Bytes
+  code : Fragment (width A) none ⟨[],[]⟩
+  gas : Nat
+  sound : ∀ {prog pc stop}, Placed code prog pc stop ⟨⟩ →
+    ∀ cd w x, ∃ g, g ≤ gas ∧ Machine.EndsIn cd prog (fun _ => False)
+      ⟨pc,enc A x,w⟩ g (.returned (encode x) w.storage w.logs)
+
+def ReturnCode.word {S : Type u} {a : S} : ReturnCode (.base a) :=
+  ⟨beBytes 32,returnWord,13,fun p cd w x => runReturn p cd w x⟩
+
+def ReturnCode.unit {S : Type u} : ReturnCode (.one : Ty S) :=
+  ⟨fun _ => [],.stop,0,fun p cd w _ => ⟨0, Nat.le_refl _, runStop p cd w⟩⟩
+
+end Sonatina.Typed.Lower

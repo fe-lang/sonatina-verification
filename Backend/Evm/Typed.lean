@@ -714,6 +714,23 @@ theorem assemble_jumpi (h : assemble f = some code) (cd : CallData) (m : Machine
 
 /-! ## Placement inside a running program -/
 
+/-- A single ordinary instruction with the given peak, at every base address. -/
+def Single (x : Fragment pre post ⟨[], []⟩) (o : Opcode) (peak : Nat) : Prop :=
+  layout x = fun _ => plain peak o
+
+theorem Single.plain (op : PlainOp) :
+    Single (.plain (h := h) op) (.plain op) (h + Nat.max op.pops op.pushes) := rfl
+
+theorem Single.stop : Single (.stop (h := h)) .stop h := rfl
+
+theorem Single.keccak256 : Single (.keccak256 (h := h)) .keccak256 (h + 2) := rfl
+
+theorem Single.log (n : Fin 5) : Single (.log (h := h) n) (.log n) (h + n.val + 2) := rfl
+
+theorem Single.sload : Single (.sload (h := h)) .sload (h + 1) := rfl
+
+theorem Single.sstore : Single (.sstore (h := h)) .sstore (h + 2) := rfl
+
 variable {pc stop a : Nat} {w : Fin 32}
 
 /-- A fragment occupies the half-open range of opcode indices `[pc, stop)`
@@ -774,21 +791,6 @@ private theorem Placed.localCode {x : Fragment pre post K} {i : Addresses K.imp}
 /-- Empty code preserves its position in every layout. -/
 theorem Placed.skip (p : Placed (.skip (h := h)) code pc stop ⟨⟩) : pc = stop :=
   (p.localCode [] (fun _ => rfl)).2.symm
-
-/-- A single ordinary instruction with the given peak, at every base address. -/
-def Single (x : Fragment pre post ⟨[], []⟩) (o : Opcode) (peak : Nat) : Prop :=
-  layout x = fun _ => plain peak o
-
-theorem Single.plain (op : PlainOp) :
-    Single (.plain (h := h) op) (.plain op) (h + Nat.max op.pops op.pushes) := rfl
-
-theorem Single.keccak256 : Single (.keccak256 (h := h)) .keccak256 (h + 2) := rfl
-
-theorem Single.log (n : Fin 5) : Single (.log (h := h) n) (.log n) (h + n.val + 2) := rfl
-
-theorem Single.sload : Single (.sload (h := h)) .sload (h + 1) := rfl
-
-theorem Single.sstore : Single (.sstore (h := h)) .sstore (h + 2) := rfl
 
 theorem Placed.op {x : Fragment pre post ⟨[], []⟩} {o : Opcode} {peak : Nat}
     (p : Placed x code pc stop ⟨⟩) (h : Single x o peak) :
