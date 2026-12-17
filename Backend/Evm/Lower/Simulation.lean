@@ -83,7 +83,7 @@ structure Implements (rt : Runtime L R E) (ex : Exits h D) (F : List Nat) (x : B
   trap : ∀ {cd st e}, f sent (.inl e) → watch e → rt.Refines sent cd st →
     ∀ {a code pc stop}, Placed x.body code pc stop (project x.live a) →
       Hits code x.live a → (x.falls ≠ none → (a 0).2 = stop) →
-      AtStore cd code (rt.Allowed sent) ⟨pc,s,st⟩
+      AtForbidden cd code (rt.Allowed sent) ⟨pc,s,st⟩
 
 theorem Implements.pure {x : Block n} {z : ExitVal V D}
     (ok : ∀ cd a st allowed, x.Valid cd allowed s a (ex.exit F a z) st st) :
@@ -107,7 +107,7 @@ theorem Implements.prepend {x : Block n} {f : Relational.Comp R E (ExitVal V D)}
       (ok.progress timeout ref last hits adj)
   · intro cd st e path mark ref a code pc stop p hits adj
     obtain ⟨_,first,last⟩ := p.before
-    exact AtStore.before ((run cd st first).mono (fun _ no => no.elim))
+    exact AtForbidden.before ((run cd st first).mono (fun _ no => no.elim))
       (ok.trap path mark ref last hits adj)
 
 /-- Code with an erased proof at its enclosing exits. -/

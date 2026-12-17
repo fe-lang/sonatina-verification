@@ -1,3 +1,4 @@
+import SteleBridge.Keys
 import SteleBridge.ElabRange
 import SteleBridge.ElabAffine
 
@@ -64,8 +65,18 @@ private theorem rangeOther {w : Context} {x : Expr} (ih : Sound w x)
   cases x with
   | binary => exact (other _ _ _ rfl).elim
   | intLit => exact ih ok true (fun _ => ok)
-  | var | storage | env | inRange => exact ih ok true (fun _ => rfl)
+  | var | storage | mapped | env | inRange => exact ih ok true (fun _ => rfl)
   | boolLit | unary => exact ih ok false (by nofun)
+
+private theorem keysBelow (w : Context) (xs : Keys) (N : Nat)
+    (ih : ∀ e : Expr, sizeOf e < N → Sound w e)
+    (sm : sizeOf xs < N) (ok : Admission.checkedKeys xs = true) : KeySound w xs := by
+  cases xs with
+  | nil => trivial
+  | cons a rest =>
+    obtain ⟨h,t⟩ := Bool.and_eq_true_iff.mp ok
+    simp at sm
+    exact ⟨ih a (by omega) h false (by nofun),keysBelow w rest N ih (by omega) t⟩
 
 private theorem structural (w : Context) (a : Expr) : Sound w a := by
   induction a using WellFounded.induction (measure (sizeOf (α := Expr))).wf with
@@ -73,9 +84,10 @@ private theorem structural (w : Context) (a : Expr) : Sound w a := by
     change ∀ x, sizeOf x < sizeOf a → Sound w x at ih
     intro ok mode leaf
     cases a with
-    | intLit => exact leafSim _ _ _ ok (.inl ok) (by intro _ _ h; cases h)
-    | boolLit b => exact leafSim _ _ _ ok (.inr ⟨b,rfl⟩) (by intro _ _ h; cases h)
-    | var | env | storage => exact leafSim _ _ _ ok (.inl rfl) (by intro _ _ h; cases h)
+    | intLit => exact leafSim _ _ _ ok (.inl ok) (by intro _ _ h; cases h) (by intro _ _ h; cases h)
+    | boolLit b => exact leafSim _ _ _ ok (.inr ⟨b,rfl⟩) (by intro _ _ h; cases h) (by intro _ _ h; cases h)
+    | var | env | storage => exact leafSim _ _ _ ok (.inl rfl) (by intro _ _ h; cases h) (by intro _ _ h; cases h)
+    | mapped n xs => exact mapRead w n (keysBelow w xs _ ih (by simp) ok) mode
     | unary op x =>
       cases op
       exact unarySim (ih x (by simp) ok false (by nofun))
@@ -96,6 +108,12 @@ private theorem structural (w : Context) (a : Expr) : Sound w a := by
         · obtain ⟨_,_,_,rfl⟩ := binary
           exact rangeBinary ih ok valid
         · exact rangeOther (ih x (by simp)) ok (fun o a b h => binary ⟨o,a,b,h⟩)
+
+theorem keySim (w : Context) (xs : Keys) (ok : Admission.checkedKeys xs = true) : KeySound w xs :=
+  keysBelow w xs (sizeOf xs + 1) (fun e _ => structural w e) (Nat.lt_succ_self _) ok
+
+theorem exprSourceSim (w : Context) {a : Expr} (ok : Admission.checked a = true) :
+    Sim w (expr w.slots a false) (source a) := structural w a ok false (by nofun)
 
 theorem exprSim (w : Context) {e : Stele.Expr} {a : Expr} (ing : Ingest.expr e = .ok a)
     (ok : Admission.checked a = true) : Sim w (expr w.slots a false) e := by

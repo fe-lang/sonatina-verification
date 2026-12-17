@@ -43,19 +43,19 @@ def shared (T : Table) : Runtime Lc State Unit where
   machine := Table.machine T
   spec := Table.spec T
   ev := Table.evidence T
-  Refines := rt.Refines
-  Change := rt.Change
-  Reverts := rt.Reverts
-  Allowed := rt.Allowed
-  allowedMono := rt.allowedMono
-  refl := rt.refl
-  trans := rt.trans
+  Refines := closedRt.Refines
+  Change := closedRt.Change
+  Reverts := closedRt.Reverts
+  Allowed := closedRt.Allowed
+  allowedMono := closedRt.allowedMono
+  refl := closedRt.refl
+  trans := closedRt.trans
 
 private theorem updated {cd : CallData} {s t : State} {w dst : World}
-    (ref : refines t cd dst) (ch : change s t w dst) :
+    (ref : refines t cd dst) (ch : change true s t w dst) :
     dst = {w with storage := t.store} := by
-  obtain ⟨_,_,m,a,l⟩ := ch
-  rw [ref.2]
+  obtain ⟨m,a,l⟩ := ch.2.2.2.2.2 rfl
+  rw [ref.2.1]
   cases dst
   cases w
   dsimp only at *
@@ -68,18 +68,19 @@ def widthPC : Fin 32 := ⟨1,by decide⟩
 The world relation below separately accounts for the new storage. -/
 def Stable (T : Table) : Prop :=
   ∀ x s y t, T.post () x s (.inr (y,t)) →
-    t.fields = s.fields ∧ s.reads = t.reads ∧ s.writes = t.writes
+    t.fields = s.fields ∧ s.reads = t.reads ∧ s.writes = t.writes ∧ s.logs = t.logs ∧ t.hash = s.hash
 
 private def invoke (T : Table) (stable : Stable T) (n : Nat)
-    (body : Calls.Routine (Calls.runtime rt T) (.call ()) n) :
+    (body : Calls.Routine (Calls.runtime closedRt T) (.call ()) n) :
     EffectCode (shared T) (.inr (.call ())) n :=
   ⟨.fallible (body.closed widthPC) none (by
     intro cd x s y t w pre eq ref
-    have ev := (Calls.runtime rt T).ev (⟨.call (),x⟩,s) ⟨⟩
-    change (Calls.runtime rt T).machine (⟨.call (),x⟩,s) = .inr (y,t) at eq
+    have ev := (Calls.runtime closedRt T).ev (⟨.call (),x⟩,s) ⟨⟩
+    change (Calls.runtime closedRt T).machine (⟨.call (),x⟩,s) = .inr (y,t) at eq
     rw [eq] at ev
-    obtain ⟨fields,reads,writes⟩ := stable _ _ _ _ ev
-    refine ⟨{w with storage := t.store},⟨fields.trans ref.1,rfl⟩,⟨reads,writes,rfl,rfl,rfl⟩,?_⟩
+    obtain ⟨fields,reads,writes,logs,hash⟩ := stable _ _ _ _ ev
+    refine ⟨{w with storage := t.store},⟨fields.trans ref.1,rfl,hash.trans ref.2.2⟩,
+      changeStore reads writes logs rfl rfl rfl,?_⟩
     · intro suffix hn code pc stop placed
       obtain ⟨dst,⟨valid,ch⟩,done⟩ := body.runClosed (data := []) placed hn eq ref True.intro
       rw [updated valid ch] at done
@@ -91,10 +92,10 @@ private def invoke (T : Table) (stable : Stable T) (n : Nat)
       exact done)⟩
 
 def sharedEffects (T : Table) (stable : Stable T) : EffectCompiler (shared T)
-  | _, _, .inl op, h => (effects op h).map fun p =>
+  | _, _, .inl op, h => (basicEffects true op h).map fun p =>
     ⟨Reply.inject (P₁ := L.Pure) (shared T) Sum.inl p.reply⟩
   | _, _, .inr (.call ()), h =>
-    (Calls.compile rt T pureCode effects widthPC () h).toOption.map (invoke T stable h)
+    (Calls.compile closedRt T pureCode (basicEffects true) widthPC () h).toOption.map (invoke T stable h)
 
 def sharedPure : PureCompiler (L := Lc) callOps :=
   fun op h => (pureCode op h).map fun p => ⟨p.code,p.gas,p.sound⟩

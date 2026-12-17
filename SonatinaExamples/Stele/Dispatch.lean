@@ -96,7 +96,7 @@ def verify (s : State) (grant : sel s = gId → s.writes 0 = true) :
       rw [h]; rfl
     · intro y t post
       have h : invokeF (s.fields.calldataload 4) s = .inr (y,t) := post.down
-      have wr : s.writes = t.writes := (stable _ _ _ _ post).2.2
+      have wr : s.writes = t.writes := (stable _ _ _ _ post).2.2.1
       rw [h,resume]
       refine .muTilde (.cut (branch (P := sel s = fId)
         (fun hf => .drop (.cut (.covar ⟨if_pos hf⟩))) (fun nf => .drop ?_)))

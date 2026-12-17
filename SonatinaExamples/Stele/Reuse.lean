@@ -64,7 +64,7 @@ theorem stable : Stable table := by
   unfold invokeF at h
   split at h
   · split at h
-    · cases h; exact ⟨rfl,rfl,rfl⟩
+    · cases h; exact ⟨rfl,rfl,rfl,rfl,rfl⟩
     · cases h
   · cases h
 

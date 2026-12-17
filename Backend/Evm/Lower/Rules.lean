@@ -141,7 +141,7 @@ def choice (path : Trail) {l : Consumer L A D Γ} {r : Consumer L B D Δ} (w : F
           dsimp only [enc,Sum.elim,List.cons_append]
           rw [cat]
           obtain ⟨_,_,_,_,_,test,arm,_⟩ := Block.paths placed
-          exact AtStore.before (test.runJumpiZero lenS cd st)
+          exact AtForbidden.before (test.runJumpiZero lenS cd st)
             (sim.trap path markStop ref arm (u.hits hits).1
               (by rw [eq]; intro h; exact False.elim (h rfl)))
       | inr sub =>
@@ -173,7 +173,7 @@ def choice (path : Trail) {l : Consumer L A D Γ} {r : Consumer L B D Δ} (w : F
           dsimp only [enc,Sum.elim,List.cons_append]
           rw [cat]
           obtain ⟨_,_,_,hit,mark,test,_,arm⟩ := Block.paths placed
-          exact AtStore.before ((test.runJumpiNonzero lenS hit (x := 1) (by decide) cd st).trans
+          exact AtForbidden.before ((test.runJumpiNonzero lenS hit (x := 1) (by decide) cd st).trans
             (runDest mark (lenS.symm ▸ arm.entry) cd st))
             (sim.trap path markStop ref arm (u.hits hits).2 adj)⟩
   else .error ⟨path.reverse, .exitHeightMismatch⟩

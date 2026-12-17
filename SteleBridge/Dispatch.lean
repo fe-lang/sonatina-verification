@@ -52,11 +52,11 @@ private theorem tablePick (I : Ethereum.ExecutionEnv) (ts : List TransitionDecl)
         rw [if_neg (fun h => Bool.false_ne_true (miss.symm.trans (m.mpr h)))]
         exact tail
 
-theorem Layout.dispatch {layout : Layout} {c : ContractDecl} (agree : layout.Agrees c)
+theorem Layout.dispatch {layout : Layout} {c : ContractDecl} {cfg : Stele.Config} (agree : layout.Agrees cfg c)
     (bounds : ∀ i ∈ layout.selectors, i < 2^32) (I : Ethereum.ExecutionEnv) :
     selectorDispatchMsg c I.calldata =
       pick (frameData I) c.transitions layout.selectors := by
-  rw [← tablePick I _ _ bounds agree]
+  rw [← tablePick I _ _ bounds agree.1]
   unfold selectorDispatchMsg
   dsimp only
   unfold table

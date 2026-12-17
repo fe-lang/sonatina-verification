@@ -12,6 +12,29 @@ open Frontend.Stele Frontend.Stele.Internal Builder
 
 variable {Γ D Δ : Internal.Ctx}
 
+theorem mappingSlot_ok {slots : Slots} {name : String} {v : StorageDecl}
+    (h : mappingSlot slots name = .ok v) : slot slots name = .ok v := by
+  unfold mappingSlot at h
+  cases eq : slot slots name <;> rw [eq] at h
+  · cases h
+  next a =>
+    cases ka : a.keys <;> simp only [Bind.bind, Except.bind, ka] at h <;> cases h
+    rfl
+
+theorem scalarSlot_ok {slots : Slots} {name : String} {v : StorageDecl}
+    (h : scalarSlot slots name = .ok v) : slot slots name = .ok v ∧ v.keys = [] := by
+  unfold scalarSlot at h
+  cases eq : slot slots name <;> rw [eq] at h
+  · cases h
+  next a =>
+    cases ka : a.keys with
+    | nil =>
+      simp only [Bind.bind, Except.bind, ka] at h
+      cases h; exact ⟨rfl,ka⟩
+    | cons =>
+      simp only [Bind.bind, Except.bind, ka] at h
+      cases h
+
 def Outcome (w : Context) (k : Next Γ D) (ρ : Env V Γ) (r : Stele.EvalResult Stele.Value)
     (fuel : Nat) (out : Relational.Out State (Stop w.p) (ExitVal V D)) : Prop :=
   (r = .revert ∧ out = .inl (revert w.p)) ∨

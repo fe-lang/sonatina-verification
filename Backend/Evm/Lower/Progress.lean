@@ -53,22 +53,22 @@ theorem Spends.mono (run : Spends cd code allowed m k)
   obtain ⟨a,x,le,path⟩ := run
   exact ⟨a,x,le,path.mono incl⟩
 
-/-- A static frame stops at the store opcode, before the write itself.
+/-- A static frame stops before the first store or event instruction.
 In particular the prefix is confined to the preceding access policy. -/
-def AtStore (cd : CallData) (code : List Opcode) (allowed : Access → Prop)
+def AtForbidden (cd : CallData) (code : List Opcode) (allowed : Access → Prop)
     (m : Machine) : Prop :=
-  ∃ g t y key, Machine.ReachesIn cd code allowed m g t ∧ t.step cd code = some (.next y) ∧
-    t.access code = some (.sstore key)
+  ∃ g t y, Machine.ReachesIn cd code allowed m g t ∧ t.step cd code = some (.next y) ∧
+    ((∃ key, t.access code = some (.sstore key)) ∨ t.access code = some .log)
 
-theorem AtStore.before (run : Machine.ReachesIn cd code allowed m g t)
-    (last : AtStore cd code allowed t) : AtStore cd code allowed m := by
-  obtain ⟨a,x,y,key,path,hit⟩ := last
-  exact ⟨g+a,x,y,key,run.trans path,hit⟩
+theorem AtForbidden.before (run : Machine.ReachesIn cd code allowed m g t)
+    (last : AtForbidden cd code allowed t) : AtForbidden cd code allowed m := by
+  obtain ⟨a,x,y,path,hit⟩ := last
+  exact ⟨g+a,x,y,run.trans path,hit⟩
 
-theorem AtStore.mono (run : AtStore cd code allowed m)
-    (incl : ∀ a, allowed a → more a) : AtStore cd code more m := by
-  obtain ⟨a,x,y,key,path,hit⟩ := run
-  exact ⟨a,x,y,key,path.mono incl,hit⟩
+theorem AtForbidden.mono (run : AtForbidden cd code allowed m)
+    (incl : ∀ a, allowed a → more a) : AtForbidden cd code more m := by
+  obtain ⟨a,x,y,path,hit⟩ := run
+  exact ⟨a,x,y,path.mono incl,hit⟩
 
 theorem timeout_mono {X : Type} {f : Fuel.Run R E X} {s : R}
     (le : i ≤ j) (timeout : f s (k + j) = none) : f s (k + i) = none := by

@@ -4,16 +4,24 @@ The [core design brief](CHARTER.md#core-design-brief) and [formation rules](docs
 
 ## Planned compiler milestones
 
-- **0.0.x** develops the IR and its implementation together. Each iteration should leave a reusable compiler operation, a statement of its laws and a client that can expose a wrong result. Use [verified rewrites](#1-compose-verified-ir-terms) to exercise the calculus. Use the requirements of future [frontend and backend clients](ARCHITECTURE.md#frontend-and-backend-interfaces) to test the design before stabilizing those APIs.
-- **0.1.0** closes [automatic scalar runtime certification](#automatic-runtime-certificates-m6-7c) against EquiVM and Cancun EVMLean. The [three pinned runtimes](#pinned-runtime-refinement-m6-7b) also have functional and sufficient-gas proofs.
+- **0.0.x** closes with [automatic scalar runtime certification](#automatic-runtime-certificates-m6-7c) against EquiVM and Cancun EVMLean. The [three pinned runtimes](#pinned-runtime-refinement-m6-7b) also have functional and sufficient-gas proofs.
+- **0.1.0** requires full real-world Stele and EVM parity across M7-1 through M7-4. The release includes deployment, calls and dynamic memory.
 
 ### After the scalar runtime
 
-**0.1.x — Monotone memory arena.** Extend store typings by `Σ′ ⊇ Σ`, weaken existing handles under extension and record allocation and access obligations in [`DepPoly`](Prelude/Container/Section.lean) with PRSA framing. Combine [Rouvoet, *Correct by Construction Language Implementations*, TU Delft, 2021, §§3.3–3.5](CITATIONS.md#sources-for-the-proposal) with [Aberlé, *Compositional Program Verification with Polynomial Functors in Dependent Type Theory*, 2026, §§5.1 and 6.2](CITATIONS.md#sources-for-the-proposal). On EVM, move [compiler spills](docs/architecture/verification.md#where-do-live-values-go-beyond-dup16) above the free-pointer word at `0x40` and bump-allocate in `[spillEnd, freePtr)`. The first clients are Stele `newBytes`, `newArray`, `structLit` and `arrayLit`, followed by Fe structs and arrays, callee spill-frame relocation and indirect `sret` results wider than 16 words.
+**M7-1 — ERC20 runtime.** [Certify all six transitions](#erc20-runtime-and-compiler-comparison-m7-1) with nested mappings, guarded subtraction and static event checks. Measure runtime size, peak stack and gas against unoptimized solc.
 
-**Before 0.2.0 — Fe regions and scheduling.** Model shared reads and exclusive writes with a fractional PRSA (`Read * Read = Read`, `Read * Own = PEmpty`, `Own * Own = PEmpty`) and prove split and rejoin across stages. Use [`Machine.Local`](Prelude/Container/Frame.lean) to prove both serializations of independent `Parallel` regions agree. Use dynamic programming to rank a Pareto `Menu` by boundary state `best[i,q]` under [`Tests.pull`](Sonatina/Core/Contextual.lean), distinguishing an unavailable implementation from an illegal transition. Separate the obligations checked by IR separation, proved by library theorems and enforced by runtime guards. Test four-lane, two-layer fusion and nested `canon`/`mont` choices.
+**M7-2 — Deployment.** Add bitwise operations, shifts, signed arithmetic and `EXP`, constructor and initcode support with `CODECOPY`, immutables and transient storage (`TLOAD` and `TSTORE`). Enforce EIP-170’s 24,576-byte runtime limit (P3-10). Check CtorTruth, CtorStore and TinyImmutable and prove ERC20 `contractRefinement` including deployment.
 
-**0.2.0 — Fe and inter-procedural optimization.** Use Fe as the second client to stabilize [the frontend interface](ARCHITECTURE.md#how-do-named-locals-become-sequents). Compare inlining with shared calls at a [`Discover.Site`](Sonatina/Analysis/Discover.lean). Add general recursion only when a frontend needs it, using Elgot iteration and linear arenas based on Rouvoet’s `Market R` (§4.6, pp. 87–89).
+**M7-3 — External calls.** Check Caller through `CALL`, `STATICCALL` and `DELEGATECALL` against the oracle’s message-call function `Θ`.
+
+**M7-4 — Monotone memory arena and dynamic ABI.** Extend store typings by `Σ′ ⊇ Σ`, weaken existing handles under extension and record allocation and access obligations in [`DepPoly`](Prelude/Container/Section.lean) with PRSA framing. Combine [Rouvoet, *Correct by Construction Language Implementations*, TU Delft, 2021, §§3.3–3.5](CITATIONS.md#sources-for-the-proposal) with [Aberlé, *Compositional Program Verification with Polynomial Functors in Dependent Type Theory*, 2026, §§5.1 and 6.2](CITATIONS.md#sources-for-the-proposal). On EVM, move [compiler spills](docs/architecture/verification.md#where-do-live-values-go-beyond-dup16) above the free-pointer word at `0x40` and bump-allocate in `[spillEnd, freePtr)`. The first clients are Stele `newBytes`, `newArray`, `structLit` and `arrayLit`, followed by Fe structs and arrays, callee spill-frame relocation and indirect `sret` results wider than 16 words.
+
+Test StringStoreLite, Ballot and SimpleAuction to close P3-08 and the 0.1.0 release.
+
+**0.1.x — Fe regions and PRSA scheduling foundations.** Model shared reads and exclusive writes with a fractional PRSA (`Read * Read = Read`, `Read * Own = PEmpty`, `Own * Own = PEmpty`) and prove split and rejoin across stages. Use [`Machine.Local`](Prelude/Container/Frame.lean) to prove both serializations of independent `Parallel` regions agree. Use dynamic programming to rank a Pareto `Menu` by boundary state `best[i,q]` under [`Tests.pull`](Sonatina/Core/Contextual.lean), distinguishing an unavailable implementation from an illegal transition. Separate the obligations checked by IR separation, proved by library theorems and enforced by runtime guards. Test four-lane, two-layer fusion and nested `canon`/`mont` choices.
+
+**0.2.0 — Fe frontend, production code generation and benchmarking.** Build a verified peephole pass (P3-09), a competitive EVM stack scheduler and scalable wide-switch and representation selection (P2-17 and P2-18). Automate head-to-head compilation time, bytes and gas comparisons with `solc --optimize` and Sonatina v1. Use Fe as the second client to stabilize [the frontend interface](ARCHITECTURE.md#how-do-named-locals-become-sequents). Compare inlining with shared calls at a [`Discover.Site`](Sonatina/Analysis/Discover.lean). Add general recursion only when a frontend needs it, using Elgot iteration and linear arenas based on Rouvoet’s `Market R` (§4.6, pp. 87–89).
 
 ### Milestone VI, Track A — Shared runway (M6-1)
 
@@ -98,7 +106,7 @@ The [runtime sweep](SonatinaExamples/Checks/Stele.lean) measures local machine g
 
 ### Automatic runtime certificates (M6-7c)
 
-[`SteleBridge.compile_refines`](SteleBridge/Compiler.lean) certifies every successful [scalar compilation](SteleBridge/Admission.lean) given selector agreement. Full-word storage requires an existing owner. [`compile_refines_stateless`](SteleBridge/Compiler.lean) removes this requirement for empty storage declarations. Both cover dynamic and static frames, including checked arithmetic failures and nontermination. The [proof boundary](docs/architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) specifies the accepted syntax and gas observations.
+[`SteleBridge.compile_refines`](SteleBridge/Compiler.lean) certifies every successful [scalar compilation](SteleBridge/Admission.lean) given [selector and layout agreement](SteleBridge/Admission.lean). Full-word storage requires an existing owner. [`compile_refines_stateless`](SteleBridge/Compiler.lean) removes this requirement for empty storage declarations. Both cover dynamic and static frames, including checked arithmetic failures and nontermination. The [proof boundary](docs/architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) specifies the accepted syntax and gas observations.
 
 | Compiled certificate | Bytes | Peak stack words | Behavior exercised |
 |---|---:|---:|---|
@@ -107,7 +115,30 @@ The [runtime sweep](SonatinaExamples/Checks/Stele.lean) measures local machine g
 | [`Auto.counter`](SteleBridge/Auto.lean) | 505 | 5 | Vault deposit, branching loop and getter over two independent slots |
 | [`Auto.spin`](SteleBridge/Auto.lean) | 98 | 3 | A selected infinite loop exhausts every finite gas budget |
 
-The [differential suite](scripts/stele_diff.lean) compares 48 messages independently of proof construction. Calls outside the specialized Reuse proof, deployment and dynamic ABI data remain open.
+The [differential suite](scripts/stele_diff.lean) compares concrete executions independently of proof construction.
+
+### ERC20 runtime and compiler comparison (M7-1)
+
+[`Auto.erc20`](SteleBridge/Auto.lean) applies the generic refinement theorem to EquiVM’s unmodified six-transition contract and configuration. [Layout agreement](SteleBridge/ERC20.lean) checks selectors and the slot formula for every key. The executing account must exist. Both permission modes are covered. The [proof boundary](docs/architecture/verification.md#automatic-scalar-certificates) includes checked argument evaluation and the first forbidden store or log. The constructor is ignored during runtime ingestion. Deployment remains open.
+
+Run `lake env lean --run scripts/erc20_bench.lean` after `lake build SteleBridge`. The [benchmark](scripts/erc20_bench.lean) reads EquiVM’s decimal runtime bytes as data. Sonatina emits **1,843 bytes** (peak 8 stack words), compared with **2,708 bytes** (observed peak 23) for `solc --bin-runtime --evm-version shanghai`, optimizer **off**. Each row starts a fresh cold Cancun frame with 100,000 gas. Supply and balance of account 1 are 100, account 2 has zero and spender 3 has allowance 40 from account 1. Successful writes use 7. Caller 1 invokes all methods except transferFrom, which uses caller 3. Gas is the frame debit in Ξ before refunds. Peak is the maximum stack height observed in Xstep on that path.
+
+| Call | Sonatina gas | Peak | solc gas | Peak |
+|---|---:|---:|---:|---:|
+| totalSupply | 2,375 | 5 | 2,425 | 13 |
+| totalSupply, payment 1 | 245 | 5 | 43 | 3 |
+| balanceOf | 2,446 | 5 | 2,845 | 21 |
+| balanceOf, payment 1 | 255 | 5 | 43 | 3 |
+| allowance | 2,570 | 5 | 3,169 | 22 |
+| allowance, payment 1 | 316 | 5 | 43 | 3 |
+| approve | 5,795 | 5 | 7,933 | 22 |
+| approve, payment 1 | 203 | 5 | 43 | 3 |
+| transfer | 28,285 | 6 | 30,739 | 22 |
+| transfer 101, insufficient balance | 2,391 | 5 | 3,179 | 22 |
+| transferFrom | 33,648 | 8 | 36,500 | 23 |
+| transferFrom 41, insufficient allowance | 2,549 | 7 | 3,447 | 23 |
+
+The benchmark checks returned words and owner storage, plus each compiler’s event shape and revert payload convention. Sonatina emits an empty `LOG0` and empty reverts. Solidity emits `LOG3` with indexed topics and amount data, and includes strings for insufficient balance and allowance. EquiVM’s observation permits those differences. They affect the gas comparison, so these figures cannot establish a general optimizer advantage. Solidity rejects nonzero payment before dispatch, saving gas in all four payment probes.
 
 ## Checked in Lean
 

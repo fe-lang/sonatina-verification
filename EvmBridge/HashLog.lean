@@ -103,15 +103,21 @@ private theorem pushed {owner : AccountAddress} {init : LogSeries}
   unfold LogsRel at *
   simp [lr]
 
-theorem log_sim_debit {n : Fin 5} {init : LogSeries} (a : AtStep cd code m s (.log n) t)
-    (perm : s.executionEnv.perm = true)
-    (sr : StorageRel s.executionEnv.codeOwner m.world.storage s.accountMap)
-    (lr : LogsRel s.executionEnv.codeOwner init m.world.logs s.substate) :
-    WorldSim init code s ((Opcode.log n).gasBound m.world.activeWords m.stack) t ∧
-    ∀ next, Xstep (D_J s.executionEnv.code 0) s = .ok (next, none) →
-      next.accountMap = s.accountMap ∧
-      next.machineState.gasAvailable.toNat + (Opcode.log n).gasBound m.world.activeWords m.stack =
-        s.machineState.gasAvailable.toNat := by
+/-- The log transition needs no account lookup. In a static frame it
+traps after gas and stack checks. Otherwise it preserves the account map. -/
+theorem log_step {n : Fin 5} (a : AtStep cd code m s (.log n) t) :
+    let g := (Opcode.log n).gasBound m.world.activeWords m.stack
+    (s.machineState.gasAvailable.toNat < g ∧
+      Xstep (D_J s.executionEnv.code 0) s = .error .OutOfGass) ∨
+    if s.executionEnv.perm then
+      ∃ next last, t = .next next ∧ Xstep (D_J s.executionEnv.code 0) s = .ok (last, none) ∧
+        last.machineState.gasAvailable.toNat + g = s.machineState.gasAvailable.toNat ∧
+        0 < g ∧ last.executionEnv = s.executionEnv ∧ last.accountMap = s.accountMap ∧
+        StateRel code next last ∧ next.world.storage = m.world.storage ∧
+        ∀ init, LogsRel s.executionEnv.codeOwner init m.world.logs s.substate →
+          LogsRel s.executionEnv.codeOwner init next.world.logs last.substate
+    else Xstep (D_J s.executionEnv.code 0) s = .error .StaticModeViolation := by
+  dsimp only
   have he := a.exec
   rw [Machine.exec] at he
   split at he <;> try contradiction
@@ -136,23 +142,47 @@ theorem log_sim_debit {n : Fin 5} {init : LogSeries} (a : AtStep cd code m s (.l
     (by rw [a.rel.stack, hs, ← List.map_append, List.take_append_drop]; rfl) a.decoded
   rw [hs, Opcode.gasBound]
   simp only [if_neg bound, charge, ho, hl, a.rel.memory.read,
-    Sat256.subNat_toNat, perm, not_true_eq_false, if_false] at hop
+    Sat256.subNat_toNat] at hop
   split at hop
-  · exact ⟨.inl ⟨by omega, hop⟩, fun _ ok => by rw [hop] at ok; contradiction⟩
+  · exact .inl ⟨by omega, hop⟩
   · split at hop
-    · exact ⟨.inl ⟨by omega, hop⟩, fun _ ok => by rw [hop] at ok; contradiction⟩
-    · refine ⟨.inr ⟨_, _, _, hop, Nat.le_refl _, ?_, rfl, fun _ _ => rfl,
-          rfl, by omega, ⟨a.ranged, a.rel.code_eq, a.advance rfl, rfl, a.rel.memory, ?_⟩, sr,
-          pushed lr ⟨tail.take n.val,memReadBytes m.world.memory off len⟩⟩, ?_⟩
-      · simp only [Sat256.subNat_toNat]
-        omega
-      · exact (highWater _ wr.head wr.tail.head).trans (congrArg (fun n => maxNat n _) a.rel.active)
-      · intro next ok
-        rw [hop] at ok
-        cases ok
-        refine ⟨rfl, ?_⟩
-        simp only [Sat256.subNat_toNat]
-        omega
+    · exact .inl ⟨by omega, hop⟩
+    · right
+      split
+      next yes =>
+        rw [if_neg (not_not.mpr yes)] at hop
+        refine ⟨_,_,rfl,hop,?_,by omega,rfl,rfl,
+          ⟨a.ranged,a.rel.code_eq,a.advance rfl,rfl,a.rel.memory,?_⟩,rfl,
+          fun _ lr => pushed lr ⟨tail.take n.val,memReadBytes m.world.memory off len⟩⟩
+        · simp only [Sat256.subNat_toNat]
+          omega
+        · exact (highWater _ wr.head wr.tail.head).trans (congrArg (fun n => maxNat n _) a.rel.active)
+      next disabled =>
+        rw [if_pos disabled] at hop
+        exact hop
+
+theorem log_sim_debit {n : Fin 5} {init : LogSeries} (a : AtStep cd code m s (.log n) t)
+    (perm : s.executionEnv.perm = true)
+    (sr : StorageRel s.executionEnv.codeOwner m.world.storage s.accountMap)
+    (lr : LogsRel s.executionEnv.codeOwner init m.world.logs s.substate) :
+    WorldSim init code s ((Opcode.log n).gasBound m.world.activeWords m.stack) t ∧
+    ∀ next, Xstep (D_J s.executionEnv.code 0) s = .ok (next, none) →
+      next.accountMap = s.accountMap ∧
+      next.machineState.gasAvailable.toNat + (Opcode.log n).gasBound m.world.activeWords m.stack =
+        s.machineState.gasAvailable.toNat := by
+  rcases log_step a with ⟨low,oog⟩ | next
+  · exact ⟨.inl ⟨low,oog⟩, fun _ ok => by rw [oog] at ok; contradiction⟩
+  rw [if_pos perm] at next
+  obtain ⟨_,_,rfl,hop,debit,pos,same,map,rel,storage,logs⟩ := next
+  refine ⟨.inr ⟨_,_,_,hop,Nat.le_refl _,debit,same,?_,rfl,pos,rel,?_,logs init lr⟩,?_⟩
+  · rw [map]
+    exact fun _ _ => rfl
+  · rw [storage,map]
+    exact sr
+  · intro last ok
+    rw [hop] at ok
+    cases ok
+    exact ⟨map,debit⟩
 
 theorem log_sim {n : Fin 5} {init : LogSeries} (a : AtStep cd code m s (.log n) t)
     (perm : s.executionEnv.perm = true)

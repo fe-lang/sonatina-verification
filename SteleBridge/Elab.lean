@@ -58,11 +58,45 @@ structure Evaluation (Config Frame World : Type)
   sender : senderOK st evm
   storageRead : reads cfg fr evm slots st
 
+/-- Each access uses freshly evaluated indices, in source order. The
+compiled hash acts on the two big-endian words used by Solidity. -/
+def StorageReads (cfg : Stele.Config) (fr : Stele.Frame) (e : EVM.State)
+    (slots : Slots) (st : State) : Prop :=
+  (∀ (slot : Ethereum.UInt256) (k : Stele.KeyValue),
+    st.hash (Stele.keyValueToWord k).toNat slot.toNat = (Cells.dig slot k).toNat) ∧
+  (∀ {name v}, slot slots name = .ok v → v.ty = .uint256 ∧ v.slot < wordMod) ∧
+  (∀ {name v keys steps}, slot slots name = .ok v →
+    (keys : List Stele.KeyValue).length = v.keys.length →
+    Stele.evalStorageRefSteps cfg fr e name [] steps =
+      .ok (keys.map Stele.EvaledStorageRefStep.mindex) →
+    Stele.evalExpr? cfg fr e (.storage ⟨name,steps⟩) =
+      .ok (.int (wrap256 (st.store (keys.foldl Cells.dig (.ofNat v.slot)).toNat)))) ∧
+  ∀ {name steps}, Stele.evalStorageRefSteps cfg fr e name [] steps = .revert →
+    Stele.evalExpr? cfg fr e (.storage ⟨name,steps⟩) = .revert
+
 noncomputable abbrev Context := Evaluation Stele.Config Stele.Frame EVM.State
   (fun st evm => Represents .uint256 st.fields.callvalue (Stele.envValue evm .callvalue))
   (fun st evm => Represents .address st.fields.caller (Stele.envValue evm .caller))
-  (fun cfg fr evm slots st => ∀ {name v}, slot slots name = .ok v → v.ty = .uint256 ∧ v.slot < wordMod ∧
-    Stele.evalExpr? cfg fr evm (.storage { base := name }) = .ok (.int (wrap256 (st.store v.slot))))
+  StorageReads
+
+theorem Context.hash (w : Context) (slot : Ethereum.UInt256) (k : Stele.KeyValue) :
+    w.st.hash (Stele.keyValueToWord k).toNat slot.toNat = (Cells.dig slot k).toNat :=
+  w.storageRead.1 slot k
+
+theorem Context.base (w : Context) {name v} (atSlot : slot w.slots name = .ok v) :
+    v.ty = .uint256 ∧ v.slot < wordMod :=
+  w.storageRead.2.1 atSlot
+
+theorem Context.scalarRead (w : Context) {name v} (atSlot : slot w.slots name = .ok v)
+    (none : v.keys = []) :
+    v.ty = .uint256 ∧ v.slot < wordMod ∧
+    Stele.evalExpr? w.cfg w.fr w.evm (.storage { base := name }) =
+      .ok (.int (wrap256 (w.st.store v.slot))) := by
+  obtain ⟨ty,small⟩ := w.base atSlot
+  refine ⟨ty,small,?_⟩
+  have h := w.storageRead.2.2.1 (steps := []) (keys := []) atSlot (by rw [none]; rfl)
+    (by rw [Stele.evalStorageRefSteps]; rfl)
+  simpa only [List.foldl_nil, Ethereum.UInt256.toNat_ofNat_of_lt small] using h
 
 def Names (s : Locals Γ) : Prop := (s.map (fun b => b.1.name)).Nodup
 

@@ -46,7 +46,7 @@ private theorem rounds (read : Reads u f x) (body : Correct u b (Seq u xs))
     (n : Nat) {l' e t v} (align : Aligned u l' e t)
     (rest : Rest b.writes l l') (packed : Packed (locals b.writes s) l' v)
     (path : Fuel.iterate (cons (machineFor u.p) step ρ) v t n = some mid) :
-    ∃ r, Stele.ExecStmt u.layout.cfg (u.fr l') e (.while x xs) r ∧
+    ∃ r, Stele.ExecStmt u.cfg (u.fr l') e (.while x xs) r ∧
       Post u l b.writes ty i k fuel r out := by
   induction n generalizing l' e t v with
   | zero => cases path
@@ -58,7 +58,7 @@ private theorem rounds (read : Reads u f x) (body : Correct u b (Seq u xs))
     | some r =>
       rw [one] at path
       unfold nextStep at ok
-      rcases asCond_ok (read align) sy ok one with
+      rcases asCond_ok (read align True.intro) sy ok one with
         ⟨ex,rfl⟩ | ⟨Ω,j,g,d',η',hc,sel,eq,run⟩
       · cases path
         cases resume
@@ -75,7 +75,7 @@ private theorem rounds (read : Reads u f x) (body : Correct u b (Seq u xs))
       split at run
       next yes =>
         rw [yes] at eq
-        obtain ⟨_,ex,post⟩ := body align sy' (ns.shift j) ty (.there (.there i))
+        obtain ⟨_,ex,post⟩ := body align True.intro sy' (ns.shift j) ty (.there (.there i))
           (Internal.resume (locals b.writes s) .here) cont run
         cases post with
         | normal next rest' sy'' _ send ret =>
@@ -105,7 +105,7 @@ private theorem rounds (read : Reads u f x) (body : Correct u b (Seq u xs))
 
 theorem loop_ok (read : Reads u f x) (body : Correct u b (Seq u xs)) :
     Correct u (loopBlock f b) (S u (.while x xs)) := by
-  intro l e t align Γ D s ρ sync names ty i k d fuel out hc run
+  intro l e t align _ Γ D s ρ sync names ty i k d fuel out hc run
   change (do
     let init ← pack s (locals b.writes s)
     let tail ← unpack k (locals b.writes s) s

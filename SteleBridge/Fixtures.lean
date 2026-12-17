@@ -94,17 +94,25 @@ def spin : ContractDecl :=
 
 def spinLayout : Layout := ⟨fun _ => none, [0xf0acd7d5]⟩
 
-theorem truthAgrees : truthLayout.Agrees truthContract := by
+theorem truthAgrees : truthLayout.Agrees truthLayout.cfg truthContract := by
+  refine ⟨?_,rfl,rfl,by intro row h; cases h⟩
   change [(Ethereum.KEC (String.toByteArray (Stele.transitionSigStr truthTransition))).extract 0 4] = _
   rw [truthSelector]
   rfl
 
-theorem checkedPowAgrees : checkedPowLayout.Agrees checkedPow := by
+theorem checkedPowAgrees : checkedPowLayout.Agrees checkedPowLayout.cfg checkedPow := by
+  refine ⟨?_,rfl,rfl,by intro row h; cases h⟩
   change [(Ethereum.KEC (String.toByteArray (Stele.transitionSigStr Pow.powTransition))).extract 0 4] = _
   rw [powSelector]
   rfl
 
-theorem vaultAgrees : vaultLayout.Agrees vault := by
+theorem vaultAgrees : vaultLayout.Agrees vaultLayout.cfg vault := by
+  refine ⟨?_,rfl,rfl,?_⟩
+  case refine_2 =>
+    intro row h ks ne len
+    change row ∈ [(_,0),(_,1)] at h
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at h
+    rcases h with rfl|rfl <;> exact (ne (List.length_eq_zero_iff.mp len)).elim
   have dep : transitionSigStr deposit = "deposit(uint256)" := by
     simp [transitionSigStr, ABI.printSignature, transitionSignature, deposit, Pow.uint256,
       ABI.abiToSigStr, ABI.elemToSigStr, ABI.intTypeToSigStr, show Nat.repr 256 = "256" by decide +kernel]
@@ -113,10 +121,12 @@ theorem vaultAgrees : vaultLayout.Agrees vault := by
     simp [transitionSigStr, ABI.printSignature, transitionSignature, step, Pow.uint256,
       ABI.abiToSigStr, ABI.elemToSigStr, ABI.intTypeToSigStr, show Nat.repr 256 = "256" by decide +kernel]
     decide +kernel
-  simp only [Layout.Agrees, vault, List.map_cons, List.map_nil, dep, st]
+  simp only [vault, List.map_cons, List.map_nil, dep, st]
   decide +kernel
 
-theorem spinAgrees : spinLayout.Agrees spin := by unfold Layout.Agrees; decide +kernel
+theorem spinAgrees : spinLayout.Agrees spinLayout.cfg spin := by
+  refine ⟨?_,rfl,rfl,by intro row h; cases h⟩
+  decide +kernel
 
 private theorem extract {α : Type} (r : Except String α) (h : r.toOption.isSome) :
     r = .ok (r.toOption.get h) := by

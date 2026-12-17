@@ -27,7 +27,7 @@ private theorem Post.widen {x w w' z} (post : Post u l w ty i k fuel x z)
 private theorem eitherArm {g : Bool × B Γ} {x y : C D Γ}
     (yes : Correct u a (Seq u xs)) (no : Correct u b (Seq u ys))
     (al : Aligned u l e t) (sync : Sync s ρ l) (names : Names s)
-    (ev : Stele.evalExpr? u.layout.cfg (u.fr l) e expr = .ok (.bool (asBool g.1 (prod g.2 ρ))))
+    (ev : Stele.evalExpr? u.cfg (u.fr l) e expr = .ok (.bool (asBool g.1 (prod g.2 ρ))))
     (left : a.run s (.envelope ty i) k = .ok x) (right : b.run s (.envelope ty i) k = .ok y)
     (path : cmd (machineFor u.p) (Internal.choose g x y) ρ t fuel = some out) :
     ∃ result, S u (.ite expr xs ys) (u.fr l) e result ∧
@@ -36,11 +36,11 @@ private theorem eitherArm {g : Bool × B Γ} {x y : C D Γ}
   split at path
   next hg =>
     rw [hg] at ev
-    obtain ⟨r,ex,post⟩ := yes al sync names ty i k left path
+    obtain ⟨r,ex,post⟩ := yes al True.intro sync names ty i k left path
     exact ⟨r,.iteTrue ev ex,post.widen (fun _ h => List.mem_append_left _ h)⟩
   next hg =>
     rw [Bool.eq_false_iff.mpr hg] at ev
-    obtain ⟨r,ex,post⟩ := no al sync names ty i k right path
+    obtain ⟨r,ex,post⟩ := no al True.intro sync names ty i k right path
     exact ⟨r,.iteFalse ev ex,post.widen (fun _ h => List.mem_append_right _ h)⟩
 
 private theorem rejoin {w result z}
@@ -62,12 +62,12 @@ private theorem rejoin {w result z}
       unpack_ok sync names hu (pack_ok sy eq) rest (machineFor u.p)
     exact .normal al rest sy' ns' h (by rw [← run]; exact path)
 
-theorem branch_ok {test : Eval} {cond : Stele.Expr}
-    (read : Reads u test cond) (yes : Correct u a (Seq u xs)) (no : Correct u b (Seq u ys)) :
-    Correct u (branchBlock test a b) (S u (.ite cond xs ys)) := by
-  intro l e t al Γ D s ρ sync names ty i k d fuel out hc run
+theorem branch_ok {pre : Assume} {test : Eval} {cond : Stele.Expr}
+    (read : Reads u test cond pre) (yes : Correct u a (Seq u xs)) (no : Correct u b (Seq u ys)) :
+    Correct u (branchBlock test a b) (S u (.ite cond xs ys)) pre := by
+  intro l e t al valid Γ D s ρ sync names ty i k d fuel out hc run
   dsimp only [branchBlock] at hc
-  rcases asCond_ok (read al) sync hc run with
+  rcases asCond_ok (read al valid) sync hc run with
     ⟨ev,rfl⟩ | ⟨Δ,j,g,x,ρ',ht,sel,ev,path⟩
   · exact ⟨_,.iteCondRevert ev,.reverted⟩
   let scope := shift j s

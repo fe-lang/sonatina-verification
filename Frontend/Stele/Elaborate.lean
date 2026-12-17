@@ -45,6 +45,17 @@ def slot (slots : Slots) (x : String) : Checked StorageDecl :=
   | some v => .ok v
   | none => .error (.unknownSlot x)
 
+def scalarSlot (slots : Slots) (x : String) : Checked StorageDecl := do
+  let v ← slot slots x
+  if v.keys.isEmpty then return v
+  throw (.unsupported "missing mapping key")
+
+/-- The indexed form cannot bypass a scalar's Boolean or address decoder. -/
+def mappingSlot (slots : Slots) (x : String) : Checked StorageDecl := do
+  let v ← slot slots x
+  if v.keys.isEmpty then throw (.unsupported "scalar cannot be indexed")
+  return v
+
 def check (t a : Ty) : Checked Unit :=
   if t = a then .ok () else .error (.expected t a)
 
@@ -168,7 +179,7 @@ def affine (x : Eval) (a b : Nat) : Eval :=
 set_option backward.match.sparseCases false in
 def scalarLeaf : Expr → Bool
   | .intLit n => decide (n < Sonatina.wordMod)
-  | .var _ | .env _ | .storage _ | .inRange _ _ => true
+  | .var _ | .env _ | .storage _ | .mapped .. | .inRange _ _ => true
   | _ => false
 
 set_option backward.match.sparseCases false in
@@ -181,7 +192,10 @@ def checkable : Expr → Bool
   | .binary _ a b => scalarLeaf a && scalarLeaf b
   | _ => true
 
+abbrev KeyCont (Γ D : Ctx) := ∀ {Δ : Ctx}, Thin Γ Δ → P Δ → Checked (C D Δ)
+
 set_option backward.match.sparseCases false in
+mutual
 def expr (slots : Slots) : Expr → Bool → Eval
   | .intLit n, checked => fun _ k => do
     if checked && decide (n ≥ Sonatina.wordMod) then return fail
@@ -193,9 +207,13 @@ def expr (slots : Slots) : Expr → Bool → Eval
   | .env .callvalue, _ => request (.inl .callvalue) .uint256
   | .env .caller, _ => request (.inl .caller) .address
   | .storage x, _ => fun _ k => do
-    let v ← slot slots x
+    let v ← scalarSlot slots x
     return call (.inr (.inl .load)) (lit v.slot)
       (decoded v.ty (← k (.skip (.id _)) (.word v.ty (var .here))))
+  | .mapped name keys, _ => fun s k => do
+    let v ← mappingSlot slots name
+    resolve slots keys v.keys s (lit v.slot) fun i a => do
+      return call (.inr (.inl .load)) a (← k (.skip i) (.word .uint256 (var .here)))
   | .unary .not x, _ => fun s k =>
     asCond (expr slots x false) s fun i b => k i (.test (!b.1) b.2)
   | .binary .and x y, _ => shortCircuit false (expr slots x false) (expr slots y false)
@@ -210,6 +228,20 @@ def expr (slots : Slots) : Expr → Bool → Eval
         check .uint256 t
         k (i.comp j) (.word t p)
   | .inRange _ _, _ => fun _ _ => .error (.unsupported "non-uint256 range check")
+
+/-- A key expression may itself read storage or revert. Hash its word
+with the previous slot before proceeding to the next key. -/
+def resolve (slots : Slots) : Keys → List Ty → {Γ D : Ctx} → Locals Γ → P Γ → KeyCont Γ D → Checked (C D Γ)
+  | .nil, [], _, _, _, a, k => k (.id _) a
+  | .cons x xs, t :: ts, _, _, s, a, k =>
+    expr slots x false s fun i v => asWord v fun j u b => do
+      check t u
+      let ij := i.comp j
+      return call (.inr (.inr .hash)) (pair b (rename ij a))
+        (← resolve slots xs ts (shift (.skip ij) s) (var .here)
+          fun m => k ((Thin.skip ij).comp m))
+  | _, _, _, _, _, _, _ => .error (.unsupported "mapping key count")
+end
 
 abbrev Tail (D : Ctx) := ∀ {Γ}, Locals Γ → Checked (C D Γ)
 
@@ -303,10 +335,28 @@ def setLocal (x : String) (value : Eval) (asType : Option Ty) (decl : Bool) : Bl
 
 def setSlot (slots : Slots) (name : String) (value : Eval) : Block :=
   ⟨[], fun s _ k => value s fun i v => asWord v fun j t p => do
-    let entry ← slot slots name
+    let entry ← scalarSlot slots name
     check entry.ty t
     return perform (.inr (.inl .store)) (pair (lit entry.slot) p)
       (drop (← k (shift (i.comp j) s))),false⟩
+
+def setMap (slots : Slots) (name : String) (keys : Keys) (value : Eval) : Block :=
+  ⟨[], fun s _ k => value s fun i v => asWord v fun j t p => do
+    let entry ← mappingSlot slots name
+    check .uint256 t
+    let ij := i.comp j
+    resolve slots keys entry.keys (shift ij s) (lit entry.slot) fun m a => do
+      return perform (.inr (.inl .store)) (pair a (rename m p))
+        (drop (← k (shift (ij.comp m) s))),false⟩
+
+/-- Stele observes evaluation failures and static violations, but no log
+payload. Sequence the effects of every argument before the empty log. -/
+def emitArgs (slots : Slots) : List Expr → {Γ D : Ctx} → Locals Γ → Tail D → Checked (C D Γ)
+  | [], _, _, s, k => do return perform (.inr (.inr .log)) unit (drop (← k s))
+  | x :: xs, _, _, s, k => expr slots x false s fun i _ => emitArgs slots xs (shift i s) k
+
+def emitBlock (slots : Slots) (args : List Expr) : Block :=
+  ⟨[], fun s _ k => emitArgs slots args s k,false⟩
 
 set_option backward.match.sparseCases false in
 def returning (x : Eval) : Block :=
@@ -330,6 +380,8 @@ mutual
     | .letDecl name ty x => setLocal name (expr slots x false) ty true
     | .assign .localVar name x => setLocal name (expr slots x false) none false
     | .assign .storage name x => setSlot slots name (expr slots x false)
+    | .storeMap n keys x => setMap slots n keys (expr slots x false)
+    | .emit _ args => emitBlock slots args
     | .require x => ⟨[],fun s _ k => asCond (expr slots x false) s fun i guard => do
         return choose guard (← k (shift i s)) fail,false⟩
     | .ite c t f => branchBlock (expr slots c false) (stmts slots t) (stmts slots f)
@@ -360,6 +412,7 @@ def validateSlots : Slots → Checked Unit
   | [] => .ok ()
   | s :: slots =>
     if s.slot ≥ Sonatina.wordMod then .error (.invalidSlot s.slot)
+    else if !s.keys.isEmpty && decide (s.ty ≠ .uint256) then .error (.expected .uint256 s.ty)
     else if slots.any (fun t => s.slot == t.slot || s.name == t.name) then .error (.duplicate s.name)
     else validateSlots slots
 

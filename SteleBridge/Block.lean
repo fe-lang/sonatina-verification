@@ -16,8 +16,8 @@ open Sonatina Sequent Binding Prelude Frontend.Stele Frontend.Stele.Internal
 open Builder (cmd prod)
 
 noncomputable abbrev Runs := Stele.Frame → EVM.State → Stele.ExecResult → Prop
-abbrev S (u : Site) (x : Stele.Stmt) : Runs := fun fr e => Stele.ExecStmt u.layout.cfg fr e x
-abbrev Seq (u : Site) (xs : List Stele.Stmt) : Runs := fun fr e => Stele.ExecBlock u.layout.cfg fr e xs
+abbrev S (u : Site) (x : Stele.Stmt) : Runs := fun fr e => Stele.ExecStmt u.cfg fr e x
+abbrev Seq (u : Site) (xs : List Stele.Stmt) : Runs := fun fr e => Stele.ExecBlock u.cfg fr e xs
 abbrev RTy := Frontend.Stele.Ty
 noncomputable abbrev Obs (u : Site) (D : Internal.Ctx) := Relational.Out State (Stop u.p) (ExitVal V D)
 def Rest (writes : List String) (l l' : Stele.Store) := ∀ n, n ∉ writes → l'.get? n = l.get? n
@@ -43,8 +43,11 @@ inductive Post (u : Site) (l : Stele.Store) (writes : List String)
   | forbidden (hp : u.p = false) :
       Post u l writes ty i k fuel .staticViolation (.inl (violation u.p))
 
-def Correct (u : Site) (b : Block) (src : Runs) : Prop :=
-  ∀ {l e t}, Aligned u l e t → ∀ {Γ D : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ},
+noncomputable abbrev Assume := Stele.Store → EVM.State → Prop
+
+def Correct (u : Site) (b : Block) (src : Runs)
+    (pre : Assume := fun _ _ => True) : Prop :=
+  ∀ {l e t}, Aligned u l e t → pre l e → ∀ {Γ D : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ},
     Sync s ρ l → Names s → ∀ (ty : Option RTy) (i : Elem Pair D) (k : Tail D) {d fuel out},
     b.run s (.envelope ty i) k = .ok d →
     cmd (machineFor u.p) d ρ t fuel = some out →
@@ -52,21 +55,31 @@ def Correct (u : Site) (b : Block) (src : Runs) : Prop :=
 
 variable {u : Site} {a b : Block} {x : Stele.Stmt} {xs : List Stele.Stmt}
 
-theorem emptyBlock : Correct u (stmts u.slots []) (Seq u []) := by
-  intro l e t align _ _ _ _ sync names ty i k d fuel out hc run
+variable {pre post : Assume}
+
+theorem Correct.restrict (p : Correct u a (S u x)) : Correct u a (S u x) pre :=
+  fun h _ => p h True.intro
+
+theorem emptyBlock : Correct u (stmts u.slots []) (Seq u []) pre := by
+  intro l e t align _ _ _ _ _ sync names ty i k d fuel out hc run
   exact ⟨_,.nil,.normal align (fun _ _ => rfl) sync names hc run⟩
 
-theorem sequence_ok (first : Correct u a (S u x)) (more : Correct u b (Seq u xs)) :
-    Correct u (sequence a b) (Seq u (x :: xs)) := by
-  intro l e t align _ _ _ _ sync names ty i k d fuel out hc run
-  obtain ⟨r,ex,h⟩ := first align sync names ty i
+def NextFacts (u : Site) (a : Block) (x : Stele.Stmt) (pre post : Assume) : Prop :=
+  ∀ {l e t l' e' t'}, Aligned u l e t → pre l e → S u x (u.fr l) e (.ok (u.fr l') e') →
+    Aligned u l' e' t' → Rest a.writes l l' → post l' e'
+
+theorem sequence_ok (first : Correct u a (S u x) pre)
+    (more : Correct u b (Seq u xs) post) (update : NextFacts u a x pre post) :
+    Correct u (sequence a b) (Seq u (x :: xs)) pre := by
+  intro l e t align valid _ _ _ _ sync names ty i k d fuel out hc run
+  obtain ⟨r,ex,h⟩ := first align valid sync names ty i
     (fun s => b.run s (.envelope ty i) k) hc run
   cases h with
   | reverted => exact ⟨_,.consRevert ex,.reverted⟩
   | forbidden p => exact ⟨_,.consStatic ex,.forbidden p⟩
   | returned a v => exact ⟨_,.consReturn ex,.returned a v⟩
   | normal align' rest sync' names' c' run' =>
-    obtain ⟨r,ex',h⟩ := more align' sync' names' ty i k c' run'
+    obtain ⟨r,ex',h⟩ := more align' (update align valid ex align' rest) sync' names' ty i k c' run'
     refine ⟨r,.consNormal ex ex',?_⟩
     cases h with
     | reverted => exact .reverted
@@ -77,16 +90,16 @@ theorem sequence_ok (first : Correct u a (S u x)) (more : Correct u b (Seq u xs)
         (rest' n (fun h => hn (List.mem_append_right _ h))).trans
           (rest n (fun h => hn (List.mem_append_left _ h)))) sy ns c r
 
-abbrev Reads (u : Site) (f : Eval) (a : Stele.Expr) :=
-  ∀ {l e t} (h : Aligned u l e t), Sim h.ctx f a
+abbrev Reads (u : Site) (f : Eval) (a : Stele.Expr) (pre : Assume := fun _ _ => True) :=
+  ∀ {l e t} (h : Aligned u l e t), pre l e → Sim h.ctx f a
 
 variable {f : Eval} {expr : Stele.Expr}
 
-theorem require_ok (read : Reads u f expr) :
+theorem require_ok (read : Reads u f expr pre) :
     Correct u ⟨[],fun s _ k => asCond f s fun i guard => do
-      return Internal.choose guard (← k (Internal.shift i s)) Internal.fail,false⟩ (S u (.require expr)) := by
-  intro l e t align Γ D s ρ sync names ty i k d fuel out hc run
-  rcases asCond_ok (read align) sync (k := fun j g => do
+      return Internal.choose guard (← k (Internal.shift i s)) Internal.fail,false⟩ (S u (.require expr)) pre := by
+  intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
+  rcases asCond_ok (read align valid) sync (k := fun j g => do
     return Internal.choose g (← k (Internal.shift j s)) Internal.fail) hc run with
     ⟨h,rfl⟩ | ⟨Δ,j,g,t',ρ',ht,sel,eq,path⟩
   · exact ⟨_,.requireRevert h,.reverted⟩

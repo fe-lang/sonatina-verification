@@ -71,10 +71,10 @@ theorem contract_ok {layout : Layout} {c : Stele.ContractDecl} {src : ContractDe
     (ing : contract c layout.storage layout.selectors = .ok src) :
     c.fallback = none ∧ c.receive = none ∧
     layout.selectors.length = c.transitions.length ∧
-    c.storage.mapM (storage layout.storage) = .ok src.storage ∧
+    c.storage.zipIdx.mapM (storage layout.storage) = .ok src.storage ∧
     (c.transitions.zip layout.selectors).mapM (fun (t,s) => transition t s) = .ok src.transitions := by
   simp only [contract,pure_bind,throw_bind] at ing
-  iterate 7 (split at ing <;> try contradiction)
+  iterate 6 (split at ing <;> try contradiction)
   rename_i nofallback len
   simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at nofallback
   obtain ⟨st,es,rest⟩ := bind_ok ing

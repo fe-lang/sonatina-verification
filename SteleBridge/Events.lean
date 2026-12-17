@@ -1,0 +1,112 @@
+import SteleBridge.Basic
+import SteleBridge.ElabExpr
+
+/-! # Mapping writes and event effects
+
+A static violation occurs only after the arguments of the operation have
+succeeded. For a storage assignment this means the right-hand side followed
+by all the keys, from the outermost mapping to the leaf.
+-/
+
+set_option autoImplicit false
+set_option genInjectivity false
+
+namespace SteleBridge.Elab
+open Sonatina Sequent Binding Prelude Frontend.Stele Frontend.Stele.Internal
+open Builder (cmd prod)
+
+variable {u : Site} {pre : Assume} {f : Eval} {v : Stele.Expr}
+
+theorem emit_ok {args : List Stele.Expr} {ys : List Expr} (name : String)
+    (es : List.Forall₂ (fun x y => Reads u (expr u.slots y false) x pre) args ys) :
+    Correct u (emitBlock u.slots ys) (S u (.emit name args)) pre := by
+  induction es with
+  | nil =>
+    intro l e t align _ Γ D s ρ sync names ty i k d fuel out hc run
+    change emitArgs u.slots [] s k = .ok d at hc
+    rw [emitArgs] at hc
+    cases tail : k s <;> rw [tail] at hc <;> cases hc
+    rw [Builder.cmd_perform, Builder.prod_unit] at run
+    have perm := align.permission
+    cases mode : u.p <;> rw [mode] at perm
+    · have stop : out = .inl (violation u.p) := by
+        revert out
+        rw [mode]
+        intro out h; exact (Option.some.inj h).symm
+      rw [stop]
+      exact ⟨_,.emitStatic (vals := []) (by rw [Stele.evalExprs?]; rfl) perm.symm,.forbidden mode⟩
+    · refine ⟨_,.emit (vals := []) perm.symm (by rw [Stele.evalExprs?]; rfl),
+        .normal align (fun _ _ => rfl) sync names tail ?_⟩
+      revert out
+      rw [mode]
+      intro _ h; exact h
+  | cons read _ ih =>
+    intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
+    change emitArgs u.slots (_ :: _) s k = .ok d at hc
+    rw [emitArgs] at hc
+    rcases read align valid s ρ sync _ _ _ _ hc run with
+      ⟨rev,rfl⟩ | ⟨Δ,j,_,_,ρ',X,ht,sel,eq,_,path⟩
+    · change Stele.evalExpr? u.cfg (u.fr l) e _ = .revert at rev
+      exact ⟨_,.emitArgsRevert (by rw [Stele.evalExprs?,rev]; rfl),.reverted⟩
+    change Stele.evalExpr? u.cfg (u.fr l) e _ = .ok X at eq
+    obtain ⟨r,ex,post⟩ := ih align valid (sync.shift j sel) (names.shift j) ty i k ht path
+    cases ex with
+    | emit perm ok =>
+      rename_i vals
+      refine ⟨_,.emit (vals := X :: vals) perm ?_,post⟩
+      simp only [Stele.evalExprs?,eq,ok,Stele.EvalResult.bind,bind,pure]
+    | emitStatic ok perm =>
+      rename_i vals
+      refine ⟨_,.emitStatic (vals := X :: vals) ?_ perm,post⟩
+      simp only [Stele.evalExprs?,eq,ok,Stele.EvalResult.bind,bind,pure]
+    | emitArgsRevert rev =>
+      refine ⟨_,.emitArgsRevert ?_,post⟩
+      simp only [Stele.evalExprs?,eq,rev,Stele.EvalResult.bind,bind,pure]
+
+theorem map_ok {xs : List Stele.StorageRefStep} {ys : Keys} (name : String)
+    (read : Reads u f v pre) (keys : Ingest.keys xs = .ok ys)
+    (checked : Admission.checkedKeys ys = true) :
+    Correct u (setMap u.slots name ys f) (S u (.assign .storage ⟨name,xs⟩ v)) pre := by
+  rw [shapeKeys keys]
+  intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
+  rcases word_ok read align valid sync (D := D) (fun j b a => do
+    let entry ← mappingSlot u.slots name
+    Internal.check .uint256 b
+    resolve u.slots ys entry.keys (Internal.shift j s) (lit entry.slot) fun m p => do
+      return Sonatina.Frontend.perform (.inr (.inl .store)) (Sonatina.Frontend.pair p (Sonatina.Frontend.rename m a))
+        (Sonatina.Frontend.drop (← k (Internal.shift (j.comp m) s)))) hc run with
+    ⟨eq,rfl⟩ | ⟨Δ,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩
+  · exact ⟨_,.assignExprRevert eq,.reverted⟩
+  cases sl : mappingSlot u.slots name <;> rw [sl] at ok
+  · cases ok
+  rename_i entry
+  dsimp only [Except.bind, bind] at ok
+  cases ch : Internal.check .uint256 b <;> rw [ch] at ok
+  · cases ok
+  rw [← goodCheck ch] at rep
+  rw [rep.nat] at eq
+  dsimp only [Except.bind] at ok
+  rcases resolve_ok (keySim align.ctx ys checked) entry.keys name [] _ ρ' (sync.shift j sel)
+    (lit entry.slot) (.ofNat entry.slot) (by rw [Builder.prod_lit]; rfl) _ d' fuel out ok path with
+    ⟨rev,rfl⟩ | ⟨ks,Θ,m,ρ'',p,_,len,steps,back,pos,kb,done⟩
+  · exact ⟨_,.assignStoreRevert eq (align.writeRevert rev _),.reverted⟩
+  obtain ⟨perm,_,_,asgn,alg⟩ := align.writeMap (mappingSlot_ok sl) len steps (prod a ρ')
+  cases tail : k (Internal.shift (j.comp m) s) <;> rw [tail] at kb <;> cases kb
+  rw [Builder.cmd_perform,Builder.prod_pair,Builder.prod_rename,back,pos] at done
+  have sel' : (j.comp m).select ρ'' = ρ := by rw [Thin.selectComp,back,sel]
+  dsimp only [Aligned.ctx] at done
+  clear run path
+  cases mode : u.p <;> rw [mode] at perm
+  · have stop : out = .inl (violation u.p) := by
+      revert out
+      rw [mode]
+      intro out h; exact (Option.some.inj h).symm
+    rw [stop]
+    exact ⟨_,.assignStatic eq asgn perm.symm,.forbidden mode⟩
+  · refine ⟨_,.assign (.inr perm.symm) eq asgn,.normal alg (fun _ _ => rfl)
+      (sync.shift (j.comp m) sel') (names.shift (j.comp m)) tail ?_⟩
+    revert out
+    rw [mode]
+    intro _ h; exact h
+
+end SteleBridge.Elab

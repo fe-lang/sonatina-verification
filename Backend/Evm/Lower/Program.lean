@@ -122,7 +122,7 @@ structure Monitored (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
     Command.Verify ops rt.spec tot Q d (input.read cd) sent →
     d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inl e) →
-    watch e → rt.Refines sent cd w → AtStore cd code (rt.Allowed sent) ⟨0,[],w⟩
+    watch e → rt.Refines sent cd w → AtForbidden cd code (rt.Allowed sent) ⟨0,[],w⟩
 
 def closeWatching {watch : E → Prop} (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Command L [A] Γ)
     (rc : ReturnCode A) (x : Lowered rt ops (.last rc) d watch) :
@@ -164,7 +164,7 @@ def closeWatching {watch : E → Prop} (rt : Runtime L R E) (ops : PureOp L V) (
         have sim := @sound [] rfl (input.read cd) sent Q tot verify
         rw [nilR] at sim
         obtain ⟨_,start,p⟩ := Placed.before (assemble_placed asm)
-        exact AtStore.before ((input.sound cd w start).mono (fun _ h => h.elim))
+        exact AtForbidden.before ((input.sound cd w start).mono (fun _ h => h.elim))
           (sim.trap run mark ref (a := fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl)))
 
 def close (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Command L [A] Γ)

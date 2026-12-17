@@ -3,7 +3,8 @@ import EvmBridge.Full
 /-!
 # Account-exact refinement
 
-A trace without state accesses requires no assumption about account existence.
+A trace without storage accesses requires no assumption about account existence.
+Logs require write permission but never touch the account map.
 The machine still reads the execution environment, so the call data, caller,
 value and hash oracle remain related.
 -/
@@ -40,9 +41,50 @@ theorem passive_sim {t : Sonatina.Step} (len : (encode code).length < wordMod)
       first | exact (ok (.sload (wrap256 k)) rfl).elim | exact (ok (.sstore (wrap256 k)) rfl).elim
   | _ => exact False.elim (b True.intro)
 
-private theorem passive_end (len : (encode code).length < wordMod)
+theorem atLog {t : Sonatina.Step} (len : (encode code).length < wordMod)
+    (rel : StateRel code m s) (step : m.step cd code = some t)
+    (log : m.access code = some .log) : ∃ n, AtStep cd code m s (.log n) t := by
+  obtain ⟨o, a⟩ := atStep len rel step
+  delta Machine.access at log; rw [a.atPC] at log
+  cases o with
+  | log n => exact ⟨n, a⟩
+  | sload | sstore => cases h : m.stack <;> rw [h] at log <;> cases log
+  | _ => cases log
+
+/-- With no storage access the target debit is exact and the account map
+is unchanged, even when a mutable frame appends events. -/
+theorem account_sim {t : Sonatina.Step} (len : (encode code).length < wordMod)
     (rel : StateRel code m s) (env : EnvRel cd s.executionEnv)
-    (path : Machine.EndsIn cd code (fun _ => False) m g out)
+    (step : m.step cd code = some t)
+    (ok : ∀ k, m.access code = some k → k = .log ∧ s.executionEnv.perm = true) :
+    (s.machineState.gasAvailable.toNat < m.gasBound code ∧
+      Xstep (D_J s.executionEnv.code 0) s = .error .OutOfGass) ∨
+    ∃ s' h, Xstep (D_J s.executionEnv.code 0) s = .ok (s', h) ∧
+      s'.machineState.gasAvailable.toNat + m.gasBound code = s.machineState.gasAvailable.toNat ∧
+      s'.executionEnv = s.executionEnv ∧ s'.accountMap = s.accountMap ∧
+      match t with
+      | .next n => h = none ∧ 0 < m.gasBound code ∧ StateRel code n s'
+      | .halt o => h = some (output o) := by
+  cases acc : m.access code with
+  | none =>
+    rcases passive_sim len rel env step (fun _ e => by rw [acc] at e; cases e) with
+      low | ⟨next, h, he, paid, same, map, _, tail⟩
+    · exact .inl low
+    cases t <;> exact .inr ⟨next, h, he, paid, same, map, tail⟩
+  | some x =>
+    obtain ⟨rfl,perm⟩ := ok x acc
+    obtain ⟨_, a⟩ := atLog len rel step acc
+    delta Machine.gasBound; rw [a.atPC]
+    rcases log_step a with low | success
+    · exact .inl low
+    rw [if_pos perm] at success
+    obtain ⟨_,_,rfl,hop,debit,pos,same,map,nr,_⟩ := success
+    exact .inr ⟨_,_,hop,debit,same,map,rfl,pos,nr⟩
+
+private theorem account_end (len : (encode code).length < wordMod)
+    (rel : StateRel code m s) (env : EnvRel cd s.executionEnv)
+    (policy : ∀ a, P a → a = .log ∧ s.executionEnv.perm = true)
+    (path : Machine.EndsIn cd code P m g out)
     (enough : s.machineState.gasAvailable.toNat < fuel) :
     (s.machineState.gasAvailable.toNat < g ∧ runX code fuel s = .error .OutOfGass) ∨
     ∃ last : State, last.machineState.gasAvailable.toNat + g = s.machineState.gasAvailable.toNat ∧
@@ -54,7 +96,7 @@ private theorem passive_end (len : (encode code).length < wordMod)
   | @halt m out step ok =>
     obtain _ | f := fuel
     · exact False.elim (Nat.not_lt_zero _ enough)
-    rcases passive_sim len rel env step ok with ⟨low, oog⟩ | ⟨last,h,he,paid,_,map,_,halt⟩
+    rcases account_sim len rel env step (fun a h => policy a (ok a h)) with ⟨low, oog⟩ | ⟨last,h,he,paid,_,map,halt⟩
     · rw [rel.code_eq] at oog
       exact .inl ⟨low, Xstep_X_X_except f _ _ _ oog⟩
     · obtain rfl := halt
@@ -66,14 +108,14 @@ private theorem passive_end (len : (encode code).length < wordMod)
   | @step m n g out step ok _ ih =>
     obtain _ | f := fuel
     · exact False.elim (Nat.not_lt_zero _ enough)
-    rcases passive_sim len rel env step ok with ⟨low, oog⟩ | ⟨next,h,he,paid,same,map,_,tail⟩
+    rcases account_sim len rel env step (fun a h => policy a (ok a h)) with ⟨low, oog⟩ | ⟨next,h,he,paid,same,map,tail⟩
     · rw [rel.code_eq] at oog
       exact .inl ⟨Nat.lt_add_right _ low, Xstep_X_X_except f _ _ _ oog⟩
     · obtain ⟨rfl, pos, nr⟩ := tail
       rw [rel.code_eq] at he
       have nextX : runX code (f+1) s = runX code f next :=
         Xstep_X_X_continue f _ _ _ _ he rfl
-      rcases ih nr (same.symm ▸ env) (fuel := f) (by omega) with
+      rcases ih nr (same.symm ▸ env) (same.symm ▸ policy) (fuel := f) (by omega) with
         ⟨low, oog⟩ | ⟨last, charge, eq, hx⟩
       · exact .inl ⟨by omega, nextX.trans oog⟩
       · refine .inr ⟨last, by omega, eq.trans map, ?_⟩
@@ -88,17 +130,16 @@ def ReadOnlyMatches (σ : AccountMap) (available : UInt256) (g : Nat)
   | .reverted data =>
     ∃ gas', result = .ok (.revert gas' ⟨data.toArray⟩) ∧ gas'.toNat + g = available.toNat
 
-/-- No storage or log instructions executed. The code can contain such
-instructions on other paths. Both permissions and absent owners are allowed. -/
-theorem endsIn_to_Ξ_readOnly (σ σ₀ : AccountMap) (gasAvail : UInt256)
+private theorem endsIn_account (σ σ₀ : AccountMap) (gasAvail : UInt256)
     (A : Substate) (I : ExecutionEnv)
     (len : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
     (env : EnvRel cd I)
-    (path : Machine.EndsIn cd code (fun _ => False) ⟨0, [], World.entry st⟩ g out) :
+    (policy : ∀ a, P a → a = .log ∧ I.perm = true)
+    (path : Machine.EndsIn cd code P ⟨0, [], World.entry st⟩ g out) :
     (gasAvail.toNat < g ∧ Ξ σ σ₀ gasAvail A I = .error .OutOfGass) ∨
     ReadOnlyMatches σ gasAvail g out (Ξ σ σ₀ gasAvail A I) := by
   have rel := entry_rel (st := st) σ σ₀ gasAvail A I bytes
-  have run := passive_end len rel env path (fuel := gasAvail.toNat + 1) (Nat.lt_succ_self _)
+  have run := account_end len rel env policy path (fuel := gasAvail.toNat + 1) (Nat.lt_succ_self _)
   unfold runX at run
   rw [← bytes] at run
   unfold fresh at run
@@ -114,6 +155,27 @@ theorem endsIn_to_Ξ_readOnly (σ σ₀ : AccountMap) (gasAvail : UInt256)
       rw [← same]
       exact ⟨last.machineState.gasAvailable.toUInt256, last.substate, rfl, charge⟩
     | reverted => exact ⟨last.machineState.gasAvailable.toUInt256, rfl, charge⟩
+
+/-- No storage or log instructions executed. The code can contain such
+instructions on other paths. Both permissions and absent owners are allowed. -/
+theorem endsIn_to_Ξ_readOnly (σ σ₀ : AccountMap) (gasAvail : UInt256)
+    (A : Substate) (I : ExecutionEnv)
+    (len : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
+    (env : EnvRel cd I)
+    (path : Machine.EndsIn cd code (fun _ => False) ⟨0, [], World.entry st⟩ g out) :
+    (gasAvail.toNat < g ∧ Ξ σ σ₀ gasAvail A I = .error .OutOfGass) ∨
+    ReadOnlyMatches σ gasAvail g out (Ξ σ σ₀ gasAvail A I) :=
+  endsIn_account σ σ₀ gasAvail A I len bytes env (fun _ h => h.elim) path
+
+/-- A log-only execution also preserves accounts, including absent owners. -/
+theorem endsIn_to_Ξ_logs (σ σ₀ : AccountMap) (gasAvail : UInt256)
+    (A : Substate) (I : ExecutionEnv)
+    (len : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
+    (env : EnvRel cd I) (perm : I.perm = true)
+    (path : Machine.EndsIn cd code (fun a => a = .log) ⟨0, [], World.entry st⟩ g out) :
+    (gasAvail.toNat < g ∧ Ξ σ σ₀ gasAvail A I = .error .OutOfGass) ∨
+    ReadOnlyMatches σ gasAvail g out (Ξ σ σ₀ gasAvail A I) :=
+  endsIn_account σ σ₀ gasAvail A I len bytes env (fun _ h => ⟨h, perm⟩) path
 
 private theorem storeOp {a : Nat} (hit : m.access code = some (.sstore a)) :
     nth? code m.pc = some .sstore := by
@@ -263,7 +325,7 @@ private theorem write_end (len : (encode code).length < wordMod)
       · obtain ⟨next,δ,hx,cap,pos,paid,same,map,nr⟩ := w
         have nextX : runX code (f+1) s = runX code f next :=
           Xstep_X_X_continue f _ _ _ _ hx rfl
-        rcases passive_end len nr (same.symm ▸ env) suffix (fuel := f) (by omega) with
+        rcases account_end len nr (same.symm ▸ env) (fun _ h => h.elim) suffix (fuel := f) (by omega) with
           ⟨low, oog⟩ | ⟨last, charge, eq, lastX⟩
         · exact .inl ⟨by omega, nextX.trans oog⟩
         · rw [if_pos perm, cell]

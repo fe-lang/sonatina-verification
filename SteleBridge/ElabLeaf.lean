@@ -43,7 +43,7 @@ private theorem readSim (w : Context) (op : L.Eff .one W) (ty : Frontend.Stele.T
 
 theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checked e = true)
     (leaf : scalarLeaf e = true ∨ (∃ b, e = .boolLit b))
-    (notRange : ∀ t x, e ≠ .inRange t x) : Sim w (expr w.slots e checked) (source e) := by
+    (notRange : ∀ t x, e ≠ .inRange t x) (plain : ∀ n ks, e ≠ .mapped n ks) : Sim w (expr w.slots e checked) (source e) := by
   cases e with
   | intLit n =>
     intro Γ D s ρ sync k d fuel out el run
@@ -83,13 +83,14 @@ theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checke
         (by cases hp : w.p <;> rfl) (by rw [source,Stele.evalExpr?]; rfl)
   | storage name =>
     intro Γ D s ρ sync k d fuel out el run
-    change (slot w.slots name >>= fun v =>
+    change (scalarSlot w.slots name >>= fun v =>
       k (.skip (Thin.id _)) (.word v.ty (var .here)) >>= fun t =>
         Except.ok (call (L := L) (.inr (.inl .load)) (lit v.slot) (decoded v.ty t))) = .ok d at el
-    cases h : slot w.slots name <;> rw [h] at el
+    cases h : scalarSlot w.slots name <;> rw [h] at el
     · cases el
     next entry =>
-      obtain ⟨ty,lt,eq⟩ := w.storageRead h
+      obtain ⟨atSlot,none⟩ := scalarSlot_ok h
+      obtain ⟨ty,lt,eq⟩ := w.scalarRead atSlot none
       let n := wrap256 (w.st.store entry.slot)
       change (k (.skip (Thin.id _)) (.word entry.ty (var .here)) >>= fun t =>
         Except.ok (call (L := L) (.inr (.inl .load)) (lit entry.slot) (decoded entry.ty t))) = .ok d at el
@@ -105,6 +106,7 @@ theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checke
         Thin.selectId _,eq,?_,run⟩
       rw [Rep,prod_var]
       exact ⟨Nat.mod_lt _ (by decide),rfl⟩
+  | mapped n ks => exact (plain n ks rfl).elim
   | inRange t a => exact (notRange t a rfl).elim
   | unary | binary => rcases leaf with h|⟨_,h⟩ <;> cases h
 

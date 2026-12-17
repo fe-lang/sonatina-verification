@@ -2,7 +2,8 @@ import Frontend.Stele.Dialect
 
 /-! # Inferring access permissions without requiring termination
 
-The two bits authorize scalar loads and writes respectively. The resulting
+The two bits authorize loads and writes respectively. Events always require
+their own permission, while slot hashing needs no storage access. The resulting
 partial derivation covers every reachable exit, including stops. Loops need
 only preserve these permissions, independently of the values they compute. -/
 
@@ -19,6 +20,8 @@ def allowed (r w : Bool) : L.Eff A B → Bool
   | .inr (.inl .load) => r
   | .inr (.inl .store) => w
   | .inr (.inr .revert) => true
+  | .inr (.inr .hash) => true
+  | .inr (.inr .log) => true
 
 mutual
   def accepts (r w : Bool) : {A : Sequent.Ty L.Base} → {D Γ : Ctx L.Base} → Consumer L A D Γ → Bool
@@ -40,7 +43,7 @@ end
 variable {r w : Bool}
 
 def Caps (r w : Bool) (s : State) : Prop :=
-  s.reads = (fun _ => r) ∧ s.writes = (fun _ => w)
+  s.reads = (fun _ => r) ∧ s.writes = (fun _ => w) ∧ s.logs = true
 
 private theorem pre {op : L.Eff A B} (x : Val V A) {s : State}
     (h : allowed r w op = true) (caps : Caps r w s) : Nonempty (grant s op x) := by
@@ -48,11 +51,14 @@ private theorem pre {op : L.Eff A B} (x : Val V A) {s : State}
   | inl op => exact ⟨⟨⟩⟩
   | inr op =>
     cases op with
-    | inr op => cases op; exact ⟨⟨⟩⟩
+    | inr op => cases op with
+      | revert => exact ⟨⟨⟩⟩
+      | hash => exact ⟨⟨⟩⟩
+      | log => exact ⟨⟨caps.2.2⟩⟩
     | inl op =>
       cases op with
       | load => exact ⟨⟨(congrFun caps.1 _).trans h⟩⟩
-      | store => exact ⟨⟨(congrFun caps.2 _).trans h⟩⟩
+      | store => exact ⟨⟨(congrFun caps.2.1 _).trans h⟩⟩
 
 private theorem keeps {op : L.Eff A B} {x : Val V A} {s t : State} {b : Val V B}
     (caps : Caps r w s) (eq : step s op x = .inr (b,t)) : Caps r w t := by
@@ -60,7 +66,7 @@ private theorem keeps {op : L.Eff A B} {x : Val V A} {s t : State} {b : Val V B}
   | inl op => cases eq; exact caps
   | inr op =>
     cases op with
-    | inr op => cases op; cases eq
+    | inr op => cases op <;> cases eq <;> exact caps
     | inl op => cases op <;> cases eq <;> exact caps
 
 private abbrev Post (D : Ctx L.Base) := Relational.Out State Unit (ExitVal V D) → Type

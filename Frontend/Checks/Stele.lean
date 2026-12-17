@@ -27,6 +27,26 @@ private def localError (c : ContractDecl) : Option SteleError :=
   | .error e => some e
   | .ok _ => none
 
+private def lookupMap (keys : Keys) (leaf : Frontend.Stele.Ty := .uint256) : ContractDecl :=
+  { test (.mapped "m" keys) with storage := [⟨⟨"m",leaf⟩,0,[.bool,.address,.uint256]⟩] }
+
+private def indices := Keys.cons (.boolLit true) (.cons (.env .caller) (.cons (.var "x") .nil))
+
+theorem nestedKeys : localError (lookupMap indices) = none := by decide +kernel
+
+theorem rejectMissingIndex : localError (lookupMap (.cons (.boolLit true) .nil)) =
+    some (.unsupported "mapping key count") := by decide +kernel
+
+theorem rejectWrongKeyType : localError (lookupMap (.cons (.var "x") .nil)) =
+    some (.expected .bool .uint256) := by decide +kernel
+
+theorem rejectMappingLeaf : localError (lookupMap indices .bool) =
+    some (.expected .uint256 .bool) := by decide +kernel
+
+theorem rejectIndexedScalar : localError
+    { test (.mapped "m" .nil) with storage := [⟨⟨"m",.bool⟩,0,[]⟩] } =
+    some (.unsupported "scalar cannot be indexed") := by decide +kernel
+
 theorem unknown :
     localError (test (.var "missing")) = some (.unknownLocal "missing") := by decide +kernel
 

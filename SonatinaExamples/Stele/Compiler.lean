@@ -4,8 +4,8 @@ import Backend.Evm
 /-! # Scalar ABI compilation
 
 The validation policy selects readable and writable slots separately.
-A source transition accounts for each storage access. The word provider
-leaves memory, the high-water mark and the event stream unchanged. -/
+Hashing uses two scratch words and log emission requires its own permission.
+The call-table fragment uses the memory-preserving subset of this provider. -/
 
 set_option autoImplicit false
 set_option genInjectivity false
@@ -16,21 +16,43 @@ open Sonatina Sonatina.Sequent Sonatina.Typed Sonatina.Typed.Lower _root_.Fronte
 def permits (s : State) : Access → Prop
   | .sload i => s.reads i = true
   | .sstore i => s.writes i = true
-  | .log => False
+  | .log => s.logs = true
+
+def hashPair (cd : CallData) (key base : Nat) :=
+  wrap256 (cd.hash (beBytes 32 key ++ beBytes 32 base))
 
 def refines (s : State) (cd : CallData) (w : World) :=
-  s.fields = callFields cd ∧ s.store = w.storage
+  s.fields = callFields cd ∧ s.store = w.storage ∧ s.hash = hashPair cd
 
-def change (s t : State) (a b : World) :=
-  s.reads = t.reads ∧ s.writes = t.writes ∧
-  b.memory = a.memory ∧ b.activeWords = a.activeWords ∧ b.logs = a.logs
+/-- The first two words are scratch. Shared calls that require exact
+non-storage world equality use the stronger frame with `fixed = true`. -/
+def change (fixed : Bool) (s t : State) (a b : World) :=
+  s.reads = t.reads ∧ s.writes = t.writes ∧ s.logs = t.logs ∧
+  (∀ j, 64 ≤ j → b.memory j = a.memory j) ∧ (∃ l, b.logs = a.logs ++ l) ∧
+  (fixed = true → b.memory = a.memory ∧ b.activeWords = a.activeWords ∧ b.logs = a.logs)
 
-def rt : Runtime L State Unit where
+private theorem nilLogs (xs : List Log) : xs ++ [] = xs := by
+  induction xs with
+  | nil => rfl
+  | cons x _ ih => exact congrArg (List.cons x) ih
+
+private theorem appendLogs (xs ys zs : List Log) : (xs ++ ys) ++ zs = xs ++ (ys ++ zs) := by
+  induction xs with
+  | nil => rfl
+  | cons x _ ih => exact congrArg (List.cons x) ih
+
+theorem changeStore {s t : State} {w dst : World} {fixed : Bool}
+    (read : s.reads = t.reads) (write : s.writes = t.writes) (log : s.logs = t.logs)
+    (m : dst.memory = w.memory) (a : dst.activeWords = w.activeWords) (l : dst.logs = w.logs) :
+    change fixed s t w dst :=
+  ⟨read,write,log,fun j _ => congrFun m j,⟨[],l.trans (nilLogs _).symm⟩,fun _ => ⟨m,a,l⟩⟩
+
+def provider (fixed : Bool) : Runtime L State Unit where
   machine := machine
   spec := spec
   ev := evidence
   Refines := refines
-  Change := change
+  Change := change fixed
   Reverts _ data := data = []
   Allowed := permits
   allowedMono := by
@@ -38,11 +60,19 @@ def rt : Runtime L State Unit where
     cases q with
     | sload i => exact congrFun ch.1 i |>.trans h
     | sstore i => exact congrFun ch.2.1 i |>.trans h
-    | log => exact h
-  refl := ⟨rfl,rfl,rfl,rfl,rfl⟩
+    | log => exact ch.2.2.1.trans h
+  refl := changeStore rfl rfl rfl rfl rfl rfl
   trans := by
-    rintro _ _ _ _ _ _ ⟨a,b,c,d,e⟩ ⟨f,g,h,i,j⟩
-    exact ⟨a.trans f,b.trans g,h.trans c,i.trans d,j.trans e⟩
+    rintro _ _ _ _ _ _ ⟨a,b,c,d,⟨l,e⟩,f⟩ ⟨x,y,z,i,⟨r,j⟩,k⟩
+    refine ⟨a.trans x,b.trans y,c.trans z,fun n h => (i n h).trans (d n h),⟨l ++ r,?_⟩,?_⟩
+    · rw [j,e,appendLogs]
+    · intro yes
+      obtain ⟨u,v,p⟩ := f yes
+      obtain ⟨a,b,c⟩ := k yes
+      exact ⟨a.trans u,b.trans v,c.trans p⟩
+
+abbrev rt := provider false
+abbrev closedRt := provider true
 
 /-- ABI offsets and selectors fit shorter immediates. Keep arbitrary words
 on the existing PUSH32 path. The width witness checks the emitted value. -/
@@ -63,32 +93,123 @@ def pureCode : PureCompiler (L := L) ops
       exact Runs.push _ _ hs⟩
   | _, _, op, h => (compileWord () op h).map fun p => ⟨p.code,p.gas,p.sound⟩
 
-private def fields : EffectCompiler
-    (rt.restrict (P₁ := (CallEnv.sig ()).Pure) (E₁ := CallEnv ()) Sum.inl) :=
+private def fields (fixed : Bool) : EffectCompiler
+    ((provider fixed).restrict (P₁ := (CallEnv.sig ()).Pure) (E₁ := CallEnv ()) Sum.inl) :=
   compileCallEnv _ (by
     intro req s cd w ref
     change Sum.inr (CallEnv.read (V := Lower.V) s.fields req.op req.arg,s) = _
     rw [ref.1])
     (by intro _ _ _ _ bad; cases bad)
 
-def effects : EffectCompiler rt
-  | _, _, .inl op, h => (fields op h).map fun p =>
-    ⟨Reply.inject rt Sum.inl p.reply⟩
+def basicEffects (fixed : Bool) : EffectCompiler (provider fixed)
+  | _, _, .inl op, h => (fields fixed op h).map fun p =>
+    ⟨Reply.inject (provider fixed) Sum.inl p.reply⟩
   | _, _, .inr (.inl .load), _ => some ⟨.returning .sload (some 2100) (by
     intro cd x s y t w pre eq ref
     cases eq
-    refine ⟨w,ref,rt.refl,?_⟩
+    refine ⟨w,ref,(provider fixed).refl,?_⟩
     intro l hl
     change RunsWith _ cd _ (x :: l) w (wrap256 (s.store (wrap256 x)) :: l) w _
-    rw [ref.2]
+    rw [ref.2.1]
     exact RunsWith.sload hl w pre.down) (fun _ _ _ _ bad => by cases bad)⟩
   | _, _, .inr (.inl .store), _ => some ⟨.returning .sstore (some 22100) (by
     rintro cd ⟨k,x⟩ s y t w pre eq ref
     cases eq
-    refine ⟨{w with storage := Machine.store w.storage k x},⟨ref.1,?_⟩,
-      ⟨rfl,rfl,rfl,rfl,rfl⟩,fun _ hl => RunsWith.sstore hl w pre.down⟩
-    exact congrArg (fun st => Machine.store st k x) ref.2) (fun _ _ _ _ bad => by cases bad)⟩
+    refine ⟨{w with storage := Machine.store w.storage k x},⟨ref.1,?_,ref.2.2⟩,
+      changeStore rfl rfl rfl rfl rfl rfl,fun _ hl => RunsWith.sstore hl w pre.down⟩
+    exact congrArg (fun st => Machine.store st k x) ref.2.1) (fun _ _ _ _ bad => by cases bad)⟩
   | _, _, .inr (.inr .revert), _ => some ⟨.emptyRevert (fun _ _ h => h)⟩
+  | _, _, .inr (.inr .hash), _ => none
+  | _, _, .inr (.inr .log), _ => none
+
+private def small : Fin 32 := ⟨0,by decide⟩
+
+private theorem splitBytes (m : Memory) (start m₁ m₂ : Nat) :
+    memReadBytes m start (m₁ + m₂) =
+      memReadBytes m start m₁ ++ memReadBytes m (start + m₁) m₂ := by
+  induction m₁ generalizing start with
+  | zero => rw [Nat.zero_add]; rfl
+  | succ n ih =>
+    rw [Nat.succ_add, show start + (n+1) = start + 1 + n by rw [Nat.add_assoc,Nat.add_comm n]]
+    exact congrArg (List.cons (m start)) (ih (start+1))
+
+private def put (w : World) (a x : Nat) : World :=
+  { w.expand a 32 with memory := memWriteWord w.memory a x }
+
+def hashCode (h : Nat) : Closed (h+2) (h+1) :=
+  .before .push0 (.before .mstore
+    (.before (.push small 32) (.before .mstore
+      (.before (.push small 64) (.before .push0 .keccak256)))))
+
+def hashed (w : World) (key base : Nat) := ((put (put w 0 key) 32 base).expand 0 64)
+
+theorem hashRun {cd : CallData} {a : Access → Prop} {h : Nat} (w : World)
+    (x b : Nat) (s : List Nat) (hs : s.length = h) :
+    RunsWith (hashCode h) cd a (x :: b :: s) w (hashPair cd x b :: s) (hashed w x b) (some 73) := by
+  let w₁ := put w 0 x
+  let w₂ := put w₁ 32 b
+  have key : memReadBytes w₂.memory 0 64 = beBytes 32 x ++ beBytes 32 b := by
+    rw [splitBytes w₂.memory 0 32 32]
+    change memReadBytes (memWriteWord w₁.memory 32 b) 0 32 ++
+      memReadBytes (memWriteWord w₁.memory 32 b) 32 32 = _
+    rw [memReadBytes_writeWord]
+    delta memWriteWord
+    rw [memReadBytes_disjoint w₁.memory 32 _ 0 32 (.inl (Nat.le_refl 32))]
+    exact congrArg (fun l => l ++ beBytes 32 b) (memReadBytes_writeWord w.memory 0 x)
+  unfold hashPair
+  rw [← key]
+  intro _ _ _ p
+  have hs' : (b :: s).length = h + 1 := congrArg Nat.succ hs
+  exact RunsWith.then (Runs.withWorld (Runs.push0 (s := x::b::s) (congrArg Nat.succ hs')) w)
+    (RunsWith.then (RunsWith.mstore hs' w)
+      (RunsWith.then (Runs.withWorld (Runs.push small 32 hs') w₁)
+        (RunsWith.then (RunsWith.mstore hs w₁)
+          (RunsWith.then (Runs.withWorld (Runs.push small 64 hs) w₂)
+            (RunsWith.then (Runs.withWorld (Runs.push0 (s := 64::s) (congrArg Nat.succ hs)) w₂)
+              (RunsWith.keccak256 hs w₂)))))) p
+
+private theorem outside (m : Memory) (x : Nat) {a j : Nat} (ha : a ≤ 32) (hj : 64 ≤ j) :
+    memWriteWord m a x j = m j :=
+  memWriteBytes_outside _ _ _ (.inr (by
+    rw [length_beBytes]
+    exact Nat.le_trans (Nat.add_le_add_right ha 32) hj))
+
+theorem hashScratch (w : World) (x b : Nat) (j : Nat) (hj : 64 ≤ j) :
+    (hashed w x b).memory j = w.memory j :=
+  (outside (memWriteWord w.memory 0 x) b (Nat.le_refl 32) hj).trans
+    (outside w.memory x (Nat.zero_le 32) hj)
+
+def eventCode (h : Nat) : Closed h h :=
+  .before .push0 (.before .push0 (.log ⟨0,by decide⟩))
+
+def eventWorld (w : World) := {w.expand 0 0 with logs := w.logs ++ [Log.mk [] []]}
+
+theorem eventRun {cd : CallData} {a : Access → Prop} {h : Nat} (w : World)
+    {s : List Nat} (hs : s.length = h) (ok : a .log) :
+    RunsWith (eventCode h) cd a s w s (eventWorld w) (some 379) := by
+  intro _ _ _ p
+  exact RunsWith.then (Runs.withWorld (Runs.push0 hs) w)
+    (RunsWith.then (Runs.withWorld (Runs.push0 (s := 0::s) (congrArg Nat.succ hs)) w)
+      (RunsWith.log ⟨0,by decide⟩ (topics := []) (x := 0) (y := 0) rfl hs w ok)) p
+
+set_option backward.match.sparseCases false in
+def effects : EffectCompiler rt
+  | _, _, .inr (.inr .hash), _ => some ⟨.returning (hashCode _) (some 73) (by
+      rintro cd ⟨key,base⟩ s y t w _ eq ref
+      cases eq
+      refine ⟨hashed w key base,ref,⟨rfl,rfl,rfl,hashScratch w key base,
+        ⟨[],(nilLogs _).symm⟩,fun h => nomatch h⟩,?_⟩
+      intro l hl
+      change RunsWith _ cd _ (key :: base :: l) w (s.hash key base :: l) _ _
+      rw [ref.2.2]
+      exact hashRun w key base l hl) (fun _ _ _ _ bad => by cases bad)⟩
+  | _, _, .inr (.inr .log), _ => some ⟨.returning (eventCode _) (some 379) (by
+      intro cd x s y t w pre eq ref
+      cases eq
+      exact ⟨eventWorld w,ref,⟨rfl,rfl,rfl,fun _ _ => rfl,
+        ⟨[⟨[],[]⟩],rfl⟩,fun h => nomatch h⟩,fun _ hs => eventRun w hs pre.down⟩)
+      (fun _ _ _ _ bad => by cases bad)⟩
+  | _, _, op, h => basicEffects false op h
 
 abbrev Term := Command L [W] []
 
@@ -105,7 +226,8 @@ abbrev Artifact (d : Term) := {a : Sonatina.Driver.Artifact compiler.target // a
 
 def compile (d : Term) : Checked (Artifact d) := compiler.target.prepare d
 
-def entry (cd : CallData) (w : World) : State := ⟨callFields cd,w.storage,fun _ => false,fun _ => false⟩
+def entry (cd : CallData) (w : World) : State :=
+  ⟨callFields cd,w.storage,fun _ => false,fun _ => false,hashPair cd,false⟩
 
 def outcome (w : World) : Option Nat → Outcome
   | some n => .returned (beBytes 32 n) w.storage w.logs
@@ -120,7 +242,7 @@ theorem execute {d : Term} (a : Artifact d) (cd : CallData) (w : World) (expecte
   obtain ⟨⟨p,code,bound⟩⟩ := compiler.certify a
   change p.bound = a.metrics.gas at bound
   rw [← code,← bound]
-  have run := p.ofTotal cd (w := w) ⟨rfl,rfl⟩ v (fun _ _ => ⟨[],rfl⟩)
+  have run := p.ofTotal cd (w := w) ⟨rfl,rfl,rfl⟩ v (fun _ _ => ⟨[],rfl⟩)
   have empty : ∀ z, permits (entry cd w) z → False := by intro z h; cases z <;> cases h
   rcases run with ⟨e | ⟨z,t⟩,_,receipt,done⟩
   · obtain ⟨data,clean,g,le,ends⟩ := done
@@ -130,7 +252,7 @@ theorem execute {d : Term} (a : Artifact d) (cd : CallData) (w : World) (expecte
   · obtain ⟨g,dst,le,ends,ref,ch⟩ := done
     obtain ⟨value,rfl⟩ := receipt.down
     change Machine.EndsIn _ _ _ _ _ (.returned _ dst.storage dst.logs) at ends
-    rw [← ref.2,ch.2.2.2.2] at ends
+    rw [← ref.2.1,ends.frame.2 (empty .log)] at ends
     rw [value]
     exact ⟨g,le,ends.mono empty⟩
 

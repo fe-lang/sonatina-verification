@@ -23,6 +23,7 @@ def bin : BinaryOp → Stele.BinaryOp
   | .and => .and
   | .or => .or
 
+mutual
 def source : Expr → Stele.Expr
   | .intLit n => .intLit n
   | .boolLit b => .boolLit b
@@ -30,9 +31,15 @@ def source : Expr → Stele.Expr
   | .env .caller => .env .caller
   | .env .callvalue => .env .callvalue
   | .storage x => .storage { base := x }
+  | .mapped n xs => .storage ⟨n,sourceKeys xs⟩
   | .unary .not x => .unary .not (source x)
   | .binary op x y => .binary (bin op) (source x) (source y)
   | .inRange _ e => .inRange Arithmetic.uint256 (source e)
+
+def sourceKeys : Keys → List Stele.StorageRefStep
+  | .nil => []
+  | .cons x xs => .mindex (source x) :: sourceKeys xs
+end
 
 private theorem integer {i t} (h : Ingest.integer i = .ok t) :
     i = Arithmetic.uint256 ∧ t = .uint256 := by
@@ -51,6 +58,7 @@ private theorem integer {i t} (h : Ingest.integer i = .ok t) :
 private theorem op {b o} (h : Ingest.binary b = .ok o) : b = bin o := by
   cases b <;> cases h <;> rfl
 
+mutual
 theorem shape {e : Stele.Expr} {a : Expr} (ing : Ingest.expr e = .ok a) :
     e = source a := by
   cases e <;> try cases ing
@@ -64,8 +72,11 @@ theorem shape {e : Stele.Expr} {a : Expr} (ing : Ingest.expr e = .ok a) :
       rfl
   case env v => cases v <;> cases ing <;> rfl
   case storage r =>
-    rcases r with ⟨n,_|_⟩ <;> cases ing
-    rfl
+    rcases r with ⟨n,_|⟨x,xs⟩⟩
+    · cases ing; rfl
+    · change (Expr.mapped n <$> Ingest.keys (x::xs)) = .ok a at ing
+      cases h : Ingest.keys (x::xs) <;> rw [h] at ing <;> cases ing
+      rw [shapeKeys h]; rfl
   case inRange i x =>
     change (do return Expr.inRange (← Ingest.integer i) (← Ingest.expr x)) = Except.ok a at ing
     cases hi : Ingest.integer i <;> rw [hi] at ing
@@ -85,5 +96,20 @@ theorem shape {e : Stele.Expr} {a : Expr} (ing : Ingest.expr e = .ok a) :
     · cases ing
     cases hy : Ingest.expr y <;> rw [hy] at ing <;> cases ing
     rw [op ho,shape hx,shape hy]; rfl
+
+theorem shapeKeys {steps : List Stele.StorageRefStep} {xs : Keys}
+    (h : Ingest.keys steps = .ok xs) : steps = sourceKeys xs := by
+  cases steps with
+  | nil => cases h; rfl
+  | cons step rest =>
+    cases step with
+    | mindex x =>
+      change (do return Keys.cons (← Ingest.expr x) (← Ingest.keys rest)) = Except.ok xs at h
+      cases a : Ingest.expr x <;> rw [a] at h
+      · cases h
+      cases b : Ingest.keys rest <;> rw [b] at h <;> cases h
+      rw [shape a, shapeKeys b]; rfl
+    | _ => cases h
+end
 
 end SteleBridge.Elab

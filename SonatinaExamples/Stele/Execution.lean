@@ -39,11 +39,11 @@ private theorem execute (a : Driver.Artifact compiler.target) (src : a.source = 
     cases q with
     | sload => cases h
     | sstore i => exact of_decide_eq_true (p := readBE 4 cd.bytes = gId ∧ i = 0) h
-    | log => exact h
+    | log => cases h
   obtain ⟨⟨p,code,bound⟩⟩ := compiler.certify a
   change p.bound = a.metrics.gas at bound
   rw [← code,← bound]
-  have run := p.ofTotal cd (w := w) ⟨rfl,rfl⟩ v (fun _ _ => ⟨[],rfl⟩)
+  have run := p.ofTotal cd (w := w) ⟨rfl,rfl,rfl⟩ v (fun _ _ => ⟨[],rfl⟩)
   change ∃ g, _ ∧ Machine.EndsIn _ _ _ _ g (observe w (expected s))
   rcases run with ⟨e | ⟨z,t⟩,_,receipt,done⟩
   · obtain ⟨data,clean,g,le,ends⟩ := done
@@ -52,7 +52,7 @@ private theorem execute (a : Driver.Artifact compiler.target) (src : a.source = 
     exact ⟨g,le,ends.mono incl⟩
   · obtain ⟨g,dst,le,ends,ref,ch⟩ := done
     change Machine.EndsIn _ _ _ _ _ (.returned _ dst.storage dst.logs) at ends
-    rw [← ref.2,ch.2.2.2.2] at ends
+    rw [← ref.2.1,(ch.2.2.2.2.2 rfl).2.2] at ends
     rw [receipt.down]
     exact ⟨g,le,ends.mono incl⟩
 
@@ -124,7 +124,7 @@ theorem readOnly (cd : CallData) (w : World) (h : cd.size < wordMod)
   intro a ha
   cases a with
   | sstore => exact (by decide : fId ≠ gId) (f.symm.trans ha.1)
-  | sload | log => exact ha
+  | sload | log => cases ha
 
 /-- The forwarding entry returns no bytes and changes exactly the designated
 slot. The frame follows from confinement of every intermediate access. -/

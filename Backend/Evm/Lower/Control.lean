@@ -99,7 +99,7 @@ theorem Implements.bind {d : Relational.Comp R E (ExitVal V (A :: D))}
       change Machine.ReachesIn _ _ _ _ _ ⟨b.2,enc A val ++ (stack ρ ++ F),m⟩ at run
       obtain ⟨_,hp,hr,ha,go,_⟩ := live (reachedPC l run)
       obtain ⟨_,enter⟩ := go (pushed (encLength A val) (heightLen hf ρ)) cd m (rt.Allowed sent)
-      exact AtStore.before (run.trans enter)
+      exact AtForbidden.before (run.trans enter)
         (((handler val t path).trap rest mark ch.1 hp hr ha).mono (rt.allowedMono ch.2))
     · cases rest.down.down
 
@@ -219,13 +219,13 @@ theorem Implements.iter {l t : List (Option Nat)} {gas : Option Nat}
     obtain ⟨addr,dest,_,here,targets,enter⟩ := link placed hits
     let inv := fun (v : Val V A × R) (z : Relational.Out R E (ExitVal V D)) =>
       PLift (z = .inl e → Inv v.1 v.2 → ∀ w, rt.Refines v.2 cd w →
-        AtStore cd code (rt.Allowed v.2) ⟨pc,enc A v.1 ++ (stack ρ ++ F),w⟩)
+        AtForbidden cd code (rt.Allowed v.2) ⟨pc,enc A v.1 ++ (stack ρ ++ F),w⟩)
     refine (Loop.elim (R := inv) ?_ ?_ path).down rfl entry st ref
     · rintro ⟨v,s⟩ z last
       refine ⟨?_⟩
       rintro rfl own w valid
       obtain ⟨_,start,_⟩ := enter (pushed (encLength A v) (heightLen hf ρ)) cd w (rt.Allowed s)
-      exact AtStore.before start ((step v s own).trap last mark valid here targets
+      exact AtForbidden.before start ((step v s own).trap last mark valid here targets
         (fun h => False.elim (h rfl)))
     · rintro ⟨v,s⟩ ⟨y,mid⟩ z next ih
       refine ⟨?_⟩
@@ -235,7 +235,7 @@ theorem Implements.iter {l t : List (Option Nat)} {gas : Option Nat}
       obtain ⟨_,_,back⟩ := first (pushTarget (addr,dest) a) here targets (fun h => False.elim (h rfl))
       change Machine.ReachesIn _ _ _ _ _ ⟨dest,enc A y ++ (stack ρ ++ F),store⟩ at back
       rw [(check (reachedPC here back)).1] at back
-      exact AtStore.before (start.trans back) ((ih.down hz (advance v s own y mid next)
+      exact AtForbidden.before (start.trans back) ((ih.down hz (advance v s own y mid next)
         store ch.1).mono (rt.allowedMono ch.2))
 
 end Sonatina.Typed.Lower

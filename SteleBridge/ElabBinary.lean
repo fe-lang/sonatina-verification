@@ -265,26 +265,70 @@ private theorem binary_ok {o : BinaryOp}
   · have no : arithmetic o = false := by cases o <;> first | rfl | simp at ar
     exact compare_ok no and or (fun e => ar (by simp [e])) (fun e => ar (by simp [e])) ha hb ex ey h run
 
-theorem strictSim {o : BinaryOp} {f g : Eval}
-    (and : o ≠ .and) (or : o ≠ .or)
-    (guard : arithmetic o = true → checked = true)
-    (l : Sim w f x) (r : Sim w g y) :
-    Sim w (strictOp o checked f g) (binarySource o x y) := by
+private theorem strictSimWith {o : BinaryOp} {f g : Eval} {z : Stele.Expr}
+    (l : Sim w f x) (r : Sim w g y)
+    (error : Stele.evalExpr? w.cfg w.fr w.evm x = .revert ∨
+      (∃ v, Stele.evalExpr? w.cfg w.fr w.evm x = .ok v) ∧
+        Stele.evalExpr? w.cfg w.fr w.evm y = .revert →
+      Stele.evalExpr? w.cfg w.fr w.evm z = .revert)
+    (ok : ∀ {Γ D : Internal.Ctx} {ρ : Env V Γ} {t u : Frontend.Stele.Ty}
+        {k : Next Γ D} {a b : P Γ} {X Y : Stele.Value} {d fuel out},
+      Represents t (prod a ρ) X → Represents u (prod b ρ) Y →
+      Stele.evalExpr? w.cfg w.fr w.evm x = .ok X → Stele.evalExpr? w.cfg w.fr w.evm y = .ok Y →
+      binary o checked t u a b k = .ok d →
+      cmd (machineFor w.p) d ρ w.st fuel = some out →
+      Outcome w k ρ (Stele.evalExpr? w.cfg w.fr w.evm z) fuel out) :
+    Sim w (strictOp o checked f g) z := by
   intro Γ D s ρ sync k d fuel out h run
   unfold strictOp at h
   rcases l s ρ sync _ d fuel out h run with ⟨err,stop⟩ | ⟨A,i,v,_,ρ₁,X,kx,sx,ex,hx,rx⟩
-  · exact .inl ⟨strictFail and or (.inl err),stop⟩
+  · exact .inl ⟨error (.inl err),stop⟩
   dsimp only at kx
   obtain ⟨B,j,t,p,_,ρ₂,ky,sy,hp,ry⟩ := asWord_ok (w := w) hx kx rx
   have si : (i.comp j).select ρ₂ = ρ := by rw [Thin.selectComp,sy,sx]
   rcases r _ ρ₂ (sync.shift _ si) _ _ fuel out ky ry with
     ⟨err,stop⟩ | ⟨A',m,v',_,ρ₃,Y,kz,sz,ey,hy,rz⟩
-  · exact .inl ⟨strictFail and or (.inr ⟨⟨_,ex⟩,err⟩),stop⟩
+  · exact .inl ⟨error (.inr ⟨⟨_,ex⟩,err⟩),stop⟩
   dsimp only at kz
   obtain ⟨B',n,u,q,_,ρ₄,ko,so,hq,ro⟩ := asWord_ok (w := w) hy kz rz
   have sm : (m.comp n).select ρ₄ = ρ₂ := by rw [Thin.selectComp,so,sz]
   have hl : Represents t (prod (rename (m.comp n) p) ρ₄) X := by rw [prod_rename,sm]; exact hp
   have se : ((i.comp j).comp (m.comp n)).select ρ₄ = ρ := by rw [Thin.selectComp,sm,si]
-  exact Outcome.weaken se (binary_ok and or guard hl hq ex ey ko ro)
+  exact Outcome.weaken se (ok hl hq ex ey ko ro)
+
+theorem strictSim {o : BinaryOp} {f g : Eval}
+    (and : o ≠ .and) (or : o ≠ .or)
+    (guard : arithmetic o = true → checked = true)
+    (l : Sim w f x) (r : Sim w g y) :
+    Sim w (strictOp o checked f g) (binarySource o x y) := by
+  exact strictSimWith l r (strictFail and or) (fun a b c d e f => binary_ok and or guard a b c d e f)
+
+/-- A successful unsigned subtraction with a dominating comparison has
+the same value in unbounded arithmetic and in the word representation. -/
+theorem guardedSub {f g : Eval} (l : Sim w f x) (r : Sim w g y)
+    (ge : ∀ a b : Nat, Stele.evalExpr? w.cfg w.fr w.evm x = .ok (.int a) →
+      Stele.evalExpr? w.cfg w.fr w.evm y = .ok (.int b) → b ≤ a) :
+    Sim w (strictOp .sub false f g) (.binary .sub x y) := by
+  refine strictSimWith l r ?_ ?_
+  · intro err
+    rw [Stele.evalExpr?.eq_23 _ _ _ _ _ _ (by decide) (by decide)]
+    rcases err with e | ⟨⟨v,e⟩,f⟩
+    · rw [e]; rfl
+    · rw [e,f]; rfl
+  intro Γ D ρ t u k a b X Y d fuel out ha hb ex ey h run
+  obtain ⟨rfl,rfl⟩ : t = .uint256 ∧ u = .uint256 := by
+    cases t <;> cases u <;> first | exact ⟨rfl,rfl⟩ | cases h
+  rw [ha.nat] at ex
+  rw [hb.nat] at ey
+  have fit := ge _ _ ex ey
+  rw [Stele.evalExpr?.eq_23 _ _ _ _ _ _ (by decide) (by decide),ex,ey]
+  change Outcome w k ρ (.ok (.int ((↑(show Nat from prod a ρ) : Int) - ↑(show Nat from prod b ρ)))) fuel out
+  rw [← Int.ofNat_sub fit]
+  simp only [binary, Bind.bind, Except.bind, check, ↓reduceIte] at h
+  cases he : k (.id _) (.word .uint256 (prim .sub (pair a b))) <;> rw [he] at h <;> cases h
+  refine Outcome.uint he run ?_ (Nat.lt_of_le_of_lt (Nat.sub_le _ _) ha.1)
+  rw [prod_prim,prod_pair]
+  change wrap256 (wordMod + wrap256 (prod a ρ) - wrap256 (prod b ρ)) = _
+  rw [wrap256_of_lt ha.1,wrap256_of_lt hb.1,Arithmetic.subExact ha.1 fit]
 
 end SteleBridge.Elab

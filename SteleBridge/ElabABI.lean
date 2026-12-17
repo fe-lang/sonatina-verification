@@ -166,37 +166,38 @@ private theorem guarded_eq (p : Bool) (cd : CallData) (len : 4 ≤ cd.size)
     · rw [if_pos huge, if_pos ⟨Nat.le_of_not_lt short,.inr huge⟩]
     rw [if_neg huge, if_neg (fun h => h.2.elim nonempty huge),fail_eq]
 
-variable {layout : Layout} {c : Stele.ContractDecl} {x : Tx}
+variable {cfg : Stele.Config} {layout : Layout} {c : Stele.ContractDecl} {x : Tx}
   {src : ContractDecl} {st : Storage}
 
-private theorem hit_eq {t : Stele.TransitionDecl} {ft : TransitionDecl}
+private theorem hit_eq (abi : cfg.externalABI = Stele.defaultExternalCallABI) {t : Stele.TransitionDecl} {ft : TransitionDecl}
     (ing : Ingest.transition t ft.selector = .ok ft) :
-    layout.cfg.externalABI.decodeCalldata? (t.params.map Stele.Param.name)
+    cfg.externalABI.decodeCalldata? (t.params.map Stele.Param.name)
         (Stele.transitionSignature t).paramTypes x.I.calldata =
       if 4 + 32 * ft.params.length ≤ (frameData x.I).size ∧
           (ft.params.isEmpty = true ∨ (frameData x.I).size < 2^255+4) then
         Decode.locals (frameData x.I) ft.params 4 ∅ else none := by
   obtain ⟨_,names,types,_,_⟩ := Ingest.transition_ok ing
-  rw [names,show (Stele.transitionSignature t).paramTypes = _ from types]
+  rw [abi,names,show (Stele.transitionSignature t).paramTypes = _ from types]
   exact Decode.calldata x.I ft.params
 
-private theorem hitSound {t : Stele.TransitionDecl} {ft : TransitionDecl}
+private theorem hitSound (abi : cfg.externalABI = Stele.defaultExternalCallABI)
+    {t : Stele.TransitionDecl} {ft : TransitionDecl}
     (ing : Ingest.transition t ft.selector = .ok ft)
     (hit : Stele.selectorDispatchMsg c x.I.calldata = some t)
     (bound : 4 + 32 * ft.params.length < 2^255 + 4)
-    (sim : BodySound layout c src t ft)
+    (sim : BodySound cfg c src t ft)
     (len : 4 ≤ (frameData x.I).size)
     (small : (frameData x.I).size < wordMod)
-    (perm : p = (c.storage.isEmpty || x.I.perm))
+    (perm : p = x.I.perm)
     (store : c.storage ≠ [] → ExactStorage x.I.codeOwner x.σ st x.σ)
     {d} (el : arm src ft = .ok d)
     (run : cmd (machineFor p) (guarded ft d) (scope (frameData x.I))
       (initial x st (!c.storage.isEmpty) (!c.storage.isEmpty)) k = some out) :
-    Match x layout c p out := by
-  have dec := hit_eq (x := x) (layout := layout) ing
-  have fail : layout.cfg.externalABI.decodeCalldata? (t.params.map Stele.Param.name)
+    Match x cfg c p out := by
+  have dec := hit_eq (x := x) (cfg := cfg) abi ing
+  have fail : cfg.externalABI.decodeCalldata? (t.params.map Stele.Param.name)
       (Stele.transitionSignature t).paramTypes x.I.calldata = none →
-      Match x layout c p (.inl (revert p)) := by
+      Match x cfg c p (.inl (revert p)) := by
     intro err
     cases p <;> exact ⟨_,_,.decodingFailed hit err,.malformed⟩
   rw [guarded_eq p _ len small ft _ bound] at run
@@ -204,9 +205,9 @@ private theorem hitSound {t : Stele.TransitionDecl} {ft : TransitionDecl}
   · rw [if_pos cond] at dec
     refine decodeSound (cd := frameData x.I) (ft := ft) (src := src) rfl
       (.envelope ft.returnType .here)
-      (fun args r => layout.cfg.externalABI.decodeCalldata? (t.params.map Stele.Param.name)
+      (fun args r => cfg.externalABI.decodeCalldata? (t.params.map Stele.Param.name)
         (Stele.transitionSignature t).paramTypes x.I.calldata = args →
-        Match x layout c p r)
+        Match x cfg c p r)
       fail ?_ ft.params 4 (Nat.lt_trans bound (by decide : 2^255 + 4 < wordMod))
       Sync.empty (by simp [Names]) (by simp) el run dec
     intro Γ s ρ l h n a d bodyEq path args
@@ -215,20 +216,21 @@ private theorem hitSound {t : Stele.TransitionDecl} {ft : TransitionDecl}
     cases run
     exact fail dec
 
-private theorem tableSound (sim : ∀ (t : Stele.TransitionDecl) (ft : TransitionDecl),
+private theorem tableSound (abi : cfg.externalABI = Stele.defaultExternalCallABI)
+    (sim : ∀ (t : Stele.TransitionDecl) (ft : TransitionDecl),
       Ingest.transition t ft.selector = .ok ft → Admission.statements ft.body = .ok () →
-        BodySound layout c src t ft)
-    (miss : Stele.selectorDispatchMsg c x.I.calldata = none → Match x layout c p (.inl (revert p)))
+        BodySound cfg c src t ft)
+    (miss : Stele.selectorDispatchMsg c x.I.calldata = none → Match x cfg c p (.inl (revert p)))
     (len : 4 ≤ (frameData x.I).size)
     (small : (frameData x.I).size < wordMod)
-    (perm : p = (c.storage.isEmpty || x.I.perm))
+    (perm : p = x.I.perm)
     (store : c.storage ≠ [] → ExactStorage x.I.codeOwner x.σ st x.σ)
     {ts ids fs} (rows : Ingest.Rows ts ids fs)
     (eq : Stele.selectorDispatchMsg c x.I.calldata = pick (frameData x.I) ts ids)
     {d} (el : dispatch (arm src) fs = .ok d)
     (run : cmd (machineFor p) d (scope (frameData x.I))
       (initial x st (!c.storage.isEmpty) (!c.storage.isEmpty)) k = some out) :
-    Match x layout c p out := by
+    Match x cfg c p out := by
   induction rows generalizing d with
   | nil =>
     rw [dispatch] at el
@@ -248,7 +250,7 @@ private theorem tableSound (sim : ∀ (t : Stele.TransitionDecl) (ft : Transitio
     rw [pick] at eq
     split at run <;> rename_i test
     · rw [if_pos ⟨len,test⟩] at eq
-      exact hitSound ing eq bound (sim _ _ ing ok) len small perm store eh run
+      exact hitSound abi ing eq bound (sim _ _ ing ok) len small perm store eh run
     rw [if_neg (fun h => test h.2)] at eq
     exact ih eq et run
 
@@ -296,50 +298,60 @@ private theorem runtime_ok {d} (el : elaborateABI src = .ok d) :
   cases eq : dispatch (arm src) src.transitions <;> rw [eq] at el <;> try contradiction
   exact ⟨_,rfl,Except.ok.inj el⟩
 
-private theorem runABI (agree : layout.Agrees c)
+private theorem runABI (agree : layout.Agrees cfg c)
     (ing : Ingest.contract c layout.storage layout.selectors = .ok src)
     (adm : admit src = .ok ()) {d} (el : elaborateABI src = .ok d)
     (bodies : ∀ (t : Stele.TransitionDecl) (ft : TransitionDecl),
       Ingest.transition t ft.selector = .ok ft → Admission.statements ft.body = .ok () →
-      BodySound layout c src t ft)
+      BodySound cfg c src t ft)
     (small : (frameData x.I).size < wordMod)
-    (perm : p = (c.storage.isEmpty || x.I.perm))
+    (perm : p = x.I.perm)
     (store : c.storage ≠ [] → ExactStorage x.I.codeOwner x.σ st x.σ)
     (run : d.eval (ElgotModel.fuel (machineFor p) ops) ⟨⟩
       (initial x st (!c.storage.isEmpty) (!c.storage.isEmpty)) k = some out) :
-    Match x layout c p out := by
+    Match x cfg c p out := by
   obtain ⟨a,he,rfl⟩ := runtime_ok el
   obtain ⟨fb,rc,_⟩ := Ingest.contract_ok ing
   have rows := Ingest.rows ing adm
   have eq := Layout.dispatch agree rows.bounds x.I
   have miss : Stele.selectorDispatchMsg c x.I.calldata = none →
-      Match x layout c p (.inl (revert p)) := by
+      Match x cfg c p (.inl (revert p)) := by
     intro none
     cases p <;> exact ⟨_,_,.noMatch (noFallback fb rc none),.unmatched⟩
   rw [cmd_closed,start_eq _ _ _ rfl small] at run
   split at run <;> rename_i short
   · cases run
     exact miss (eq.trans (small_miss _ short _ _))
-  exact tableSound bodies miss (Nat.le_of_not_lt short) small perm store rows eq he run
+  exact tableSound agree.2.2.1 bodies miss (Nat.le_of_not_lt short) small perm store rows eq he run
 
 /-- Finite simulation of the entire ABI boundary. A body certificate is
 independent of the selector search, the number of preceding transitions,
 and the type and arity of arguments. -/
-theorem abi (agree : layout.Agrees c)
+theorem abi (agree : layout.Agrees cfg c)
     (ing : Ingest.contract c layout.storage layout.selectors = .ok src)
     (adm : admit src = .ok ()) {d} (el : elaborateABI src = .ok d)
     (bodies : ∀ (t : Stele.TransitionDecl) (ft : TransitionDecl),
       Ingest.transition t ft.selector = .ok ft → Admission.statements ft.body = .ok () →
-      BodySound layout c src t ft) :
-    if c.storage.isEmpty then Passive layout c d else Stored layout c d := by
+      BodySound cfg c src t ft) :
+    if c.storage.isEmpty then Passive cfg c d else Stored cfg c d := by
   split
   · rename_i empty
-    intro x small k out run
-    have pass := runABI (p := true) (st := fun _ => 0) (k := k) (out := out)
-      agree ing adm el bodies (x.size small) (by simp [empty])
-      (fun h => False.elim (h (List.isEmpty_iff.mp empty)))
-    simp only [empty,Bool.not_true,Match,↓reduceIte] at pass
-    exact pass run
+    intro x small
+    split
+    · rename_i mutable
+      intro k out run
+      have pass := runABI (p := true) (st := fun _ => 0) (k := k) (out := out)
+        agree ing adm el bodies (x.size small) mutable.symm
+        (fun h => False.elim (h (List.isEmpty_iff.mp empty)))
+      simp only [empty,Bool.not_true,Match,↓reduceIte] at pass
+      exact pass run
+    · rename_i staticCall
+      intro k out run
+      have pass := runABI (p := false) (st := fun _ => 0) (k := k) (out := out)
+        agree ing adm el bodies (x.size small) (Bool.eq_false_iff.mpr staticCall).symm
+        (fun h => False.elim (h (List.isEmpty_iff.mp empty)))
+      simp only [empty,Bool.not_true,Match,↓reduceIte] at pass
+      exact pass run
   rename_i nonempty
   have used := Bool.eq_false_iff.mpr nonempty
   intro x small st hst
@@ -347,15 +359,15 @@ theorem abi (agree : layout.Agrees c)
   · rename_i mutable
     intro k out run
     have pass := runABI (p := true) (st := st) (k := k) (out := out)
-      agree ing adm el bodies (x.size small) (by simp [used,mutable]) (fun _ => hst)
+      agree ing adm el bodies (x.size small) mutable.symm (fun _ => hst)
     simp only [used,Bool.not_false,Match,Bool.false_eq_true,↓reduceIte] at pass
     exact pass run
   · rename_i staticCall
     intro k out run
     have pass := runABI (p := false) (st := st) (k := k) (out := out)
-      agree ing adm el bodies (x.size small) (by simp [used,Bool.eq_false_iff.mpr staticCall])
+      agree ing adm el bodies (x.size small) (Bool.eq_false_iff.mpr staticCall).symm
       (fun _ => hst)
-    simp only [used,Bool.not_false,Match] at pass
+    simp only [used,Bool.not_false,Match,Bool.false_eq_true,↓reduceIte] at pass
     exact pass run
 
 end SteleBridge.Elab

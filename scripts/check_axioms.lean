@@ -67,12 +67,12 @@ private def policy (m : Name) : Option Policy :=
 
 /-- A package may need other toolchain modules transitively. Direct package
 imports and all references to the oracles themselves must be authorized.
-Only the source declarations of the three external examples are admitted. -/
+Only the source declarations of the four external examples are admitted. -/
 private def Policy.external (rule : Policy) (m : Name) (direct : Bool) : Bool :=
   let root := m.getRoot
   let oracle := [`Stele, `ABI, `EVM, `Examples, `Ethereum, `Mathlib].contains root
   root == `Init || (rule.bridge && ((!direct && !oracle) || rule.oracleImports.contains root) &&
-    (root != `Examples || [`Examples.Truth.Spec, `Examples.Pow.Spec, `Examples.Reuse.Spec].contains m))
+    (root != `Examples || [`Examples.Truth.Spec, `Examples.Pow.Spec, `Examples.Reuse.Spec, `Examples.ERC20.Spec].contains m))
 
 def isPropSort : Expr → Bool
   | .sort .zero => true

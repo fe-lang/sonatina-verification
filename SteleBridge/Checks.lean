@@ -1,5 +1,7 @@
 import SteleBridge
+import SteleBridge.Checks.Guard
 import SteleBridge.Fixtures
+import SteleBridge.ERC20
 import Stele.Interp
 import Backend.Evm.EvmCode
 
@@ -35,7 +37,7 @@ theorem rejectSelectorCollision :
       .error "duplicate selector" := rfl
 
 theorem rejectBoolSlot :
-    admit { Frontend.Stele.truth with storage := [⟨⟨"flag", .bool⟩, 0⟩] } =
+    admit { Frontend.Stele.truth with storage := [⟨⟨"flag", .bool⟩, 0, []⟩] } =
       .error "automatic certification requires uint256 storage" := rfl
 
 theorem rejectUnderGuard :
@@ -46,12 +48,23 @@ theorem acceptAffine :
     Admission.checked (.inRange .uint256 (.binary .add (.binary .mul (.var "x") (.intLit 2))
       (.intLit 1))) = true := rfl
 
+/-- Initial and expected ERC20 storage. Addresses 1 and 2 hold tokens,
+address 3 spends on behalf of 1. Total supply is always slot 2 = 100.
+Adversarial states test arithmetic even on inconsistent supplies. -/
+structure Ledger where
+  holder : Nat
+  recipient : Nat
+  allowance : Nat
+
 inductive Fixture where
   | truth | pow | reuse | autoTruth | checkedPow | vault | spin
+  | erc20 (caller : Nat) (state : Ledger)
 
 inductive Expected where
   | returned (data : Bytes) (slot : Nat)
   | balances (data : Bytes) (total count : Nat)
+  | token (word : Nat) (state : Ledger) (emitted : Bool)
+  | signalled
   | reverted | noMatch | decodingFailed | staticViolation | exhausted
 
 structure Case where
@@ -60,6 +73,66 @@ structure Case where
   expected : Expected
   perm : Bool := true
   value : Nat := 0
+
+/-- Run each transition from a fresh account, including self-transfers
+whose second read must observe the debit and writes forbidden by STATICCALL. -/
+def tokenCases : List Case :=
+  let start : Ledger := ⟨100,0,40⟩
+  let owner := Fixture.erc20 1 start
+  let spender := Fixture.erc20 3 start
+  let abi (id : Nat) (xs : List Nat) := beBytes 4 id ++ xs.flatMap (beBytes 32)
+  let approve := abi 0x095ea7b3 [3,7]
+  let transfer := fun dest n => abi 0xa9059cbb [dest,n]
+  let transferFrom := fun dest n => abi 0x23b872dd [1,dest,n]
+  let sent := Expected.token 1 ⟨93,7,40⟩ true
+  let spent := Expected.token 1 ⟨93,7,33⟩ true
+  [ ⟨owner, abi 0x18160ddd [], .token 100 start false, false, 0⟩,
+    ⟨owner, abi 0x70a08231 [1], .token 100 start false, false, 0⟩,
+    ⟨owner, abi 0xdd62ed3e [1,3], .token 40 start false, false, 0⟩,
+    ⟨owner, abi 0xdd62ed3e [3,1], .token 0 start false, false, 0⟩,
+    ⟨owner, approve, .token 1 ⟨100,0,7⟩ true, true, 0⟩,
+    ⟨owner, approve, .staticViolation, false, 0⟩,
+    ⟨owner, approve, .reverted, true, 1⟩,
+    ⟨owner, transfer 2 7, sent, true, 0⟩,
+    ⟨owner, transfer 1 7, .token 1 start true, true, 0⟩,
+    ⟨owner, transfer 2 101, .reverted, true, 0⟩,
+    ⟨.erc20 1 ⟨100,wordMod-1,40⟩, transfer 2 1, .reverted, true, 0⟩,
+    ⟨owner, transfer 2 7, .reverted, true, 1⟩,
+    ⟨owner, transfer 2 7, .staticViolation, false, 0⟩,
+    ⟨owner, transfer 2 101, .reverted, false, 0⟩,
+    ⟨owner, transfer 2 7 ++ [0xca,0xfe], sent, true, 0⟩,
+    ⟨owner, (transfer 2 7).take 67, .decodingFailed, true, 0⟩,
+    ⟨owner, (transfer 2 7).take 3, .noMatch, true, 0⟩,
+    ⟨owner, transfer (Nat.pow 2 160) 7, .decodingFailed, true, 0⟩,
+    ⟨spender, transferFrom 2 7, spent, true, 0⟩,
+    ⟨spender, transferFrom 1 7, .token 1 ⟨100,0,33⟩ true, true, 0⟩,
+    ⟨spender, transferFrom 2 41, .reverted, true, 0⟩,
+    ⟨.erc20 3 ⟨5,0,40⟩, transferFrom 2 7, .reverted, true, 0⟩,
+    ⟨spender, transferFrom 2 7, .staticViolation, false, 0⟩,
+    ⟨spender, transferFrom 2 41, .reverted, false, 0⟩ ]
+
+/-- Write computes n - 1 for its RHS and n + 1 for its key. Signal
+evaluates the checked increment in its second argument with no storage.
+Each arithmetic failure must revert before a static permission fault. -/
+def guardContract (signal : Bool) : Stele.ContractDecl :=
+  let key := ERC20.valueInUInt256 (.binary .add (.var "n") (.intLit 1))
+  let rhs := ERC20.valueInUInt256 (.binary .sub (.var "n") (.intLit 1))
+  let cell : Stele.StorageRef := ⟨"cells",[.mindex key]⟩
+  let action : Stele.Stmt := if signal then .emit "Signal" [.var "n",key]
+    else .assign .storage cell rhs
+  { name := if signal then "Signal" else "Write"
+    storage := if signal then [] else
+      [{ name := "cells", ty := .mapping (.int ERC20.uint256Int) ERC20.uint256Storage }]
+    ctor := { params := [], body := [] }
+    transitions := [{ name := if signal then "signal" else "write"
+                      params := [{name := "n", ty := ERC20.uint256}]
+                      returnType := []
+                      body := [action,.return []] }] }
+
+def guardCases : List (Bool × Nat × Bool × Expected) :=
+  [ (false,0,false,.reverted), (false,wordMod-1,false,.reverted),
+    (false,2,false,.staticViolation), (true,wordMod-1,false,.reverted),
+    (true,2,false,.staticViolation), (true,2,true,.signalled) ]
 
 /-- The same input, value and permission bit are supplied to both engines.
 Failures distinguish source dispatch, ABI, execution and static permission. -/
@@ -125,6 +198,6 @@ def cases : List Case :=
       ⟨.vault, step ++ word 0, .balances [] 5 0, false, 0⟩,
       ⟨.vault, step ++ word 1, .balances [] 7 1, true, 0⟩,
       ⟨.vault, step ++ word 2, .balances [] 8 2, true, 0⟩,
-      ⟨.vault, step ++ word 2, .staticViolation, false, 0⟩ ]
+      ⟨.vault, step ++ word 2, .staticViolation, false, 0⟩ ] ++ tokenCases
 
 end SteleBridge.Checks

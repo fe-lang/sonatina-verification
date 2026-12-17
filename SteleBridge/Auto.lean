@@ -1,7 +1,8 @@
+import SteleBridge.ERC20
 import SteleBridge.Compiler
 import SteleBridge.Fixtures
 
-/-! # Scalar runtime certificates from selector agreement and compilation -/
+/-! # Runtime certificates from layout agreement and compilation -/
 
 set_option autoImplicit false
 
@@ -20,5 +21,9 @@ theorem counter : Stele.runtimeRefinementWithWF ownerPresent Stele.noGasBound
 
 theorem spin : Stele.runtimeRefinement spinLayout.cfg (EvmBridge.codeBytes spinCode) Fixtures.spin :=
   compile_refines_stateless spinAgrees rfl spinCompiled
+
+theorem erc20 : Stele.runtimeRefinementWithWF ownerPresent Stele.noGasBound
+    erc20Config (EvmBridge.codeBytes erc20Code) ERC20.erc20Contract :=
+  compile_refines erc20Agrees erc20Compiled
 
 end SteleBridge.Auto

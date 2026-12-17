@@ -23,15 +23,23 @@ inductive BinaryOp where
   | add | sub | mul | div | mod
   | eq | ne | lt | le | gt | ge | and | or
 
+mutual
 inductive Expr where
   | intLit (n : Nat)
   | boolLit (b : Bool)
   | var (name : String)
   | env (field : EnvField)
   | storage (name : String)
+  | mapped (name : String) (keys : Keys)
   | unary (op : UnaryOp) (e : Expr)
   | binary (op : BinaryOp) (a b : Expr)
   | inRange (ty : Ty) (e : Expr)
+
+/-- Indices ordered from the declared root towards its full-word leaf. -/
+inductive Keys where
+  | nil
+  | cons (key : Expr) (tail : Keys)
+end
 
 inductive Location where
   | localVar | storage
@@ -39,6 +47,8 @@ inductive Location where
 inductive Stmt where
   | letDecl (name : String) (ty : Option Ty) (value : Expr)
   | assign (loc : Location) (name : String) (value : Expr)
+  | storeMap (name : String) (keys : Keys) (value : Expr)
+  | emit (name : String) (args : List Expr)
   | require (cond : Expr)
   | ite (cond : Expr) (yes no : List Stmt)
   | while (cond : Expr) (body : List Stmt)
@@ -51,6 +61,7 @@ structure Param where
 
 structure StorageDecl extends Param where
   slot : Nat
+  keys : List Ty := []
 
 structure FunctionDecl where
   name : String

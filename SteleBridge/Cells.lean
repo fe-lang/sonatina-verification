@@ -18,6 +18,42 @@ def loc (k : Ethereum.UInt256) : StorageLoc :=
   { slot := k, offset := ⟨0,by decide⟩, size := ⟨32,by decide⟩,
     hbound := by decide, type := .int Reuse.uint256Int }
 
+/-- Solidity hashes each mapping key before proceeding to the next
+dimension. Each hash preimage consists of two big-endian words. -/
+noncomputable def dig (slot : Ethereum.UInt256) (k : KeyValue) : Ethereum.UInt256 :=
+  Ethereum.uInt256OfByteArray (Ethereum.KEC ((keyValueToWord k).toByteArray ++ slot.toByteArray))
+
+private theorem hash_word (arr : ByteArray) :
+    Sonatina.wrap256 (Ethereum.fromByteArrayBigEndian arr) =
+      (Ethereum.uInt256OfByteArray arr).toNat := by
+  rw [Ethereum.uInt256OfByteArray,fromByteArray_readBE,fromBytes_readBE]
+  rfl
+
+theorem dig_eq (I : Ethereum.ExecutionEnv) (slot : Ethereum.UInt256) (k : KeyValue) :
+    Sonatina.wrap256 ((frameData I).hash (Sonatina.beBytes 32 (keyValueToWord k).toNat ++
+        Sonatina.beBytes 32 slot.toNat)) = (dig slot k).toNat := by
+  have concat (a b : List UInt8) : ByteArray.mk (a ++ b).toArray =
+      ByteArray.mk a.toArray ++ ByteArray.mk b.toArray := by
+    apply ByteArray.ext
+    rw [ByteArray.data_append]
+    simp
+  rw [(frameData_rel I).2.2.2 _, concat, ← word_bytes, ← word_bytes, hash_word]
+  rfl
+
+set_option backward.match.sparseCases false in
+def depth : StorageType → Nat
+  | .mapping _ val => depth val + 1
+  | _ => 0
+
+/-- Solidity reserves one base slot per full-width declaration. A mapping
+layout must agree *pointwise*, for arbitrary keys of the declared depth.
+No distinctness of hashes is required. Scalar leaves are checked directly
+at ingestion. -/
+def Covers (sl : StorageLayout) (decls : List StorageDecl) : Prop :=
+  ∀ d ∈ decls.zipIdx, ∀ ks : List KeyValue, ks ≠ [] → ks.length = depth d.1.ty →
+    sl ⟨d.1.name,ks.map EvaledStorageRefStep.mindex⟩ =
+      some (.leaf (loc (ks.foldl dig (.ofNat d.2))))
+
 private theorem bytesLE (v : Ethereum.UInt256) : (EVM.Word.toBytesLEWithSizeProof v).1 = (Sonatina.beBytes 32 v.toNat).reverse := by
     have h := congrArg (fun a : ByteArray => a.data.toList.reverse) (EvmBridge.word_bytes v)
     simpa [EVM.Word.toBytesLEWithSizeProof, Ethereum.UInt256.toByteArray, BE,

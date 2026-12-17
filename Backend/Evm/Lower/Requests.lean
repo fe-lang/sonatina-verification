@@ -14,14 +14,14 @@ variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
   {allowed : Access → Prop} {st midSt dst : World} {s t F : List Nat}
 variable {watch : E → Prop} {ex : Exits h D} {p : Producer L A Γ} {w : Cover Γ Δ Θ} {op : L.Eff A B}
 
-/-- A monitored stop has a concrete prefix ending at a legal SSTORE.
+/-- A monitored stop has a concrete prefix ending at a valid SSTORE or LOG.
 The execution policy governs every earlier operation. -/
 def Detects (rt : Runtime L R E) (watch : E → Prop) (op : L.Eff A B)
     (h : Nat) {post : Option Nat} (body : Fragment (h + width A) post ⟨[],[]⟩) : Prop :=
   ∀ cd x {sent e w}, rt.spec.Pre (⟨op,x⟩,sent) →
     rt.machine (⟨op,x⟩,sent) = .inl e → watch e → rt.Refines sent cd w →
     ∀ s : List Nat, s.length = h → ∀ {code pc stop}, Placed body code pc stop ⟨⟩ →
-      AtStore cd code (rt.Allowed sent) ⟨pc, enc A x ++ s, w⟩
+      AtForbidden cd code (rt.Allowed sent) ⟨pc, enc A x ++ s, w⟩
 
 def cut {k : Consumer L A D Δ} (arg : Feed ops p w h) (c : Taken rt ops ex k watch) :
     Lowered rt ops ex (.cut p w k) watch :=
@@ -97,7 +97,7 @@ def returning {k : Consumer L B D Δ} (arg : Feed ops p w h)
           obtain ⟨midSt,midRef,first,run⟩ := sound cd x pre step ref
           obtain ⟨_,requestAt,tailAt⟩ := placed.before
           obtain ⟨_,_,go⟩ := run _ (heightLen hf (w.split ρ).2) requestAt
-          exact AtStore.before go (((c.sound hf _ y (next y mid post)).trap path mark midRef
+          exact AtForbidden.before go (((c.sound hf _ y (next y mid post)).trap path mark midRef
             tailAt hits adj).mono (rt.allowedMono first))⟩
 
 def aborting {op : L.Eff A .zero} {k : Consumer L .zero D Δ} (arg : Feed ops p w h)
