@@ -21,8 +21,8 @@ private def request {α : Type} {op : L.Eff A B}
     (next : (Taken.{u,p,e,r,err,q} rt ops ex k → Search α) → Search α)
     (done : Lowered.{u,p,e,r,err,q} rt ops ex (.perform op p w k) → Search α) : Search α :=
   match u.reply with
-  | .returning code gas sound never =>
-    .more fun _ => next fun c => .more fun _ => done (returning arg code gas sound never c)
+  | .fallible code gas sound stops =>
+    .more fun _ => next fun c => .more fun _ => done (returning arg code gas sound stops c)
   | .abort body gas sound =>
     .more fun _ => done (aborting arg body gas sound)
 

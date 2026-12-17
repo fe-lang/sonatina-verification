@@ -96,6 +96,16 @@ in \(\mathcal C=\mathrm{Int}(\mathrm{Poly}_\star)\) ([§2.2, eq. 15](https://arx
 
 A frontend must give source semantics, a representation of inputs and exits, and an initial IR term with evidence of source agreement. An optimizer must justify each replacement under the admitted observations. A backend must map the selected term to target locations, control transfers and instructions, then establish the promised behavior under explicit target assumptions.
 
+### How do named locals become sequents?
+
+[`Frontend.Scope.lookup`](Sonatina/Frontend.lean) checks the nearest binding and returns its typed occurrence. A type mismatch stops lookup even if an older binding would match. [`Frontend.Scope.setVar`](Sonatina/Frontend.lean) accepts a right side built in the old scope and extends the continuation with a fresh version. [`Builder.nearest`](Sonatina/Checks/Frontend.lean) and [`Builder.rebind`](Sonatina/Checks/Frontend.lean) check both decisions.
+
+[`Frontend.TProd`](Sonatina/Frontend.lean), [`Frontend.TCons`](Sonatina/Frontend.lean) and [`Frontend.TCmd`](Sonatina/Frontend.lean) pair each sequent judgment with its support inside an ambient context. [`Thin.coprod`](Sonatina/Binding.lean) computes the union by occurrence, so a repeated read shares one input. [`Frontend.bind`](Sonatina/Frontend.lean) chooses a binding or a drop, and [`Frontend.splitPair`](Sonatina/Frontend.lean) computes the two-field mask. This follows [McBride, *Everybody’s Got To Be Somewhere*, MSFP 2018, §§5–7](CITATIONS.md#sources-for-the-proposal).
+
+[`Frontend.ifThenElse`](Sonatina/Frontend.lean) routes each arm’s updated frame to one join. [`Frontend.whileLoop`](Sonatina/Frontend.lean) carries the mutable frame around the back edge and captures read-only locals. The caller chooses the frame type and dialect. [`Universes.scopedRequest`](Sonatina/Checks/Universes.lean) checks a pure conversion feeding an effect with independent sort, operation and value levels.
+
+[Stele](docs/architecture/verification.md#what-does-stele-elaboration-establish) chooses scalar representations and ABI rules in its own library. The [shared builders](Sonatina/Frontend.lean) depend only on the sequent language. Only a client such as [the cross-target check](Backend/Checks/CrossTarget.lean) chooses which backend will execute an elaborated command.
+
 ### What can two targets share?
 
 [`Driver.Target`](Sonatina/Driver.lean) lowers, emits and measures. [`Driver.Artifact`](Sonatina/Driver.lean) ties the code and cached metrics to the same successful lowering. [`Driver.failedUnselectable`](Sonatina/Driver.lean) excludes failed artifacts from every certified pool. [`Backend.Compiler`](Sonatina/Backend/Compiler.lean) supplies the missing execution guarantee for each artifact, including its cost ceiling. Both [the EVM adapter](Backend/Evm/Driver.lean) and [the register compiler](Backend/Reg/Lower.lean) meet this contract.

@@ -55,12 +55,22 @@ def Returns (rt : Runtime L R E) (op : L.Eff A B) (h : Nat)
       ∀ (s : List Nat), s.length = h →
         RunsWith code cd (rt.Allowed sent) (enc A x ++ s) w (enc B y ++ s) w' gas
 
+/-- A returning fragment may revert before its fall-through point. When
+the provider reports a clean stop the same code must produce its payload. -/
+def Stops (rt : Runtime L R E) (op : L.Eff A B) (h : Nat)
+    (code : Closed (h + width A) (h + width B)) (gas : Option Nat) : Prop :=
+  ∀ cd x {sent e data w}, rt.spec.Pre (⟨op,x⟩,sent) →
+    rt.machine (⟨op,x⟩,sent) = .inl e → rt.Reverts e data → rt.Refines sent cd w →
+    ∀ s : List Nat, s.length = h → ∀ {prog pc stop}, Placed code prog pc stop ⟨⟩ →
+      ∃ g, Within gas g ∧ Machine.EndsIn cd prog (rt.Allowed sent)
+        ⟨pc, enc A x ++ s, w⟩ g (.reverted data)
+
 inductive Reply (rt : Runtime L R E) (h : Nat) :
     {A B : Ty L.Base} → L.Eff A B → Type (max u e) where
-  | returning {A B} {op : L.Eff A B}
+  | fallible {A B} {op : L.Eff A B}
       (code : Closed (h + width A) (h + width B)) (gas : Option Nat)
       (sound : Returns rt op h code gas)
-      (never : ∀ x sent e data, rt.machine (⟨op,x⟩,sent) = .inl e → rt.Reverts e data → False) :
+      (stop : Stops rt op h code gas) :
       Reply rt h op
   | abort {A} {op : L.Eff A .zero} (body : Fragment (h + width A) none ⟨[],[]⟩)
       (gas : Option Nat)
@@ -70,6 +80,14 @@ inductive Reply (rt : Runtime L R E) (h : Nat) :
           ∃ g, Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent)
             ⟨pc, enc A x ++ s, w⟩ g (.reverted data)) :
       Reply rt h op
+
+/-- Primitives that cannot revert discharge the stop obligation vacuously. -/
+def Reply.returning {h : Nat} {op : L.Eff A B}
+    (code : Closed (h + width A) (h + width B)) (gas : Option Nat)
+    (sound : Returns rt op h code gas)
+    (never : ∀ x sent e data, rt.machine (⟨op,x⟩,sent) = .inl e → rt.Reverts e data → False) :
+    Reply rt h op :=
+  .fallible code gas sound fun _ x _ _ _ _ _ step clean => (never x _ _ _ step clean).elim
 
 def Reply.emptyRevert {h : Nat} {op : L.Eff A .zero}
     (empty : ∀ e data, rt.Reverts e data → data = []) : Reply rt h op :=
@@ -165,10 +183,10 @@ def Framing.protect [Prelude.PRSA R] {Bad : E → Type b} (f : Framing rt Bad)
 def Reply.unprotect {h base : Nat} :
     {A B : Ty L.Base} → {op : L.Eff A B} → Reply (rt.protect base) h op → Reply rt h op
   | _, _, _, .abort f g ok => .abort f g ok
-  | _, _, _, .returning f g ok never => .returning f g (by
+  | _, _, _, .fallible f g ok stop => .fallible f g (by
       intro cd x s y t w pre run ref
       obtain ⟨dst,valid,ch,path⟩ := ok cd x pre run ref
-      exact ⟨dst,valid,ch.1,path⟩) never
+      exact ⟨dst,valid,ch.1,path⟩) stop
 
 def EffectCompiler.unprotect {base : Nat} (effects : EffectCompiler (rt.protect base)) :
     EffectCompiler rt := fun op h => (effects op h).map fun p => ⟨p.reply.unprotect⟩

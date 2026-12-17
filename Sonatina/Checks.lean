@@ -4,6 +4,7 @@ import Sonatina.Checks.Dialects
 import Sonatina.Checks.Discover
 import Sonatina.Checks.Driver
 import Sonatina.Checks.Exchange
+import Sonatina.Checks.Frontend
 import Sonatina.Checks.HSub
 import Sonatina.Checks.Hole
 import Sonatina.Checks.PrivateWrite

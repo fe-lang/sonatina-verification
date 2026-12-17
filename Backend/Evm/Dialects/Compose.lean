@@ -29,10 +29,10 @@ def PureCompiler.sum {f : PureOp ⟨B,P₁,E₁⟩ V} {g : PureOp ⟨B,P₂,E₂
   | _, _, .inl op, h => (left op h).map fun p => ⟨p.code,p.gas,p.sound⟩
   | _, _, .inr op, h => (right op h).map fun p => ⟨p.code,p.gas,p.sound⟩
 
-private def Reply.inject (rt : Runtime ⟨B,P,F⟩ R E)
+def Reply.inject (rt : Runtime ⟨B,P,F⟩ R E)
     (ι : {A C : Ty B} → E₁ A C → F A C) {h : Nat} :
     {A C : Ty B} → {op : E₁ A C} → Reply (rt.restrict (P₁ := P₁) ι) h op → Reply rt h (ι op)
-  | _, _, _, .returning f g ok safe => .returning f g ok safe
+  | _, _, _, .fallible f g ok safe => .fallible f g ok safe
   | _, _, _, .abort f g ok => .abort f g ok
 
 def EffectCompiler.sum (rt : Runtime (Sig.sum P₁ E₁ P₂ E₂) R E)

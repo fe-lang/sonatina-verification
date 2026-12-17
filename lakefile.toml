@@ -1,6 +1,6 @@
 name = "Prelude"
 version = "0.1.0"
-defaultTargets = ["Prelude", "PreludeTests", "Sonatina", "Backend", "SonatinaExamples"]
+defaultTargets = ["Prelude", "PreludeTests", "Sonatina", "Backend", "Frontend", "SonatinaExamples"]
 
 [leanOptions]
 autoImplicit = false
@@ -12,7 +12,11 @@ name = "Prelude"
 
 [[lean_lib]]
 name = "Sonatina"
-roots = ["Sonatina.Core", "Sonatina.Binding", "Sonatina.Sequent", "Sonatina.Analysis", "Sonatina.Analysis.Discover", "Sonatina.Resources", "Sonatina.Driver", "Sonatina.Backend", "Sonatina.Bounce", "Sonatina.Dialects", "Sonatina.Checks"]
+roots = ["Sonatina.Core", "Sonatina.Binding", "Sonatina.Sequent", "Sonatina.Analysis", "Sonatina.Analysis.Discover", "Sonatina.Resources", "Sonatina.Driver", "Sonatina.Backend", "Sonatina.Bounce", "Sonatina.Dialects", "Sonatina.Frontend", "Sonatina.Checks"]
+
+[[lean_lib]]
+name = "Frontend"
+roots = ["Frontend.Stele", "Frontend.Checks.Stele"]
 
 [[lean_lib]]
 name = "Backend"
@@ -20,7 +24,7 @@ roots = ["Backend.Reg", "Backend.Reg.Checks", "Backend.Checks.CrossTarget", "Bac
 
 [[lean_lib]]
 name = "SonatinaExamples"
-roots = ["SonatinaExamples.Pressure", "SonatinaExamples.Checks.Pressure", "SonatinaExamples.Sharing", "SonatinaExamples.Checks.Sharing", "SonatinaExamples.Checks.Lower", "SonatinaExamples.Storage", "SonatinaExamples.Checks.Storage", "SonatinaExamples.Triangle", "SonatinaExamples.Checks.Triangle", "SonatinaExamples.StorageLoop", "SonatinaExamples.Checks.StorageLoop", "SonatinaExamples.Erc20.Source", "SonatinaExamples.Erc20.Safety", "SonatinaExamples.Erc20.Compiler", "SonatinaExamples.Erc20", "SonatinaExamples.Checks.Erc20"]
+roots = ["SonatinaExamples.Stele", "SonatinaExamples.Checks.Stele", "SonatinaExamples.Pressure", "SonatinaExamples.Checks.Pressure", "SonatinaExamples.Sharing", "SonatinaExamples.Checks.Sharing", "SonatinaExamples.Checks.Lower", "SonatinaExamples.Storage", "SonatinaExamples.Checks.Storage", "SonatinaExamples.Triangle", "SonatinaExamples.Checks.Triangle", "SonatinaExamples.StorageLoop", "SonatinaExamples.Checks.StorageLoop", "SonatinaExamples.Erc20.Source", "SonatinaExamples.Erc20.Safety", "SonatinaExamples.Erc20.Compiler", "SonatinaExamples.Erc20", "SonatinaExamples.Checks.Erc20"]
 
 [[lean_lib]]
 name = "PreludeTests"

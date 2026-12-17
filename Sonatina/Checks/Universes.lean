@@ -4,6 +4,7 @@ import Sonatina.Analysis.Exchange
 import Sonatina.Binding.Label
 import Sonatina.Core.Choice
 import Sonatina.Dialects.Compose
+import Sonatina.Frontend
 import Sonatina.Checks.Sequent
 import Sonatina.Sequent.Verify
 
@@ -53,6 +54,18 @@ theorem chooseSection {O : Type y} (tests : Contextual.Tests.{_, y, u} (Containe
 section
 open Sonatina.Sequent
 universe code prim op carry runtime
+
+/-- A pure conversion feeding a request over unrelated sort, operation,
+value and computation levels. The second input is unused. -/
+theorem scopedRequest {L : Sig.{code,prim,op}} {A B C : Ty L.Base}
+    (M : ElgotModel.{code,prim,op,carry,runtime} L)
+    (f : L.Pure A B) (req : L.Eff B C) (x : Val M.ValBase A) (y : Val M.ValBase C) :
+    let d : Frontend.TCmd L [C] [A,C] :=
+      Frontend.call req (Frontend.prim f (Frontend.var .here))
+        (Frontend.returnVal (Frontend.var .here))
+    d.term.eval M (d.thin.select (F := Val M.ValBase) (x,y,⟨⟩)) =
+      M.effOp (X := ExitVal M.ValBase [C]) req (M.pureOp f x) (fun z => M.ret (.inl z)) :=
+  rfl
 
 /-- Inject an arbitrary command into a larger language. The two pure and
 effect alphabets can vary independently of both model universes. -/

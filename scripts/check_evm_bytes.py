@@ -21,7 +21,7 @@ TRANSFER = 0xDDF252AD1BE2C89B69C2B068FC378DAA952BA7F163C4A11628F55A4DF523B3EF
 
 
 class Result(NamedTuple):
-    data: Optional[bytes]  # These clients return 32 bytes or revert with empty data.
+    data: Optional[bytes]  # None means REVERT. An empty byte string is a successful void return.
     storage: dict[int, int]
     accesses: list[tuple[str, int, int]]
     peak: int
@@ -69,6 +69,10 @@ def execute(code: bytes, args: tuple[int, ...], initial: dict[int, int], *, roun
     for _ in range(len(code) * (1 + rounds)):
         op = code[pc]
         pc += 1
+        if op == 0x00:  # STOP, the scalar dispatcher's successful void return
+            if stack:
+                raise ValueError("expected an empty stack at STOP")
+            return Result(b"", storage, accesses, peak, gas, tuple(logs))
         if op == 0x5F:  # PUSH0
             stack.append(0)
             gas += 2
@@ -309,13 +313,69 @@ def check_transfer(code: bytes) -> None:
           f"50606/4179/2342/4570/90, {count} runs")
 
 
-def check(output: str) -> None:
+def check_stele(truth: bytes, power: bytes, reuse: bytes) -> None:
+    """Exercise the encoded ABI without using the Lean opcode interpreter."""
+    initial = {0: 100, 1: 213, 37: MOD + 9}
+    count = 0
+
+    def word(n: int) -> bytes:
+        return n.to_bytes(32, "big")
+
+    def run(code: bytes, data: bytes, gas: int, ret: Optional[bytes] = None,
+            slot: Optional[int] = None, value: int = 0) -> None:
+        nonlocal count
+        result = execute(code, (), initial, rounds=256, calldata=data, callvalue=value)
+        writes = [] if slot is None else [("write", 0, slot)]
+        post = initial if slot is None else {**initial, 0: slot}
+        peak = result.peak if ret is None else (4 if code == truth else 5)
+        if result != Result(ret, post, writes, peak, gas):
+            raise ValueError(f"Stele mismatch {data.hex()=} {value=} {result=}")
+        count += 1
+
+    t, p, f, g = map(bytes.fromhex, ["9e9f51d2", "442b7ffb", "b3de648b", "e420264a"])
+    run(truth, t, 126, word(1))
+    for n in range(256):
+        run(power, p + word(n), 232 + 85 * n, word(1 << n))
+    for n in [256, 257, MOD - 1]:
+        run(power, p + word(n), 144)
+    rng = random.Random(67)
+    for v in [0, 1, 7, MOD // 2 - 1, MOD // 2, MOD - 1] + [rng.randrange(MOD) for _ in range(512)]:
+        y = 2 * v + 1
+        if y < MOD:
+            run(reuse, f + word(v), 254, word(y))
+            run(reuse, g + word(v), 22375, b"", y)
+        else:
+            run(reuse, f + word(v), 171)
+            run(reuse, g + word(v), 202)
+    for code, sel, arg, paid, extra, unknown in [
+        (truth, t, b"", 113, 89, 68), (power, p, word(8), 121, 89, 68),
+        (reuse, f, word(8), 148, 100, 91), (reuse, g, word(8), 179, 131, 91),
+    ]:
+        run(code, sel + arg, paid, value=1)
+        run(code, sel + arg + bytes(1), extra)
+        run(code, bytes(4) + arg, unknown)
+        for n in range(4):
+            run(code, sel[:n], 31)
+    print(f"Stele Truth/Pow/Reuse {len(truth)}/{len(power)}/{len(reuse)} bytes, {count} runs")
+
+
+def probe(command: str) -> list[bytes]:
+    output = subprocess.check_output(
+        ["lake", "env", "lean", "-DwarningAsError=true", "--run", "scripts/prototype_audit.lean", command],
+        cwd=ROOT, text=True,
+    )
+    if len(sys.argv) == 2 and subprocess.check_output([sys.argv[1], command], cwd=ROOT, text=True) != output:
+        raise ValueError(f"native and interpreted probe bytes disagree for {command}")
     programs = []
     for line in output.splitlines():
         values = json.loads(line)
         if not isinstance(values, list) or not all(type(x) is int for x in values):
             raise ValueError("expected a list of byte values")
         programs.append(bytes(values))
+    return programs
+
+
+def check(programs: list[bytes]) -> None:
     sizes = [len(code) for code in programs]
     if sizes != [70, 63, 55, 48, 23, 17, 44, 66, 47, 70, 7, 3, 8, 313]:
         raise ValueError(f"unexpected program lengths {sizes}")
@@ -329,10 +389,5 @@ def check(output: str) -> None:
 
 
 if __name__ == "__main__":
-    output = subprocess.check_output(
-        ["lake", "env", "lean", "-DwarningAsError=true", "--run", "scripts/prototype_audit.lean", "bytes"],
-        cwd=ROOT, text=True,
-    )
-    if len(sys.argv) == 2 and subprocess.check_output([sys.argv[1], "bytes"], cwd=ROOT, text=True) != output:
-        raise ValueError("native and interpreted probe bytes disagree")
-    check(output)
+    check(probe("bytes"))
+    check_stele(*probe("stele"))

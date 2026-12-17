@@ -24,7 +24,7 @@ private def resume {k : Consumer L B D Δ} {op : L.Eff A B} (safe : SpillSafe rt
     (arg : Read ops p (c.split pl).1 0)
     (body : Closed (0 + width A) (0 + width B)) (gas : Option Nat)
     (sound : Returns (rt.protect 64) op 0 body gas)
-    (never : ∀ x s e data, rt.machine (⟨op,x⟩,s) = .inl e → rt.Reverts e data → False)
+    (stops : Stops (rt.protect 64) op 0 body gas)
     (tail : Take rt ops ex n (c.split pl).2 k) : Cmd rt ops ex n pl (.perform op p c k) :=
   ⟨tail.slots, (tail.block.before body gas).before arg.code arg.gas, by
     intro ρ sent Q tot v
@@ -40,7 +40,10 @@ private def resume {k : Consumer L B D Δ} {op : L.Eff A B} (safe : SpillSafe rt
       | inl err =>
         rw [step] at run
         cases run.down.down
-        exact (never x sent err data step ok).elim
+        obtain ⟨_,requestAt,_⟩ := Placed.before placed
+        obtain ⟨g,le,run⟩ := stops cd x pre step ok ref [] rfl requestAt
+        rw [nilR] at run
+        exact ⟨st,True.intro,Keeps.refl _ _ _,g,skipBound le,run⟩
       | inr pair =>
         obtain ⟨y,mid⟩ := pair
         rw [step] at run post
@@ -86,9 +89,9 @@ def request {α : Type} (safe : SpillSafe rt 64) {op : L.Eff A B}
     (next : (Take.{u,p,e,r,err,q} rt ops ex n (c.split pl).2 k → Search α) → Search α)
     (done : Cmd.{u,p,e,r,err,q} rt ops ex n pl (.perform op p c k) → Search α) : Search α :=
   match u.reply with
-  | .returning body gas sound never =>
+  | .fallible body gas sound stops =>
     .more fun _ => next fun tail => .more fun _ =>
-      done (resume (c := c) safe arg body gas sound never tail)
+      done (resume (c := c) safe arg body gas sound stops tail)
   | .abort body gas sound =>
     .more fun _ => done (abort (c := c) safe arg body gas sound)
 

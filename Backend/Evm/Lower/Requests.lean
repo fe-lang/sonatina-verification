@@ -25,7 +25,7 @@ def cut {k : Consumer L A D Δ} (arg : Feed ops p w h) (c : Taken rt ops ex k) :
 def returning {k : Consumer L B D Δ} (arg : Feed ops p w h)
     (code : Closed (height h Δ + width A) (height h Δ + width B)) (gas : Option Nat)
     (sound : Returns rt op (height h Δ) code gas)
-    (never : ∀ x sent e data, rt.machine (⟨op,x⟩,sent) = .inl e → rt.Reverts e data → False)
+    (stops : Stops rt op (height h Δ) code gas)
     (c : Taken rt ops ex k) : Lowered rt ops ex (.perform op p w k) :=
   ⟨(c.block.before code gas).before arg.code arg.gas, by
     intro F hf ρ sent Q tot v
@@ -41,7 +41,11 @@ def returning {k : Consumer L B D Δ} (arg : Feed ops p w h)
       | inl err =>
         rw [step] at run
         cases run.down.down
-        exact (never x sent err data step ok).elim
+        refine ⟨st,True.intro,?_⟩
+        intro _ _ _ _ placed _ _
+        obtain ⟨_,requestAt,_⟩ := Placed.before placed
+        obtain ⟨g,le,run⟩ := stops cd x pre step ok ref _ (heightLen hf (w.split ρ).2) requestAt
+        exact ⟨g,skipBound le,run⟩
       | inr pair =>
         obtain ⟨y,mid⟩ := pair
         rw [step] at run post

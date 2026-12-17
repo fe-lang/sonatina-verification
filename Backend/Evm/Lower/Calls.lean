@@ -341,3 +341,45 @@ def program (rt : Runtime L R E) (T : CallTable (L := L) (types Id a) (@ops) rt.
     exact first.property _ _ offer (second.property _ (addr,⟨⟩) offer (final.property code))) (Input.words a 1)
 
 end Sonatina.Typed.Lower.Calls
+
+namespace Sonatina.Typed.Lower.Calls
+open Prelude Sonatina.Binding Sonatina.Sequent
+
+variable {L : Sig.{u,p,e}} {R : Type r} {E : Type err} {rt : Runtime L R E}
+  {a : L.Base} {op : L.Eff (.base a) (.base a)} {n : Nat}
+
+/-- A common invocation after a control-flow merge. Pin the caller's PC
+under the word, enter the one emitted body and resume at the local label.
+The callee is compiled at this exact ambient height. -/
+def Routine.closed (body : Routine rt op n) (w : Fin 32) : Closed (n+1) (n+1) :=
+  .block (.seq (.pushLabel w (n+1)) (.parallel .nil (.left .nil))
+    (.before (.swap ⟨0,by decide⟩ (Nat.succ_lt_succ (Nat.succ_pos _)))
+      (.block (.jump w) .forward body.body))) .forward .skip
+
+theorem Routine.runClosed (body : Routine rt op n) {w : Fin 32}
+    {code pc stop} (placed : Placed (body.closed w) code pc stop ⟨⟩)
+    {suffix : List Nat} (hn : suffix.length = n)
+    {x : Nat} {sent st cd data out} (eq : rt.machine (⟨op,x⟩,sent) = out)
+    (ref : rt.Refines sent cd st) (clean : good rt data out) :
+    ∃ dst, changes rt cd sent st dst out ∧
+      Finishes cd code (rt.Allowed sent) ⟨pc,x :: suffix,st⟩ none
+        (arrival (B := .base a) stop suffix data out) dst := by
+  obtain ⟨k,ret,target,here,before,after⟩ := placed.forward
+  cases after.skip
+  obtain ⟨_,push,rest⟩ := before.parallel
+  obtain ⟨_,swap,jmp⟩ := rest.before
+  obtain ⟨entry,addr,hit,mark,jump,callee⟩ := jmp.forward
+  obtain ⟨dst,change,done⟩ := body.sound callee ret suffix hn x eq ref clean
+  have into := (push.runPushLabel (a := ret) (allowed := rt.Allowed sent)
+    (s := x :: suffix) (congrArg Nat.succ hn) cd st).trans
+    (((Runs.swap (x := ret) (y := x) (cd := cd) hn st swap).mono (fun _ z => z.elim)).trans
+      ((jump.runJump (s := x :: ret :: suffix) (congrArg (· + 2) hn) hit cd st).trans
+        (runDest mark (Nat.le_trans (Nat.le_of_eq (congrArg (· + 2) hn)) callee.entry) cd st)))
+  refine ⟨dst,change,Finishes.prepend (b := none) into ?_⟩
+  rcases out with _ | ⟨y,t⟩
+  · exact done
+  · obtain ⟨g,_,run⟩ := done
+    exact ⟨g+1,True.intro,(run k target).trans
+      (runDest (s := y :: suffix) here (Nat.le_trans (Nat.le_of_eq (congrArg Nat.succ hn)) after.entry) cd dst)⟩
+
+end Sonatina.Typed.Lower.Calls

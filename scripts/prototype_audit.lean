@@ -1,4 +1,5 @@
 import Sonatina.Checks.HSub
+import SonatinaExamples.Checks.Stele
 import SonatinaExamples.Erc20
 import SonatinaExamples.Pressure
 import SonatinaExamples.Sharing
@@ -259,6 +260,11 @@ def sweep : IO Unit := do
 end Discovery
 
 def main : List String → IO Unit
+  | ["stele"] => do
+    unless SonatinaExamples.Checks.Stele.sweep do throw (IO.userError "Stele runtime regression")
+    output (some SonatinaExamples.Stele.Truth.artifact.val.code)
+    output (some SonatinaExamples.Stele.Pow.artifact.val.code)
+    output (some SonatinaExamples.Stele.Reuse.artifact.val.code)
   | ["discover"] => Discovery.sweep
   | ["bytes"] => programs
   | ["hsub"] => Stress.substitution
@@ -268,4 +274,4 @@ def main : List String → IO Unit
   | ["rank", n] => do
     let some count := n.toNat? | throw (IO.userError "Expected a natural number")
     rank count
-  | _ => throw (IO.userError "Usage  lake env lean --run scripts/prototype_audit.lean (rank N|lower N|hsub|discover|bytes)")
+  | _ => throw (IO.userError "Usage  lake env lean --run scripts/prototype_audit.lean (rank N|lower N|hsub|discover|stele|bytes)")

@@ -6,7 +6,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ## Scoreboard
 
-**Base** M6-6 (`8fa26ef`). M6-6.5 partitions kernel replay at the bridge import boundary. The audit counts are unchanged.
+**Base** M6-6.5 (`b427017`). M6-7a advances `P3-08` within its partial scope. The audit counts are unchanged.
 
 | Severity | Total | Closed | Partial | Open / Planned / Deferred |
 |---|---:|---:|---:|---:|
@@ -27,7 +27,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
   - **Front 1 — Backend spilling & placement (`P1-04`):** [Verified stack and memory placement](../architecture/verification.md#where-do-live-values-go-beyond-dup16) stays inside the EVM backend.
   - **Front 2 — Forward-only `EvmBridge` (`P2-05`, `P3-11`, `P3-12`):** Forward simulation from `Backend.Evm` (`Machine.EndsIn`, `World`, `Outcome`) to pinned Cancun `EVMLean` (`Ethereum.EVM.Ξ`), isolated inside `EvmBridge`.
   - **Front 3 — Bounded VSDG discovery + `Sonatina.Driver` + dialect slices (`P2-09`, `P2-28`, `P3-06`):** The [shared driver](../../Sonatina/Driver.lean) and [dialect coproducts](../../Sonatina/Dialects/Compose.lean) support preparation and dispatch. The [bounded comparison](../../ROADMAP.md#3-test-the-sequentialization-hypothesis) exercises source retention and placement under a lowering budget.
-  - **Front 4 — Calls and diagnostics.** [Internal calls](../architecture/verification.md#how-do-internal-calls-return) and [structured rejection](../../Sonatina/Driver.lean) cover `P1-10` and `P2-01`. Frontend elaboration for Stele and Fe remains under `P3-08`.
+  - **Front 4 — Calls and diagnostics.** [Internal calls](../architecture/verification.md#how-do-internal-calls-return) and [structured rejection](../../Sonatina/Driver.lean) cover `P1-10` and `P2-01`. [Scoped elaboration](../../ARCHITECTURE.md#how-do-named-locals-become-sequents) and the scalar Stele runtime advance `P3-08`. The [release sequence](../../ROADMAP.md#after-the-scalar-runtime) puts the monotone memory arena and Fe region scheduling before the Fe frontend.
 
 ---
 
@@ -108,7 +108,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P3-05** | Verification polish (universe lift, `Verify.caseSum`, `ImplDep` laws) | **Partial** | `c22111e` + VI+ | `Verify.raise` (via unified `transport`) and `Consumer.Verify.caseSum` landed in `c22111e`; `ImplDep` algebra laws remain for VI+. |
 | **P3-06** | Multi-site selection composition, tie-breaking, closed `runSelected` | **Closed** | M6-3 | [`Candidate.compose`](../../Sonatina/Core/Choice.lean) chains certificates. [`Candidate.First`](../../Sonatina/Core/Choice.lean) proves the tie rule. [`Discover.runSelected`](../../Sonatina/Analysis/Discover.lean) transfers closed executions and [`Pressure.runSelected`](../../SonatinaExamples/Pressure.lean) covers emitted winners. |
 | **P3-07** | `Int(Poly★)` string-diagram trace from Elgot `iter` | **Deferred** | Research | No compiler dependency; `Prelude.Loop` resolves the constructive concern. |
-| **P3-08** | Authoring & ABI (named syntax, mapping pattern, init code, payload sums, reply-or-stop) | **Partial** | `a008046` + M6 Front 4 | Payload sums & mapping-slot `Refines` pattern (`Erc20`) landed; shared `Sonatina.Frontend` elaboration helpers, deployment code, and reply-or-stop requests remain for Front 4. |
+| **P3-08** | Authoring & ABI (named syntax, mapping pattern, init code, payload sums, reply-or-stop) | **Partial** | `a008046` + M6-7a | [Scoped builders](../../Sonatina/Frontend.lean), [scalar dispatch](../architecture/verification.md#what-does-stele-elaboration-establish), payload sums and the [mapping-slot example](../architecture/verification.md#erc-20-transfer). M6-7b still needs `SteleBridge` and EquiVM refinement. [Reply-or-stop requests](../../Backend/Evm/Lower/Interface.lean) support the shared Reuse callee. Dynamic ABI data and deployment code remain open. |
 | **P3-09** | Peephole codegen (`SWAP1 SWAP1`, pre-`REVERT` pops, double `JUMPDEST`, per-label width) | **Open** | Milestone VI+ | Peephole laws after spilling/placement lands. |
 | **P3-10** | EIP-170 24,576-byte code-size limit in `assemble` | **Open** | Backlog (VI+) | One check in `assemble`. |
 | **P3-11** | Duplicate jump steps and legacy bridge helpers | **Partial** | M6-4 B2 | The bridge uses [`StateRel`](../../EvmBridge/State.lean) with [`Machine.Ranged`](../../Backend/Evm/EvmMachine.lean). [`WellFormed.step`](../../Backend/Evm/EvmMachine.lean) has a [regression client](../../Backend/Evm/Checks/EvmMachine.lean) for the stronger storage invariant. [`assemble_jump`](../../Backend/Evm/Typed.lean) and [`assemble_jumpi`](../../Backend/Evm/Typed.lean) expose two-step guarantees for direct jumps and conditional jumps. Dynamic returns use [`Placed.runJumpDyn`](../../Backend/Evm/Steps.lean). Consolidating their proofs with placement lemmas remains open. |
@@ -135,4 +135,5 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | 2026-12-17 | `630615e` | M6-4 B2 | Closed `P2-05` and `P3-12`. [Forward frame refinement](../../EvmBridge/Full.lean) covers the full emitted set. `P3-11` retains only backend cleanup. |
 | 2026-12-17 | `4b2fa42` | M6-5 | Closed `P1-10` and `P2-01` with typed internal calls, [shared subroutines](../../Backend/Evm/Lower/Calls.lean), [structured failures](../../Backend/Evm/Reject.lean) and unused-handler elimination. |
 | 2026-12-17 | `8fa26ef` | M6-6 | [Shared execution and framing](../architecture/verification.md#what-must-a-backend-prove), [register control target](../../Backend/Reg.lean), [cross-target selection](../../Backend/Checks/CrossTarget.lean) and [Cancun adapter](../../EvmBridge/Target.lean). |
-| 2026-12-17 | M6-6.5 (post-8fa26ef) | M6-6.5 | [Verification](../../scripts/verify.py) isolates audit, core replay and each external bridge. [The checker](../../scripts/check_axioms.lean) rejects unsupported multipart artifacts and duplicate declarations across partitions. |
+| 2026-12-17 | `b427017` | M6-6.5 | [Verification](../../scripts/verify.py) isolates audit, core replay and each external bridge. [The checker](../../scripts/check_axioms.lean) rejects unsupported multipart artifacts and duplicate declarations across partitions. |
+| 2026-12-17 | M6-7a (post-b427017) | M6-7a | [Named and heterogeneous bindings](../../Sonatina/Checks/Frontend.lean), [two-target result agreement](../../Backend/Checks/CrossTarget.lean) and [scalar Stele elaboration](../../Frontend/Stele/Elaborate.lean). `P3-08` remains partial. |

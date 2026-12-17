@@ -5,6 +5,7 @@ import Backend.Evm.Driver
 import Backend.Evm.Lower.Pure
 import Backend.Evm.Dialects.WordArith
 import Sonatina.Analysis.Discover
+import Sonatina.Frontend
 
 /-! # One certified source frontier, two cost models
 
@@ -24,10 +25,15 @@ abbrev values (_ : Unit) := Nat
 abbrev ops : PureOp L values := WordArith.nat (w := ()) (V := values) rfl
 def constant : Nat := 2^248 + 7
 
-def source : Term :=
-  .cut (.const (.literal constant)) (.right .nil) (.muTilde
-    (.cut (.prim .add (.pair (.prim .add (.pair .var (.both .nil) .var))
-      (.left (.right .nil)) .var)) (.left (.left .nil)) (.covar .here)))
+/-- The binding occurs twice and the input once. Both targets receive the
+same inferred supports, with no placement decisions in the source. -/
+def scopedSource : Frontend.TCmd L [W] [W] :=
+  Frontend.letBind (Frontend.const (.literal constant))
+    (Frontend.returnVal (Frontend.prim .add (Frontend.pair
+      (Frontend.prim .add (Frontend.pair (Frontend.var .here) (Frontend.var .here)))
+      (Frontend.var (.there .here)))))
+
+def source : Term := scopedSource.term
 
 def answer (x : Nat) := wrap256 (wrap256 (wrap256 constant + wrap256 constant) + x)
 abbrev reply (x : Nat) : Relational.Out Unit Unit (ExitVal values [W]) :=

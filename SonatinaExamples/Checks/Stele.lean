@@ -1,0 +1,88 @@
+import SonatinaExamples.Stele
+
+/-! # Scalar runtime acceptance checks
+
+The symbolic theorems quantify over calldata and the entry world. The
+executable sweep also observes the emitted layout, gas and ABI bytes at
+the boundary inputs, without encoding long traces in the kernel. -/
+
+set_option autoImplicit false
+set_option genInjectivity false
+
+namespace SonatinaExamples.Checks.Stele
+open Sonatina SonatinaExamples.Stele
+
+theorem overflow (cd : CallData) (w : World) (h : cd.size < wordMod)
+    (over : wordMod ≤ 2 * cd.word 4 + 1) :
+    ∃ g, Machine.EndsIn cd Reuse.artifact.val.code (Reuse.allowed cd) ⟨0,[],w⟩ g
+      (.reverted []) := by
+  have stop : Reuse.answer cd w = .reverted [] :=
+    if_neg fun ok => Nat.not_lt_of_ge over ok.2.2
+  rw [← stop]
+  exact Reuse.runABI cd w h
+
+set_option backward.match.sparseCases false in
+/-- One multiply, one dynamic return and one store in the combined runtime. -/
+private def shared : List Opcode → Bool
+  | code =>
+    code.countP (fun op => match op with | .plain .mul => true | _ => false) == 1 &&
+    code.countP (fun op => match op with | .sstore => true | _ => false) == 1 &&
+    (code.zip code.tail).countP (fun ops => match ops with
+      | (.swap i,.jump) => i.val == 0
+      | _ => false) == 1
+
+private def sample (code : List Opcode) (bytes : Bytes) (gas : Nat)
+    (expected : Option Bytes) (slot := 100) (value := 0) : Bool :=
+  match Machine.run ⟨23,value,bytes,fun _ => 0⟩ code 20000
+      ⟨0,[],World.entry (fun i => 100+i)⟩ with
+  | none => false
+  | some (g,.returned data st logs) =>
+    g == gas && some data == expected && st 0 == slot && st 1 == 101 && logs.isEmpty
+  | some (g,.reverted data) => g == gas && expected.isNone && data.isEmpty
+
+set_option backward.match.sparseCases false in
+/-- A successful void method must be distinguishable from returning a zero
+word even when no internal call is present. -/
+private def mixed : Bool := Id.run do
+  let decl : _root_.Frontend.Stele.ContractDecl := {
+    name := "VoidAndZero"
+    transitions := [
+      {name := "noop", selector := 1, params := [], returnType := none, body := [.return []]},
+      {name := "zero", selector := 2, params := [], returnType := some .uint256,
+       body := [.return [.intLit 0]]}] }
+  let .ok term := _root_.Frontend.Stele.elaborateABI decl | return false
+  let .ok code := (compilerFor mixedReturn).target.emit term | return false
+  let result := fun sel =>
+    match Machine.run ⟨0,0,beBytes 4 sel,fun _ => 0⟩ code code.length ⟨0,[],World.entry (fun _ => 0)⟩ with
+    | some (_,.returned data _ _) => some data
+    | _ => none
+  return result 1 == some [] && result 2 == some (beBytes 32 0)
+
+def sweep : Bool :=
+  let t := Truth.artifact.val
+  let p := Pow.artifact.val
+  let r := Reuse.artifact.val
+  let sel := beBytes 4 0x9e9f51d2
+  let pow := beBytes 4 0x442b7ffb
+  let f := beBytes 4 Reuse.fId
+  let g := beBytes 4 Reuse.gId
+  let word := beBytes 32
+  let out := fun n => some (word n)
+  mixed && (encode t.code).length == 99 && t.metrics.peak == 4 && t.metrics.gas == some 126 &&
+  (encode p.code).length == 162 && p.metrics.peak == 5 &&
+  (encode r.code).length == 224 && r.metrics.peak == 5 && shared r.code &&
+  sample t.code sel 126 (out 1) && sample t.code sel 113 none (value := 1) &&
+  sample t.code (sel ++ [0]) 89 none && sample t.code (beBytes 4 123) 68 none &&
+  [0,1,5,10,255].all (fun n => sample p.code (pow ++ word n) (232 + 85*n) (out (2^n))) &&
+  sample p.code (pow ++ word 256) 144 none &&
+  sample p.code (pow ++ word 2) 121 none (value := 1) &&
+  sample p.code pow 89 none && sample p.code (beBytes 4 123 ++ word 2) 68 none &&
+  [7,2^255 - 1].all (fun v =>
+    sample r.code (f ++ word v) 254 (out (2*v+1)) &&
+    sample r.code (g ++ word v) 22375 (some []) (2*v+1)) &&
+  sample r.code (f ++ word (2^255)) 171 none && sample r.code (g ++ word (2^255)) 202 none &&
+  sample r.code (g ++ word 7) 179 none (value := 1) &&
+  sample r.code f 100 none && sample r.code (beBytes 4 123 ++ word 7) 91 none &&
+  [t.code,p.code,r.code].all (fun code => sample code [0,0,0] 31 none)
+
+end SonatinaExamples.Checks.Stele
