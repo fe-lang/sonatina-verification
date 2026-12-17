@@ -6,15 +6,15 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ## Scoreboard
 
-**Verified checkpoint** [M6-3](../../ROADMAP.md#3-test-the-sequentialization-hypothesis) (post-`a3abebe`) · P2-09, P2-28 and P3-06 closed.
+**Base** M6-3 (`050dd9c`). The scoreboard includes the [M6-4 B1 working tree](../architecture/verification.md#which-encoded-programs-refine-a-cancun-frame). P2-05 has a core gas theorem and remains partial.
 
 | Severity | Total | Closed | Partial | Open / Planned / Deferred |
 |---|---:|---:|---:|---:|
 | **P0** | 3 | **3** | 0 | 0 |
 | **P1** | 12 | **10** | 0 | 2 |
-| **P2** | 30 | **20** | 2 | 8 |
+| **P2** | 30 | **20** | 3 | 7 |
 | **P3** | 14 | **2** | 6 | 6 |
-| **Total** | **59** | **35** | **8** | **16** |
+| **Total** | **59** | **35** | **9** | **15** |
 
 - **Pre-Milestone VI blockers:** **22 / 22 closed** (3/3 P0, 6/6 P1, 13/13 P2) + ERC-20 `transfer` exit test passed (`a008046`).
 - **Completed remediation waves:**
@@ -60,7 +60,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ---
 
-## P2 — Redundancy, Hygiene & Ad-Hoc Constructions (20 / 30 Closed, 2 Partial)
+## P2 — Redundancy, Hygiene & Ad-Hoc Constructions (20 / 30 Closed, 3 Partial)
 
 | ID | Summary | Timing | Status | Commit / Target | Verified Evidence / Remaining Scope |
 |---|---|---|---|---|---|
@@ -68,7 +68,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P2-02** | Plain opcodes duplicated in 13 sites; 5 opcodes lack `Fragment` | Before | **Closed** | `a8966ba` | [EvmCode.lean](../../Backend/Evm/EvmCode.lean) `PlainOp.table`, `Opcode.plain`, `Fragment.plain`, `Runs.plain`; `DIV`/`MOD`/`GT`/`CALLER`/`CALLVALUE`/`CALLDATASIZE` emittable. |
 | **P2-03** | No bytecode decoder or byte-level `JUMPDEST` agreement theorem | Before | **Closed** | `62b91a6`, `a8966ba` | `decodeAt`, `decode_encode`, `scan`, `scan_encode`, `jumpTarget_iff_scan` in [EvmCode.lean](../../Backend/Evm/EvmCode.lean) over full `Opcode` set. |
 | **P2-04** | Raw `Nat` stack words with no exported entry-state range corollary | Before | **Closed** | `62b91a6`, `a8966ba` | `Machine.Ranged`, `entry_range`, `entry_words` in [EvmMachine.lean](../../Backend/Evm/EvmMachine.lean) (no `storage_lt` hypothesis). |
-| **P2-05** | No fault / out-of-gas outcome; loops lack static gas bounds | VI+ | **Open** | Milestone VI Front 2 | Bridge transfer theorem ("out of gas or same outcome ≤ g") + loop iteration bounds. |
+| **P2-05** | No fault / out-of-gas outcome; loops lack static gas bounds | VI+ | **Partial** | M6-4 B1 | [`endsIn_outOfGas_iff`](../../EvmBridge/Bridge.lean) gives the precise budget threshold for a terminating core trace. Static loop bounds, exceptional source runs and stateful gas remain open. |
 | **P2-06** | Dead-store-before-`REVERT` changes static-mode behavior | Before | **Closed** | `a8966ba`, `a008046` | Typed `Access` distinguishes `.sstore` and `.log`; `StorageLoop` rollback explicitly requires `.sstore` (with read-only counterexample); `Erc20.Success.notStatic` refutes static execution. |
 | **P2-07** | Tautological receipt fields (`sameTicket`, `Ticket.total`) | Before | **Closed** | `62b91a6`, `a008046` | Both fields deleted; `winningTicket` and `receiptWrites` prove transport; `otherTicket` and `otherCount` mechanically show non-vacuity. |
 | **P2-08** | Duplicated client driver across examples and storage runtime in example | Before | **Closed** | `a008046` + M6-1 | All five clients use [`Typed.Driver.Target.asTarget`](../../Backend/Evm/Driver.lean) and the [shared storage runtime](../../Backend/Evm/Storage.lean) serves the storage clients. [`Driver.failedUnselectable`](../../Sonatina/Driver.lean) applies to any target, including the [non-EVM check](../../Sonatina/Checks/Driver.lean). |
@@ -112,7 +112,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P3-09** | Peephole codegen (`SWAP1 SWAP1`, pre-`REVERT` pops, double `JUMPDEST`, per-label width) | **Open** | Milestone VI+ | Peephole laws after spilling/placement lands. |
 | **P3-10** | EIP-170 24,576-byte code-size limit in `assemble` | **Open** | Backlog (VI+) | One check in `assemble`. |
 | **P3-11** | Duplicate jump step lemmas & legacy `WellFormed` bridge leftovers | **Partial** | `a008046` + M6 Front 2 | `AcyclicProgram`/`Unary`/`Compiler` removed; keep `assemble_jump*` & `WellFormed` until `EvmBridge` settles. |
-| **P3-12** | Machine-model details (`PUSH` range, `CallData` bytes, bitwise `propext`, bridge items) | **Partial** | `a8966ba` + M6 Front 2 | Byte-faithful `CallData` landed; rest discharged by `EvmBridge`. |
+| **P3-12** | Machine-model details (`PUSH` range, `CallData` bytes, bitwise `propext`, bridge items) | **Partial** | `a8966ba` + M6 Front 2 | Byte-faithful `CallData` and [PUSH decoding](../../EvmBridge/Code.lean) are checked. Call-environment execution and the stateful bridge remain open. |
 | **P3-13** | Gate polish (ambiguous doc suffixes, root policy table, native build) | **Closed** | `62b91a6` | Ambiguous doc suffixes rejected, root policy table unified, native driver compiled & executed in [verify.py](../../scripts/verify.py). |
 | **P3-14** | Host-stack recursion (`outer`/`unite`/evaluators), check critical path, 25-arm eq lemmas | **Open** | Backlog (VI+) | Trampoline on demand when a client hits depth limits. |
 
@@ -130,4 +130,5 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | 2026-12-16 | `c22111e` | Wave R3b | Closed `P1-08`, `P1-09`, `P2-11`; partial `P2-20` (`Free.Agreement`), `P3-05` (`raise`/`caseSum`). Unified partial/total `Verify`, 10-hole `Context`, relational `Tests`, −111 lines across examples. |
 | 2026-12-16 | `7c52b3f` | M6-1 | Generic driver and four composable slices. P2-09 is partial. [`StorageLoop.compileEffect`](../../SonatinaExamples/StorageLoop/Compiler.lean) composes storage and rollback. All 14 emitted byte streams match the base. |
 | 2026-12-16 | `a3abebe` | M6-2 | Closed `P1-04`. [Placement checks](../../ROADMAP.md#milestone-vi-front-1--evm-placement-m6-2) cover wide environments, masked tensors, captured branches and loops, a framed store and two policies. All 14 byte streams match `7c52b3f`. |
-| 2026-12-17 | M6-3 (post-a3abebe) | M6-3 | Closed `P2-09`, `P2-28` and `P3-06`. [Bounded discovery](../../ROADMAP.md#3-test-the-sequentialization-hypothesis), guarded deletion and per-slot collapse. All 14 baseline streams match. |
+| 2026-12-17 | `050dd9c` | M6-3 | Closed `P2-09`, `P2-28` and `P3-06`. [Bounded discovery](../../ROADMAP.md#3-test-the-sequentialization-hypothesis), guarded deletion and per-slot collapse. All 14 baseline streams match. |
+| 2026-12-17 | M6-4 B1 (post-050dd9c) | M6-4 B1 | [Core frame refinement](../../EvmBridge/Bridge.lean) through serialized code, exact gas and return or revert bytes. P2-05, P3-11 and P3-12 remain partial. |

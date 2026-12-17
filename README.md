@@ -117,7 +117,7 @@ An [open loop](docs/architecture/sequents.md#how-does-a-loop-bind-its-back-edge)
 
 The [transfer command](SonatinaExamples/Erc20/Source.lean) reads the call environment, dispatches on the selector and checks the balances. On success it returns the word 1 and emits a `Transfer` event, even on a self-transfer. [`Erc20.transferCorrect`](SonatinaExamples/Erc20.lean) proves the specified updates and reverts for word-sized balances, assuming [distinct slots for distinct participants](SonatinaExamples/Erc20/Compiler.lean). The hash function is a parameter.
 
-Run `python3 scripts/check_evm_bytes.py` to exercise the assembled examples in an [independent bytecode interpreter](scripts/check_evm_bytes.py). It checks access sequences as well as outcomes. Refinement of serialized bytes against EVMLean remains open.
+Run `python3 scripts/check_evm_bytes.py` to exercise the assembled examples in an [independent bytecode interpreter](scripts/check_evm_bytes.py). It checks access sequences as well as outcomes. The [Cancun bridge](docs/architecture/verification.md#which-encoded-programs-refine-a-cancun-frame) proves exact gas and payloads for core instructions. The transfer example also uses storage, call data, hashing and logs, which remain outside that theorem.
 
 ## Development and verification
 
@@ -127,7 +127,7 @@ The [prototype audit](docs/notes/prototype-audit.md) gives checked counterexampl
 
 The [0.1.0 goal](ROADMAP.md#planned-compiler-milestones) is a Stele frontend using EquiVM as a source oracle and an EVM backend checked against EVMLean. Fe is a planned production frontend.
 
-Use `import Sonatina.Sequent` for the IR, `import Sonatina.Core` for general compiler operations and `import Backend.Evm` for the target model. Run `python3 scripts/verify.py` for the build, axiom and import audits, single-pass kernel replay, bytecode sweeps and stack probes. See the [workspace guidelines](AGENTS.md) and [source and dependency references](CITATIONS.md).
+Use `import Sonatina.Sequent` for the IR, `import Sonatina.Core` for general compiler operations and `import Backend.Evm` for the target model. Run `lake build EvmBridge` to check the [pinned Cancun semantics](CITATIONS.md#related-work-and-target-specifications) separately. Run `python3 scripts/verify.py` for the build including the bridge, axiom and import audits, single-pass kernel replay, bytecode sweeps and stack probes. See the [workspace guidelines](AGENTS.md) and [source and dependency references](CITATIONS.md).
 
 ## Acknowledgments and LLM disclosure
 

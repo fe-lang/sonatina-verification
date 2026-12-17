@@ -28,6 +28,10 @@ except ModuleNotFoundError:  # macOS system Python < 3.11
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# The external specification is mandatory for verification. Ordinary compiler
+# builds and native probes need neither the oracle nor its native dependencies.
+BRIDGE = "EvmBridge"
+
 ARTIFACT_SUFFIXES = (
     ".olean.private.hash",
     ".olean.server.hash",
@@ -122,8 +126,10 @@ def check_lakefile() -> tuple[list[str], list[str]]:
         libs = [lib["name"] for lib in cfg.get("lean_lib", [])]
         if not libs:
             raise ValueError("no `[[lean_lib]]` entries found")
+        if BRIDGE not in libs:
+            raise ValueError(f"missing verification target `{BRIDGE}`")
         for name in libs:
-            if name not in cfg.get("defaultTargets", []):
+            if name != BRIDGE and name not in cfg.get("defaultTargets", []):
                 raise ValueError(f"missing `{name}` in `defaultTargets`")
         exes = [exe.get("root", exe["name"]) for exe in cfg.get("lean_exe", [])]
         if len(set(libs)) != len(libs):
@@ -670,7 +676,7 @@ def main() -> int:
 
     # Non-default executables also need an audited .olean, even when linking
     # their native dependencies is unnecessary for the workspace checks.
-    builds: list[list[str]] = [[]]
+    builds: list[list[str]] = [[], [BRIDGE]]
     if exes:
         builds.append([f"+{m}:olean" for m in exes])
     if not args.leanchecker_only:
@@ -694,7 +700,7 @@ def main() -> int:
     for mode, size in (("rank", 1000), ("rank", 10000), ("lower", 9000), ("lower", 15000)):
         if rc := run_step("stack", [*LEAN, "--run", "scripts/prototype_audit.lean", mode, str(size)]):
             return rc
-    if rc := native_probe(libs):
+    if rc := native_probe([lib for lib in libs if lib != BRIDGE]):
         return rc
     print("VERIFICATION PASSED (kernel replay SKIPPED)." if args.skip_leanchecker else "ALL VERIFICATION GATES PASSED.")
     return 0

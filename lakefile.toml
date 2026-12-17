@@ -26,6 +26,10 @@ roots = ["SonatinaExamples.Pressure", "SonatinaExamples.Checks.Pressure", "Sonat
 name = "PreludeTests"
 roots = ["PreludeTests.Prelude", "PreludeTests.Relation", "PreludeTests.Container", "PreludeTests.Runtime", "PreludeTests.Frame", "PreludeTests.Separation", "PreludeTests.Axiom"]
 
+[[lean_lib]]
+name = "EvmBridge"
+roots = ["EvmBridge", "EvmBridge.Checks"]
+
 [[require]]
 name = "evmlean"
 git = "https://github.com/lefterislazar/EVMLean.git"

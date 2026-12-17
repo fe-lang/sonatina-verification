@@ -739,9 +739,11 @@ def runCheckAxioms (audit replay : Bool) : IO UInt32 := do
   for m in env.header.moduleNames, data in env.header.moduleData do
     graph := graph.insert m (data.imports.map (·.module))
     if !built.contains m then
-      if m.getRoot == `Init &&
-          (← realPathNormalized (← findOLean m)) != (← realPathNormalized (modToFilePath lib m "olean")) then
-        throw <| IO.userError s!"external module `{m}` shadows the toolchain"
+      -- Resolve the toolchain path only for Init. A lifted IO action in
+      -- the right operand of && would also run for package modules.
+      if m.getRoot == `Init then
+        if (← realPathNormalized (← findOLean m)) != (← realPathNormalized (modToFilePath lib m "olean")) then
+          throw <| IO.userError s!"external module `{m}` shadows the toolchain"
       continue
     for ci in data.constants do
       decls := decls.push (ci.name, m, ci)
