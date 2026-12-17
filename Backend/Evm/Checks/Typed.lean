@@ -424,7 +424,7 @@ private def ops : PureOp L Lower.V
   | _, _, .add, (x, y) => wrap256 (Nat.add x y)
 
 private def compiler : Lower.PureCompiler (L := L) ops
-  | _, _, .add, _ => some ⟨.pair, .add, 3, fun cd x _ hs => Runs.add (cd := cd) (x := x.1) (y := x.2) hs⟩
+  | _, _, .add, _ => some ⟨.pair .word .word, .add, 3, fun cd x _ hs => Runs.add (cd := cd) (x := x.1) (y := x.2) hs⟩
 
 private def input : Lower.Input [T] :=
   ⟨fun cd => (wrap256 (cd.word 0), ⟨⟩), .before .push0 .calldataload, 5,
@@ -453,5 +453,55 @@ theorem tripleResult (cd : CallData) (st : Nat → Nat) :
   (program.get (by rfl)).sound (code := code) (by rfl) cd st
 
 end Binary
+
+namespace Payload
+
+open Prelude Prelude.Container Sonatina.Sequent
+private abbrev Word : Ty Unit := .base ()
+private abbrev Payload : Ty Unit := .sum Word .one
+private inductive Event : Ty Unit → Ty Unit → Type where
+ | read : Event Word Payload
+private abbrev L : Sig := ⟨Unit, fun _ _ => Empty, Event⟩
+private abbrev V (_ : Unit) := Nat
+private def ops : PureOp L V := fun op => nomatch op
+private def machine : Container.Machine (Eff L V) Unit Unit
+  | (⟨.read, x⟩, _) => .inr (.inl x, ())
+private def rt : Lower.Runtime L Unit Unit where
+  machine := machine
+  Refines _ _ := True
+  Change _ _ a b := b = a
+  Reverts _ := False
+  Allowed _ _ := False
+  allowedMono _ _ h := h
+  refl := rfl
+  trans ab bc := bc.trans ab
+private def read (n : Nat) : Lower.EffectCode rt Event.read n where
+  args := .word
+  reply := .returning .word (.before .pop .push0) 4 (by
+    intro x sent y sent' st step ref
+    change Sum.inr (Sum.inl x, ()) = (Sum.inr (y,sent') : Unit ⊕ (Val V Payload × Unit)) at step
+    cases step
+    exact ⟨st, trivial, rfl, fun cd s hs =>
+      Runs.withStorage (Runs.then (Runs.pop hs) (Runs.push0 hs)) st⟩)
+    (fun _ _ _ eq => nomatch eq)
+private def effects : Lower.EffectCompiler rt
+  | _, _, .read, h => some (read h)
+private def test : Command L [Word] [Word] :=
+  .perform .read .var (.both .nil)
+    (.muTilde (.cut .var (.left (.right .nil))
+      (.drop (.cut .var (.left .nil) (.covar .here)))))
+private def input : Lower.Input [Word] where
+  read cd := (wrap256 (cd.word 0),⟨⟩)
+  code := .before .push0 .calldataload
+  gas := 5
+  sound _ := Runs.then (Runs.push0 (s := []) rfl) (Runs.calldataload rfl)
+
+/-- Even when a later drop hides a payload, compiling its tag alone
+does not establish a supported reply layout. -/
+theorem rejected :
+    Lower.compileRel (L := L) (ops := ops) (fun u => nomatch u) effects
+      ⟨0, by decide⟩ input test = none := rfl
+
+end Payload
 
 end Sonatina.Checks.Typed

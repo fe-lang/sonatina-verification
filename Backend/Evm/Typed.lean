@@ -963,6 +963,25 @@ private theorem Placed.dest {mid : Nat}
     rw [eq, start, ← e, (later before _ 1).2, boundary, offset_cons_succ, offset_zero]
     rfl
 
+private theorem backImports (i : Addresses I) :
+    (Comp.backward (h := h) (E := [])).imports (a, ⟨⟩) ⟨⟩ i = (⟨⟩, a, i) := by
+  dsimp only [Comp.backward, Comp.ordered, Binds.pass, Binds.ordered, Comp.imports, Comp.route]
+  rw [orderedMerge, orderedMerge, orderedSplit (Cover.allRight I), passSplit]
+  exact Prod.ext rfl (congrArg (a, ·) (passMerge i))
+
+/-- The first import of the body resolves to its own entry JUMPDEST.
+Every other import keeps its caller address, including equal-height exits. -/
+theorem Placed.backLink {body : Fragment h post ⟨[], h :: I⟩} {i : Addresses I}
+    (p : Placed (.seq .jumpdest .backward body) code pc stop i) :
+    ∃ a, jumpTarget code a = some pc ∧ nth? code pc = some .jumpdest ∧
+      Placed body code (pc + 1) stop (a, i) := by
+  obtain ⟨mid, _, q⟩ := p.seq
+  have e : (Fragment.jumpdest (h := h)).exportsAt code pc = (offset code pc, ⟨⟩) := rfl
+  cases eb : body.exportsAt code mid
+  rw [e, eb, backImports] at q
+  obtain ⟨target, d, rfl, _⟩ := q.1.dest
+  exact ⟨offset code pc, target, d, q.2⟩
+
 /-- The exact opcode index at which the right block is entered, the valid
 byte address denoting it, and both placements under the resolved imports. -/
 theorem Placed.block {x : Fragment pre none X} {y : Fragment h post Y}

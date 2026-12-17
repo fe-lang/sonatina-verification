@@ -24,6 +24,7 @@ def Refines (s : Mem) (st : Nat → Nat) : Prop :=
 
 def runtime : Lower.Runtime L Mem Unit where
   machine := machine
+  Reverts _ := False
   Refines := Refines
   Change s t a b := ∀ slot, s slot = none → t slot = none ∧ b slot = a slot
   Allowed s slot := s slot ≠ none
@@ -35,6 +36,7 @@ def runtime : Lower.Runtime L Mem Unit where
     ⟨y.1, y.2.trans x.2⟩
 
 def framing : Lower.Framing runtime (fun _ => Unit) where
+  revertsSafe _ bad := bad.elim
   locality := machineLocal
   Untouched s slot := s slot = none
   restrict := by
@@ -74,12 +76,8 @@ private def constant : (n h : Nat) → Lower.PureCode (L := L) ops (Sym.constant
 def compilePure : Lower.PureCompiler (L := L) ops
   | _, _, .constant n, h => some (constant n h)
 
-private def load (h : Nat) : Lower.EffectCode runtime Req.load h where
-  args := .word
-  reply := .word
-  code := .sload
-  gas := 2100
-  sound := by
+private def load (h : Nat) : Lower.EffectCode runtime Req.load h :=
+  ⟨.word, .returning .word .sload 2100 (by
     intro x sent y sent' st step ref
     change machine (⟨Req.load, x⟩, sent) = .inr (y, sent') at step
     rw [loadStep] at step
@@ -92,9 +90,10 @@ private def load (h : Nat) : Lower.EffectCode runtime Req.load h where
       intro cd s hs
       change RunsWith _ cd (runtime.Allowed sent) (x :: s) st (wrap256 v :: s) st 2100
       rw [← ref _ _ own]
-      exact RunsWith.sload hs st (fun bad => nomatch own.symm.trans bad)
+      exact RunsWith.sload hs st (fun bad => nomatch own.symm.trans bad))
+    (fun _ _ _ _ no => no.elim)⟩
 
-private theorem storeRefines {sent : Mem} {st : Nat → Nat} (ref : Refines sent st) (key v : Nat) :
+theorem storeRefines {sent : Mem} {st : Nat → Nat} (ref : Refines sent st) (key v : Nat) :
     Refines (sent.set (wrap256 key) (wrap256 v)) (Machine.store st key v) := by
   intro slot word own
   by_cases hit : slot = wrap256 key
@@ -106,12 +105,8 @@ private theorem storeRefines {sent : Mem} {st : Nat → Nat} (ref : Refines sent
     rw [Machine.store_other _ hit]
     exact ref slot word own
 
-private def store (h : Nat) : Lower.EffectCode runtime Req.store h where
-  args := .pair
-  reply := .unit
-  code := .sstore
-  gas := 22100
-  sound := by
+private def store (h : Nat) : Lower.EffectCode runtime Req.store h :=
+  ⟨.pair .word .word, .returning .unit .sstore 22100 (by
     rintro ⟨key, v⟩ sent y sent' st step ref
     change machine (⟨Req.store, (key, v)⟩, sent) = .inr (y, sent') at step
     rw [storeStep] at step
@@ -124,7 +119,8 @@ private def store (h : Nat) : Lower.EffectCode runtime Req.store h where
         fun _ _ hs => RunsWith.sstore hs st (fun bad => nomatch own.symm.trans bad)⟩
       intro slot free
       have ne : slot ≠ wrap256 key := fun e => by subst slot; exact nomatch free.symm.trans own
-      exact ⟨(PMap.set_other sent ne _).trans free, Machine.store_other st ne v⟩
+      exact ⟨(PMap.set_other sent ne _).trans free, Machine.store_other st ne v⟩)
+    (fun _ _ _ _ no => no.elim)⟩
 
 def compileEffect : Lower.EffectCompiler runtime
   | _, _, .load, h => some (load h)
@@ -178,7 +174,7 @@ theorem loader_read (d : Term) (cd : CallData) :
     cases t <;> rename_i t <;> cases t <;> rename_i t <;> cases t <;> rename_i t <;> cases t <;> rfl
 
 /-- Tie the selected operands to their original calldata positions. -/
-def lowerWith (width : Fin 32) (d : Term) : Option (Lower.StateProgram runtime (eval d)) :=
+def lowerWith (width : Fin 32) (d : Term) : Option (Lower.AcyclicProgram runtime (eval d)) :=
   let input : Lower.Input d.supp := {
     read := fun cd => d.thin.select (inputs cd)
     code := (loader d).code

@@ -2,7 +2,7 @@
 
 Sonatina is a **verified optimizing compiler under development in Lean 4**. Our goal is production infrastructure that language and backend authors can share. The first application is compiling smart contracts to the Ethereum Virtual Machine (EVM).
 
-The compiler lowers acyclic [sequent terms](docs/architecture/sequents.md) to [typed EVM fragments](Backend/Evm/Typed.lean). Two runnable examples exercise the [same lowering pass](Backend/Evm/Lower.lean). [Sharing](#sharing-across-a-branch) compares the costs of four ways to arrange a computation. [Storage](#eliminating-an-overwritten-store) removes a write and checks which slots the selected program may touch. Both examples prove the selected program’s behavior in a local EVM model.
+Sonatina lowers [sequent terms](docs/architecture/sequents.md) to [typed EVM fragments](Backend/Evm/Typed.lean). The [same compiler](Backend/Evm/Lower.lean) handles [sharing across branches](#sharing-across-a-branch), [overwritten stores](#eliminating-an-overwritten-store) and [loops with rollback](#loops-and-rollback). Each example proves what the selected code does in a local EVM model.
 
 [Design brief](CHARTER.md#core-design-brief) · [Architecture](ARCHITECTURE.md) · [Sequent language](docs/architecture/sequents.md) · [Roadmap](ROADMAP.md) · [Run the examples](#run-the-proof-of-concept)
 
@@ -103,7 +103,13 @@ EOF
 
 The first run gives `some (17, 24233, [37], 0, 19)`. The program returns 37, clears slot 0 and leaves slot 2 at 19. It saves six bytes and 22,111 model gas ([`Storage.savings`](SonatinaExamples/Checks/Storage.lean)). The second call gives `none` because the read would observe the first write.
 
-[`Storage.runSelected`](SonatinaExamples/Storage.lean) connects [Aberlé’s dependent specifications](docs/architecture/verification.md#how-is-a-request-verified) to the winning program’s execution. For admitted inputs and compatible storage, it preserves the caller’s receipt and excludes accesses to the retained frame at every step. The [bytecode sweeps](scripts/check_evm_bytes.py) independently exercise both examples with `python3 scripts/check_evm_bytes.py`. Refinement of serialized bytes against EVMLean remains open.
+[`Storage.runSelected`](SonatinaExamples/Storage.lean) connects [Aberlé’s dependent specifications](docs/architecture/verification.md#how-is-a-request-verified) to the winning program’s execution. For admitted inputs and compatible storage, it preserves the caller’s receipt and excludes accesses to the retained frame at every step.
+
+### Loops and rollback
+
+The [triangular sum](SonatinaExamples/Triangle.lean) carries a counter and accumulator on the stack. A nonzero second calldata word requests a revert. With counter 10 and guard 0, both programs return 55. Unrolling saves 60 model gas at a cost of 22 additional bytes. The [storage countdown](SonatinaExamples/StorageLoop.lean) makes the same unrolling choice, but both layouts pay for a jump after every write. See the [measured costs](ROADMAP.md#loops-and-rollback).
+
+Run `python3 scripts/check_evm_bytes.py` to exercise all four examples in an [independent bytecode interpreter](scripts/check_evm_bytes.py). It checks access sequences as well as outcomes. A write to the caller’s slot can disappear from the final state on rollback and still violate the [access contract](docs/architecture/verification.md#what-does-a-selected-storage-loop-certify). Refinement of serialized bytes against EVMLean remains open.
 
 ## Development and verification
 

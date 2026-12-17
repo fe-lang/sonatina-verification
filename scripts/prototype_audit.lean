@@ -1,5 +1,7 @@
 import SonatinaExamples.Sharing
 import SonatinaExamples.Storage
+import SonatinaExamples.StorageLoop
+import SonatinaExamples.Triangle
 
 /-! Default-stack probes and bytecode input for the independent EVM checker. -/
 
@@ -33,6 +35,12 @@ private def programs : IO Unit := do
     output (Sharing.emit d)
   for d in [Storage.original, Storage.eliminated] do
     output (Storage.emit d)
+  for d in [Triangle.original, Triangle.unrolled] do
+    output (Triangle.emit d)
+  output (some StorageLoop.loopCode)
+  output ((StorageLoop.prepare StorageLoop.paired).map fun p => p.val.code)
+  for code in [StorageLoop.rollbackCode, StorageLoop.deadCode, StorageLoop.unsafeCode] do
+    output (some code)
 
 namespace Stress
 

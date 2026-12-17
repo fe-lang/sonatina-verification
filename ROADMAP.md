@@ -1,6 +1,6 @@
 # Sonatina v2 roadmap
 
-The [core design brief](CHARTER.md#core-design-brief) and [formation rules](docs/architecture/sequents.md#judgments-and-rules) define one sequent IR. The [runnable examples](README.md#run-the-proof-of-concept) use the same typed EVM lowering to compare [sharing and storage rewrites](#4-lower-control-transfers-to-typed-bytecode). The [prototype audit](docs/notes/prototype-audit.md) tests the limits of these proofs. The next milestone is [EVM lowering for closed loops and rollback](#4-lower-control-transfers-to-typed-bytecode).
+The [core design brief](CHARTER.md#core-design-brief) and [formation rules](docs/architecture/sequents.md#judgments-and-rules) define one sequent IR. The [runnable examples](README.md#run-the-proof-of-concept) use the same typed EVM lowering to compare [sharing, storage rewrites and loop unrolling](#4-lower-control-transfers-to-typed-bytecode). The [prototype audit](docs/notes/prototype-audit.md) tests the limits of these proofs. See [loops and rollback](#loops-and-rollback) for the scope of the finite-run guarantee.
 
 ## Planned compiler milestones
 
@@ -46,7 +46,7 @@ Run `python3 scripts/verify.py` for the complete verification gate. [AGENTS.md](
 
 The [audit](docs/notes/prototype-audit.md) records the counterexamples and replay instructions. Each closed item identifies the client that exercises its remedy.
 
-- **Closed on the EVM path** means the [sharing](SonatinaExamples/Sharing.lean) or [storage](SonatinaExamples/Storage.lean) client uses the result in selection, emission or execution through the [typed EVM backend](#4-lower-control-transfers-to-typed-bytecode). Refinement of the local model to EVMLean remains open.
+- **Closed on the EVM path** means a [runnable compiler client](README.md#run-the-proof-of-concept) uses the result in selection, emission or execution through the [typed EVM backend](#4-lower-control-transfers-to-typed-bytecode). Refinement of the local model to EVMLean remains open.
 - **Closed in isolation** means the implementation and regression tests establish the result in a library, an IR interpreter or a heap harness. No EVM lowering of that result has been established.
 
 **Deferred until** names the Sonatina client that needs the decision. Deferred items are frozen. Add no further check-module lemmas for them until that client exists.
@@ -94,7 +94,8 @@ The [audit](docs/notes/prototype-audit.md) records the counterexamples and repla
 - **Checked in the IR.** [`Command.loop`](Sonatina/Sequent.lean) has a closed consumer body. Its [rewrite laws](docs/architecture/sequents.md#how-does-a-loop-bind-its-back-edge) cover peeling, two-step unrolling, handler movement, state adaptation and dead handlers after abort. [`Iteration.five`](Sonatina/Checks/Iteration.lean) returns 15, [`Iteration.overflow`](Sonatina/Checks/Iteration.lean) aborts and [`Iteration.diverges`](Sonatina/Checks/Iteration.lean) exhausts every budget.
 - **Checked under a local machine.** [`LoopFrame.framed`](Sonatina/Checks/LoopFrame.lean) and [`LoopFrame.framedAbort`](Sonatina/Checks/LoopFrame.lean) cover any number of writes to an owned slot. A clean stop exposes no post-state. [`LoopFrame.faultDiffers`](Sonatina/Checks/LoopFrame.lean) distinguishes an unowned write from clean rollback.
 - **Checked on the [IR countdown](docs/architecture/verification.md#how-does-the-frame-survive-a-back-edge).** For every starting count, [`LoopFrame.verifyDone`](Sonatina/Checks/LoopFrame.lean) and [`LoopFrame.verifyRollback`](Sonatina/Checks/LoopFrame.lean) verify a returning loop and a reverting loop against one primitive specification. [`Command.Verify.frame`](Sonatina/Sequent/Verify.lean) lifts the invariant and [`Evidence.frame`](Prelude/Container/Frame.lean) supplies the framed machine proof.
-- **Open for feedback.** Establish progress for source loops. Specify which public events survive an abort. The finite-outcome observer distinguishes termination from divergence but cannot compare traces of two divergent programs.
+- **Closed on the EVM path — loops and clean stops.** [`StorageLoop.runSelected`](SonatinaExamples/StorageLoop.lean) links the [framed loop proof](docs/architecture/verification.md#what-does-a-selected-storage-loop-certify) to a confined execution of the selected assembly, including all accesses before a revert. [`Triangle.runSelected`](SonatinaExamples/Triangle.lean) gives the actual modular sum or a clean revert and forbids any storage access.
+- **Open for feedback.** Establish progress for general source loops. Specify which public events survive an abort. The finite-outcome observer distinguishes termination from divergence but cannot compare traces of two divergent programs.
 
 ### 3. Test the sequentialization hypothesis
 
@@ -121,7 +122,7 @@ Hoisting h saves seven bytes and keeps the flag live during the calculation. Sha
 
 **Routing and execution limits.** A permutation over n occurrences contains at most \( (n+1)^2 \) selection and permutation constructors ([`Perm.nodes_le`](Sonatina/Binding/Bag.lean)), independent of the number of reassociations. The [default-stack probe](scripts/prototype_audit.lean) runs with `lake env lean -DwarningAsError=true --run scripts/prototype_audit.lean lower 9000`. It lowers both a sequence of 9,000 cuts and a producer of depth 9,000 with PUSH2 labels. Each produces 18,044 opcodes and 27,071 bytes. At depth 15,000 each produces 30,044 opcodes and 45,071 bytes. This exercises compiler capacity beyond the deployment limit. It makes no deployability claim.
 
-**[Compositional storage confinement](docs/architecture/verification.md#how-do-access-permissions-compose).** [`StateProgram.sound`](Backend/Evm/Lower.lean) proves [`Machine.EndsIn`](Backend/Evm/EvmMachine.lean) for any successful lowering, assembly and admitted source execution with verified primitive compilers. [`EndsIn.atReach`](Backend/Evm/EvmMachine.lean) covers every prefix without a step limit. The pure specialization forbids storage accesses ([`Modular.asymmetricNoStorage`](Backend/Evm/Checks/Typed.lean)). The storage client selects a third candidate with a branch and a local join ([`Storage.branchWins`](SonatinaExamples/Checks/Storage.lean)) and applies the same theorem ([`Storage.branchAccess`](SonatinaExamples/Checks/Storage.lean)).
+**[Compositional storage confinement](docs/architecture/verification.md#how-do-access-permissions-compose).** [`StateProgram.sound`](Backend/Evm/Lower.lean) and [`StateProgram.abort`](Backend/Evm/Lower.lean) prove [`Machine.EndsIn`](Backend/Evm/EvmMachine.lean) after successful lowering and assembly, given a finite source run that returns or stops cleanly, compatible initial storage and verified primitive compilers. [`EndsIn.atReach`](Backend/Evm/EvmMachine.lean) covers every prefix without a step limit. The pure specialization forbids storage accesses ([`Modular.asymmetricNoStorage`](Backend/Evm/Checks/Typed.lean)). The storage client selects a third candidate with a branch and a local join ([`Storage.branchWins`](SonatinaExamples/Checks/Storage.lean)) and applies the same theorem ([`Storage.branchAccess`](SonatinaExamples/Checks/Storage.lean)).
 
 **Storage comparison.** The [word storage program](docs/architecture/verification.md#when-may-the-evm-compiler-delete-the-first-store) writes 1, reads an independent slot, writes 0 to the first address and returns the read. Both executions return 37, leave the caller’s slot at 19 and set the target to 0 ([`Storage.originalRun`](SonatinaExamples/Checks/Storage.lean), [`Storage.eliminatedExec`](SonatinaExamples/Checks/Storage.lean)). Gas uses the local model’s fixed storage charges.
 
@@ -132,9 +133,22 @@ Hoisting h saves seven bytes and keeps the flag live during the calculation. Sha
 
 Removing the store and its unused input saves six bytes and 22,111 model gas ([`Storage.savings`](SonatinaExamples/Checks/Storage.lean)). Bytes and gas favor deletion. Ties retain the source ([`Storage.keepSource`](SonatinaExamples/Checks/Storage.lean)).
 
-**Next acceptance test.** Implement a typed backward link, flat multi-word tuple placement and tensor elimination. Lower the [triangular sum](Sonatina/Checks/Iteration.lean) and its unrolled variant, then a stateful loop that can revert. Prove the selected code returns or rolls back as specified and preserves [`Machine.EndsIn`](Backend/Evm/EvmMachine.lean) confinement. This requires a target gas argument separate from the interpreter’s depth budget.
+#### Loops and rollback
 
-**Open boundaries.** Measure normalization time on wide, heavily permuted interfaces. Extend stack placement to register allocation and spilling, general payloads and captured handler inputs. Defer self-loops through `Fragment.block` until a loop client needs them. On-chain alias checks, failing storage operations, callbacks and refinement of encoded bytes against EVMLean remain open.
+[`Lower.compileRel`](Backend/Evm/Lower.lean) uses [`Placed.backLink`](Backend/Evm/Typed.lean) for a live back-edge. The [loop proof](docs/architecture/verification.md#how-does-a-closed-loop-lower) supplies a finite gas charge for each terminating run. The table shows local machine measurements. Loop-bearing programs have no static gas ceiling.
+
+| Program | Bytes | Peak words | Gas at 0 | Gas at 5 | Gas at 10 | Revert gas at 0 / 5 / 10 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| [Triangular sum](SonatinaExamples/Checks/Triangle.lean) | 44 | 4 | 76 | 356 | 636 | 40 / 40 / 40 |
+| Triangular sum, two rounds | 66 | 4 | 76 | 320 | 576 | 40 / 40 / 40 |
+| [Storage countdown](SonatinaExamples/Checks/StorageLoop.lean) | 47 | 4 | 86 | 110,841 | 221,596 | 76 / 110,831 / 221,586 |
+| Storage countdown, two rounds | 70 | 4 | 86 | 110,841 | 221,596 | 76 / 110,831 / 221,586 |
+
+[`Triangle.unrollCorrect`](SonatinaExamples/Triangle.lean) applies [`Command.loopUnroll2`](Sonatina/Sequent.lean) under the entry guard. The original wins on [encoded bytes](SonatinaExamples/Checks/Triangle.lean). At ten iterations the first round in each pair falls through, saving five jumps and markers. [`Triangle.gasChoice`](SonatinaExamples/Checks/Triangle.lean) selects the two-round version on measured gas at that input. The storage body continues in the other arm, so the extra copy still needs a forward jump. Its gas ties on the [swept inputs](scripts/check_evm_bytes.py).
+
+The storage guard runs **after** the countdown. [`StorageLoop.writeCounts`](SonatinaExamples/Checks/StorageLoop.lean) recovers the source receipt for three writes on both return and revert. In a separate [rollback pool](SonatinaExamples/StorageLoop.lean), deleting the owned store immediately before REVERT reduces size from 7 to 3 bytes and gas from 22,109 to 4 ([`StorageLoop.deadStore`](SonatinaExamples/Checks/StorageLoop.lean)). Both peaks are two words. A store to the caller’s cell fails [verification and confinement](docs/architecture/verification.md#what-does-a-selected-storage-loop-certify).
+
+**Open boundaries.** Measure normalization time on wide, heavily permuted interfaces. Extend stack placement to register allocation and spilling, general payloads and captured handler inputs. The loop uses a sequentially placed destination. Self-reference inside `Fragment.block`, nested tuple layouts and static bounds for loops remain open. On-chain alias checks, failing storage operations, callbacks and refinement of encoded bytes against EVMLean remain open.
 
 ### 5. Validate target behavior and portability
 

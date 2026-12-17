@@ -126,6 +126,12 @@ theorem mul (hs : s.length = h) :
   subst h
   refine single .mul (s.length + 2) ?_ (Nat.le_refl _) (Nat.le_succ _) rfl ?_ <;> intros <;> rfl
 
+theorem sub (hs : s.length = h) :
+    Runs (.sub (h := h)) cd (x :: y :: s)
+      (wrap256 (wrap256 x + wordMod - wrap256 y) :: s) 3 := by
+  subst h
+  refine single .sub (s.length + 2) ?_ (Nat.le_refl _) (Nat.le_succ _) rfl ?_ <;> intros <;> rfl
+
 theorem iszero (hs : s.length = h) :
     Runs (.iszero (h := h)) cd (x :: s) ((if wrap256 x = 0 then 1 else 0) :: s) 3 := by
   subst h
@@ -190,6 +196,32 @@ theorem runDest (hd : nth? code k = some .jumpdest) (hs : s.length ≤ 1024)
     (cd : CallData) (st : Nat → Nat) :
     Machine.ReachesIn cd code allowed ⟨k, s, [], 0, st⟩ 1 ⟨k + 1, s, [], 0, st⟩ :=
   step (o := .jumpdest) hd hs hs (fun _ h => nomatch h) rfl
+
+/-- Abort with empty return data. The live stack suffix needs no cleanup. -/
+def revertCode {h : Nat} : Fragment h none ⟨[], []⟩ :=
+  .before .push0 (.before .push0 .revert)
+
+theorem runRevert (p : Placed (revertCode (h := h)) code pc stop ⟨⟩)
+    (hs : s.length = h) (cd : CallData) (st : Nat → Nat) :
+    Machine.EndsIn cd code allowed ⟨pc, s, [], 0, st⟩ 4 none := by
+  subst h
+  unfold revertCode at p
+  obtain ⟨i, size, p⟩ := p.before
+  obtain ⟨j, off, rev⟩ := p.before
+  let m : Machine := ⟨j, 0 :: 0 :: s, [], 0, st⟩
+  have room : m.stack.length ≤ 1024 := rev.entry
+  have op : nth? code m.pc = some .revert := (rev.op (o := .revert) (peak := s.length + 2) rfl).1
+  have last : m.step cd code = some .reverted := by
+    rw [Machine.step, if_pos room, op]
+    rfl
+  have cost : m.gasBound code = 0 := by rw [Machine.gasBound, op]; rfl
+  have permit : ∀ k, m.access code = some k → allowed k := by
+    rw [Machine.access, op]
+    exact fun _ h => nomatch h
+  have finish := Machine.EndsIn.reverted last permit
+  rw [cost] at finish
+  have first := Runs.withStorage (allowed := allowed) (Runs.push0 (cd := cd) (s := s) rfl) st size
+  exact (first.trans (Runs.withStorage (Runs.push0 (s := 0 :: s) rfl) st off)).ends finish
 
 /-- Store one result at offset zero and return exactly 32 bytes. -/
 def returnWord : Fragment 1 none ⟨[], []⟩ :=
@@ -309,6 +341,16 @@ theorem Runs.swap (hs : s.length = h) :
   intro _ _ _ st placed
   exact Runs.swapAt (by decide : 0 < 16) (Nat.succ_lt_succ (Nat.succ_pos _))
     (p := []) (x := x) (y := y) (s := s) rfl rfl st placed
+
+/-- Subtract one modulo the word size. SWAP1 puts the counter on top for SUB. -/
+def predWord {h : Nat} : Closed (h+1) (h+1) :=
+  .before (.push ⟨0, by decide⟩ 1)
+    (.before (.swap ⟨0, by decide⟩ (Nat.succ_lt_succ (Nat.succ_pos _))) .sub)
+
+theorem Runs.predWord (hs : s.length = h) :
+    Runs (Typed.predWord (h := h)) cd (x :: s) (wrap256 (wrap256 x + wordMod - 1) :: s) 9 :=
+  Runs.then (Runs.push ⟨0, by decide⟩ 1 (s := x :: s) (congrArg Nat.succ hs))
+    (Runs.then (Runs.swap (cd := cd) (x := 1) (y := x) hs) (Runs.sub (x := x) (y := 1) hs))
 
 private theorem snoc (p : List Nat) (nonempty : 0 < p.length) :
     ∃ q a, p = q ++ [a] := by

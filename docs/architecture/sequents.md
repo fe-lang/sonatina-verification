@@ -318,7 +318,7 @@ Each pair, cut, join, case and request stores one routing choice per free input.
 
 The following constraints guide future extensions.
 
-- **Loops.** [Kondyrev and Spivak’s bypass construction](#sources) motivates carrying invariants outside the closed body. A graphical interpretation of the back edge and its bypasses in \(\mathrm{Int}(\mathrm{Poly}_\star)\) remains open. The EVM backend accepts acyclic inputs and has no loop or abort lowering.
+- **Loops.** [Kondyrev and Spivak’s bypass construction](#sources) motivates carrying invariants outside the closed body. A graphical interpretation of the back edge and its bypasses in \(\mathrm{Int}(\mathrm{Poly}_\star)\) remains open. The [EVM loop proof](verification.md#how-does-a-closed-loop-lower) follows finite runs of the closed body.
 - **Independence.** A separate algebra of effect grades could summarize regions and access modes. Its independence judgments must imply `Commutes` for the admitted operands and model. [Lawrence, Appendix B.6](#sources) warns that even distinct addresses can give different results when protection faults are observable.
 - **Checked arithmetic.** The [guarded sum](../../Sonatina/Checks/Iteration.lean) uses a total pure addition with a sum result and an explicit failure branch, following [Lawrence, Appendix B.7](#sources). A trapping implementation must justify when speculation is safe.
 
