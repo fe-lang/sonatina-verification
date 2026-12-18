@@ -68,7 +68,7 @@ value of the caller's slot. A reverted run returns neither. -/
 private def execute (code : List Opcode) (n b : Nat) := do
   let r ← Machine.run (sample n b).cd code (code.length*(n+1)) (entry state)
   match r.2 with
-  | .returned data st [] _ => some (r.1, some (data, st 0, st 1))
+  | .returned data st [] _ _ => some (r.1, some (data, st 0, st 1))
   | .reverted [] => some (r.1, none)
   | _ => none
 

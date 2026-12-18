@@ -113,9 +113,9 @@ theorem Sim.feed {p : Producer L A Γ} {c : Cover Γ Δ Θ} {pl : Slots Θ} {ρ 
   constructor
   · intro cd out st data path ref ok hold _ a code pc stop placed hits adj
     obtain ⟨_,start,tail⟩ := placed.before
-    obtain ⟨w,read,mem,store,logs⟩ :=
+    obtain ⟨w,read,mem,stable⟩ :=
       arg.sound cd (rt.Allowed sent) (s := []) rfl _ (hold.split c).1
-    obtain ⟨valid,ch⟩ := safe.preserve ref store logs (fun j _ => congrFun mem j)
+    obtain ⟨valid,ch⟩ := safe.preserve ref stable (fun j _ => congrFun mem j)
     obtain ⟨g,le,run⟩ := read start
     rw [nilR] at run
     have keep : Keeps n slots st w := .scratch fun j _ => congrFun mem j
@@ -124,9 +124,9 @@ theorem Sim.feed {p : Producer L A Γ} {c : Cover Γ Δ Θ} {pl : Slots Θ} {ρ 
     exact ⟨dst,changes.trans ch change,keep.trans kept,Finishes.step run le done⟩
   · intro cd st k timeout ref hold _ a code pc stop placed hits adj
     obtain ⟨_,start,tail⟩ := placed.before
-    obtain ⟨w,read,mem,store,logs⟩ :=
+    obtain ⟨w,read,mem,stable⟩ :=
       arg.sound cd (rt.Allowed sent) (s := []) rfl _ (hold.split c).1
-    obtain ⟨valid,ch⟩ := safe.preserve ref store logs (fun j _ => congrFun mem j)
+    obtain ⟨valid,ch⟩ := safe.preserve ref stable (fun j _ => congrFun mem j)
     obtain ⟨g,le,run⟩ := read start
     rw [nilR] at run
     have keep : Keeps n slots st w := .scratch fun j _ => congrFun mem j

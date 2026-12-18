@@ -1,4 +1,4 @@
-import Backend.Evm.EvmMachine
+import Backend.Evm.Steps.Message
 
 /-!
 # Checks of the EVM bytes and of the machine
@@ -14,6 +14,12 @@ The kernel compares the two sides of each equality.
 
 set_option autoImplicit false
 namespace Sonatina.Checks.EvmMachine
+
+/-- The wire image uses exactly four selector bytes followed by complete ABI words. -/
+theorem messageABI :
+    Typed.Message.payload (some 0x12345678) [1,2] =
+      [0x12,0x34,0x56,0x78] ++ beBytes 32 1 ++ beBytes 32 2 ∧
+    Typed.Message.payload none [] = [] := by decide +kernel
 
 private abbrev p1 : Fin 32 := ⟨0, by decide⟩
 private abbrev p2 : Fin 32 := ⟨1, by decide⟩
@@ -163,7 +169,7 @@ def machineRun (code : List Opcode) (fuel : Nat) (cd : CallData) (slots : List N
     Option (Nat × Option (Bytes × List Nat)) := do
   let (g, out) ← Machine.run cd code fuel ⟨0, [], World.entry (fun k => nthD slots k 0)⟩
   match out with
-  | .returned data st [] _ => some (g, some (data, (List.range slots.length).map st))
+  | .returned data st [] _ _ => some (g, some (data, (List.range slots.length).map st))
   | .reverted [] => some (g, none)
   | _ => none
 
@@ -218,7 +224,7 @@ theorem sstoreWrappedOperands :
     let start : Machine := ⟨0, [wordMod + 1, wordMod + 7], World.entry st⟩
     let result := Machine.run (call 0 []) [.sstore, .stop] 2 start
     (result.bind fun
-      | (g, .returned [] dst [] _) => some (g, dst 1, dst 2, dst (wordMod+1))
+      | (g, .returned [] dst [] _ _) => some (g, dst 1, dst 2, dst (wordMod+1))
       | _ => none) = some (22100, 7, wordMod + 2, st (wordMod + 1)) := rfl
 
 /-- A discarded load touches slot 1 even when its raw operand exceeds
@@ -389,7 +395,7 @@ theorem logCosts :
 
 private def readOnly : Access → Prop
   | .sload _ | .tload _ | .selfbalance => True
-  | .sstore _ | .tstore _ | .log => False
+  | .sstore _ | .tstore _ | .log | .external _ | .query => False
 
 /-- The same storage key may be read but cannot be written, even when the
 write would leave the stored value unchanged. LOG0 still requires permission. -/
@@ -408,6 +414,38 @@ theorem transientRoundTrip :
     Machine.run env [.tstore,.tload,.push0,.mstore,.push p1 32,.push0,.ret] 7
       ⟨0,[5,wordMod+7,5],World.entry id⟩ =
       some (213,.returned (beBytes 32 7) id [] (Machine.store (fun _ => 0) 5 (wordMod+7))) := rfl
+
+private def callback (present : Bool) : CallHost where
+  invoke _ _ _ _ :=
+    { success := true, data := [0x7f], storage := fun _ => 6, transient := fun _ => 7
+      balance := 11, present, token := fun i => 20 + i }
+  query _ _ _ _ := 0
+
+set_option backward.match.sparseCases false in
+private def callbackResult (present : Bool) : Option (Bytes × Nat × Nat × Nat) := do
+  let w := { twoBytes with session := some {host := callback present} }
+  let some (_, .returned data st [] tr (some token)) :=
+    Machine.run { env with present := !present }
+      [.call,.pop,.sstore,.tstore,.ret] 5
+      ⟨0,[100,1,0,0,0,32,2, 3,15, 3,17, 32,2],w⟩ | none
+  return (data,st 3,tr 3,token 9)
+
+/-- The callback's owner status takes precedence in either direction.
+A one-byte result leaves the second byte of the output window in place.
+Both storage spaces and the opaque account snapshot survive RETURN. -/
+theorem callbackCommit :
+    callbackResult false = some ([0x7f,0xbb],6,7,29) ∧
+    callbackResult true = some ([0x7f,0xbb],15,17,29) := by decide +kernel
+
+/-- RETURNDATACOPY rejects out-of-range slices instead of zero filling.
+A valid copy retains both the untouched output suffix and the full reply. -/
+theorem returnWindow :
+    let w := { twoBytes with session := some {host := callback true}, returnData := [1,2,3] }
+    Machine.step env [.returndatacopy] ⟨0,[32,2,2],w⟩ = none ∧
+    Machine.step env [.returndatacopy] ⟨0,[32,4,0],w⟩ = none ∧
+    Machine.run env [.returndatacopy,.returndatasize,.pop,.ret] 4
+      ⟨0,[32,2,1,32,2],w⟩ = some (10,.returned [3,0xbb] id [] w.transient w.snapshot) :=
+  ⟨rfl,rfl,rfl⟩
 
 /-- The two tail bytes are visible to the copy, followed by a padded zero. -/
 theorem tailReturn :
@@ -437,7 +475,7 @@ theorem expEdges :
 theorem staticFrame {cd : CallData} {code : List Opcode} {m n : Machine} {g : Nat}
     (run : Machine.ReachesIn cd code readOnly m g n) :
     (∀ j, n.world.storage j = m.world.storage j) ∧ n.world.logs = m.world.logs :=
-  ⟨fun j => run.frame.1 j (fun h => h),run.frame.2 (fun h => h)⟩
+  ⟨fun j => run.frame.1 (fun _ h => h) j (fun h => h),run.frame.2 (fun h => h)⟩
 
 theorem cleanAbove {cd : CallData} {code : List Opcode} {m : Machine} {st : Storage} {g : Nat}
     (run : Machine.Reaches cd code ⟨0,[],World.entry st⟩ g m) :

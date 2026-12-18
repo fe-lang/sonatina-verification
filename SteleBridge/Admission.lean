@@ -1,4 +1,6 @@
 import SteleBridge.Cells
+import SteleBridge.Decode
+import SteleBridge.SourceHost
 import SteleBridge.Ingest
 import SteleBridge.Grants
 import SteleBridge.Static
@@ -22,13 +24,25 @@ structure Layout where
   storage : Stele.StorageLayout
   selectors : List Nat
   transient : Stele.StorageLayout := fun _ => none
+  external : List External := []
+
+inductive Encoded : List Ty → List Stele.Value → List Nat → Prop
+  | nil : Encoded [] [] []
+  | cons {t v n ts vs ns} : n < Sonatina.wordMod → Decode.unpack t n = some v →
+      Encoded ts vs ns → Encoded (t::ts) (v::vs) (n::ns)
+
+def MatchesABI (cfg : Stele.Config) (m : External) :=
+  (∀ vs ns, Encoded m.params vs ns →
+    cfg.externalABI.encode? m.name vs = some ⟨(payload (some m.selector) ns).toArray⟩) ∧
+  (∀ bytes, cfg.externalABI.decode? m.name bytes = Stele.defaultDecodeReturn? m.name bytes)
 
 def Layout.Agrees (layout : Layout) (cfg : Stele.Config) (c : Stele.ContractDecl) : Prop :=
   c.transitions.map (fun t =>
     (Ethereum.KEC (String.toByteArray (Stele.transitionSigStr t))).extract 0 4) =
     layout.selectors.map (fun sel => ByteArray.mk (Sonatina.beBytes 4 sel).toArray)
   ∧ cfg.storageBackend = Stele.solidityStorageBackend layout.storage
-  ∧ cfg.externalABI = Stele.defaultExternalCallABI
+  ∧ (cfg.externalABI.decodeCalldata? = Stele.defaultExternalCallABI.decodeCalldata? ∧
+    ∀ m ∈ layout.external, MatchesABI cfg m)
   ∧ Cells.Covers layout.storage c.storage
   ∧ (c.transient ≠ [] → cfg.transientBackend = Stele.solidityTransientStorageBackend layout.transient)
   ∧ Cells.Covers layout.transient c.transient
@@ -81,6 +95,8 @@ mutual
     | .inRange .uint256 (.binary _ x y) => checkedIn ctx x && checkedIn ctx y
     | .inRange .uint256 x => checkedIn ctx x
     | .inRange _ _ => false
+    | .extra (.ctorLocal n localName) ks =>
+      (ctx.ctor && decide (localName = privateName n)) && checkedKeysIn ctx ks
     | .extra (.immutable d) ks => (!ctx.ctor && Admission.member d ctx.immutables) && checkedKeysIn ctx ks
     | .extra (.transient d) ks => Admission.member d ctx.transient && checkedKeysIn ctx ks
     | .extra op ks => extraSafe op ks && checkedKeysIn ctx ks
@@ -131,6 +147,22 @@ def argumentsIn (ctx : Ingest.Bindings) (fs : Facts) : List Expr → Except Stri
   | [] => .ok ()
   | x :: xs => do expressionIn ctx x fs; argumentsIn ctx fs xs
 
+def channel (p : CallKind) (eth : Expr) (names : List String) : Bool :=
+  names.all (fun n => !secret n) && (p == .call || decide (eth = .intLit 0))
+
+def callIn (ctx : Ingest.Bindings) (fs : Facts) (p : CallKind) (recv eth : Expr)
+    (names : List String) : Except String Unit := do
+  unless channel p eth names do throw "reserved binding or nonzero static call payment"
+  expressionIn ctx recv fs
+  expressionIn ctx eth fs
+
+def typedIn (ctx : Ingest.Bindings) (fs : Facts) (perm : Bool) (recv eth : Expr)
+    (names : List String) (m : External) (args : List Expr) : Except String Unit := do
+  unless m.selector < Nat.pow 2 32 ∧ 4 + m.params.length * 32 < Sonatina.wordMod do
+    throw "method selector or payload too large"
+  callIn ctx fs (.ofPerm perm) recv eth names
+  argumentsIn ctx fs args
+
 set_option backward.match.sparseCases false in
 mutual
   def statementIn (ctx : Ingest.Bindings) (fs : Facts) : Stmt → Except String Unit
@@ -144,8 +176,22 @@ mutual
     | .emit _ args => argumentsIn ctx fs args
     | .ite c y n => do expressionIn ctx c fs; scanIn ctx [] y; scanIn ctx [] n
     | .while c body => do expressionIn ctx c; scanIn ctx [] body
+    | .for init c post body => do
+      scanIn ctx [] init
+      expressionIn ctx c
+      scanIn ctx [] post
+      scanIn ctx [] body
+    | .break | .continue => .ok ()
+    | .letGas n => if secret n then throw "reserved name" else .ok ()
+    | .raw kind recv eth ok data => callIn ctx fs kind recv eth [ok,data]
+    | .external perm recv eth m args ret => typedIn ctx fs perm recv eth [ret] m args
+    | .checked perm recv eth m args ret err y n => do
+      typedIn ctx fs perm recv eth [ret,err] m args
+      scanIn ctx [] y
+      scanIn ctx [] n
+    | .invoke _ arg _ => expressionIn ctx arg fs
     | .internalCall .. => .error "internal call requires shared dispatcher"
-    | .return [] => if ctx.ctor then .error "explicit constructor return" else .ok ()
+    | .return [] => .ok ()
     | .return [x] => if ctx.ctor then .error "explicit constructor return" else expressionIn ctx x fs
     | .return _ => .error "multi-return"
 
@@ -173,15 +219,13 @@ abbrev transitions := transitionsIn {}
 end Admission
 
 /-- Ingestion checks every storage location against the supplied layout.
-Only full-word uint256 storage has no additional canonical-value invariant. -/
+Packed scalar fields are normalized on load. -/
 def admit (src : ContractDecl) : Except String Unit := do
-  unless src.storage.all (fun s => decide (s.ty = Ty.uint256)) do
-    throw "automatic certification requires uint256 storage"
   unless src.functions.isEmpty do throw "internal functions require shared dispatcher"
   Admission.transitions src.transitions
 
 def bindings (src : ExtendedDecl) : Ingest.Bindings :=
-  ⟨src.immutables,src.transient,false⟩
+  { immutables := src.immutables, transient := src.transient, procedures := src.procedures, external := src.external }
 
 def Ingest.handler (b : Bindings) (t : Stele.TransitionDecl) :
     Except String FunctionDecl := do
@@ -192,20 +236,39 @@ def Ingest.distinct : List String → Bool
   | [] => true
   | x :: xs => !xs.contains x && distinct xs
 
+set_option backward.match.sparseCases false in
+/-- Resolve private procedures before elaborating entry points. Each body
+is checked with no procedures in scope and must use only the arithmetic
+and revert vocabulary. Its caller may have arbitrary effects. -/
+def Ingest.procedure (f : Stele.FunctionDecl) : Except String Entry := do
+  let [arg] := f.params | throw "expected one internal parameter"
+  let [ret] := f.returnType | throw "expected one internal result"
+  if secret arg.name then throw "reserved parameter name"
+  let param : Param := ⟨arg.name, ← localType arg.ty⟩
+  let ty ← localType ret
+  let body ← block f.body
+  Admission.statements body
+  match Internal.procedure [] param ty body with
+  | .ok p => return ⟨f.name,param,ty,p⟩
+  | .error _ => throw "cannot verify internal procedure"
+
 /-- Selectors, both storage layouts, and the immutable namespace are
 validated once, before translating any transition or default handler. -/
 def Ingest.extended (layout : Layout) (c : Stele.ContractDecl) : Except String ExtendedDecl := do
-  unless c.constants.isEmpty && c.structs.isEmpty && c.functions.isEmpty do
+  unless c.constants.isEmpty && c.structs.isEmpty do
     throw "automatic dispatcher requires direct scalar transitions"
   unless layout.selectors.length = c.transitions.length do throw "selector count"
   unless distinct (c.immutables.map Stele.ImmutableDecl.name) do throw "duplicate immutable"
   let imms ← c.immutables.mapM fun d => return Param.mk d.name (← scalar d.ty)
   let ts ← c.transient.zipIdx.mapM (storage layout.transient)
-  let b : Bindings := ⟨imms,ts,false⟩
+  let entries ← c.functions.mapM procedure
+  let b : Bindings := { immutables := imms, transient := ts, procedures := entries, external := layout.external }
   return {
     name := c.name
     storage := ← c.storage.zipIdx.mapM (storage layout.storage)
     transient := ts
+    procedures := entries
+    external := layout.external
     immutables := imms
     receive := ← c.receive.mapM (handler b)
     fallback := ← c.fallback.mapM (handler b)
@@ -222,10 +285,8 @@ def named (ds : List StorageDecl) (v : StorageDecl) : Bool :=
   | none => false
 
 def admitExtended (src : ExtendedDecl) : Except String Unit := do
-  unless src.storage.all (fun s => decide (s.ty = Ty.uint256)) do
-    throw "automatic certification requires uint256 storage"
-  unless src.transient.all (fun s => decide (s.ty = Ty.uint256) && named src.transient s) do
-    throw "expected unique uint256 transient slots"
+  unless src.transient.all (named src.transient) do
+    throw "expected unique transient slots"
   admitHandler (bindings src) src.receive
   admitHandler (bindings src) src.fallback
   Admission.transitionsIn (bindings src) src.transitions

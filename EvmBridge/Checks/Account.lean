@@ -39,7 +39,7 @@ private def act : {A B : Ty Bool} → StateOps A B → Val V A → R → Unit �
 
 def access (write : Bool) : Access → Prop
   | .sload _ => True
-  | .tload _ | .tstore _ | .selfbalance => False
+  | .tload _ | .tstore _ | .selfbalance | .external _ | .query => False
   | .sstore _ | .log => write = true
 
 private def rt (write : Bool) : Runtime L R Unit where
@@ -47,7 +47,7 @@ private def rt (write : Bool) : Runtime L R Unit where
     (fun q => act q.1.op q.1.arg q.2)
   spec := Prelude.Container.DepPoly.trivial.{_,_,0,0} _
   ev := fun _ _ => ⟨⟩
-  Refines s cd w := s = (cd,w.storage,w.logs) ∧ cd.present = true
+  Refines s cd w := s = (cd,w.storage,w.logs) ∧ w.present cd = true
   Change _ _ _ _ := True
   Reverts _ data := data = []
   Allowed _ := access write
@@ -261,10 +261,10 @@ theorem update_endsIn (cd : CallData) (st : Storage) (present : cd.present = tru
     (cd,w.storage,w.logs) at ref
   have same := congrArg Prod.snd ref
   obtain ⟨store,logs⟩ := Prod.mk.inj same
-  change Machine.EndsIn _ _ _ _ _ (.returned (beBytes 32 (wrap256 (amount cd st))) _ _ w.transient) at ends
+  change Machine.EndsIn _ _ _ _ _ (.returned (beBytes 32 (wrap256 (amount cd st))) _ _ w.transient w.snapshot) at ends
   have temp : w.transient = fun _ => 0 :=
-    funext fun k => ends.transientFrame k (fun h => h)
-  rw [temp, ← store, ← logs, show wrap256 (amount cd st) = amount cd st from wrap256_idempotent _] at ends
+    funext fun k => ends.transientFrame (fun _ h => h) k (fun h => h)
+  rw [temp, ends.noSnapshot (fun _ h => h), ← store, ← logs, show wrap256 (amount cd st) = amount cd st from wrap256_idempotent _] at ends
   exact ⟨g,le,ends⟩
 
 theorem revert_endsIn (cd : CallData) (st : Storage) (present : cd.present = true) (bad : wrap256 cd.callvalue ≠ 0) :
@@ -294,8 +294,8 @@ theorem read_endsIn (cd : CallData) (st : Storage) (present : cd.present = true)
   have same := congrArg Prod.snd ref
   obtain ⟨store,logs⟩ := Prod.mk.inj same
   have temp : w.transient = fun _ => 0 :=
-    funext fun k => ends.transientFrame k (fun h => h)
-  rw [temp, ← store, ← logs, wrap256_idempotent] at ends
+    funext fun k => ends.transientFrame (fun _ h => h) k (fun h => h)
+  rw [temp, ends.noSnapshot (fun _ h => h), ← store, ← logs, wrap256_idempotent] at ends
   exact ⟨g,le,ends⟩
 
 end EvmBridge.Checks.Account

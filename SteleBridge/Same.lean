@@ -14,6 +14,8 @@ mutual
     | .intLit x, .intLit y => decide (x = y)
     | .boolLit x, .boolLit y => decide (x = y)
     | .var x, .var y | .immutable x, .immutable y => decide (x = y)
+    | .balanceOf x, .balanceOf y | .extCodeSize x, .extCodeSize y
+    | .extCodeHash x, .extCodeHash y | .blockhash x, .blockhash y => same x y
     | .env x, .env y => decide (x = y)
     | .storage ⟨n,x⟩, .storage ⟨m,y⟩
     | .transient ⟨n,x⟩, .transient ⟨m,y⟩ => decide (n = m) && sameKeys x y
@@ -36,6 +38,7 @@ mutual
     all_goals first
       | contradiction
       | exact congrArg _ h
+      | exact congrArg _ (same_eq h)
       | exact congrArg₂ _ h.1 (same_eq h.2)
       | (obtain ⟨rfl,h⟩ := h; rw [sameKeys_eq h])
       | (obtain ⟨rfl,h⟩ := h; rw [same_eq h])

@@ -19,7 +19,15 @@ open Sonatina
 theorem rejectAllocation : Ingest.expr (.newBytes (.intLit 32)) = .error "newBytes" := rfl
 
 theorem rejectExternal : Ingest.stmt (.externalCall (.env .caller) "f" (.intLit 0) [] "r" true)
-    = .error "externalCall" := rfl
+    = .error "unknown external method" := rfl
+
+theorem rejectRawPayload :
+    Ingest.stmt (.lowLevelCall (.env .caller) (.intLit 0) (.newBytes (.intLit 1)) "ok" "data" true) =
+      .error "expected empty raw calldata" := rfl
+
+theorem rejectStaticPayment :
+    Admission.callIn {} [] .staticcall (.env .caller) (.intLit 1) ["ok"] =
+      .error "reserved binding or nonzero static call payment" := rfl
 
 theorem rejectMultiReturn :
     Ingest.stmt (.return [.intLit 0, .boolLit true]) = .error "multi-return" := rfl
@@ -35,9 +43,9 @@ theorem rejectSelectorCollision :
       transitions := Frontend.Stele.truth.transitions ++ Frontend.Stele.truth.transitions } =
       .error "duplicate selector" := rfl
 
-theorem rejectBoolSlot :
-    admit { Frontend.Stele.truth with storage := [⟨⟨"flag", .bool⟩, 0, []⟩] } =
-      .error "automatic certification requires uint256 storage" := rfl
+theorem acceptBoolSlot :
+    admit { Frontend.Stele.truth with storage := [⟨⟨"flag", .bool⟩, 0, [], ⟨5,1,by decide⟩⟩] } =
+      .ok () := rfl
 
 theorem rejectUnderGuard :
     Admission.checked (.inRange .uint256 (.binary .add (.binary .sub (.var "x") (.intLit 1))

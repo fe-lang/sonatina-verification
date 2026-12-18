@@ -10,17 +10,24 @@ set_option autoImplicit false
 namespace Frontend.Stele
 open Sonatina Sonatina.Sequent Prelude
 
-abbrev W : Sequent.Ty Unit := .base ()
 abbrev Bit : Sequent.Ty Unit := WordArith.Bit
 abbrev Pair := Sequent.Ty.tensor W W
+
+def Args : Nat → Sequent.Ty Unit
+  | 0 => .one
+  | n+1 => .tensor W (Args n)
 
 inductive Feature : Sequent.Ty Unit → Sequent.Ty Unit → Type where
   | env (f : Field) : Feature .one W
   | bitNot : Feature W W
   | binary (op : Arithmetic) : Feature Pair W
   | immutable (name : String) : Feature .one W
+  | gas : Feature .one W
+  | query (q : Query) : Feature W W
+  | message {n : Nat} (c : CallInfo n) : Feature (.tensor Pair (Args n)) (.tensor W Pair)
   | tload : Feature W W
   | tstore : Feature Pair .one
+  | invoke (p : Procedure) : Feature W W
 
 def Arithmetic.apply : Arithmetic → Scalar.W → Scalar.W → Scalar.W
   | .bitAnd => Scalar.land
@@ -43,11 +50,33 @@ inductive Intrinsic : Sequent.Ty Unit → Sequent.Ty Unit → Type where
 
 abbrev L : Sig := ⟨Unit, WordArith (), fun A B =>
   Sum (CallEnv () A B) (Sum (KVStorage () () A B) (Intrinsic A B))⟩
-abbrev types (_ : Unit) := (W,W)
 abbrev Lc : Sig := ⟨Unit, L.Pure, fun A B => Sum (L.Eff A B) (CallOp types A B)⟩
 
-abbrev V (_ : Unit) := Nat
 def ops : PureOp L V := WordArith.nat (V := V) (w := ()) rfl
+
+def Args.words : (n : Nat) → Val V (Args n) → List Nat
+  | 0, _ => []
+  | n+1, v => v.1 :: words n v.2
+
+structure Account where
+  store : Nat → Nat := fun _ => 0
+  transient : Nat → Nat := fun _ => 0
+  present : Bool := false
+  balance : Nat := 0
+  token : Nat → Nat := fun _ => 0
+
+structure Response extends Account where
+  success : Bool := false
+  size : Nat := 0
+  word : Nat := 0
+
+/-- At a call boundary the host receives an ABI selector (if present) and
+the ordered argument words. Queries are stable until the next call. -/
+structure Host where
+  query : Nat → Query → Nat → Account → Nat := fun _ _ _ _ => 0
+  gas : Nat → Account → Nat := fun _ _ => 0
+  send : Nat → CallKind → Nat → Nat → Option Nat → List Nat → Account → Response :=
+    fun _ _ _ _ _ _ _ => {}
 
 structure Aux where
   enabled : Bool := false
@@ -55,6 +84,9 @@ structure Aux where
   transient : Nat → Nat := fun _ => 0
   imm : String → Nat := fun _ => 0
   present : Bool := true
+  host : Host := {}
+  index : Nat := 0
+  token : Nat → Nat := fun _ => 0
 
 /-- The caller grants read and write permissions separately. The scalar
 provider retains the raw values of all slots except the addressed cell. -/
@@ -79,6 +111,33 @@ def State.put (s : State) (k x : Nat) : State :=
   { s with store := if s.aux.present then
     fun j => if j = wrap256 k then wrap256 x else s.store j else s.store }
 
+def State.account (s : State) : Account :=
+  ⟨s.store,s.aux.transient,s.aux.present,s.aux.read .selfbalance,s.aux.token⟩
+
+def State.gas (s : State) : Nat × State :=
+  (wrap256 (s.aux.host.gas s.aux.index s.account),{s with aux.index := s.aux.index + 1})
+
+def State.query (s : State) (q : Query) (a : Nat) :=
+  wrap256 (s.aux.host.query s.aux.index q a s.account)
+
+def State.next (s : State) (r : Response) : State :=
+  {s with store := r.store
+          aux := {s.aux with
+            index := s.aux.index + 2
+            transient := r.transient
+            token := r.token
+            present := r.present
+            read := fun f =>
+              match f with
+              | .selfbalance => wrap256 r.balance
+              | .this | .origin | .gasprice | .coinbase | .timestamp | .number
+              | .prevrandao | .gaslimit | .chainid | .basefee => s.aux.read f }}
+
+def State.message {n : Nat} (s : State) (c : CallInfo n)
+    (x : Val V (.tensor Pair (Args n))) : (Nat × Nat × Nat) × State :=
+  let r := s.aux.host.send s.aux.index c.kind x.1.1 x.1.2 c.selector (Args.words n x.2) s.account
+  ((if r.success then 1 else 0,wrap256 r.size,if wrap256 r.size < 32 then 0 else wrap256 r.word),s.next r)
+
 def step {A B : Sequent.Ty Unit} (s : State) : L.Eff A B → Val V A → Relational.Out State Unit (Val V B)
   | .inl op, x => .inr (CallEnv.read (V := V) s.fields op x, s)
   | .inr (.inl .load), x => .inr (wrap256 (s.store (wrap256 x)),s)
@@ -91,6 +150,10 @@ def step {A B : Sequent.Ty Unit} (s : State) : L.Eff A B → Val V A → Relatio
   | .inr (.inr (.extra (.binary op))), x =>
       .inr ((op.apply (Scalar.ofNat x.1) (Scalar.ofNat x.2)).val,s)
   | .inr (.inr (.extra (.immutable name))), _ => .inr (wrap256 (s.aux.imm name),s)
+  | .inr (.inr (.extra (.invoke p))), x => p.respond x () s
+  | .inr (.inr (.extra .gas)), _ => .inr s.gas
+  | .inr (.inr (.extra (.query q))), a => .inr (s.query q a,s)
+  | .inr (.inr (.extra (.message c))), x => .inr (s.message c x)
   | .inr (.inr (.extra .tload)), k => .inr (wrap256 (s.aux.transient (wrap256 k)),s)
   | .inr (.inr (.extra .tstore)), x => .inr (⟨⟩,s.putTransient x.1 x.2)
 

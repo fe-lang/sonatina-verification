@@ -91,7 +91,10 @@ private def rt : Runtime L CallData Empty where
   refl := ⟨rfl,rfl⟩
   trans x y := ⟨y.1.trans x.1,y.2.trans x.2⟩
 
-private theorem safe : SpillSafe rt 64 := ⟨fun h hs hl _ => ⟨h,hs,hl⟩⟩
+private theorem safe : SpillSafe rt 64 := ⟨fun h e _ =>
+    let st := congrArg World.storage e
+    let lg := congrArg World.logs e
+    ⟨h,st,lg⟩⟩
 
 private def compiler : PureCompiler (L := L) ops :=
   PureCompiler.sum (E₁ := Words.Eff) (E₂ := Fields.Eff)
@@ -137,7 +140,7 @@ theorem executes (hd : d.isAcyclic) (a : Typed.Driver.Artifact (target d))
     obtain ⟨g,dst,le,ends,_,same⟩ :=
       StateProgram.soundFree p asm cd (w := World.entry st) proof hd path rfl
     rw [← cost]
-    rw [same.1, same.2,ends.noTransient (fun _ h => h)] at ends
+    rw [same.1, same.2,ends.noTransient (fun _ h => h) (fun _ h => h), ends.noSnapshot (fun _ h => h)] at ends
     exact ⟨g, le, ends⟩
 
 set_option backward.match.sparseCases false in
@@ -145,7 +148,7 @@ set_option backward.match.sparseCases false in
 def measure (d : Term n) (limit : Nat) (cd : CallData) :
     Option (Nat × Nat × Nat × Option Nat × Nat × Nat) := do
   let ⟨a,_⟩ ← ((target d).prepare limit).toOption
-  let some (g, .returned data _ [] _) := Machine.run cd
+  let some (g, .returned data _ [] _ _) := Machine.run cd
       a.code a.code.length ⟨0, [], World.entry (fun _ => 0)⟩ | none
   return (a.bytes, a.peak, a.gas.1, a.gas.2, g, readBE 32 data)
 

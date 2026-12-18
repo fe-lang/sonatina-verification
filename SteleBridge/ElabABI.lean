@@ -190,7 +190,7 @@ private theorem guarded_eq (p : Bool) (cd : CallData) (size : 4 ≤ cd.size ∧ 
 variable {cfg : Stele.Config} {layout : Layout} {c : Stele.ContractDecl} {x : Tx}
   {src : ExtendedDecl} {imms : Stele.Store}
 
-private theorem hit_eq (abi : cfg.externalABI = Stele.defaultExternalCallABI) {t : Stele.TransitionDecl} {ft : TransitionDecl}
+private theorem hit_eq (abi : cfg.externalABI.decodeCalldata? = Stele.defaultExternalCallABI.decodeCalldata?) {t : Stele.TransitionDecl} {ft : TransitionDecl}
     (ing : Ingest.transitionIn (bindings src) t ft.selector = .ok ft) :
     cfg.externalABI.decodeCalldata? (t.params.map Stele.Param.name)
         (Stele.transitionSignature t).paramTypes x.I.calldata =
@@ -204,7 +204,7 @@ private theorem hit_eq (abi : cfg.externalABI = Stele.defaultExternalCallABI) {t
 /-- Shared obligations for the selector search, fallback and receive paths. -/
 private def DispatchSpec (cfg : Stele.Config) (c : Stele.ContractDecl) (src : ExtendedDecl)
     (imms : Stele.Store) (x : Tx) (p : Bool) : Prop :=
-  cfg.externalABI = Stele.defaultExternalCallABI ∧ Bodies cfg c src imms ∧
+  cfg.externalABI.decodeCalldata? = Stele.defaultExternalCallABI.decodeCalldata? ∧ Bodies cfg c src imms ∧
   (frameData x.I).size < wordMod ∧ p = x.I.perm
 
 /-- A validated row remains sound when selected at any position in the table. -/
@@ -432,7 +432,7 @@ private theorem runABI (agree : layout.Agrees cfg c)
     (run : d.eval (ElgotModel.fuel (machineFor p) ops) ⟨⟩
       (initial x imms) k = some out) :
     Match x cfg c imms p out := by
-  have spec : DispatchSpec cfg c src imms x p := ⟨agree.2.2.1,bodies,small,perm⟩
+  have spec : DispatchSpec cfg c src imms x p := ⟨agree.2.2.1.1,bodies,small,perm⟩
   obtain ⟨rc,fb⟩ := Ingest.handlers ing adm
   have rows := Ingest.rows ing adm
   have eq := Layout.dispatch agree rows.bounds x.I

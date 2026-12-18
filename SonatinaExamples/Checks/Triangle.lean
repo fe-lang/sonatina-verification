@@ -20,7 +20,7 @@ private def execute (a : Artifact) (n flag : Nat) : Option (Nat × Option Bytes)
   let cd : CallData := .ofWords 0 0 [n, flag]
   let out ← Machine.run cd a.code 400 ⟨0, [], World.entry (fun _ => 0)⟩
   match out.2 with
-  | .returned data _ [] _ => some (out.1, some data)
+  | .returned data _ [] _ _ => some (out.1, some data)
   | .reverted [] => some (out.1, none)
   | _ => none
 

@@ -38,7 +38,7 @@ def Input.allowed (x : Input) (a : Access) :=
 theorem Input.permits (x : Input) (write : x.grants (.sstore 0)) (a : Access) (h : runtime.Allowed x.sent a) : x.allowed a := by
   refine ⟨WordStorage.permitsFrame (reads := False) x.split a h, ?_⟩
   cases a with
-  | log | tload | tstore | selfbalance => exact False.elim h
+  | log | tload | tstore | selfbalance | query | external => exact False.elim h
   | sload => exact h.1.elim
   | sstore q =>
     by_cases eq : q = 0
@@ -204,7 +204,7 @@ private theorem Receipt.exhausted {old n : Nat} {b : Flag} : {o : Result} →
 both the local heap and the caller frame must retain their raw values. -/
 def Expected (x : Input) (st : Nat → Nat) : Outcome → Prop
   | .reverted bytes => x.flag = .inr () ∧ bytes = []
-  | .returned bytes st' logs _ => x.flag = .inl () ∧ bytes = beBytes 32 0 ∧ logs = [] ∧
+  | .returned bytes st' logs _ _ => x.flag = .inl () ∧ bytes = beBytes 32 0 ∧ logs = [] ∧
     wrap256 (st' 0) = wrap256 (finalWord x.old x.n) ∧
     (∀ q, x.sent q = none → st' q = st q) ∧
     ∃ whole', WordStorage.Refines whole' st' ∧
@@ -249,13 +249,13 @@ private theorem executes :
       have cell (q : Nat) : (y.1,y.2 q) = (z.1,z.2 q) := Sum.inr.inj (same q)
       have exitEq := congrArg Prod.fst (cell 0)
       change y.1 = z.1 at exitEq
-      rw [logs (fun bad => bad), ends.noTransient (fun _ h => h), exitEq, hz] at ends
+      rw [logs (fun bad => bad), ends.noTransient (fun _ h => h) (fun _ h => h), ends.noSnapshot (fun _ h => h), exitEq, hz] at ends
       have localFinal : Heap.PointsTo 0 (finalWord x.old x.n) z.2 :=
         progress.final rfl ▸ progress.owns
       have final : Heap.PointsTo 0 (finalWord x.old x.n) y.2 := fun q =>
         ⟨⟨(congrArg Prod.snd (cell q)).trans (localFinal q).down.down⟩⟩
       exact ⟨g,.returned (beBytes 32 0) w.storage [],ends.mono (x.permits write),ok,rfl,rfl,
-        small.1 _ _ final.cell,fun q free => kept q (fun own => own free),whole',big.1,
+        small.1 _ _ final.cell,fun q free => kept (fun _ h => h) q (fun own => own free),whole',big.1,
         ⟨PRSA.resp final (PRSA.eqvRefl _) (PRSA.eqvRefl _) sep⟩⟩
 
 /-- Determinism transports the framed source receipt to any derivation of

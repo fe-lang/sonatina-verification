@@ -11,7 +11,7 @@ open Sonatina Ethereum Ethereum.EVM
 def FullMatches (owner : AccountAddress) (σ : AccountMap) (init : LogSeries)
     (available : UInt256) (g : Nat) (out : Outcome) (result : FrameResult) : Prop :=
   match out with
-  | .returned data st logs _ =>
+  | .returned data st logs _ _ =>
     ∃ σ' gas' A', result = .ok (.success (σ', gas', A') ⟨data.toArray⟩) ∧
       available.toNat ≤ gas'.toNat + g ∧ gas'.toNat ≤ available.toNat ∧
       StorageRel owner st σ' ∧ Others owner σ σ' ∧ LogsRel owner init logs A'
@@ -22,7 +22,7 @@ def FullMatches (owner : AccountAddress) (σ : AccountMap) (init : LogSeries)
 def ImageMatches (owner : AccountAddress) (σ : AccountMap) (present : Bool) (init : LogSeries)
     (available : UInt256) (g : Nat) (out : Outcome) (result : FrameResult) : Prop :=
   match out with
-  | .returned data st logs tr =>
+  | .returned data st logs tr _ =>
     ∃ σ' gas' A', result = .ok (.success (σ', gas', A') ⟨data.toArray⟩) ∧
       available.toNat ≤ gas'.toNat + g ∧ gas'.toNat ≤ available.toNat ∧
       ExactAccount owner σ present st tr σ' ∧ LogsRel owner init logs A'
@@ -40,7 +40,7 @@ theorem frame_entry (x : OracleEntry) (load : x.Loaded cd code cd.codeTail)
       (fresh x.σ x.σ₀ x.gas x.A x.I) view := by
   obtain ⟨len,bytes,env⟩ := load
   refine ⟨⟨⟨Nat.zero_le _, (fun _ h => nomatch h), fun _ _ => rfl⟩, bytes, ?_, rfl, ?_, rfl⟩,
-      env, perm, rel, show LogsRel x.I.codeOwner x.A.logSeries [] x.A from by simp [LogsRel]⟩
+      env, perm, rel, show LogsRel x.I.codeOwner x.A.logSeries [] x.A from by simp [LogsRel],⟨rfl,rfl,rfl⟩⟩
   · change _ = UInt256.ofNat (offset code 0)
     rw [offset_zero]
     rfl
@@ -59,7 +59,7 @@ theorem endsIn_to_Ξ_full (x : OracleEntry) (load : x.Loaded cd code cd.codeTail
       last.machineState.gasAvailable.toNat ≤ x.gas.toNat ∧
       FinalWorld view cd P x.I.codeOwner x.σ x.A.logSeries out last ∧
       x.result = .ok (match out with
-        | .returned data _ _ _ => .success
+        | .returned data _ _ _ _ => .success
             (last.accountMap,last.machineState.gasAvailable.toUInt256,last.substate) ⟨data.toArray⟩
         | .reverted data => .revert last.machineState.gasAvailable.toUInt256 ⟨data.toArray⟩) := by
   let ctx : FrameCtx := ⟨view,cd,code,P,x.σ,x.A.logSeries⟩

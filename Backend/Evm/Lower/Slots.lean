@@ -94,7 +94,7 @@ structure Save (i n h : Nat) where
   sound : ∀ {xs s : List Nat}, xs.length = n → s.length = h → StackRanged (xs ++ s) →
     ∀ (cd : CallData) (allowed : Access → Prop) (w : World),
     ∃ w', RunsWith code cd allowed (xs ++ s) w s w' gas ∧ Stored w' i xs ∧
-      Preserves i (i+n) w w' ∧ w'.storage = w.storage ∧ w'.logs = w.logs
+      Preserves i (i+n) w w' ∧ nonMemory w' = nonMemory w
 
 structure LoadSlots (i n h : Nat) where
   code : Closed h (h+n)
@@ -102,7 +102,7 @@ structure LoadSlots (i n h : Nat) where
   sound : ∀ {xs s : List Nat}, xs.length = n → s.length = h →
     ∀ (cd : CallData) (allowed : Access → Prop) (w : World), Stored w i xs →
     ∃ w', RunsWith code cd allowed s w (xs ++ s) w' gas ∧
-      w'.memory = w.memory ∧ w'.storage = w.storage ∧ w'.logs = w.logs
+      w'.memory = w.memory ∧ nonMemory w' = nonMemory w
 
 /-- Search the immediate widths in ascending order, refusing truncation. -/
 private def immediate (a : Nat) : Nat → Nat → Option {t : Fin 32 // a < 256 ^ (t.val + 1)}
@@ -142,12 +142,12 @@ private def Save.cons (prev : Save (i+1) n h)
         intro q outside
         rw [addr.succ] at outside
         exact memWriteBytes_outside _ _ _ (by rw [length_beBytes]; exact outside)
-      obtain ⟨v,path,tail,pr,st,logs⟩ := prev.sound hx' hs ranged.tail cd allowed a
+      obtain ⟨v,path,tail,pr,stable⟩ := prev.sound hx' hs ranged.tail cd allowed a
       have ht := pushed hx' hs
       have run : RunsWith _ _ _ _ _ _ _ _ := RunsWith.then
         (Runs.withWorld (allowed := allowed) (pushAddr (s := x :: (xs ++ s)) cd t.property (congrArg Nat.succ ht)) w)
         (RunsWith.mstore (y := x) ht w)
-      refine ⟨v,RunsWith.then run path,⟨(head.keep (Nat.le_refl _) pr).1,tail⟩,?_,st,logs⟩
+      refine ⟨v,RunsWith.then run path,⟨(head.keep (Nat.le_refl _) pr).1,tail⟩,?_,stable⟩
       rw [Nat.add_succ, ← Nat.succ_add]
       exact (pres.widen (Nat.le_refl _) (Nat.le_add_right _ _)).trans
         (pr.widen (Nat.le_succ _) (Nat.le_refl _))⟩
@@ -157,7 +157,7 @@ def save (i n h : Nat) : Option (Save i n h) :=
   | 0 => some ⟨.skip, 0, by
       intro xs s hx _ _ cd allowed w
       cases xs with
-      | nil => exact ⟨w,idle _ _ _ _ _,True.intro,Preserves.refl _ _ _,rfl,rfl⟩
+      | nil => exact ⟨w,idle _ _ _ _ _,True.intro,Preserves.refl _ _ _,rfl⟩
       | cons => cases hx⟩
   | n+1 => do
     let t ← immediate (addr i) 32 0
@@ -172,21 +172,21 @@ private def LoadSlots.cons (prev : LoadSlots (i+1) n h)
     | nil => cases hx
     | cons x xs =>
       have hx' := Nat.succ.inj hx
-      obtain ⟨v,path,mem,st,logs⟩ := prev.sound hx' hs cd allowed w stored.2
+      obtain ⟨v,path,mem,stable⟩ := prev.sound hx' hs cd allowed w stored.2
       have ht := pushed hx' hs
       have run : RunsWith _ _ _ _ _ _ _ _ := RunsWith.then
         (Runs.withWorld (allowed := allowed) (pushAddr cd t.property ht) v)
         (RunsWith.mload ht v)
       have read : memReadWord v.memory (addr i) = x := by rw [mem]; exact stored.1
       rw [read] at run
-      exact ⟨_,RunsWith.then path run,mem,st,logs⟩⟩
+      exact ⟨_,RunsWith.then path run,mem,stable⟩⟩
 
 def loadSlots (i n h : Nat) : Option (LoadSlots i n h) :=
   match n with
   | 0 => some ⟨.skip, 0, by
       intro xs s hx _ cd allowed w _
       cases xs with
-      | nil => exact ⟨w,idle _ _ _ _ _,rfl,rfl,rfl⟩
+      | nil => exact ⟨w,idle _ _ _ _ _,rfl,rfl⟩
       | cons => cases hx⟩
   | n+1 => do
     let t ← immediate (addr i) 32 0

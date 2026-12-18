@@ -33,6 +33,7 @@ inductive Fragment : Nat → Option Nat → LabelIntf Nat → Type where
   | push {h} (w : Fin 32) (v : Nat) : Fragment h (some (h + 1)) ⟨[], []⟩
   | plain {h} (op : PlainOp) : Fragment (h + op.pops) (some (h + op.pushes)) ⟨[], []⟩
   | exp {h} : Fragment (h + 2) (some (h + 1)) ⟨[], []⟩
+  | host {h} (op : HostOp) : Fragment (h + op.pops) (some (h + op.pushes)) ⟨[], []⟩
   | codecopy {h} : Fragment (h + 3) (some h) ⟨[], []⟩
   | codesize {h} : Fragment h (some (h + 1)) ⟨[], []⟩
   | selfbalance {h} : Fragment h (some (h + 1)) ⟨[], []⟩
@@ -179,6 +180,7 @@ private def planAt {α : Type} : {pre : Nat} → {post : Option Nat} → {K : La
   | h, _, _, .push0, _, k => k (plain (h + 1) .push0)
   | h, _, _, .push w v, _, k => k (plain (h + 1) (.push w v))
   | _, _, _, .plain (h := h) op, _, k => k (plain (h + Nat.max op.pops op.pushes) (.plain op))
+  | _, _, _, .host (h := h) op, _, k => k (plain (h + Nat.max op.pops op.pushes) (.host op))
   | _, _, _, .exp (h := h), _, k => k (plain (h + 2) .exp)
   | _, _, _, .codecopy (h := h), _, k => k (plain (h + 3) .codecopy)
   | _, _, _, .codesize (h := h), _, k => k (plain (h + 1) .codesize)
@@ -270,6 +272,7 @@ private def metric (m : Metric) : {pre : Nat} → {post : Option Nat} → {K : L
     .more fun _ => metric m y fun r =>
     .more fun _ => k (m.pick (l + (1 + r)) (Nat.max l (Nat.max h r)))
   | _, _, _, .plain (h := h) op, k => k (m.pick 1 (h + Nat.max op.pops op.pushes))
+  | _, _, _, .host (h := h) op, k => k (m.pick 1 (h + Nat.max op.pops op.pushes))
   | _, _, _, .log (h := h) n, k => k (m.pick 1 (h + n.val + 2))
   | h, _, _, .codesize, k | h, _, _, .selfbalance, k => k (m.pick 1 (h+1))
   | h+3, _, _, .codecopy, k => k (m.pick 1 (h+3))
@@ -320,7 +323,7 @@ theorem Fragment.entry_le_maxStack (f : Fragment pre post K) : pre ≤ f.maxStac
     rw [(estimates _ 0).2, layout_block]
     rw [(estimates _ 0).2] at ih
     exact Nat.le_trans ih (leMax _ _)
-  | plain op => exact Nat.add_le_add_left (leMax op.pops op.pushes) _
+  | plain op | host op => exact Nat.add_le_add_left (leMax op.pops op.pushes) _
   | codesize | selfbalance | push0 | push | pushSymbol | dup | jump | jumpi | pushLabel => exact Nat.le_succ _
   | callJump => exact Nat.le_trans (Nat.le_succ _) (leMax _ _)
   | _ => exact Nat.le_refl _
@@ -800,6 +803,9 @@ theorem assemble_jumpi (h : assemble f = some code) (cd : CallData) (m : Machine
 /-- A single ordinary instruction with the given peak, at every base address. -/
 def Single (x : Fragment pre post ⟨[], []⟩) (o : Opcode) (peak : Nat) : Prop :=
   layout x = fun _ => plain peak o
+
+theorem Single.host (op : HostOp) :
+    Single (.host (h := h) op) (.host op) (h + Nat.max op.pops op.pushes) := rfl
 
 theorem Single.plain (op : PlainOp) :
     Single (.plain (h := h) op) (.plain op) (h + Nat.max op.pops op.pushes) := rfl

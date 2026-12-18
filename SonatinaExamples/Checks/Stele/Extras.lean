@@ -36,7 +36,7 @@ private def probes : List (Expr × Nat) := [
     (.extra (.cast .address) (.cons (.intLit (2^160+9)) .nil)) .nil), 9),
   (wrap .add (wordMod-1) 2, 1), (wrap .sub 0 2, wordMod-2), (wrap .mul (2^255) 2, 0) ]
 
-private def temp : StorageDecl := ⟨⟨"scratch",.uint256⟩,9,[.address,.uint256]⟩
+private def temp : StorageDecl := ⟨⟨"scratch",.uint256⟩,9,[.address,.uint256],.full⟩
 private def indices : Keys := .cons (.env .caller) (.cons (.intLit 3) .nil)
 
 private def sample (x : Expr) : ExtendedDecl :=
@@ -59,7 +59,7 @@ private def run (code : List Opcode) (bytes : Bytes) : Option (Option Bytes) := 
   let w := { World.entry (fun _ => 1000) with transient := fun k => k }
   let (_,res) ← Machine.run cd code code.length ⟨0,[],w⟩
   match res with
-  | .returned data st _ _ => if st 29 = 1000 then some (some data) else none
+  | .returned data st _ _ _ => if st 29 = 1000 then some (some data) else none
   | .reverted _ => some none
 
 private def code (x : Expr) : Option (List Opcode) := do

@@ -170,3 +170,26 @@ theorem writeTransient (h : ExactAccount owner σ p st tr τ) (k v : Nat) :
 
 end ExactAccount
 end EvmBridge
+
+namespace EvmBridge.ExactAccount
+open Sonatina Ethereum
+
+theorem presence {owner σ p st tr τ} (h : ExactAccount owner σ p st tr τ) :
+    p = (σ.get? owner).isSome := by
+  have hh := h.2
+  cases p with
+  | true =>
+    rw [if_pos rfl] at hh
+    obtain ⟨_,_,e,_⟩ := hh
+    rw [e]; rfl
+  | false =>
+    rw [if_neg (by decide : ¬ false = true)] at hh
+    rw [hh.1]; rfl
+
+theorem agree {owner σ st tr τ υ p q}
+    (a : ExactAccount owner σ p st tr τ) (b : ExactAccount owner σ q st tr υ) : τ = υ := by
+  rw [a.presence] at a
+  rw [b.presence] at b
+  exact a.unique b
+
+end EvmBridge.ExactAccount

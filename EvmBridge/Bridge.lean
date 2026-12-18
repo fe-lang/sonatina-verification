@@ -1,3 +1,4 @@
+import Ethereum.Theory.AccountLocality
 import EvmBridge.Step
 
 /-!
@@ -17,7 +18,7 @@ noncomputable abbrev FrameResult := Except ExecutionException (ExecutionResult (
 /-- Exact accounting avoids interpreting a subtraction truncated at zero. -/
 def Matches (available : UInt256) (g : Nat) (out : Outcome) (result : FrameResult) : Prop :=
   match out with
-  | .returned data _ _ _ =>
+  | .returned data _ _ _ _ =>
     ∃ σ' gas' A', result = .ok (.success (σ', gas', A') ⟨data.toArray⟩) ∧
       gas'.toNat + g = available.toNat
   | .reverted data =>

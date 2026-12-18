@@ -6,7 +6,8 @@ namespace SteleBridge.Ctor
 open Sonatina EvmBridge
 
 noncomputable def cd (x : Tx) (tail : Bytes) := { inputs x ∅ with codeTail := tail }
-noncomputable abbrev world := entryWorld
+noncomputable def world (x : Tx) : World :=
+  { World.entry (persistentAt x.σ x.I.codeOwner) with transient := transientAt x.σ x.I.codeOwner }
 
 def Matched (x : Tx) (cfg : Stele.Config) (c : Stele.ContractDecl) (args : List Stele.Value)
     (runtime : Stele.Store → ByteArray) : Prop :=
@@ -36,7 +37,8 @@ private theorem rel (x : Tx) (tail : Bytes) : EnvRel (cd x tail) x.I (cd x tail)
 theorem success {st tr logs f s}
     (env : x.I.perm = true) (bytes : x.I.code = EvmBridge.image code tail)
     (size : x.I.code.size < wordMod)
-    (run : Stele.steleCtorExec cfg c args x.σ x.σ₀ x.gas x.A x.I (.returned f s none))
+    (run : ∃ v, (v = none ∨ v = some []) ∧
+      Stele.steleCtorExec cfg c args x.σ x.σ₀ x.gas x.A x.I (.returned f s v))
     (fit : Stele.immutablesFit c f.immutables)
     (store : ExactAccount x.I.codeOwner x.σ (cd x tail).present st tr s.accountMap)
     (path : Machine.EndsIn (cd x tail) code P ⟨0,[],world x⟩ g
@@ -46,7 +48,9 @@ theorem success {st tr logs f s}
   rcases endsIn_to_Ξ_image (cd := cd x tail) x ⟨small bytes size, bytes, rel x tail⟩ (inputs_entry x ∅) (inputs_balance x ∅) perm path with
     ⟨_,low⟩ | ⟨_,_,_,res,_,_,acc,_⟩
   · exact .outOfGas low
-  · exact .execution rfl run (.success res rfl (acc.unique store) (by simp)) fit
+  · obtain ⟨_,rfl|rfl,h⟩ := run
+    · exact .execution rfl h (.success res rfl (acc.unique store) (by simp)) fit
+    · exact .execution rfl h (.successVoidReturn res rfl (acc.unique store) (by simp)) fit
 
 theorem failure
     (env : x.I.perm = true) (bytes : x.I.code = EvmBridge.image code tail)

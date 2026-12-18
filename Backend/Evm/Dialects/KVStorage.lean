@@ -65,9 +65,9 @@ private def storeCode (distinct : ∀ data, clean (fault ()) data → False) (h 
     | some _ =>
       rw [own] at step
       cases step
-      obtain ⟨dst,valid,ch,keep,path⟩ := WordStorage.storeProtected (h := h) cd ref.2 key val reads
+      obtain ⟨dst,valid,present,ch,keep,path⟩ := WordStorage.storeProtected (h := h) cd ref.2 key val reads
         (fun bad => nomatch own.symm.trans bad) ref.1
-      exact ⟨dst,⟨valid,ref.2⟩,⟨ch,keep⟩,path⟩)
+      exact ⟨dst,⟨valid,present⟩,⟨ch,keep⟩,path⟩)
     (fun _ _ _ _ stopped => notRevert fault clean distinct ((provider _).symm.trans stopped))⟩
 
 /-- Different admission policies can share the same primitive proof.

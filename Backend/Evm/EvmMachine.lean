@@ -27,17 +27,70 @@ structure Log where
   data : Bytes
   deriving DecidableEq
 
+/-- Parameters visible to the host. The output window is a property of the
+caller and never gives the callee a reference into the caller's memory. -/
+structure Message where
+  gas : Nat
+  target : Nat
+  value : Nat
+  input : Bytes
+  deriving DecidableEq
+
+structure AccountView where
+  storage : Storage
+  transient : Storage
+  balance : Nat
+  present : Bool
+  token : Nat → Nat := fun _ => 0
+
+structure CallReply extends AccountView where
+  success : Bool
+  data : Bytes
+
+/-- A resolver is one strategy of the relational host. The cursor counts
+interactions, so two identical requests need not have the same answer. -/
+structure CallHost where
+  invoke : Nat → HostOp → Message → AccountView → CallReply
+  query : Nat → HostOp → Nat → AccountView → Nat
+
+/-- A strategy and its replay position. As for stores and logs, the
+frame's access policy checks permission before taking a message step. -/
+structure Session where
+  host : CallHost
+  index : Nat := 0
+  token : Nat → Nat := fun _ => 0
+
 structure World where
   memory : Memory
   activeWords : Nat
   storage : Storage
   logs : List Log
   transient : Storage := fun _ => 0
+  session : Option Session := none
+  returnData : Bytes := []
+  selfbalance : Option Nat := none
+  ownerPresent : Option Bool := none
 
 def World.basic (memory : Memory) (activeWords : Nat) (storage : Storage) (logs : List Log) : World :=
   { memory, activeWords, storage, logs }
 
 def World.entry (st : Storage) : World := .basic (fun _ => 0) 0 st []
+
+def World.present (w : World) (cd : CallData) := w.ownerPresent.getD cd.present
+def World.balance (w : World) (cd : CallData) := w.selfbalance.getD cd.selfbalance
+abbrev World.snapshot (w : World) := w.session.map Session.token
+
+def World.view (w : World) (cd : CallData) : AccountView :=
+  ⟨w.storage,w.transient,w.balance cd,w.present cd,w.session.elim (fun _ => 0) Session.token⟩
+
+/-- A frame with no interaction source uses its entry account and balance. -/
+def World.Idle (w : World) : Prop := w.session = none ∧ w.ownerPresent = none ∧ w.selfbalance = none
+
+theorem World.Idle.present {w : World} (idle : w.Idle) (cd : CallData) : w.present cd = cd.present := by
+  rw [World.present,idle.2.1]; rfl
+
+theorem World.Idle.balance {w : World} (idle : w.Idle) (cd : CallData) : w.balance cd = cd.selfbalance := by
+  rw [World.balance,idle.2.2]; rfl
 
 structure Machine where
   pc : Nat
@@ -46,6 +99,7 @@ structure Machine where
 
 inductive Outcome where
   | returned (data : Bytes) (storage : Storage) (logs : List Log) (transient : Storage := fun _ => 0)
+      (snapshot : Option (Nat → Nat) := none)
   | reverted (data : Bytes)
 
 inductive Step where
@@ -58,8 +112,14 @@ inductive Access where
   | tload (key : Nat)
   | tstore (key : Nat)
   | selfbalance
+  | external (value : Nat)
+  | query
   | log
   deriving DecidableEq
+
+/-- Per-slot preservation requires a call-free frame. Authorizing a
+message does not itself authorize any direct storage instruction. -/
+def Access.NoExternal (P : Access → Prop) : Prop := ∀ v, ¬ P (.external v)
 
 /-- Maximum of two natural numbers. -/
 def maxNat (a b : Nat) : Nat :=
@@ -181,7 +241,16 @@ def memoryGas (n : Nat) : Nat := 3 * n + n * n / 512
 def expansion (aw off len : Nat) : Nat :=
   memoryGas (maxNat aw (memWords off len)) - memoryGas aw
 
+def HostOp.gasBound (aw : Nat) (s : List Nat) : HostOp → Nat
+  | .gas | .returndatasize => 2
+  | .balance | .extcodesize | .extcodehash => 2600
+  | .blockhash => 20
+  | .returndatacopy => 3 + 3 * ((nthD s 2 0 + 31) / 32) +
+      expansion aw (nthD s 0 0) (nthD s 2 0)
+  | .call | .staticcall | .delegatecall => wordMod
+
 def Opcode.gasBound (aw : Nat) (s : List Nat) : Opcode → Nat
+  | .host op => op.gasBound aw s
   | .stop => 0
   | .plain op => op.gas
   | .exp => match s with
@@ -269,14 +338,66 @@ theorem store_other (st : Nat → Nat) {k j : Nat} (ne : j ≠ wrap256 k) (v : N
     store st k v j = st j :=
   if_neg ne
 
+/-- The input and output ranges both contribute to the active memory
+high-water mark. Only the returned prefix overwrites the output range. -/
+def callWorld (w : World) (h : Session) (a n b l : Nat) (r : CallReply) : World :=
+  { (w.expand a n).expand b l with
+    memory := memWriteBytes w.memory b (r.data.take l)
+    session := some {h with index := h.index + 1, token := r.token}
+    storage := r.storage
+    transient := r.transient
+    ownerPresent := some r.present
+    selfbalance := some (wrap256 r.balance)
+    returnData := r.data }
+
+def callStep (cd : CallData) (m : Machine) (h : Session) (op : HostOp)
+    (gas target value a n b l : Nat) (rest : List Nat) : Machine :=
+  let msg : Message := ⟨gas, target % 2^160, value, memReadBytes m.world.memory a n⟩
+  let r := h.host.invoke h.index op msg (m.world.view cd)
+  ⟨m.pc+1, (if r.success then 1 else 0) :: rest, callWorld m.world h a n b l r⟩
+
+set_option backward.match.sparseCases false in
+def queryStep (cd : CallData) (m : Machine) (h : Session) (op : HostOp)
+    (arg : Nat) (rest : List Nat) : Machine :=
+  ⟨m.pc+1,wrap256 (h.host.query h.index op arg (m.world.view cd)) :: rest,
+    {m.world with session := some {h with index := match op with | .gas => h.index+1 | _ => h.index}}⟩
+
+set_option backward.match.sparseCases false in
+def interact (cd : CallData) (m : Machine) (op : HostOp) : Option Machine :=
+  match op, m.stack with
+  | .returndatasize, s =>
+    m.world.session.map fun _ => ⟨m.pc+1,wrap256 m.world.returnData.length :: s,m.world⟩
+  | .returndatacopy, a :: src :: n :: s =>
+    if src + n ≤ m.world.returnData.length then
+      m.world.session.map fun _ => ⟨m.pc+1,s,{ m.world.expand a n with
+        memory := memWriteBytes m.world.memory a ((m.world.returnData.drop src).take n) }⟩
+    else none
+  | .gas, s => m.world.session.map fun h => queryStep cd m h op 0 s
+  | .balance, x :: s | .extcodesize, x :: s | .extcodehash, x :: s | .blockhash, x :: s =>
+    m.world.session.map fun h => queryStep cd m h op x s
+  | .call, g :: t :: v :: a :: n :: b :: l :: s =>
+    m.world.session.map fun h => callStep cd m h op g t v a n b l s
+  | .staticcall, g :: t :: a :: n :: b :: l :: s
+  | .delegatecall, g :: t :: a :: n :: b :: l :: s =>
+    m.world.session.map fun h => callStep cd m h op g t 0 a n b l s
+  | .returndatacopy, [] | .returndatacopy, [_] | .returndatacopy, [_,_]
+  | .balance, [] | .extcodesize, [] | .extcodehash, [] | .blockhash, []
+  | .call, [] | .call, [_] | .call, [_,_] | .call, [_,_,_]
+  | .call, [_,_,_,_] | .call, [_,_,_,_,_] | .call, [_,_,_,_,_,_]
+  | .staticcall, [] | .staticcall, [_] | .staticcall, [_,_] | .staticcall, [_,_,_]
+  | .staticcall, [_,_,_,_] | .staticcall, [_,_,_,_,_]
+  | .delegatecall, [] | .delegatecall, [_] | .delegatecall, [_,_] | .delegatecall, [_,_,_]
+  | .delegatecall, [_,_,_,_] | .delegatecall, [_,_,_,_,_] => none
+
 def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option Step
-  | .stop => some (.halt (.returned [] m.world.storage m.world.logs m.world.transient))
+  | .host op => (interact cd m op).map Step.next
+  | .stop => some (.halt (.returned [] m.world.storage m.world.logs m.world.transient m.world.snapshot))
   | .plain op => (op.eval cd m.stack).map m.advance
   | .exp => match m.stack with
     | a :: b :: t => some (m.advance ((Scalar.exp (Scalar.ofNat a) (Scalar.ofNat b)).val :: t))
     | [_] | [] => none
   | .codesize => some (m.advance (wrap256 ((encode code).length + cd.codeTail.length) :: m.stack))
-  | .selfbalance => some (m.advance (wrap256 cd.selfbalance :: m.stack))
+  | .selfbalance => some (m.advance (wrap256 (m.world.balance cd) :: m.stack))
   | .codecopy => match m.stack with
     | d :: src :: n :: t => some (.next ⟨m.pc+1, t,
         { m.world.expand d n with memory := memWriteBytes m.world.memory d (codeSlice cd code src n) }⟩)
@@ -286,7 +407,7 @@ def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option 
     | [] => none
   | .tstore => match m.stack with
     | k :: v :: t => some (.next ⟨m.pc+1, t,
-        { m.world with transient := if cd.present then store m.world.transient k v else m.world.transient }⟩)
+        { m.world with transient := if m.world.present cd then store m.world.transient k v else m.world.transient }⟩)
     | [_] | [] => none
   | .mload => match m.stack with
     | a :: t => some (.next ⟨m.pc+1, memReadWord m.world.memory a :: t, m.world.expand a 32⟩)
@@ -312,7 +433,7 @@ def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option 
     | [] => none
   | .sstore => match m.stack with
     | k :: v :: t => some (.next ⟨m.pc+1, t,
-        { m.world with storage := if cd.present then store m.world.storage k v else m.world.storage }⟩)
+        { m.world with storage := if m.world.present cd then store m.world.storage k v else m.world.storage }⟩)
     | [_] | [] => none
   | .jump =>
       match m.stack with
@@ -331,7 +452,7 @@ def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option 
   | .swap n => (exchange m.stack n.val).map m.advance
 
   | .ret => match m.stack with
-    | a :: n :: _ => some (.halt (.returned (memReadBytes m.world.memory a n) m.world.storage m.world.logs m.world.transient))
+    | a :: n :: _ => some (.halt (.returned (memReadBytes m.world.memory a n) m.world.storage m.world.logs m.world.transient m.world.snapshot))
     | [_] | [] => none
   | .revert => match m.stack with
     | a :: n :: _ => some (.halt (.reverted (memReadBytes m.world.memory a n)))
@@ -484,6 +605,9 @@ set_option backward.match.sparseCases false in
 /-- Classify access before execution, including reads whose results are discarded. -/
 def storageKey (o : Opcode) (s : List Nat) : Option Access :=
   match o with
+  | .host .call => some (.external (wrap256 (nthD s 2 0)))
+  | .host .staticcall | .host .delegatecall => some (.external 0)
+  | .host _ => some .query
   | .sload => s.head?.map (fun k => .sload (wrap256 k))
   | .tload => s.head?.map (fun k => .tload (wrap256 k))
   | .tstore => s.head?.map (fun k => .tstore (wrap256 k))
@@ -700,6 +824,7 @@ private theorem exec_halt {cd : CallData} {code : List Opcode} {m : Machine} {o 
     | .returned .. => o = .stop ∨ o = .ret
     | .reverted .. => o = .revert := by
   cases o with
+  | host op => rw [exec] at h; cases e : interact cd m op <;> rw [e] at h <;> cases h
   | stop => cases h; exact .inl rfl
   | ret => rw [exec] at h; split at h <;> cases h; exact .inr rfl
   | revert => rw [exec] at h; split at h <;> cases h; rfl
@@ -720,8 +845,8 @@ private theorem exec_halt {cd : CallData} {code : List Opcode} {m : Machine} {o 
   | sload | sstore | mload | mstore | keccak256 | codecopy | tload | tstore | exp => rw [exec] at h; split at h <;> cases h
 
 theorem exec_returned {cd : CallData} {code : List Opcode} {m : Machine} {o : Opcode}
-    {data : Bytes} {σ : Storage} {logs : List Log} {tr : Storage}
-    (h : m.exec cd code o = some (.halt (.returned data σ logs tr))) :
+    {data : Bytes} {σ : Storage} {logs : List Log} {tr : Storage} {snap : Option (Nat → Nat)}
+    (h : m.exec cd code o = some (.halt (.returned data σ logs tr snap))) :
     o = .stop ∨ o = .ret := exec_halt h
 
 theorem exec_reverted {cd : CallData} {code : List Opcode} {m : Machine} {o : Opcode}
@@ -732,52 +857,117 @@ section Frame
 
 variable {cd : CallData} {code : List Opcode} {m n : Machine} {P : Access → Prop} {g : Nat}
 
+theorem no_interaction (h : m.world.session = none) (op : HostOp) :
+    exec cd code m (.host op) = none := by
+  have eq : interact cd m op = none := by
+    unfold interact
+    split
+    all_goals first | rfl | rw [h]; rfl | split <;> first | rfl | rw [h]; rfl
+  rw [exec,eq]; rfl
+
+/-- Instructions other than host interactions preserve the current call
+session and the account overrides returned by the most recent call. -/
+theorem step_local {o : Opcode} (away : ∀ op, o ≠ .host op)
+    (top : nth? code m.pc = some o) (hs : m.step cd code = some (.next n)) :
+    n.world.session = m.world.session ∧ n.world.selfbalance = m.world.selfbalance ∧
+    n.world.ownerPresent = m.world.ownerPresent ∧ n.world.returnData = m.world.returnData := by
+  obtain ⟨op, _, ht, he, hb⟩ := step_eq_some hs
+  obtain rfl := Option.some.inj (top.symm.trans ht)
+  obtain ⟨rfl,_⟩ := bounded_next hb
+  cases o with
+  | host op => cases away op rfl
+  | jump => obtain ⟨_,_,_,_,_,e⟩ := jump_eq_some he; cases e; exact ⟨rfl,rfl,rfl,rfl⟩
+  | jumpi =>
+    obtain ⟨_,_,_,_,e⟩ := jumpi_eq_some he
+    rcases e with ⟨_,e⟩ | ⟨_,_,_,e⟩ <;> cases e <;> exact ⟨rfl,rfl,rfl,rfl⟩
+  | plain op =>
+    rw [exec] at he
+    cases e : op.eval cd m.stack <;> rw [e] at he <;> cases he
+    exact ⟨rfl,rfl,rfl,rfl⟩
+  | swap i =>
+    rw [exec] at he
+    cases e : exchange m.stack i.val <;> rw [e] at he <;> cases he
+    exact ⟨rfl,rfl,rfl,rfl⟩
+  | dup i =>
+    rw [exec] at he
+    cases e : nth? m.stack i.val <;> rw [e] at he <;> cases he
+    exact ⟨rfl,rfl,rfl,rfl⟩
+  | stop | jumpdest | push0 | push | pushSymbol | codesize | selfbalance => cases he <;> exact ⟨rfl,rfl,rfl,rfl⟩
+  | _ =>
+    rw [exec] at he
+    split at he
+    all_goals try split at he
+    all_goals cases he
+    all_goals exact ⟨rfl,rfl,rfl,rfl⟩
+
+theorem step_idle (idle : m.world.Idle) (hs : m.step cd code = some (.next n)) :
+    n.world.Idle := by
+  obtain ⟨op, _, top, he, _⟩ := step_eq_some hs
+  have away : ∀ p, op ≠ .host p := by
+    intro p e
+    rw [e,no_interaction idle.1] at he
+    cases he
+  obtain ⟨session,balance,present,_⟩ := step_local away top hs
+  exact ⟨session.trans idle.1,present.trans idle.2.1,balance.trans idle.2.2⟩
+
 /-- No assumptions about well-formedness, storage range, or the entry PC are needed. -/
 private theorem step_frame (hs : m.step cd code = some (.next n))
     (ok : ∀ a, m.access code = some a → P a) :
-    (∀ k, (¬ P (.sstore k) ∨ ¬ P (.sstore (wrap256 k))) → n.world.storage k = m.world.storage k) ∧
+    (Access.NoExternal P → ∀ k, (¬ P (.sstore k) ∨ ¬ P (.sstore (wrap256 k))) → n.world.storage k = m.world.storage k) ∧
     (¬ P .log → n.world.logs = m.world.logs) ∧
-    (∀ k, ¬ P (.tstore k) → n.world.transient k = m.world.transient k) ∧
-    ((∀ k, ¬ P (.tstore k)) → n.world.transient = m.world.transient) := by
+    (Access.NoExternal P → ∀ k, ¬ P (.tstore k) → n.world.transient k = m.world.transient k) ∧
+    (Access.NoExternal P → (∀ k, ¬ P (.tstore k)) → n.world.transient = m.world.transient) := by
   obtain ⟨op, _, atPC, he, hb⟩ := step_eq_some hs
   obtain ⟨rfl,_⟩ := bounded_next hb
   unfold access at ok
   rw [atPC] at ok
   cases op with
+  | host op =>
+    rw [exec] at he
+    cases eq : interact cd m op <;> rw [eq] at he <;> cases he
+    unfold interact at eq
+    split at eq
+    all_goals try split at eq
+    all_goals try cases es : m.world.session <;> rw [es] at eq
+    all_goals cases eq
+    all_goals first
+      | exact ⟨fun _ _ _ => rfl,fun _ => rfl,fun _ _ _ => rfl,fun _ _ => rfl⟩
+      | exact ⟨fun no => (no _ (ok _ rfl)).elim,fun _ => rfl,
+          fun no => (no _ (ok _ rfl)).elim,fun no => (no _ (ok _ rfl)).elim⟩
   | stop => cases he
   | ret | revert => rw [exec] at he; split at he <;> cases he
   | jump =>
     obtain ⟨_,_,_,_,_,e⟩ := jump_eq_some he
     cases e
-    exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+    exact ⟨fun _ _ _ => rfl,fun _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
   | jumpi =>
     obtain ⟨_,_,_,_,e⟩ := jumpi_eq_some he
-    rcases e with ⟨_,e⟩ | ⟨_,_,_,e⟩ <;> cases e <;> exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
-  | jumpdest | push0 | push | pushSymbol | codesize | selfbalance => cases he; exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+    rcases e with ⟨_,e⟩ | ⟨_,_,_,e⟩ <;> cases e <;> exact ⟨fun _ _ _ => rfl,fun _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
+  | jumpdest | push0 | push | pushSymbol | codesize | selfbalance => cases he; exact ⟨fun _ _ _ => rfl,fun _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
   | plain op =>
     rw [exec] at he
     cases e : op.eval cd m.stack <;> rw [e] at he <;> cases he
-    exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+    exact ⟨fun _ _ _ => rfl,fun _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
   | swap i =>
     rw [exec] at he
     cases e : exchange m.stack i.val <;> rw [e] at he <;> cases he
-    exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+    exact ⟨fun _ _ _ => rfl,fun _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
   | dup i =>
     rw [exec] at he
     cases e : nth? m.stack i.val <;> rw [e] at he <;> cases he
-    exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+    exact ⟨fun _ _ _ => rfl,fun _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
   | sload | mload | mstore | keccak256 | codecopy | tload | exp =>
     rw [exec] at he
     split at he <;> cases he
-    exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+    exact ⟨fun _ _ _ => rfl,fun _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
   | tstore =>
     rw [exec] at he
     split at he <;> cases he
     rename_i key v t eq _
     rw [eq] at ok
-    cases cd.present
-    · exact ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
-    refine ⟨fun _ _ => rfl, fun _ => rfl, fun k denied => store_other _ ?_ _, fun none => False.elim (none _ (ok _ rfl))⟩
+    cases m.world.present cd
+    · exact ⟨fun _ _ _ => rfl, fun _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
+    refine ⟨fun _ _ _ => rfl, fun _ => rfl, fun _ k denied => store_other _ ?_ _, fun _ none => False.elim (none _ (ok _ rfl))⟩
     intro hk
     rw [hk] at denied
     exact denied (ok _ rfl)
@@ -786,9 +976,9 @@ private theorem step_frame (hs : m.step cd code = some (.next n))
     split at he <;> cases he
     rename_i key v t eq _
     rw [eq] at ok
-    cases cd.present
-    · exact ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
-    refine ⟨fun k denied => store_other _ ?_ _, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+    cases m.world.present cd
+    · exact ⟨fun _ _ _ => rfl, fun _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
+    refine ⟨fun _ k denied => store_other _ ?_ _, fun _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
     intro hk
     rw [hk, wrap256_idempotent] at denied
     exact denied.elim (fun d => d (ok _ rfl)) (fun d => d (ok _ rfl))
@@ -796,49 +986,55 @@ private theorem step_frame (hs : m.step cd code = some (.next n))
     rw [exec] at he
     split at he
     · split at he <;> cases he
-      exact ⟨fun _ _ => rfl, fun denied => False.elim (denied (ok _ rfl)), fun _ _ => rfl, fun _ => rfl⟩
+      exact ⟨fun _ _ _ => rfl, fun denied => False.elim (denied (ok _ rfl)), fun _ _ _ => rfl, fun _ _ => rfl⟩
     · cases he
     · cases he
 
+
+theorem ReachesIn.idle (path : ReachesIn cd code P m g n) (h : m.world.Idle) : n.world.Idle := by
+  induction path with
+  | refl => exact h
+  | step hs _ _ ih => exact ih (step_idle h hs)
 
 theorem step_transient (hs : m.step cd code = some (.next n))
-    (ok : ∀ a, m.access code = some a → P a) (k : Nat) (denied : ¬ P (.tstore k)) :
+    (ok : ∀ a, m.access code = some a → P a) (no : Access.NoExternal P) (k : Nat) (denied : ¬ P (.tstore k)) :
     n.world.transient k = m.world.transient k :=
-  (step_frame hs ok).2.2.1 k denied
+  (step_frame hs ok).2.2.1 no k denied
 
 theorem ReachesIn.transientFrame (run : ReachesIn cd code P m g n)
-    (k : Nat) (denied : ¬ P (.tstore k)) :
+    (no : Access.NoExternal P) (k : Nat) (denied : ¬ P (.tstore k)) :
     n.world.transient k = m.world.transient k := by
   induction run with
   | refl => rfl
-  | step hs ok _ ih => exact ih.trans (step_transient hs ok k denied)
+  | step hs ok _ ih => exact ih.trans (step_transient hs ok no k denied)
 
-/-- Arbitrary prefixes preserve every protected key verbatim, including raw
+/-- Call-free prefixes preserve every protected key verbatim, including raw
 backing values above the modulus, and preserve all logs if logging is denied. -/
 private theorem ReachesIn.protectedSlots (run : ReachesIn cd code P m g n) :
-    (∀ k, (¬ P (.sstore k) ∨ ¬ P (.sstore (wrap256 k))) → n.world.storage k = m.world.storage k) ∧
+    (Access.NoExternal P → ∀ k, (¬ P (.sstore k) ∨ ¬ P (.sstore (wrap256 k))) → n.world.storage k = m.world.storage k) ∧
     (¬ P .log → n.world.logs = m.world.logs) := by
   induction run with
-  | refl => exact ⟨fun _ _ => rfl, fun _ => rfl⟩
+  | refl => exact ⟨fun _ _ _ => rfl, fun _ => rfl⟩
   | step hs ok _ ih =>
     obtain ⟨slots,logs,_⟩ := step_frame hs ok
-    exact ⟨fun k h => (ih.1 k h).trans (slots k h), fun h => (ih.2 h).trans (logs h)⟩
+    exact ⟨fun no k h => (ih.1 no k h).trans (slots no k h), fun h => (ih.2 h).trans (logs h)⟩
 
 theorem ReachesIn.frame (run : ReachesIn cd code P m g n) :
-    (∀ k, ¬ P (.sstore (wrap256 k)) → n.world.storage k = m.world.storage k) ∧
+    (Access.NoExternal P → ∀ k, ¬ P (.sstore (wrap256 k)) → n.world.storage k = m.world.storage k) ∧
     (¬ P .log → n.world.logs = m.world.logs) :=
-  ⟨fun k h => run.protectedSlots.1 k (.inr h), run.protectedSlots.2⟩
+  ⟨fun no k h => run.protectedSlots.1 no k (.inr h), run.protectedSlots.2⟩
 
-/-- A raw key above the modulus is unreachable even if the wrapped key is writable. -/
+/-- Without an external call, a raw key above the modulus is unreachable even if the wrapped key is writable. -/
 theorem ReachesIn.rawFrame (run : ReachesIn cd code P m g n) :
-    (∀ k, ¬ P (.sstore k) → n.world.storage k = m.world.storage k) ∧
+    (Access.NoExternal P → ∀ k, ¬ P (.sstore k) → n.world.storage k = m.world.storage k) ∧
     (¬ P .log → n.world.logs = m.world.logs) :=
-  ⟨fun k h => run.protectedSlots.1 k (.inl h), run.protectedSlots.2⟩
+  ⟨fun no k h => run.protectedSlots.1 no k (.inl h), run.protectedSlots.2⟩
 
-private theorem EndsIn.returnPrefix {data : Bytes} {st : Storage} {logs : List Log} {tr : Storage}
-    (run : EndsIn cd code P m g (.returned data st logs tr)) :
-    ∃ last gas, ReachesIn cd code P m gas last ∧ st = last.world.storage ∧ logs = last.world.logs ∧ tr = last.world.transient := by
-  generalize eq : Outcome.returned data st logs tr = out at run
+private theorem EndsIn.returnPrefix {data : Bytes} {st : Storage} {logs : List Log} {tr : Storage} {snap : Option (Nat → Nat)}
+    (run : EndsIn cd code P m g (.returned data st logs tr snap)) :
+    ∃ last gas, ReachesIn cd code P m gas last ∧ st = last.world.storage ∧ logs = last.world.logs ∧ tr = last.world.transient ∧
+      snap = last.world.snapshot := by
+  generalize eq : Outcome.returned data st logs tr snap = out at run
   induction run with
   | step hs allowed _ ih =>
     obtain ⟨last, _, path, ok⟩ := ih eq
@@ -852,33 +1048,72 @@ private theorem EndsIn.returnPrefix {data : Bytes} {st : Storage} {logs : List L
     | halt =>
       cases hb
       rcases exec_returned he with rfl | rfl
-      · cases he; exact ⟨rfl,rfl,rfl⟩
+      · cases he; exact ⟨rfl,rfl,rfl,rfl⟩
       · rw [exec] at he
         split at he <;> cases he
-        exact ⟨rfl,rfl,rfl⟩
+        exact ⟨rfl,rfl,rfl,rfl⟩
 
-/-- Both successful terminals expose the storage and logs of their incoming prefix. -/
-theorem EndsIn.frame {data : Bytes} {st : Storage} {logs : List Log} {tr : Storage}
-    (run : EndsIn cd code P m g (.returned data st logs tr)) :
-    (∀ k, ¬ P (.sstore k) → st k = m.world.storage k) ∧
-    (¬ P .log → logs = m.world.logs) := by
-  obtain ⟨_, _, path, rfl, rfl, rfl⟩ := run.returnPrefix
-  exact path.rawFrame
-
-theorem EndsIn.transientFrame {data : Bytes} {st tr : Storage} {logs : List Log}
-    (run : EndsIn cd code P m g (.returned data st logs tr)) (k : Nat) (denied : ¬ P (.tstore k)) :
-    tr k = m.world.transient k := by
-  obtain ⟨_, _, path, _, _, rfl⟩ := run.returnPrefix
-  exact path.transientFrame k denied
-
-theorem EndsIn.noTransient {data : Bytes} {st tr : Storage} {logs : List Log}
-    (run : EndsIn cd code P m g (.returned data st logs tr)) (denied : ∀ k, ¬ P (.tstore k)) :
-    tr = m.world.transient := by
-  obtain ⟨last,gas,path,rfl,rfl,rfl⟩ := run.returnPrefix
+/-- A call-free trace cannot commit a different external account snapshot.
+Host queries can advance their cursor without changing the account token. -/
+theorem EndsIn.noSnapshot {data : Bytes} {st tr : Storage} {logs : List Log}
+    {snap : Option (Nat → Nat)} (run : EndsIn cd code P m g (.returned data st logs tr snap))
+    (deny : ∀ v, ¬ P (.external v)) : snap = m.world.snapshot := by
+  obtain ⟨last,gas,path,rfl,rfl,rfl,rfl⟩ := run.returnPrefix
   clear run
   induction path with
   | refl => rfl
-  | step hs ok _ ih => exact ih.trans ((step_frame hs ok).2.2.2 denied)
+  | @step m n _ _ hs ok _ ih =>
+    apply ih.trans
+    obtain ⟨o,_,top,he,hb⟩ := step_eq_some hs
+    cases o with
+    | host op =>
+      obtain ⟨rfl,_⟩ := bounded_next hb
+      rw [exec] at he
+      cases eq : interact cd m op <;> rw [eq] at he <;> cases he
+      unfold interact at eq
+      split at eq
+      all_goals try split at eq
+      all_goals try cases es : m.world.session <;> rw [es] at eq
+      all_goals cases eq
+      all_goals first
+        | rfl
+        | unfold World.snapshot; rw [es]; rfl
+        | unfold access at ok; rw [top] at ok; exact (deny _ (ok _ rfl)).elim
+    | _ =>
+      have still := (step_local (by intro op neq; cases neq) top hs).1
+      exact congrArg (Option.map Session.token) still
+
+theorem EndsIn.idleSnapshot {data : Bytes} {st tr : Storage} {logs : List Log}
+    {snap : Option (Nat → Nat)} (run : EndsIn cd code P m g (.returned data st logs tr snap))
+    (idle : m.world.Idle) : snap = none := by
+  obtain ⟨_,_,path,_,_,_,rfl⟩ := run.returnPrefix
+  rw [World.snapshot,(path.idle idle).1]
+  rfl
+
+/-- Both successful terminals expose the storage and logs of their incoming prefix. -/
+theorem EndsIn.frame {data : Bytes} {st : Storage} {logs : List Log} {tr : Storage} {snap : Option (Nat → Nat)}
+    (run : EndsIn cd code P m g (.returned data st logs tr snap)) :
+    (Access.NoExternal P → ∀ k, ¬ P (.sstore k) → st k = m.world.storage k) ∧
+    (¬ P .log → logs = m.world.logs) := by
+  obtain ⟨_, _, path, rfl, rfl, rfl,_⟩ := run.returnPrefix
+  exact path.rawFrame
+
+theorem EndsIn.transientFrame {data : Bytes} {st tr : Storage} {logs : List Log} {snap : Option (Nat → Nat)}
+    (run : EndsIn cd code P m g (.returned data st logs tr snap))
+    (no : Access.NoExternal P) (k : Nat) (denied : ¬ P (.tstore k)) :
+    tr k = m.world.transient k := by
+  obtain ⟨_, _, path, _, _, rfl,_⟩ := run.returnPrefix
+  exact path.transientFrame no k denied
+
+theorem EndsIn.noTransient {data : Bytes} {st tr : Storage} {logs : List Log} {snap : Option (Nat → Nat)}
+    (run : EndsIn cd code P m g (.returned data st logs tr snap))
+    (no : Access.NoExternal P) (denied : ∀ k, ¬ P (.tstore k)) :
+    tr = m.world.transient := by
+  obtain ⟨last,gas,path,rfl,rfl,rfl,rfl⟩ := run.returnPrefix
+  clear run
+  induction path with
+  | refl => rfl
+  | step hs ok _ ih => exact ih.trans ((step_frame hs ok).2.2.2 no denied)
 
 end Frame
 
@@ -894,6 +1129,7 @@ structure Ranged (m : Machine) : Prop where
 
 structure WellFormed (m : Machine) : Prop extends Ranged m where
   storage_lt : ∀ k, m.world.storage k < wordMod
+  localFrame : m.world.Idle
 
 private theorem one_lt_wordMod : 1 < wordMod := by decide +kernel
 
@@ -1060,80 +1296,134 @@ private theorem cleanCopy {w : World} (h : WorldClean w) (cd : CallData)
       exact Nat.le_trans cover (Nat.le_trans (Nat.mul_le_mul_left 32 hw) hi)))]
     exact cleanExpand h a (n+1) i hi
 
+private theorem writeClean {w : World} (h : WorldClean w) (a n : Nat)
+    (bs : Bytes) (len : bs.length ≤ n) (i : Nat) (hi : 32 * (w.expand a n).activeWords ≤ i) :
+    memWriteBytes w.memory a bs i = 0 := by
+  cases n with
+  | zero =>
+    cases bs with
+    | nil =>
+      rw [memWriteBytes]
+      split <;> exact cleanExpand h a 0 i hi
+    | cons => exact False.elim (Nat.not_succ_le_zero _ len)
+  | succ n =>
+    have hw : memWords a (n+1) ≤ maxNat w.activeWords (memWords a (n+1)) := by
+      unfold maxNat
+      split
+      · exact Nat.le_refl _
+      · exact Nat.le_of_lt (Nat.lt_of_not_ge (by assumption))
+    let z := a + (n+1) + 31
+    have hz : z < 32 * (z / 32) + 32 := by
+      exact Nat.lt_of_le_of_lt (Nat.le_of_eq (divMod z 32 (by decide)))
+        (Nat.add_lt_add_left (Nat.mod_lt _ (by decide : 0 < 32)) _)
+    have cover : a + (n+1) ≤ 32 * memWords a (n+1) :=
+      Nat.le_of_lt_succ (Nat.lt_of_add_lt_add_right
+        (show z < (32 * (z / 32) + 1) + 31 from hz))
+    rw [memWriteBytes_outside _ _ _ (.inr (Nat.le_trans (Nat.add_le_add_left len a)
+      (Nat.le_trans cover (Nat.le_trans (Nat.mul_le_mul_left 32 hw) hi))))]
+    exact cleanExpand h a (n+1) i hi
+
+private theorem takeBound (bs : Bytes) (n : Nat) : (bs.take n).length ≤ n := by
+  induction n generalizing bs with
+  | zero => exact Nat.zero_le _
+  | succ n ih => cases bs with
+    | nil => exact Nat.zero_le _
+    | cons _ xs => exact Nat.succ_le_succ (ih xs)
+
 private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o : Opcode}
     (hs : StackRanged m.stack) (hx : m.exec cd code o = some (.next m')) :
     (WorldClean m.world → WorldClean m'.world) ∧ StackRanged m'.stack ∧
-      (∀ k, m.world.storage k < wordMod → m'.world.storage k < wordMod) := by
+      (∀ k, m.world.storage k < wordMod → m'.world.session = none → m'.world.storage k < wordMod) := by
   cases o with
+  | host op =>
+    rw [exec] at hx
+    cases eq : interact cd m op <;> rw [eq] at hx <;> cases hx
+    unfold interact at eq
+    split at eq
+    all_goals try split at eq
+    all_goals try cases es : m.world.session <;> rw [es] at eq
+    all_goals cases eq
+    all_goals try rename_i hstack _ _; rw [hstack] at hs
+    all_goals try rename_i hstack _; rw [hstack] at hs
+    all_goals first
+      | exact ⟨id,StackRanged.cons (wrap256_lt _) hs,fun _ h _ => h⟩
+      | exact ⟨id,StackRanged.cons (wrap256_lt _) hs.tail,fun _ h _ => h⟩
+      | exact ⟨fun h => writeClean h _ _ _ (takeBound _ _),hs.tail.tail.tail,fun _ h _ => h⟩
+      | exact ⟨fun h => writeClean (cleanExpand h _ _) _ _ _ (takeBound _ _),
+          StackRanged.cons (by split <;> first | exact one_lt_wordMod | exact zero_lt_wordMod)
+          hs.tail.tail.tail.tail.tail.tail.tail,fun _ _ no => nomatch no⟩
+      | exact ⟨fun h => writeClean (cleanExpand h _ _) _ _ _ (takeBound _ _),
+          StackRanged.cons (by split <;> first | exact one_lt_wordMod | exact zero_lt_wordMod)
+          hs.tail.tail.tail.tail.tail.tail,fun _ _ no => nomatch no⟩
   | stop => cases hx
   | ret | revert => rw [exec] at hx; split at hx <;> cases hx
   | plain op =>
     rw [exec] at hx
     cases e : op.eval cd m.stack <;> rw [e] at hx <;> cases hx
-    exact ⟨id, plain_words hs e, fun _ h => h⟩
+    exact ⟨id, plain_words hs e, fun _ h _ => h⟩
   | mload =>
     rw [exec] at hx
     split at hx <;> cases hx
     rename_i a t eq
     rw [eq] at hs
-    exact ⟨fun h => cleanExpand h a 32, StackRanged.cons (readBE_lt 32 _) hs.tail, fun _ h => h⟩
+    exact ⟨fun h => cleanExpand h a 32, StackRanged.cons (readBE_lt 32 _) hs.tail, fun _ h _ => h⟩
   | mstore =>
     rw [exec] at hx
     split at hx <;> cases hx
     rename_i a v t eq
     rw [eq] at hs
-    exact ⟨fun h => cleanWrite h a v, hs.tail.tail, fun _ h => h⟩
+    exact ⟨fun h => cleanWrite h a v, hs.tail.tail, fun _ h _ => h⟩
   | keccak256 =>
     rw [exec] at hx
     split at hx <;> cases hx
     rename_i a n t eq
     rw [eq] at hs
-    exact ⟨fun h => cleanExpand h a n, StackRanged.cons (wrap256_lt _) hs.tail.tail, fun _ h => h⟩
+    exact ⟨fun h => cleanExpand h a n, StackRanged.cons (wrap256_lt _) hs.tail.tail, fun _ h _ => h⟩
   | log topics =>
     rw [exec] at hx
     split at hx
     · rename_i a n t eq
       rw [eq] at hs
       split at hx <;> cases hx
-      exact ⟨fun h => cleanExpand h a n, StackRanged.drop _ hs.tail.tail, fun _ h => h⟩
+      exact ⟨fun h => cleanExpand h a n, StackRanged.drop _ hs.tail.tail, fun _ h _ => h⟩
     · cases hx
     · cases hx
   | codesize | selfbalance =>
     cases hx
-    exact ⟨id, StackRanged.cons (wrap256_lt _) hs, fun _ h => h⟩
+    exact ⟨id, StackRanged.cons (wrap256_lt _) hs, fun _ h _ => h⟩
   | exp =>
     rw [exec] at hx
     split at hx <;> cases hx
     rename_i a b t eq
     rw [eq] at hs
     exact ⟨id, StackRanged.cons (Scalar.exp (Scalar.ofNat a) (Scalar.ofNat b)).isLt hs.tail.tail,
-      fun _ h => h⟩
+      fun _ h _ => h⟩
   | tstore =>
     rw [exec] at hx
     split at hx <;> cases hx
     rename_i a b t eq
     rw [eq] at hs
-    exact ⟨id, hs.tail.tail, fun _ h => h⟩
+    exact ⟨id, hs.tail.tail, fun _ h _ => h⟩
   | codecopy =>
     rw [exec] at hx
     split at hx <;> cases hx
     rename_i a src n t eq
     rw [eq] at hs
-    exact ⟨fun h => cleanCopy h cd code a src n, hs.tail.tail.tail, fun _ h => h⟩
+    exact ⟨fun h => cleanCopy h cd code a src n, hs.tail.tail.tail, fun _ h _ => h⟩
   | tload | sload =>
     rw [exec] at hx
     split at hx <;> cases hx
     rename_i a t eq
     rw [eq] at hs
-    exact ⟨id, StackRanged.cons (wrap256_lt _) hs.tail, fun _ h => h⟩
+    exact ⟨id, StackRanged.cons (wrap256_lt _) hs.tail, fun _ h _ => h⟩
   | sstore =>
     rw [exec] at hx
     split at hx <;> cases hx
     rename_i k v t eq
     rw [eq] at hs
     refine ⟨id, hs.tail.tail, ?_⟩
-    intro j hjlt
-    change (if cd.present then store m.world.storage k v else m.world.storage) j < wordMod
+    intro j hjlt _
+    change (if m.world.present cd then store m.world.storage k v else m.world.storage) j < wordMod
     split
     case isFalse => exact hjlt
     by_cases hj : j = wrap256 k
@@ -1143,32 +1433,32 @@ private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o
     obtain ⟨_,_,_,eq,_,e⟩ := jump_eq_some hx
     cases e
     rw [eq] at hs
-    exact ⟨id, hs.tail, fun _ h => h⟩
+    exact ⟨id, hs.tail, fun _ h _ => h⟩
   | jumpi =>
     obtain ⟨_,_,_,eq,e⟩ := jumpi_eq_some hx
     rw [eq] at hs
     rcases e with ⟨_,e⟩ | ⟨_,_,_,e⟩ <;> cases e <;>
-      exact ⟨id, hs.tail.tail, fun _ h => h⟩
-  | jumpdest => cases hx; exact ⟨id, hs, fun _ h => h⟩
-  | push0 => cases hx; exact ⟨id, StackRanged.cons zero_lt_wordMod hs, fun _ h => h⟩
-  | pushSymbol => cases hx; exact ⟨id, StackRanged.cons (wrap256_lt _) hs, fun _ h => h⟩
+      exact ⟨id, hs.tail.tail, fun _ h _ => h⟩
+  | jumpdest => cases hx; exact ⟨id, hs, fun _ h _ => h⟩
+  | push0 => cases hx; exact ⟨id, StackRanged.cons zero_lt_wordMod hs, fun _ h _ => h⟩
+  | pushSymbol => cases hx; exact ⟨id, StackRanged.cons (wrap256_lt _) hs, fun _ h _ => h⟩
   | push w v =>
     cases hx
     have hpv : v % 256 ^ (w.val + 1) < wordMod :=
       Nat.lt_of_lt_of_le (Nat.mod_lt v (Nat.pow_pos (by decide : 0 < 256))) (pow_256_le_wordMod w)
-    exact ⟨id, StackRanged.cons hpv hs, fun _ h => h⟩
+    exact ⟨id, StackRanged.cons hpv hs, fun _ h _ => h⟩
   | dup n =>
     rw [exec] at hx
     cases hv : nth? m.stack n.val <;> rw [hv] at hx <;> cases hx
-    exact ⟨id, StackRanged.cons (hs _ (nth?_mem hv)) hs, fun _ h => h⟩
+    exact ⟨id, StackRanged.cons (hs _ (nth?_mem hv)) hs, fun _ h _ => h⟩
   | swap n =>
     rw [exec] at hx
     cases e : exchange m.stack n.val <;> rw [e] at hx <;> cases hx
-    exact ⟨id, exchange_lt e hs, fun _ h => h⟩
+    exact ⟨id, exchange_lt e hs, fun _ h _ => h⟩
 
 private theorem step_range {cd : CallData} {code : List Opcode} {m m' : Machine}
     (hwf : m.Ranged) (hs : m.step cd code = some (.next m')) :
-    m'.Ranged ∧ ∀ k, m.world.storage k < wordMod → m'.world.storage k < wordMod := by
+    m'.Ranged ∧ ∀ k, m.world.storage k < wordMod → m'.world.session = none → m'.world.storage k < wordMod := by
   obtain ⟨_, _, _, hx, hb⟩ := step_eq_some hs
   obtain ⟨rfl, hlen⟩ := bounded_next hb
   obtain ⟨clean, stack, st⟩ := exec_wf hwf.stack_lt hx
@@ -1188,7 +1478,8 @@ theorem Ranged.reaches {cd : CallData} {code : List Opcode} {m m' : Machine} {g 
 theorem WellFormed.step {cd : CallData} {code : List Opcode} {m m' : Machine}
     (hwf : m.WellFormed) (hs : m.step cd code = some (.next m')) : m'.WellFormed :=
   let ⟨r, store⟩ := step_range hwf.toRanged hs
-  ⟨r, fun k => store k (hwf.storage_lt k)⟩
+  let idle := step_idle hwf.localFrame hs
+  ⟨r, fun k => store k (hwf.storage_lt k) idle.1, idle⟩
 
 /-- `Machine.WellFormed` is preserved along `Machine.Reaches`. -/
 theorem WellFormed.reaches {cd : CallData} {code : List Opcode} {m m' : Machine} {g : Nat}
@@ -1209,13 +1500,13 @@ theorem entry_range {cd : CallData} {code : List Opcode} {st : Storage} {m : Mac
 /-- A normal halt exposes a slice of the actual terminal memory, plus the
 terminal storage and log. This includes STOP's empty slice. -/
 theorem Ranged.ends {cd : CallData} {code : List Opcode} {m : Machine} {g : Nat}
-    {data : Bytes} {st : Storage} {logs : List Log} {tr : Storage} (wf : Ranged m)
-    (run : Ends cd code m g (.returned data st logs tr)) :
+    {data : Bytes} {st : Storage} {logs : List Log} {tr : Storage} {snap : Option (Nat → Nat)} (wf : Ranged m)
+    (run : Ends cd code m g (.returned data st logs tr snap)) :
     ∃ last gas a len, Reaches cd code m gas last ∧ last.Ranged ∧
-      last.step cd code = some (.halt (.returned data st logs tr)) ∧
+      last.step cd code = some (.halt (.returned data st logs tr snap)) ∧
       data = memReadBytes last.world.memory a len ∧
       st = last.world.storage ∧ logs = last.world.logs ∧ tr = last.world.transient := by
-  generalize eq : Outcome.returned data st logs tr = out at run
+  generalize eq : Outcome.returned data st logs tr snap = out at run
   induction run with
   | @step m m' _ _ hs _ ih =>
     obtain ⟨last, gas, a, len, path, ok⟩ := ih (wf.step hs) eq
@@ -1238,8 +1529,8 @@ theorem Ranged.ends {cd : CallData} {code : List Opcode} {m : Machine} {g : Nat}
 
 /-- Word range at arbitrary offsets, also for partial words padded on the right. -/
 theorem entry_words {cd : CallData} {code : List Opcode} {st st' : Storage} {g : Nat}
-    {data : Bytes} {logs : List Log} {tr : Storage}
-    (run : Ends cd code ⟨0, [], World.entry st⟩ g (.returned data st' logs tr)) :
+    {data : Bytes} {logs : List Log} {tr : Storage} {snap : Option (Nat → Nat)}
+    (run : Ends cd code ⟨0, [], World.entry st⟩ g (.returned data st' logs tr snap)) :
     ∀ off, readBE 32 (data.drop off) < wordMod := by
   obtain ⟨_,_,_,_,_,_,_,rfl,_⟩ := (Ranged.entry st).ends run
   exact fun _ => readBE_lt 32 _

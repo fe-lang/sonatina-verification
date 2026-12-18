@@ -20,7 +20,7 @@ theorem emit_ok {args : List Stele.Expr} {ys : List Expr} (name : String)
     Correct u (emitBlock u.slots ys) (S u (.emit name args)) pre := by
   induction es with
   | nil =>
-    intro l e t align _ Γ D s ρ sync names ty i k d fuel out hc run
+    intro l e t align _ Γ D s ρ sync names ty i ctrl k d fuel out hc run
     change emitArgs u.slots [] s k = .ok d at hc
     rw [emitArgs] at hc
     cases tail : k s <;> rw [tail] at hc <;> cases hc
@@ -39,7 +39,7 @@ theorem emit_ok {args : List Stele.Expr} {ys : List Expr} (name : String)
       rw [mode]
       intro _ h; exact h
   | cons read _ ih =>
-    intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
+    intro l e t align valid Γ D s ρ sync names ty i ctrl k d fuel out hc run
     change emitArgs u.slots (_ :: _) s k = .ok d at hc
     rw [emitArgs] at hc
     rcases read align valid s ρ sync _ _ _ _ hc run with
@@ -47,7 +47,7 @@ theorem emit_ok {args : List Stele.Expr} {ys : List Expr} (name : String)
     · change Stele.evalExpr? u.cfg (u.fr l) e _ = .revert at rev
       exact ⟨_,.emitArgsRevert (by rw [Stele.evalExprs?,rev]; rfl),.reverted⟩
     change Stele.evalExpr? u.cfg (u.fr l) e _ = .ok X at eq
-    obtain ⟨r,ex,post⟩ := ih align valid (sync.shift j sel) (names.shift j) ty i k ht path
+    obtain ⟨r,ex,post⟩ := ih align valid (sync.shift j sel) (names.shift j) ty i ctrl k ht path
     cases ex with
     | emit perm ok =>
       rename_i vals
@@ -66,23 +66,22 @@ theorem map_ok {xs : List Stele.StorageRefStep} {ys : Keys} (name : String)
     (checked : Admission.checkedKeysIn u.b ys = true) :
     Correct u (setMap u.slots name ys f) (S u (.assign .storage ⟨name,xs⟩ v)) pre := by
   rw [shapeKeys keys]
-  intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
+  intro l e t align valid Γ D s ρ sync names ty i ctrl k d fuel out hc run
   rcases word_ok read align valid sync (D := D) (fun j b a => do
     let entry ← mappingSlot u.slots name
-    Internal.check .uint256 b
+    Internal.check entry.ty b
     resolve u.slots ys entry.keys (Internal.shift j s) (lit entry.slot) fun m p => do
-      return Sonatina.Frontend.perform (.inr (.inl .store)) (Sonatina.Frontend.pair p (Sonatina.Frontend.rename m a))
-        (Sonatina.Frontend.drop (← k (Internal.shift (j.comp m) s)))) hc run with
+      return putSlot (.inr (.inl .load)) (.inr (.inl .store)) entry.range
+        p (Sonatina.Frontend.rename m a) (← k (Internal.shift (j.comp m) s))) hc run with
     ⟨eq,rfl⟩ | ⟨Δ,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩
   · exact ⟨_,.assignExprRevert eq,.reverted⟩
   cases sl : mappingSlot u.slots name <;> rw [sl] at ok
   · cases ok
   rename_i entry
   dsimp only [Except.bind, bind] at ok
-  cases ch : Internal.check .uint256 b <;> rw [ch] at ok
+  cases ch : Internal.check entry.ty b <;> rw [ch] at ok
   · cases ok
   rw [← goodCheck ch] at rep
-  rw [rep.nat] at eq
   dsimp only [Except.bind] at ok
   have result := resolve_ok (keySim align.ctx ys checked) _
     (Sync.cursor (sync.shift j sel) name entry) ok path
@@ -90,9 +89,13 @@ theorem map_ok {xs : List Stele.StorageRefStep} {ys : Keys} (name : String)
   rcases result with
     ⟨rev,rfl⟩ | ⟨ks,Θ,m,ρ'',p,_,len,steps,back,pos,kb,done⟩
   · exact ⟨_,.assignStoreRevert eq (align.writeRevert rev _),.reverted⟩
-  obtain ⟨perm,_,_,asgn,alg⟩ := align.writeMap (mappingSlot_ok sl) len steps (prod a ρ')
+  obtain ⟨_,asgn,alg⟩ := align.writeMap (mappingSlot_ok sl) len steps rep
+  have perm := align.permission
   cases tail : k (Internal.shift (j.comp m) s) <;> rw [tail] at kb <;> cases kb
-  rw [Builder.cmd_perform,Builder.prod_pair,Builder.prod_rename,back,pos] at done
+  have small : (show Nat from prod (Sonatina.Frontend.rename m a) ρ'') < wordMod := by
+    rw [Builder.prod_rename,back]; exact rep.1
+  rw [putStorage small,Builder.prod_rename,back,pos,
+    wrap256_of_lt (show (ks.foldl Cells.dig (.ofNat entry.slot)).toNat < wordMod from Fin.isLt _)] at done
   have sel' : (j.comp m).select ρ'' = ρ := by rw [Thin.selectComp,back,sel]
   dsimp only [Aligned.ctx] at done
   clear run path
@@ -112,25 +115,36 @@ theorem map_ok {xs : List Stele.StorageRefStep} {ys : Keys} (name : String)
 /- Transient assignments evaluate the RHS before the mapping keys. -/
 private theorem update {entry : Frontend.Stele.StorageDecl} {ys : Keys}
     {l e t} (align : Aligned u l e t) (mem : entry ∈ u.b.transient)
-    {ks : List Stele.KeyValue} (len : ks.length = entry.keys.length)
-    (steps : Stele.evalStorageRefSteps u.cfg (u.fr l) e entry.name [] (sourceKeys ys) =
-      .ok (ks.map Stele.EvaledStorageRefStep.mindex)) (n : Nat) : ∃ e',
-    Stele.assignStorageRef? u.cfg (u.fr l) e .transient ⟨entry.name,sourceKeys ys⟩ (.int n) =
-      .ok (u.fr l,e') ∧ Aligned u l e' (t.putTransient (ks.foldl Cells.dig (.ofNat entry.slot)).toNat n) := by
-  obtain ⟨_,layout,cfg,shape⟩ := u.temporary entry mem
+    {ks : List Stele.KeyValue} (keys : ks.length = entry.keys.length ∧
+      Stele.evalStorageRefSteps u.cfg (u.fr l) e entry.name [] (sourceKeys ys) =
+      .ok (ks.map Stele.EvaledStorageRefStep.mindex)) {n x} (rep : Represents entry.ty n x) :
+    ∃ e', Stele.assignStorageRef? u.cfg (u.fr l) e .transient ⟨entry.name,sourceKeys ys⟩ x =
+      .ok (u.fr l,e') ∧
+      let j := (ks.foldl Cells.dig (.ofNat entry.slot)).toNat
+      Aligned u l e' (t.putTransient j (Packed.merge entry.range (wrap256 (t.aux.transient j)) n)) := by
+  obtain ⟨len,steps⟩ := keys
+  obtain ⟨layout,cfg,shape⟩ := u.temporary entry mem
   obtain ⟨ref,atKey⟩ := shape ks len
   let a := ks.foldl Cells.dig (.ofNat entry.slot)
-  refine ⟨Stele.EVM.transientStore e e.executionEnv.codeOwner a (Ethereum.UInt256.ofNat n),?_,?_⟩
-  · have write := Stele.solidityTransientStorageBackend_write_elem layout _ (.int Reuse.uint256Int)
-      _ _ _ _ atKey (Cells.writeTransient e a n)
+  let val := Packed.merge entry.range (wrap256 (t.aux.transient a.toNat)) n
+  refine ⟨Stele.EVM.transientStore e e.executionEnv.codeOwner a (Ethereum.UInt256.ofNat val),?_,?_⟩
+  · have put := Packed.writeTransient e a entry rep.2 rep.1
+    have temp := align.ctx.extra.2.2.1 a
+    dsimp only [Aligned.ctx] at temp
+    rw [temp] at put
+    have write := Stele.solidityTransientStorageBackend_write_elem layout _ (scalarName entry.ty)
+      _ _ _ _ atKey put
     simp only [Stele.assignStorageRef?,Stele.resolveTransientStorageRef?,Stele.evalTransientStorageRef,
       keySteps,steps,ref,cfg,Site.fr,Stele.EvalResult.ofOption,Stele.EvalResult.bind,bind,pure,
       write]
-  · refine ⟨align.clean,?_,align.fields,align.hash,?_,align.immutable,align.readImm,align.input⟩
+    rfl
+  · refine ⟨align.clean,?_,align.fields,align.hash,?_,align.immutable,align.readImm,?_⟩
     · unfold Stele.EVM.transientStore
       cases e.lookupAccount e.executionEnv.codeOwner <;> exact align.env
     · rw [Site.memory, ← align.env]
-      exact Cells.writeTransient_exact e a n align.exact
+      exact Cells.writeTransient_exact e a val align.exact
+    · unfold Stele.EVM.transientStore
+      cases e.lookupAccount e.executionEnv.codeOwner <;> exact align.input
 
 theorem temp_ok {xs : List Stele.StorageRefStep} {ys : Keys}
     {entry : Frontend.Stele.StorageDecl} (mem : entry ∈ u.b.transient)
@@ -138,21 +152,18 @@ theorem temp_ok {xs : List Stele.StorageRefStep} {ys : Keys}
     (checked : Admission.checkedKeysIn u.b ys = true) :
     Correct u (setTransient u.slots entry ys f) (S u (.assign .transient ⟨entry.name,xs⟩ v)) pre := by
   rw [shapeKeys keys]
-  intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
+  intro l e t align valid Γ D s ρ sync names ty i ctrl k d fuel out hc run
   rcases word_ok read align valid sync (D := D) (fun j b a => do
-    Internal.check .uint256 entry.ty
-    Internal.check .uint256 b
+    Internal.check entry.ty b
     resolve u.slots ys entry.keys (Internal.shift j s) (lit entry.slot) fun m p => do
-      return Sonatina.Frontend.perform (.inr (.inr (.extra .tstore))) (Sonatina.Frontend.pair p (Sonatina.Frontend.rename m a))
-        (Sonatina.Frontend.drop (← k (Internal.shift (j.comp m) s)))) hc run with
+      return putSlot (.inr (.inr (.extra .tload))) (.inr (.inr (.extra .tstore))) entry.range
+        p (Sonatina.Frontend.rename m a) (← k (Internal.shift (j.comp m) s))) hc run with
     ⟨eq,rfl⟩ | ⟨Δ,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩
   · exact ⟨_,.assignExprRevert eq,.reverted⟩
-  rw [(u.temporary entry mem).1] at ok
   dsimp only [Except.bind,bind] at ok
-  cases ch : Internal.check .uint256 b <;> rw [ch] at ok
+  cases ch : Internal.check entry.ty b <;> rw [ch] at ok
   · cases ok
   rw [← goodCheck ch] at rep
-  rw [rep.nat] at eq
   have result := resolve_ok (keySim align.ctx ys checked) _
     (Sync.cursor (sync.shift j sel) entry.name entry) ok path
   dsimp only at result
@@ -162,10 +173,13 @@ theorem temp_ok {xs : List Stele.StorageRefStep} {ys : Keys}
     dsimp only [Aligned.ctx] at rev
     simp only [Stele.assignStorageRef?,Stele.resolveTransientStorageRef?,Stele.evalTransientStorageRef,
       keySteps,rev,Stele.EvalResult.bind,bind]
-  obtain ⟨_,asgn,alg⟩ := update align mem len steps (prod a ρ')
+  obtain ⟨_,asgn,alg⟩ := update align mem ⟨len,steps⟩ rep
   have perm := align.permission
   cases tail : k (Internal.shift (j.comp m) s) <;> rw [tail] at kb <;> cases kb
-  rw [Builder.cmd_perform,Builder.prod_pair,Builder.prod_rename,back,pos] at done
+  have small : (show Nat from prod (Sonatina.Frontend.rename m a) ρ'') < wordMod := by
+    rw [Builder.prod_rename,back]; exact rep.1
+  rw [putTransient small,Builder.prod_rename,back,pos,
+    wrap256_of_lt (show (ks.foldl Cells.dig (.ofNat entry.slot)).toNat < wordMod from Fin.isLt _)] at done
   have sel' : (j.comp m).select ρ'' = ρ := by rw [Thin.selectComp,back,sel]
   dsimp only [Aligned.ctx] at done
   clear run path

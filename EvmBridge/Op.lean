@@ -23,7 +23,7 @@ def B1 : Opcode → Prop
   | .plain .gaslimit
   | .plain .chainid
   | .plain .basefee
-  | .pushSymbol _ | .selfbalance | .codesize | .codecopy | .tload | .tstore
+  | .host _ | .pushSymbol _ | .selfbalance | .codesize | .codecopy | .tload | .tstore
   | .sload | .sstore | .keccak256 | .log _ => False
   | _ => True
 
@@ -45,6 +45,16 @@ def swapOp (n : Fin 16) : Operation.ExOp :=
     List Operation.ExOp).get n
 
 def operation : Opcode → Operation
+  | .host .call => .CALL
+  | .host .staticcall => .STATICCALL
+  | .host .delegatecall => .DELEGATECALL
+  | .host .returndatasize => .RETURNDATASIZE
+  | .host .returndatacopy => .RETURNDATACOPY
+  | .host .gas => .GAS
+  | .host .balance => .BALANCE
+  | .host .extcodesize => .EXTCODESIZE
+  | .host .extcodehash => .EXTCODEHASH
+  | .host .blockhash => .BLOCKHASH
   | .stop => .STOP
   | .plain .add => .ADD
   | .plain .mul => .MUL

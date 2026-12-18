@@ -78,7 +78,7 @@ private def Policy.external (rule : Policy) (m : Name) (direct : Bool) : Bool :=
   root == `Init || (rule.bridge && ((!direct && !oracle) || rule.oracleImports.contains root) &&
     (root != `Examples || [`Examples.Truth.Spec, `Examples.Pow.Spec, `Examples.Reuse.Spec, `Examples.ERC20.Spec,
       `Examples.CtorTruth.Spec, `Examples.CtorStore.Spec, `Examples.TinyImmutable.Spec,
-      `Examples.TinyImmutable.Immutables].contains m))
+      `Examples.TinyImmutable.Immutables, `Examples.Caller.Spec, `Examples.SimpleAuction.Spec].contains m))
 
 def isPropSort : Expr → Bool
   | .sort .zero => true

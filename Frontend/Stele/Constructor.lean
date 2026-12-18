@@ -50,12 +50,12 @@ def Decl.inputs (d : Decl) := bindings d.params d.imms
 
 abbrev Term (d : Decl) (outs : List Param) := C [frame outs, Pair] (ctx d.inputs)
 
-/-- The head exit publishes the immutable tuple. The ordinary function
-return exit stays separate, so an early return cannot become a patch value. -/
+/-- Both fallthrough and a bare return publish exactly the current immutable
+tuple at the head exit. The enclosing deployment linker owns this exit. -/
 def elaborate (d : Decl) (outs : List Param) : Checked (Term d outs) := do
   validateParams d.params
   validateParams d.imms
-  (stmts d.slots d.body).run (scope d.inputs) (.envelope none (.there .here))
+  (stmts d.slots d.body).run (scope d.inputs) (.result (.publish outs) .here) .outside
     (resume outs .here)
 
 end Frontend.Stele.Constructor

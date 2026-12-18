@@ -15,7 +15,7 @@ def Apart (cd : CallData) := sender cd ≠ recipientId cd → src cd ≠ dst cd
 
 structure Refines (s : R) (cd : CallData) (w : World) : Prop where
   apart : Apart cd
-  present : cd.present = true
+  present : w.present cd = true
   token : s.1 = some (cd,w.logs)
   cell : ∀ k v, s.2 k = some v → w.storage k = v
   word : ∀ k v, s.2 k = some v → wrap256 v = v
@@ -27,7 +27,7 @@ structure Change (s t : R) (w w' : World) : Prop where
 
 def Allowed (s : R) : Access → Prop
   | .sload k | .sstore k => s.2 k ≠ none
-  | .tload _ | .tstore _ | .selfbalance => False
+  | .tload _ | .tstore _ | .selfbalance | .external _ | .query => False
   | .log => True
 
 def runtime : Lower.Runtime L R Stop where
@@ -42,7 +42,7 @@ def runtime : Lower.Runtime L R Stop where
     intro _ _ _ _ h a p
     cases a with
     | log => trivial
-    | tload | tstore | selfbalance => cases p
+    | tload | tstore | selfbalance | query | external => cases p
     | sload k | sstore k => exact fun e => p (h.owned k e)
   refl := ⟨fun _ h => h,fun _ _ => rfl,fun _ _ => rfl⟩
   trans x y := ⟨fun k h => y.owned k (x.owned k h),

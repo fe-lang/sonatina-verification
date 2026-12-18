@@ -1,5 +1,5 @@
 import SteleBridge.Decode
-import SteleBridge.Cells
+import SteleBridge.Packed
 import SteleBridge.Certify
 import SteleBridge.Mode
 import SteleBridge.Builder
@@ -50,6 +50,18 @@ noncomputable abbrev Data := Bindings Stele.Store
 noncomputable def Data.get? (l : Data) (name : String) : Option Stele.Value :=
   if secret name then (String.fromUTF8? (name.toByteArray.extract 1 name.toByteArray.size)).bind fun n => l.imms.get? n else l.locals.get? name
 
+theorem Data.private_get (l : Data) (n : String) :
+    l.get? (privateName n) = l.imms.get? n := by
+  rw [Data.get?, if_pos (secret_private n)]
+  have tail : (privateName n).toByteArray.extract 1 (privateName n).toByteArray.size = n.toByteArray := by
+    apply ByteArray.ext
+    apply Array.toList_inj.mp
+    simp only [ByteArray.data_extract,Array.toList_extract,List.extract_eq_take_drop,ByteArray.size,
+      ← Array.length_toList]
+    simp [privateName]
+  rw [tail,String.fromUTF8?,dif_pos n.isValidUTF8]
+  rfl
+
 noncomputable def Data.insert (l : Data) (name : String) (v : Stele.Value) : Data :=
   { l with locals := l.locals.insert name v }
 
@@ -61,7 +73,7 @@ def Sync (s : Locals Γ) (ρ : Env V Γ) (l : Data) : Prop :=
 /-- Parameterization keeps the external oracle types confined to the
 noncomputable instantiation. -/
 structure Evaluation (Config Frame World : Type)
-    (payment senderOK : State → World → Prop)
+    (payment senderOK queriesOK : State → World → Prop)
     (more : Ingest.Bindings → Config → Frame → World → State → Prop)
     (reads : Config → Frame → World → Slots → State → Prop) where
   p : Bool
@@ -75,6 +87,7 @@ structure Evaluation (Config Frame World : Type)
   sender : senderOK st evm
   extra : more b cfg fr evm st
   storageRead : reads cfg fr evm slots st
+  queries : queriesOK st evm
 
 /-- Each access uses freshly evaluated indices, in source order. The
 compiled hash acts on the two big-endian words used by Solidity. -/
@@ -82,13 +95,13 @@ def StorageReads (cfg : Stele.Config) (fr : Stele.Frame) (e : EVM.State)
     (slots : Slots) (st : State) : Prop :=
   (∀ (slot : Ethereum.UInt256) (k : Stele.KeyValue),
     st.hash (Stele.keyValueToWord k).toNat slot.toNat = (Cells.dig slot k).toNat) ∧
-  (∀ {name v}, slot slots name = .ok v → v.ty = .uint256 ∧ v.slot < wordMod) ∧
+  (∀ {name v}, slot slots name = .ok v → v.slot < wordMod) ∧
   (∀ {name v keys steps}, slot slots name = .ok v →
     (keys : List Stele.KeyValue).length = v.keys.length →
     Stele.evalStorageRefSteps cfg fr e name [] steps =
       .ok (keys.map Stele.EvaledStorageRefStep.mindex) →
-    Stele.evalExpr? cfg fr e (.storage ⟨name,steps⟩) =
-      .ok (.int (wrap256 (st.store (keys.foldl Cells.dig (.ofNat v.slot)).toNat)))) ∧
+    ∃ x, Stele.evalExpr? cfg fr e (.storage ⟨name,steps⟩) = .ok x ∧
+      Represents v.ty (Packed.get v (wrap256 (st.store (keys.foldl Cells.dig (.ofNat v.slot)).toNat))) x) ∧
   ∀ {name steps}, Stele.evalStorageRefSteps cfg fr e name [] steps = .revert →
     Stele.evalExpr? cfg fr e (.storage ⟨name,steps⟩) = .revert
 
@@ -97,11 +110,11 @@ def ImmutableReads (b : Ingest.Bindings) (imms : Stele.Store) (read : String →
     Represents d.ty (wrap256 (read d.name)) v
 
 def AtTransient (cfg : Stele.Config) (c : Stele.ContractDecl) (v : Frontend.Stele.StorageDecl) : Prop :=
-  v.ty = .uint256 ∧ ∃ layout, cfg.transientBackend = Stele.solidityTransientStorageBackend layout ∧
+  ∃ layout, cfg.transientBackend = Stele.solidityTransientStorageBackend layout ∧
   ∀ ks : List Stele.KeyValue, ks.length = v.keys.length →
     let ref := Stele.EvaledStorageRef.mk v.name (ks.map Stele.EvaledStorageRefStep.mindex)
-    Stele.storageTypeAt? c.transient ref = some (.elem (.int Reuse.uint256Int)) ∧
-    layout ref = some (.leaf (Cells.loc (ks.foldl Cells.dig (.ofNat v.slot))))
+    Stele.storageTypeAt? c.transient ref = some (.elem (scalarName v.ty)) ∧
+    layout ref = some (.leaf (Packed.loc v (ks.foldl Cells.dig (.ofNat v.slot))))
 
 set_option backward.match.sparseCases false in
 def ExtraReads (b : Ingest.Bindings) (cfg : Stele.Config) (fr : Stele.Frame)
@@ -114,9 +127,17 @@ def ExtraReads (b : Ingest.Bindings) (cfg : Stele.Config) (fr : Stele.Frame)
     | .this | .origin | .coinbase => .address
     | _ => .uint256) (wrap256 (s.aux.read f)) (Stele.envValue e (fieldName f)))
 
+noncomputable def oracleQuery (e : EVM.State) (q : Query) (n : Nat) : Nat :=
+  match q with
+  | .balance => (e.balance (.ofNat n)).2.toNat
+  | .extcodesize => (e.extCodeSize (.ofNat n)).2.toNat
+  | .extcodehash => (e.extCodeHash (.ofNat n)).2.toNat
+  | .blockhash => (e.blockHash (.ofNat n)).toNat
+
 noncomputable abbrev Context := Evaluation Stele.Config Stele.Frame EVM.State
   (fun st evm => Represents .uint256 st.fields.callvalue (Stele.envValue evm .callvalue))
   (fun st evm => Represents .address st.fields.caller (Stele.envValue evm .caller))
+  (fun st evm => ∀ q n, st.query q n = oracleQuery evm q n)
   ExtraReads StorageReads
 
 theorem Context.hash (w : Context) (slot : Ethereum.UInt256) (k : Stele.KeyValue) :
@@ -124,16 +145,16 @@ theorem Context.hash (w : Context) (slot : Ethereum.UInt256) (k : Stele.KeyValue
   w.storageRead.1 slot k
 
 theorem Context.base (w : Context) {name v} (atSlot : slot w.slots name = .ok v) :
-    v.ty = .uint256 ∧ v.slot < wordMod :=
+    v.slot < wordMod :=
   w.storageRead.2.1 atSlot
 
 theorem Context.scalarRead (w : Context) {name v} (atSlot : slot w.slots name = .ok v)
     (none : v.keys = []) :
-    v.ty = .uint256 ∧ v.slot < wordMod ∧
-    Stele.evalExpr? w.cfg w.fr w.evm (.storage { base := name }) =
-      .ok (.int (wrap256 (w.st.store v.slot))) := by
-  obtain ⟨ty,small⟩ := w.base atSlot
-  refine ⟨ty,small,?_⟩
+    v.slot < wordMod ∧ ∃ x,
+    Stele.evalExpr? w.cfg w.fr w.evm (.storage { base := name }) = .ok x ∧
+    Represents v.ty (Packed.get v (wrap256 (w.st.store v.slot))) x := by
+  have small := w.base atSlot
+  refine ⟨small,?_⟩
   have h := w.storageRead.2.2.1 (steps := []) (keys := []) atSlot (by rw [none]; rfl)
     (by rw [Stele.evalStorageRefSteps]; rfl)
   simpa only [List.foldl_nil, Ethereum.UInt256.toNat_ofNat_of_lt small] using h

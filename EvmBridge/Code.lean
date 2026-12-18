@@ -61,7 +61,7 @@ private theorem get?_head (arr : ByteArray) (pc : Nat) :
 
 private theorem parse_byte (o : Opcode) : parseInstr o.byte = some (operation o) := by
   cases o with
-  | plain p => cases p <;> rfl
+  | plain p | host p => cases p <;> rfl
   | log n => exact (show ∀ i, parseInstr (Opcode.log i).byte = some (operation (.log i))
       by decide +kernel) n
   | push w v => exact (show ∀ i, parseInstr (Opcode.push i 0).byte = some (operation (.push i 0))
@@ -74,7 +74,7 @@ private theorem parse_byte (o : Opcode) : parseInstr o.byte = some (operation o)
 
 theorem argWidth_operation (o : Opcode) : argOnNBytesOfInstr (operation o) = o.width := by
   cases o with
-  | plain p => cases p <;> rfl
+  | plain p | host p => cases p <;> rfl
   | log n => exact (show ∀ i, argOnNBytesOfInstr (operation (.log i)) = 0
       by decide +kernel) n
   | push w _ => exact (show ∀ i : Fin 32, argOnNBytesOfInstr (operation (.push i 0)) = i.val + 1
@@ -83,7 +83,7 @@ theorem argWidth_operation (o : Opcode) : argOnNBytesOfInstr (operation o) = o.w
 
 private theorem is_dest (o : Opcode) : operation o = .JUMPDEST ↔ o = .jumpdest := by
   cases o with
-  | plain p => cases p <;> decide
+  | plain p | host p => cases p <;> decide
   | log n => exact (show ∀ i, operation (.log i) = .JUMPDEST ↔ Opcode.log i = .jumpdest
       by decide +kernel) n
   | jumpdest => exact iff_of_true rfl rfl
@@ -119,7 +119,7 @@ private theorem decoded_arg {o : Opcode} {arr : ByteArray} {pc : Nat} {tail : Li
   rw [h] at v
   have width : immWidth o.byte = o.width := by
     cases o with
-    | plain p => cases p <;> rfl
+    | plain p | host p => cases p <;> rfl
     | log n => exact (show ∀ i, immWidth (Opcode.log i).byte = 0 by decide +kernel) n
     | push w _ => exact (show ∀ i : Fin 32, immWidth (Opcode.push i 0).byte = i.val + 1
         by decide +kernel) w

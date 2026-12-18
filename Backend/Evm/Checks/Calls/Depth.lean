@@ -93,13 +93,13 @@ theorem executes (cd : CallData) (st : Storage) :
   have asm : assemble compiled.fragment = some code := (Option.some_get _).symm
   obtain ⟨g,dst,_,ends,_,same⟩ :=
     compiled.sound asm cd (w := World.entry st) (verify cd) path True.intro
-  rw [same.1, same.2,ends.noTransient (fun _ h => h)] at ends
+  rw [same.1, same.2,ends.noTransient (fun _ h => h) (fun _ h => h), ends.noSnapshot (fun _ h => h)] at ends
   exact ⟨g,ends⟩
 
 set_option backward.match.sparseCases false in
 private def measured :=
   match Machine.run (CallData.ofWords 0 0 [7,12]) code 80 ⟨0,[],World.entry (fun _ => 0)⟩ with
-  | some (g,.returned bytes _ [] _) => some (g, bytes)
+  | some (g,.returned bytes _ [] _ _) => some (g, bytes)
   | _ => none
 
 /-- The two PUSH1/JUMP pairs name the same entry at byte 32. The two

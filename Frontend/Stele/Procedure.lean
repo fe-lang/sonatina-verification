@@ -1,0 +1,46 @@
+import Sonatina.Dialects
+
+/-! # Closed scalar procedures
+
+An acyclic callee over arithmetic and abort has a total certificate for
+every input. Its state is unit, so a returning call preserves the complete
+caller world, including any live static permission. -/
+
+set_option autoImplicit false
+namespace Frontend.Stele
+open Sonatina Sonatina.Sequent Prelude
+
+abbrev W : Sequent.Ty Unit := .base ()
+abbrev V (_ : Unit) := Nat
+abbrev types (_ : Unit) := (W,W)
+abbrev Leaf : Sig := ⟨Unit, WordArith (), Abort⟩
+
+structure Procedure where
+  body : Command Leaf [W] [W]
+  finite : body.isAcyclic
+
+namespace Procedure
+
+def ops : PureOp Leaf V := WordArith.nat (V := V) (w := ()) rfl
+
+abbrev spec := Container.DepPoly.trivial.{_,_,0,0} ((Eff Leaf V).runtime Unit Unit)
+def machine : Container.Machine (Eff Leaf V) Unit Unit := fun _ => .inl ()
+def evidence : Container.Evidence spec machine := fun _ _ => ⟨⟩
+
+def table (p : Procedure) : CallTable.{0,0,0,0,0,0,0,0,0,0} (L := Leaf) types ops spec where
+  body _ := p.body
+  post _ _ _ _ := PUnit
+  verify _ x s := Command.Verify.ofFreeDep (L := Leaf) ops p.body p.finite (x,⟨⟩) s
+    ((Command.Verify.trivial (L := Leaf) ops p.body (x,⟨⟩) s).toFreeDep p.finite)
+
+def result (p : Procedure) (x : Nat) : Relational.Out Unit Unit Nat :=
+  CallTable.machine (L := Leaf) (V := V) p.table (P := (CallOp.sig types).Pure) evidence (⟨.call (),x⟩,())
+
+def respond {E R : Type} (p : Procedure) (x : Nat) (stop : E) (s : R) :
+    Relational.Out R E Nat :=
+  match p.result x with
+  | .inl _ => .inl stop
+  | .inr (y,_) => .inr (y,s)
+
+end Procedure
+end Frontend.Stele

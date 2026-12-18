@@ -6,7 +6,7 @@ import Frontend.Stele.Contracts
 /-! # Scalar runtime ingestion from EquiVM
 
 The translation is structural. The layout supplies absolute word slots and the
-ABI signatures determine the selectors. Packed slots and non-scalar operations
+ABI signatures determine the selectors. Bit-indexed slots and non-scalar operations
 are rejected before elaboration. -/
 
 set_option autoImplicit false
@@ -64,6 +64,8 @@ structure Bindings where
   immutables : List Param := []
   transient : List StorageDecl := []
   ctor : Bool := false
+  procedures : List Entry := []
+  external : List External := []
 
 end Ingest
 
@@ -113,6 +115,15 @@ def mathOp : Frontend.Stele.Arithmetic → Stele.BinaryOp
   | .srem => .srem
   | .exp => .exp
 
+/-- Hash results have Solidity type bytes32. Its explicit uint256 cast
+preserves all 32 bytes and puts them in the scalar expression language. -/
+def querySource (q : Query) (e : Stele.Expr) : Stele.Expr :=
+  match q with
+  | .balance => .balanceOf e
+  | .extcodesize => .extCodeSize e
+  | .extcodehash => .cast (.extCodeHash e) (.elem (.int Reuse.uint256Int))
+  | .blockhash => .cast (.blockhash e) (.elem (.int Reuse.uint256Int))
+
 def modular (e : Stele.Expr) : Stele.Expr :=
   .binary .mod e (.intLit (Int.ofNat (Nat.pow 2 256)))
 
@@ -130,9 +141,11 @@ def source : Expr → Stele.Expr
   | .binary op x y => .binary (bin op) (source x) (source y)
   | .inRange _ e => .inRange Reuse.uint256Int (source e)
   | .extra (.immutable d) .nil => .immutable d.name
+  | .extra (.ctorLocal n _) .nil => .immutable n
   | .extra (.transient d) ks => .transient ⟨d.name,sourceKeys ks⟩
   | .extra (.env f) .nil => .env (fieldName f)
   | .extra (.cast t) (.cons a .nil) => .cast (source a) (.elem (scalarName t))
+  | .extra (.query q) (.cons a .nil) => querySource q (source a)
   | .extra .bitNot (.cons a .nil) => .unary (.bitNot Reuse.uint256Int) (source a)
   | .extra (.wrapping op) (.cons x (.cons y .nil)) =>
       modular (.binary (bin op) (source x) (source y))
@@ -216,7 +229,14 @@ def raw (b : Bindings) : Stele.Expr → Except String Expr
   | .transient ⟨n,xs⟩ => return .extra (.transient (← transientSlot b n)) (← indices b xs)
   | .immutable n => do
     let some v := b.immutables.find? (·.name == n) | throw "unknown immutable"
+    if b.ctor then return .extra (.ctorLocal n (privateName n)) .nil
     return .extra (.immutable v) .nil
+  | .balanceOf x => return .extra (.query .balance) (.cons (← raw b x) .nil)
+  | .extCodeSize x => return .extra (.query .extcodesize) (.cons (← raw b x) .nil)
+  | .cast (.extCodeHash x) (.elem (.int _)) =>
+    return .extra (.query .extcodehash) (.cons (← raw b x) .nil)
+  | .cast (.blockhash x) (.elem (.int _)) =>
+    return .extra (.query .blockhash) (.cons (← raw b x) .nil)
   | .cast x (.elem t) => return .extra (.cast (← scalar t)) (.cons (← raw b x) .nil)
   | .inRange i x => return .inRange (← integer i) (← raw b x)
   | .unary .not x => .unary .not <$> raw b x
@@ -261,6 +281,26 @@ def location : Stele.VarOrigin → Except String Location
   | .transient => .error "transient"
 
 set_option backward.match.sparseCases false in
+def resolve (b : Bindings) (name : String) (args : List Expr) (dest : String) :
+    Except String Stmt :=
+  match b.procedures.find? (·.name == name) with
+  | none => .ok (.internalCall name args dest)
+  | some entry =>
+    match args with
+    | [arg] => if secret dest then .error "reserved name" else .ok (.invoke entry arg dest)
+    | _ => .error "expected one internal argument"
+
+def method (b : Bindings) (name : String) : Except String External :=
+  match b.external.find? (·.name == name) with
+  | some m => .ok m
+  | none => .error "unknown external method"
+
+set_option backward.match.sparseCases false in
+def noData : Stele.Expr → Except String Unit
+  | .newBytes (.intLit 0) => .ok ()
+  | _ => .error "expected empty raw calldata"
+
+set_option backward.match.sparseCases false in
 mutual
   def stmtIn (b : Bindings) : Stele.Stmt → Except String Stmt
     | .letDecl n t v => do
@@ -276,13 +316,28 @@ mutual
     | .require c => .require <$> exprIn b c
     | .ite c y n => return .ite (← exprIn b c) (← blockIn b y) (← blockIn b n)
     | .while c body => return .while (← exprIn b c) (← blockIn b body)
-    | .internalCall f args dest => return .internalCall f (← args.mapM (exprIn b)) dest
+    | .for init c post body =>
+      return .for (← blockIn b init) (← exprIn b c)
+        (← blockIn b post) (← blockIn b body)
+    | .break => return .break
+    | .continue => return .continue
+    | .internalCall f args dest => do resolve b f (← args.mapM (exprIn b)) dest
     | .return [] => .ok (.return [])
     | .return [v] => return .return [← exprIn b v]
     | .return _ => .error "multi-return"
-    | .externalCall .. => .error "externalCall"
-    | .lowLevelCall .. => .error "lowLevelCall"
-    | .delegateCall .. => .error "delegateCall"
+    | .letGas n => return .letGas n
+    | .externalCall receiver name eth args ret perm =>
+      return .external perm (← exprIn b receiver) (← exprIn b eth) (← method b name)
+        (← args.mapM (exprIn b)) ret
+    | .lowLevelCall receiver eth data ok raw perm => do
+      noData data
+      return .raw (.ofPerm perm) (← exprIn b receiver) (← exprIn b eth) ok raw
+    | .delegateCall receiver data ok raw => do
+      noData data
+      return .raw .delegatecall (← exprIn b receiver) (.intLit 0) ok raw
+    | .checkedCall receiver name eth args ret y err n perm =>
+      return .checked perm (← exprIn b receiver) (← exprIn b eth) (← method b name)
+        (← args.mapM (exprIn b)) ret err (← blockIn b y) (← blockIn b n)
     | .setImmutable n v => do
       unless b.ctor do throw "immutable write outside constructor"
       let some d := b.immutables.find? (·.name == n) | throw "unknown immutable"
@@ -323,7 +378,7 @@ def storageType : Stele.StorageType → Except String (List Ty × Ty)
   | _ => .error "unsupported storage type"
 
 set_option backward.match.sparseCases false in
-/-- Full-word leaves are checked against the concrete scalar layout.
+/-- Byte-addressed leaves are checked against the concrete scalar layout.
 For a mapping the base is the declaration index and the supplied layout
 must agree on all indexed paths (the Layout.Agrees obligation). -/
 def storage (layout : Stele.StorageLayout) (row : Stele.StorageDecl × Nat) :
@@ -331,14 +386,13 @@ def storage (layout : Stele.StorageLayout) (row : Stele.StorageDecl × Nat) :
   let (keys,ty) ← storageType row.1.ty
   if keys.isEmpty then
     let some (.leaf loc) := layout ⟨row.1.name, []⟩ | throw "no scalar slot in storage layout"
-    unless loc.offset.val == 0 && loc.size.val == 32 && loc.bitOffset.isNone do
-      throw "packed storage slot"
+    unless loc.bitOffset.isNone do throw "bit-indexed storage slot"
     unless (← scalar loc.type) = ty do throw "storage type mismatch"
-    return ⟨⟨row.1.name,ty⟩,loc.slot.toNat,[]⟩
+    return ⟨⟨row.1.name,ty⟩,loc.slot.toNat,[],⟨loc.offset,loc.size,loc.hbound⟩⟩
   else
     unless ty = .uint256 do throw "mapping leaf must be uint256"
     unless row.2 < Nat.pow 2 256 do throw "mapping base out of range"
-    return ⟨⟨row.1.name,ty⟩,row.2,keys⟩
+    return ⟨⟨row.1.name,ty⟩,row.2,keys,.full⟩
 
 abbrev transition := transitionIn {}
 

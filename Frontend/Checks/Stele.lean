@@ -27,7 +27,7 @@ private def localError (c : ContractDecl) : Option SteleError :=
   | .ok _ => none
 
 private def lookupMap (keys : Keys) (leaf : Frontend.Stele.Ty := .uint256) : ContractDecl :=
-  { test (.mapped "m" keys) with storage := [⟨⟨"m",leaf⟩,0,[.bool,.address,.uint256]⟩] }
+  { test (.mapped "m" keys) with storage := [⟨⟨"m",leaf⟩,0,[.bool,.address,.uint256],.full⟩] }
 
 private def indices := Keys.cons (.boolLit true) (.cons (.env .caller) (.cons (.var "x") .nil))
 
@@ -43,7 +43,7 @@ theorem rejectMappingLeaf : localError (lookupMap indices .bool) =
     some (.expected .uint256 .bool) := by decide +kernel
 
 theorem rejectIndexedScalar : localError
-    { test (.mapped "m" .nil) with storage := [⟨⟨"m",.bool⟩,0,[]⟩] } =
+    { test (.mapped "m" .nil) with storage := [⟨⟨"m",.bool⟩,0,[],.full⟩] } =
     some (.unsupported "scalar cannot be indexed") := by decide +kernel
 
 theorem unknown :
@@ -122,6 +122,37 @@ theorem readScalar :
       (.inr (.inl (23 : Nat),state 1))) :=
   (storageTerm.relIffFuel machine ops _ _ _).mpr ⟨1,rfl⟩
 
+private def low : StorageDecl := ⟨⟨"flag",.bool⟩,0,[],⟨⟨0,by decide⟩,⟨1,by decide⟩,by decide⟩⟩
+private def middle : StorageDecl := ⟨⟨"a",.address⟩,0,[],⟨⟨2,by decide⟩,⟨20,by decide⟩,by decide⟩⟩
+private def upper : StorageDecl := ⟨⟨"small",.uint256⟩,0,[],⟨⟨29,by decide⟩,⟨2,by decide⟩,by decide⟩⟩
+
+set_option backward.match.sparseCases false in
+/-- Dirty, noncanonical bytes outside each field survive both persistent
+and transient writes. A dirty Boolean reads as true. -/
+private def packedResult : Option (Nat × Nat × Nat) := do
+  let src := {fixture .uint256 [
+    .require (.storage "flag"),
+    .assign .storage "a" (.env .caller),
+    .assign .storage "flag" (.boolLit false),
+    .require (.binary .eq (.storage "a") (.env .caller)),
+    .tstore upper .nil (.var "x"),
+    .return [.extra (.transient upper) .nil]] with storage := [low,middle]}
+  let d ← (elaborate src).toOption
+  let initial := {state 0x123456 with
+    store := fun _ => Sonatina.wordMod - 1
+    aux.transient := fun _ => Sonatina.wordMod - 1 }
+  let .inr (r,t) ← d.eval (ElgotModel.fuel machine ops) ⟨⟩ initial 2 | none
+  return (ExitVal.get (V := V) (A := W) r, t.store 0, t.aux.transient 0)
+
+theorem packedNeighbors :
+    packedResult = some (0x3456,
+      Sonatina.wordMod - 2^(22*8) + 0x07ff00,
+      Sonatina.wordMod - 1 - (0xffff - 0x3456) * 2^(29*8)) := by decide +kernel
+
+theorem rejectOverlap :
+    localError {storage with storage := [low, { middle with range := ⟨⟨0,by decide⟩,⟨20,by decide⟩,by decide⟩ }]} =
+      some (.duplicate "flag") := by decide +kernel
+
 /-- Only g is public. Both the declaration resolver and the forwarding
 dispatcher must find f in the internal table. -/
 private def internalOnly : ContractDecl :=
@@ -135,5 +166,35 @@ theorem noHoistPastDistinctGuard :
     let g := {gTransition with body := .require (.boolLit false) :: gTransition.body}
     (elaborateShared {reuse with transitions := [fTransition,g]} "f").toOption.isSome = false :=
   by decide +kernel
+
+private def quote : External := ⟨"quote",0x12345678,[.uint256,.address]⟩
+
+theorem rejectExternalArity :
+    localError (fixture .uint256 [
+      .external true (.env .caller) (.intLit 0) quote [.var "x"] "r", .return [.var "r"]]) =
+      some (.unsupported "external argument count") := by decide +kernel
+
+/-- Raw data must shadow the argument even when it is outside the scalar fragment. -/
+theorem rejectShadowedRaw :
+    localError (fixture .uint256 [
+      .raw .delegatecall (.env .caller) (.intLit 0) "ok" "x", .return [.var "x"]]) =
+      some (.unknownLocal "x") := by decide +kernel
+
+/-- Check the ordered input words, both continuations, and the distinction
+between a failed callee and a successful callee with malformed output. -/
+private def tryQuote (ok : Bool) (len : Nat) : Option (Option Nat) := do
+  let d ← (elaborate (fixture .uint256 [
+    .checked true (.env .caller) (.intLit 0) quote [.var "x",.env .caller] "answer" "error"
+      [.return [.var "answer"]] [.return [.intLit 19]]])).toOption
+  let host : Host := {send := fun _ kind target amount sel args _ =>
+    if kind == .call && target == 7 && amount == 0 && sel == some quote.selector && args == [5,7]
+    then {success := ok,size := len,word := 35}
+    else {success := true,size := 0}}
+  let v ← d.eval (ElgotModel.fuel machine ops) ⟨⟩ {state 5 with aux.host := host} 2
+  return Sum.elim (fun _ => none) (fun r => some (ExitVal.get (V := V) (A := W) r.1)) v
+
+theorem checkedReplies :
+    (tryQuote true 33,tryQuote false 0,tryQuote true 31) =
+      (some (some 35),some (some 19),some none) := by decide +kernel
 
 end Frontend.Checks.Stele

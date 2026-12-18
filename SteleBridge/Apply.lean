@@ -5,7 +5,7 @@ import SteleBridge.Basic
 import SteleBridge.Encode
 
 /-!
-# Connecting whole-word storage and successful blocks to ABI observations
+# Connecting storage layouts and successful blocks to ABI observations
 -/
 
 set_option autoImplicit false
@@ -16,41 +16,41 @@ open Builder (cmd)
 
 variable {cfg : Stele.Config} {layout : Layout} {c : Stele.ContractDecl} {src : ExtendedDecl}
 
-private theorem leaf_ok (loc : Stele.StorageLoc)
-    (off : loc.offset.val = 0) (len : loc.size.val = 32) (bits : loc.bitOffset = none)
-    (ing : Ingest.scalar loc.type = .ok .uint256) : loc = Cells.loc loc.slot := by
+private theorem scalar_ok {e t} (ing : Ingest.scalar e = .ok t) : e = scalarName t := by
+  have eq := Ingest.abi_ok (x := .elem e) ing
+  cases t <;> exact ABI.ABIType.elem.inj eq
+
+private theorem leaf_ok (loc : Stele.StorageLoc) {t} (bits : loc.bitOffset = none)
+    (ing : Ingest.scalar loc.type = .ok t) (name : String) :
+    loc = Packed.loc ⟨⟨name,t⟩,loc.slot.toNat,[],⟨loc.offset,loc.size,loc.hbound⟩⟩ loc.slot := by
   obtain ⟨k,o,z,_,b,ty⟩ := loc
-  have t : ty = .int Reuse.uint256Int :=
-    ABI.ABIType.elem.inj (Ingest.abi_ok (x := .elem ty) ing)
-  have e1 : o = ⟨0,by decide⟩ := Fin.ext off
-  have e2 : z = ⟨32,by decide⟩ := Fin.ext len
+  have eq : ty = scalarName t := scalar_ok ing
   change b = none at bits
-  subst o z b ty
+  subst b ty
   rfl
 
 /- All mapping indices select the declared type's next dimension. Keys
 are already evaluated, so the storage type query cannot affect control. -/
 set_option backward.match.sparseCases false in
-private theorem types {t keys}
-    (ing : Ingest.storageType t = .ok (keys,.uint256)) :
+private theorem types {t keys kind}
+    (ing : Ingest.storageType t = .ok (keys,kind)) :
     Cells.depth t = keys.length ∧ ∀ ks : List Stele.KeyValue,
       ks.length = keys.length →
       (ks.map Stele.EvaledStorageRefStep.mindex).foldlM Stele.storageTypeStep? t =
-        some (.elem (.int Reuse.uint256Int)) := by
+        some (.elem (scalarName kind)) := by
   cases t <;> try contradiction
   case elem e =>
     change (do return ([], ← Ingest.scalar e)) =
-      (Except.ok (keys,Frontend.Stele.Ty.uint256) : Except String (List Frontend.Stele.Ty × Frontend.Stele.Ty)) at ing
+      (Except.ok (keys,kind) : Except String (List Frontend.Stele.Ty × Frontend.Stele.Ty)) at ing
     obtain ⟨_,ty,ok⟩ := Ingest.bind_ok ing
     cases ok
-    have eq := Ingest.abi_ok (x := .elem e) ty
-    obtain rfl := ABI.ABIType.elem.inj eq
+    obtain rfl := scalar_ok ty
     exact ⟨rfl,by intro ks h; cases ks <;> first | rfl | contradiction⟩
   case mapping k v =>
     change (do
       let key ← Ingest.scalar k
       let rest ← Ingest.storageType v
-      return (key :: rest.1,rest.2)) = Except.ok (keys,Frontend.Stele.Ty.uint256) at ing
+      return (key :: rest.1,rest.2)) = Except.ok (keys,kind) at ing
     obtain ⟨_,_,rest⟩ := Ingest.bind_ok ing
     obtain ⟨⟨_,_⟩,ty,ok⟩ := Ingest.bind_ok rest
     cases ok
@@ -63,13 +63,13 @@ private theorem types {t keys}
 set_option backward.match.sparseCases false in
 private theorem storage_ok {layout : Layout} {c : Stele.ContractDecl}
     (maps : Cells.Covers layout.storage c.storage) {d} (m : d ∈ c.storage.zipIdx) {v}
-    (ok : Ingest.storage layout.storage d = .ok v) (isWord : v.ty = .uint256) :
+    (ok : Ingest.storage layout.storage d = .ok v) :
     d.1.name = v.name ∧ v.slot < wordMod ∧ ∀ ks : List Stele.KeyValue,
       ks.length = v.keys.length →
       (ks.map Stele.EvaledStorageRefStep.mindex).foldlM Stele.storageTypeStep? d.1.ty =
-        some (.elem (.int Reuse.uint256Int)) ∧
+        some (.elem (scalarName v.ty)) ∧
       layout.storage ⟨v.name,ks.map Stele.EvaledStorageRefStep.mindex⟩ =
-        some (.leaf (Cells.loc (ks.foldl Cells.dig (.ofNat v.slot)))) := by
+        some (.leaf (Packed.loc v (ks.foldl Cells.dig (.ofNat v.slot)))) := by
   delta Ingest.storage at ok
   obtain ⟨⟨keys,ty⟩,ing,ok⟩ := Ingest.bind_ok ok
   cases keys with
@@ -80,15 +80,14 @@ private theorem storage_ok {layout : Layout} {c : Stele.ContractDecl}
     rename_i l
     cases l <;> try contradiction
     rename_i leaf
-    by_cases h : (leaf.offset.val == 0 && leaf.size.val == 32 && leaf.bitOffset.isNone) = true
+    by_cases h : leaf.bitOffset.isNone = true
     · cases sc : Ingest.scalar leaf.type <;>
         simp only [bind,Except.bind,h,↓reduceIte,pure,Except.pure,sc] at ok <;> try contradiction
       rename_i actual
       by_cases eq : actual = ty
       · rw [if_pos eq] at ok
         cases ok
-        simp only [Bool.and_eq_true,beq_iff_eq,Option.isNone_iff_eq_none] at h
-        change ty = .uint256 at isWord
+        simp only [Option.isNone_iff_eq_none] at h
         subst_vars
         refine ⟨rfl,leaf.slot.val.isLt,?_⟩
         intro ks len
@@ -98,7 +97,7 @@ private theorem storage_ok {layout : Layout} {c : Stele.ContractDecl}
           congrArg Ethereum.UInt256.mk (Fin.ext (wrap256_of_lt leaf.slot.val.isLt))
         rw [List.foldl_nil,recover]
         exact loc.trans (congrArg (some ∘ Stele.StorageAddr.leaf)
-          (leaf_ok _ h.1.1 h.1.2 h.2 sc))
+          (leaf_ok _ h sc d.1.name))
       rw [if_neg eq] at ok
       contradiction
     · simp only [bind,Except.bind,h] at ok
@@ -120,50 +119,47 @@ private theorem storage_ok {layout : Layout} {c : Stele.ContractDecl}
     exact ⟨shape ks len,maps d m ks (by rintro rfl; contradiction) (len.trans depth.symm)⟩
 
 /-- The current suffix keeps the original slot indices and has already
-passed both layout translation and word-sized leaf admission. -/
+passed layout translation. -/
 private def SlotSuffix (layout : Layout) (c : Stele.ContractDecl) (ds : List Stele.StorageDecl)
     (n : Nat) (slots : Slots) : Prop :=
   (∀ d ∈ ds.zipIdx n, d ∈ c.storage.zipIdx) ∧
-  (ds.zipIdx n).mapM (Ingest.storage layout.storage) = .ok slots ∧
-  ∀ v ∈ slots, v.ty = .uint256
+  (ds.zipIdx n).mapM (Ingest.storage layout.storage) = .ok slots
 
 private theorem lookup_ok {ds : List Stele.StorageDecl} {n : Nat} {slots : Slots}
     (maps : Cells.Covers layout.storage c.storage) (suffix : SlotSuffix layout c ds n slots)
     {name v} (h : slot slots name = .ok v) :
-    ds ≠ [] ∧ v.ty = .uint256 ∧ v.slot < wordMod ∧
+    ds ≠ [] ∧ v.slot < wordMod ∧
     ∀ ks : List Stele.KeyValue, ks.length = v.keys.length →
       let ref := Stele.EvaledStorageRef.mk name (ks.map Stele.EvaledStorageRefStep.mindex)
-      Stele.storageTypeAt? ds ref = some (.elem (.int Reuse.uint256Int)) ∧
-      layout.storage ref = some (.leaf (Cells.loc (ks.foldl Cells.dig (.ofNat v.slot)))) := by
+      Stele.storageTypeAt? ds ref = some (.elem (scalarName v.ty)) ∧
+      layout.storage ref = some (.leaf (Packed.loc v (ks.foldl Cells.dig (.ofNat v.slot)))) := by
   induction ds generalizing slots n with
   | nil =>
-    have compiled := suffix.2.1
+    have compiled := suffix.2
     change Except.ok (ε := String) [] = _ at compiled
     cases compiled; cases h
   | cons a ds ih =>
-    obtain ⟨subset,compiled,words⟩ := suffix
+    obtain ⟨subset,compiled⟩ := suffix
     rw [List.zipIdx_cons] at subset compiled
     rw [List.mapM_cons] at compiled
     obtain ⟨b,bok,rest⟩ := Ingest.bind_ok compiled
     obtain ⟨bs,tail,last⟩ := Ingest.bind_ok rest
     change Except.ok (ε := String) (b::bs) = _ at last
     cases last
-    have bw := words b (List.mem_cons_self ..)
-    obtain ⟨hn,off,key⟩ := storage_ok maps (subset _ (List.mem_cons_self ..)) bok bw
+    obtain ⟨hn,off,key⟩ := storage_ok maps (subset _ (List.mem_cons_self ..)) bok
     change a.name = b.name at hn
     rw [slot,List.find?_cons] at h
     cases eq : b.name == name <;> simp only [eq] at h
-    · obtain ⟨_,word,small,steps⟩ := ih (n := n+1) (slots := bs)
-        ⟨fun _ m => subset _ (List.mem_cons_of_mem _ m),tail,
-          fun v hv => words _ (List.mem_cons_of_mem b hv)⟩ h
-      refine ⟨by simp,word,small,?_⟩
+    · obtain ⟨_,small,steps⟩ := ih (n := n+1) (slots := bs)
+        ⟨fun _ m => subset _ (List.mem_cons_of_mem _ m),tail⟩ h
+      refine ⟨by simp,small,?_⟩
       intro ks len
       obtain ⟨ty,loc⟩ := steps ks len
       refine ⟨?_,loc⟩
       unfold Stele.storageTypeAt? at ty ⊢
       simpa only [List.find?_cons,hn,eq,↓reduceIte,Bool.false_eq_true] using ty
     · cases h
-      refine ⟨by simp,bw,off,?_⟩
+      refine ⟨by simp,off,?_⟩
       intro ks len
       obtain ⟨ty,loc⟩ := key ks len
       refine ⟨?_,(eq_of_beq eq) ▸ loc⟩
@@ -209,7 +205,7 @@ private theorem immutable_ok {is : List Stele.ImmutableDecl} {ps : List Param}
 private theorem locateTemp (agree : layout.Agrees cfg c) (h : Ingest.Parsed layout c src)
     (checked : Ingest.Admitted src) (v : Frontend.Stele.StorageDecl) (m : v ∈ src.transient) :
     AtTransient cfg c v := by
-  obtain ⟨_,named⟩ := checked.temp v m
+  have named := checked.temp v m
   have eq : slot src.transient v.name = .ok v := by
     unfold SteleBridge.named at named
     unfold slot
@@ -217,10 +213,10 @@ private theorem locateTemp (agree : layout.Agrees cfg c) (h : Ingest.Parsed layo
     · rename_i e
       rw [e,of_decide_eq_true named]
     · contradiction
-  obtain ⟨ne,ty,_,ok⟩ := lookup_ok (layout := {layout with storage := layout.transient})
+  obtain ⟨ne,_,ok⟩ := lookup_ok (layout := {layout with storage := layout.transient})
     (c := {c with storage := c.transient}) (n := 0) (ds := c.transient) agree.2.2.2.2.2
-    ⟨fun _ m => m,h.temporary,fun v m => (checked.temp v m).1⟩ eq
-  exact ⟨ty,layout.transient,agree.2.2.2.2.1 ne,ok⟩
+    ⟨fun _ m => m,h.temporary⟩ eq
+  exact ⟨layout.transient,agree.2.2.2.2.1 ne,ok⟩
 
 noncomputable def site (agree : layout.Agrees cfg c) (ing : Ingest.extended layout c = .ok src)
     (adm : admitExtended src = .ok ()) (x : Tx) (p : Bool) (mode : p = x.I.perm)
@@ -228,9 +224,9 @@ noncomputable def site (agree : layout.Agrees cfg c) (ing : Ingest.extended layo
   let h := Ingest.parsed ing
   let a := Ingest.admitted adm
   let unique := distinct_ok h.unique
-  ⟨{bindings src with ctor},cfg,layout,c,src.storage,x,p,mode,agree,
-    fun eq => lookup_ok (n := 0) (ds := c.storage) agree.2.2.2.1 ⟨fun _ m => m,h.slots,a.words⟩ eq,
-    unique,locateTemp agree h a,immutable_ok unique h.imms⟩
+  ⟨{bindings src with ctor},cfg,layout,c,src.storage,x,p,mode,agree,(fun _ m => h.methods ▸ m),
+    fun eq => lookup_ok (n := 0) (ds := c.storage) agree.2.2.2.1 ⟨fun _ m => m,h.slots⟩ eq,
+    unique,locateTemp agree h a,(fun _ => h.procs),immutable_ok unique h.imms⟩
 
 private theorem matched {imms} {u : Site} {fr : Stele.Frame} {e : EVM.State} {s : State}
     {values conv} {result : Nat × Nat}
@@ -250,7 +246,7 @@ private theorem done_eq {Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ}
   | some => cases el
   | none =>
     cases el
-    rw [Exit.send, Builder.cmd_cut, Builder.cons_covar, Builder.prod_pair] at run
+    rw [returnABI, Builder.cmd_cut, Builder.cons_covar, Builder.prod_pair] at run
     exact ⟨rfl, (Option.some.inj run).symm⟩
 
 private theorem finish {u : Site} {t : Stele.TransitionDecl} {locals writes ty k r out}
@@ -258,14 +254,15 @@ private theorem finish {u : Site} {t : Stele.TransitionDecl} {locals writes ty k
     (call : Invoke u.x u.cfg u.c imms locals t)
     (types : Ingest.resultType Ingest.abi t.returnType = .ok ty)
     (exec : Seq u t.body (u.fr ⟨locals,imms⟩) u.x.state r)
-    (post : Post (D := [Pair]) u ⟨locals,imms⟩ writes ty .here
-      (done (.envelope ty .here)) k r out) :
+    (post : Post (D := [Pair]) u ⟨locals,imms⟩ writes (.abi ty) .here
+      (done (.envelope ty .here)) k .outside r out) :
     Match u.x u.cfg u.c imms u.p out := by
   cases post with
   | normal align _ _ _ el run =>
     obtain ⟨rfl,rfl⟩ := done_eq el run
     exact matched (call (.execBlockOK exec)) ⟨align.store,fallthroughABI types⟩
   | returned align rep =>
+    unfold Delivered at rep
     cases rep with
     | void => exact matched (call (.execBlockRet exec)) ⟨align.store,emptyABI types⟩
     | scalar v => exact matched (call (.execBlockRet exec)) ⟨align.store,returnedABI types v⟩
@@ -288,9 +285,9 @@ theorem applyBody (agree : layout.Agrees cfg c) (ing : Ingest.extended layout c 
   obtain ⟨⟨sync,names⟩,clean⟩ := decoded
   let u := site agree ing adm x p mode false
   have env : Aligned u ⟨args,imms⟩ x.state (initial x imms) :=
-    ⟨clean,rfl,rfl,rfl,inputs_entry x imms,fun _ => fit,
-      immutableReads (b := u.b) fit u.declaration,rfl⟩
-  obtain ⟨r,exec,post⟩ := correct u rfl env True.intro sync names ft.returnType .here
+    ⟨clean,rfl,rfl,rfl,by unfold Site.memory; rw [show (initial x imms).aux.token = encodeToken x.σ from rfl, decode_encodeToken]; exact inputs_entry x imms,fun _ => fit,
+      immutableReads (b := u.b) fit u.declaration,⟨rfl,rfl,by rw [show (initial x imms).aux.token = encodeToken x.σ from rfl, decode_encodeToken]; rfl⟩⟩
+  obtain ⟨r,exec,post⟩ := correct u rfl env True.intro sync names (.abi ft.returnType) .here .outside
     (done (.envelope ft.returnType .here)) el run
   exact finish (u := u) call (Ingest.transition_ok i).2.2.2.1 exec post
 

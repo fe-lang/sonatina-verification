@@ -73,7 +73,7 @@ private def pureProgram (input : Input Γ) {a : L.Base} (d : Command L [.base a]
       Command.Verify.trivial ops d (input.read cd) ()
     obtain ⟨g, dst, le, ends, _, same⟩ :=
       p.soundFree asm cd (w := World.entry st) proof (d.acyclicOfStraight hd) run True.intro
-    rw [same.1, same.2, ends.noTransient (fun _ => id)] at ends
+    rw [same.1, same.2, ends.noTransient (fun _ h => h) (fun _ => id), ends.noSnapshot (fun _ => id)] at ends
     rw [eq] at le
     exact ⟨g, le, ends⟩⟩
 
@@ -97,7 +97,10 @@ def compilePureSpillingExcept (compiler : PureCompiler (L := L) ops) (stackLimit
     (width : Fin 32) (input : Input Γ)
     {a : L.Base} (d : Command L [.base a] Γ) (hd : d.isStraight) :
     Checked (Program (fun cd => ExitVal.get (d.runPure V ops hd (input.read cd)))) := do
-  let safe : SpillSafe (silent L) 64 := ⟨fun ref st logs _ => ⟨ref,st,logs⟩⟩
+  let safe : SpillSafe (silent L) 64 := ⟨fun ref e _ =>
+    let st := congrArg World.storage e
+    let lg := congrArg World.logs e
+    ⟨ref,st,lg⟩⟩
   let p ← compileSpillingExcept (rt := silent L) compiler (fun _ _ => none) safe stackLimit width input d
   match eq : p.gas with
   | some bound => .ok (pureProgram input d hd p bound eq)

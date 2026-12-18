@@ -194,9 +194,46 @@ def eval (op : PlainOp) (cd : CallData) (s : List Nat) : Option (List Nat) :=
 
 end PlainOp
 
+/-- Host instructions are grouped by the kind of reply they need.
+Return data lives in the current frame. -/
+inductive HostOp where
+  | call | staticcall | delegatecall
+  | returndatasize | returndatacopy
+  | gas | balance | extcodesize | extcodehash | blockhash
+  deriving DecidableEq
+
+namespace HostOp
+
+def byte : HostOp → UInt8
+  | .call => 0xf1
+  | .staticcall => 0xfa
+  | .delegatecall => 0xf4
+  | .returndatasize => 0x3d
+  | .returndatacopy => 0x3e
+  | .gas => 0x5a
+  | .balance => 0x31
+  | .extcodesize => 0x3b
+  | .extcodehash => 0x3f
+  | .blockhash => 0x40
+
+def pops : HostOp → Nat
+  | .call => 7
+  | .staticcall | .delegatecall => 6
+  | .returndatasize | .gas => 0
+  | .returndatacopy => 3
+  | .balance | .extcodesize | .extcodehash | .blockhash => 1
+
+set_option backward.match.sparseCases false in
+def pushes : HostOp → Nat
+  | .returndatacopy => 0
+  | _ => 1
+
+end HostOp
+
 /-- The EVM opcodes of the backend. `push w v` is `PUSH(w + 1)` with the value `v` modulo
 `256 ^ (w + 1)`, `dup n` is `DUP(n + 1)`, and `swap n` is `SWAP(n + 1)`. -/
 inductive Opcode where
+  | host (op : HostOp)
   | stop
   | plain (op : PlainOp)
   | exp | codesize | codecopy | selfbalance | tload | tstore
@@ -220,6 +257,17 @@ inductive Opcode where
 
 namespace Opcode
 
+abbrev call : Opcode := .host .call
+abbrev staticcall : Opcode := .host .staticcall
+abbrev delegatecall : Opcode := .host .delegatecall
+abbrev returndatasize : Opcode := .host .returndatasize
+abbrev returndatacopy : Opcode := .host .returndatacopy
+abbrev gas : Opcode := .host .gas
+abbrev balance : Opcode := .host .balance
+abbrev extcodesize : Opcode := .host .extcodesize
+abbrev extcodehash : Opcode := .host .extcodehash
+abbrev blockhash : Opcode := .host .blockhash
+
 abbrev add : Opcode := .plain .add
 abbrev mul : Opcode := .plain .mul
 abbrev sub : Opcode := .plain .sub
@@ -236,6 +284,7 @@ abbrev pop : Opcode := .plain .pop
 
 /-- The byte of an opcode. -/
 def byte : Opcode → UInt8
+  | .host op => op.byte
   | .stop => 0x00
   | .plain op => op.byte
   | .exp => 0x0a
@@ -685,7 +734,7 @@ def immWidth (b : UInt8) : Nat :=
 
 private theorem immWidth_byte (o : Opcode) : immWidth o.byte = o.width := by
   cases o with
-  | plain op => cases op <;> rfl
+  | plain op | host op => cases op <;> rfl
   | log n => exact (show ∀ i : Fin 5, immWidth (UInt8.ofNat (0xa0 + i.val)) = 0 by decide +kernel) n
   | push w _ =>
     exact (show ∀ i : Fin 32, immWidth (UInt8.ofNat (0x60 + i.val)) = i.val + 1 by decide +kernel) w
@@ -824,7 +873,7 @@ private theorem dests_cons (o : Opcode) (code : List Opcode) (pos : Nat) :
 
 private theorem byte_jumpdest (o : Opcode) : o.byte = 0x5b ↔ o = .jumpdest := by
   cases o with
-  | plain op => cases op <;> exact ⟨fun h => absurd h (by decide), fun h => by cases h⟩
+  | plain op | host op => cases op <;> exact ⟨fun h => absurd h (by decide), fun h => by cases h⟩
   | log n =>
     exact ⟨fun h => absurd h ((show ∀ i : Fin 5, UInt8.ofNat (0xa0 + i.val) ≠ 0x5b
       by decide +kernel) n), fun h => by cases h⟩

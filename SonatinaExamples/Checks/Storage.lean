@@ -50,7 +50,7 @@ the lowering bound. The final three entries count reads and writes, then gas. -/
 private def metrics (d : Program) := do
   let a ← (prepare d).toOption
   let out ← Machine.run sample.cd a.val.code a.val.code.length (entry state)
-  let .returned _ _ [] _ := out.2 | none
+  let .returned _ _ [] _ _ := out.2 | none
   let reads := a.val.code.filter fun op => match op with | Opcode.sload => true | _ => false
   let writes := a.val.code.filter fun op => match op with | Opcode.sstore => true | _ => false
   return ((encode a.val.code).length, a.val.peak, a.val.gas, reads.length, writes.length, out.1)
@@ -78,7 +78,7 @@ set_option backward.match.sparseCases false in
 private def path (cd : CallData) (d : Term) := do
   let code ← (emit d).toOption
   let execution ← Machine.run cd code code.length (entry state)
-  let .returned data st [] _ := execution.2 | none
+  let .returned data st [] _ _ := execution.2 | none
   return (execution.1, data, st 0, st 1, st 2)
 
 private def aliasLoad := calldata 0 wordMod 0

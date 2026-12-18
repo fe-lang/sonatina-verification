@@ -5,7 +5,7 @@ The [core design brief](CHARTER.md#core-design-brief) and [formation rules](docs
 ## Planned compiler milestones
 
 - **0.0.x** closes with [automatic scalar runtime certification](#automatic-runtime-certificates-m6-7c) against EquiVM and Cancun EVMLean. The [three pinned runtimes](#pinned-runtime-refinement-m6-7b) also have functional and sufficient-gas proofs.
-- **0.1.0** requires full real-world Stele and EVM parity across M7-1 through M7-4. The release includes deployment, calls and dynamic memory.
+- **0.1.0** requires full real-world Stele and EVM parity across M7-1 through M7-5. The release includes deployment, calls, dynamic memory and one-click certification at the EIP-170 limit.
 
 ### After the scalar runtime
 
@@ -13,15 +13,17 @@ The [core design brief](CHARTER.md#core-design-brief) and [formation rules](docs
 
 **M7-2 — Deployment.** The [constructor and runtime compiler](#deployment-and-immutable-runtimes-m7-2) checks a single declaration, including its deployment ABI, mutable state, immutable reads and default handlers. [Runtime admission](Backend/Evm/Driver.lean) enforces EIP-170.
 
-**M7-3 — External calls.** Check Caller through `CALL`, `STATICCALL` and `DELEGATECALL` against the oracle’s message-call function `Θ`.
+**[M7-3 — External calls](#external-messages-and-control-flow-m7-3).** Caller, SimpleAuction and mixed control flow are checked through `CALL`, `STATICCALL` and `DELEGATECALL` against the oracle’s message-call function `Θ`.
 
 **M7-4 — Monotone memory arena and dynamic ABI.** Extend store typings by `Σ′ ⊇ Σ`, weaken existing handles under extension and record allocation and access obligations in [`DepPoly`](Prelude/Container/Section.lean) with PRSA framing. Combine [Rouvoet, *Correct by Construction Language Implementations*, TU Delft, 2021, §§3.3–3.5](CITATIONS.md#sources-for-the-proposal) with [Aberlé, *Compositional Program Verification with Polynomial Functors in Dependent Type Theory*, 2026, §§5.1 and 6.2](CITATIONS.md#sources-for-the-proposal). On EVM, move [compiler spills](docs/architecture/verification.md#where-do-live-values-go-beyond-dup16) above the free-pointer word at `0x40` and bump-allocate in `[spillEnd, freePtr)`. The first clients are Stele `newBytes`, `newArray`, `structLit` and `arrayLit`, followed by Fe structs and arrays, callee spill-frame relocation and indirect `sret` results wider than 16 words.
 
-Test StringStoreLite, Ballot and SimpleAuction to close P3-08 and the 0.1.0 release.
+Test StringStoreLite and Ballot to close P3-08.
+
+**M7-5 — One-click universal EquiVM certification and 24 KB scaling.** Close 0.1.0 with a `certify_stele` macro that constructs selector and layout agreement (Keccak selectors, Solidity persistent and transient storage) and applies [`compileContract_refines`](SteleBridgeAuto/Deploy.lean) to any valid EVM-realizable Stele contract. Measure wide dispatch (P2-17), execution (P2-21) and host-stack and proof scaling (P3-14) on runtimes up to 24,576 bytes. Audit the checked claims and citations (P3-01).
 
 **0.1.x — Fe regions and PRSA scheduling foundations.** Model shared reads and exclusive writes with a fractional PRSA (`Read * Read = Read`, `Read * Own = PEmpty`, `Own * Own = PEmpty`) and prove split and rejoin across stages. Use [`Machine.Local`](Prelude/Container/Frame.lean) to prove both serializations of independent `Parallel` regions agree. Use dynamic programming to rank a Pareto `Menu` by boundary state `best[i,q]` under [`Tests.pull`](Sonatina/Core/Contextual.lean), distinguishing an unavailable implementation from an illegal transition. Separate the obligations checked by IR separation, proved by library theorems and enforced by runtime guards. Test four-lane, two-layer fusion and nested `canon`/`mont` choices.
 
-**0.2.0 — Fe frontend, production code generation and benchmarking.** Build a verified peephole pass (P3-09), a competitive EVM stack scheduler and scalable wide-switch and representation selection (P2-17 and P2-18). Automate head-to-head compilation time, bytes and gas comparisons with `solc --optimize` and Sonatina v1. Use Fe as the second client to stabilize [the frontend interface](ARCHITECTURE.md#how-do-named-locals-become-sequents). Compare inlining with shared calls at a [`Discover.Site`](Sonatina/Analysis/Discover.lean). Add general recursion only when a frontend needs it, using Elgot iteration and linear arenas based on Rouvoet’s `Market R` (§4.6, pp. 87–89).
+**0.2.0 — Fe frontend, production code generation and benchmarking.** Build a verified peephole pass (P3-09), a competitive EVM stack scheduler and scalable representation selection (P2-18). Automate head-to-head compilation time, bytes and gas comparisons with `solc --optimize` and Sonatina v1. Use Fe as the second client to stabilize [the frontend interface](ARCHITECTURE.md#how-do-named-locals-become-sequents). Compare inlining with shared calls at a [`Discover.Site`](Sonatina/Analysis/Discover.lean). Add general recursion only when a frontend needs it, using Elgot iteration and linear arenas based on Rouvoet’s `Market R` (§4.6, pp. 87–89).
 
 ### Milestone VI, Track A — Shared runway (M6-1)
 
@@ -157,6 +159,19 @@ The [differential driver](scripts/stele_diff.lean) measures Cancun frame gas and
 TinyImmutable costs 335 gas with `useScale = true` and 322 with `false`. The runtime costs agree across both valuations. Sending one wei to the TinyImmutable or ERC20 constructor reverts in 100 or 52 gas respectively. The ERC20 constructor mints 100 units and the transfer moves 7. The [six-transition benchmark](#erc20-runtime-and-compiler-comparison-m7-1) also exercises the eight-word peak in `transferFrom`.
 
 The [extended contract](SteleBridgeAuto/Extended.lean) exercises a constructor loop and branch, storage and immutable initialization, and runtime interleavings of persistent and transient storage with environment reads, bit operations and modular exponentiation. The three deployment paths use 0, 1 and 4 rounds respectively. The runtime probe seeds persistent slot 0 with 91 and transient slot 0 with 77. Its receive handler accepts empty calldata. Short and unknown messages reach the reverting fallback in 64 and 120 gas respectively. The [static monitor](SteleBridge/Static.lean) allows reads and intercepts the first forbidden store or log.
+
+### External messages and control flow (M7-3)
+
+The deployment and runtime theorem [`compileContract_refines`](SteleBridgeAuto/Deploy.lean) certifies EquiVM’s unmodified [`Auto.caller`](SteleBridgeAuto/Messages.lean) and [`Auto.simpleAuction`](SteleBridgeAuto/Messages.lean), including all seven auction transitions. [`Control.refines`](SteleBridgeAuto/Checks/Control.lean) also covers a constructor reading an immutable and returning early, a loop with both exit forms, an internal function and all three message opcodes. These are unconditional contract refinements under EquiVM’s observations. See the [verification boundary](docs/architecture/verification.md) for admitted forms, static permission, gas and reentry.
+
+The [differential driver](scripts/stele_diff.lean) deploys each image and compares the source interpreter with Cancun execution. Sizes exclude ABI arguments. The reference counts come from the pinned EquiVM example files read as text. They include compact construction prefixes and Shanghai runtimes, with optimization off for Caller and on for SimpleAuction.
+
+| Contract | Init / runtime bytes | Reference init / runtime | Peak stack, init / runtime | Init gas | Selected runtime gas |
+|---|---:|---:|---:|---:|---|
+| Caller | 342 / 327 | 579 / 567 | 3 / 7 | 90 | Checked Pow(5) 26,297 · callee revert 3,075 · empty reply 2,931 |
+| SimpleAuction | 1,755 / 1,597 | 1,162 / 1,047 | 5 / 8 | 44,686 | bid 46,624 · outbid 35,070 · failed refund 15,019 · withdraw 39,808 · settle 63,219 |
+
+Gas is the observed frame debit, excluding transaction intrinsic and code deposit costs. The auction constructor takes 64 further bytes of arguments. The compiler saves 240 runtime bytes on Caller and uses 550 more on SimpleAuction. These fixture measurements do not establish a general size or gas advantage.
 
 ## Checked in Lean
 

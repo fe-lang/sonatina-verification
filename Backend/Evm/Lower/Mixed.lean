@@ -39,8 +39,8 @@ private def extend {pl : Placement Θ} {p : Producer L A Γ} {d : Command L D (A
         · intro cd out st data path ref ok held ranged a code pc stop placed hits adj
           obtain ⟨_,first,tail⟩ := Placed.before placed
           have pair := held.split c
-          obtain ⟨t,read,mem,store,logs⟩ := arg.run cd (rt.Allowed sent) hs _ pair.1
-          obtain ⟨valid,ch⟩ := safe.preserve ref store logs (fun j _ => congrFun mem j)
+          obtain ⟨t,read,mem,stable⟩ := arg.run cd (rt.Allowed sent) hs _ pair.1
+          obtain ⟨valid,ch⟩ := safe.preserve ref stable (fun j _ => congrFun mem j)
           obtain ⟨g,le,run⟩ := read first
           let value := p.evalVal V ops (c.split ρ).1
           obtain ⟨dst,change,kept,done⟩ := (next.sound _ body (pushed (encLength _ value) hs)).run
@@ -51,8 +51,8 @@ private def extend {pl : Placement Θ} {p : Producer L A Γ} {d : Command L D (A
         · intro cd st k timeout ref held ranged a code pc stop placed hits adj
           obtain ⟨_,first,tail⟩ := Placed.before placed
           have pair := held.split c
-          obtain ⟨t,read,mem,store,logs⟩ := arg.run cd (rt.Allowed sent) hs _ pair.1
-          obtain ⟨valid,ch⟩ := safe.preserve ref store logs (fun j _ => congrFun mem j)
+          obtain ⟨t,read,mem,stable⟩ := arg.run cd (rt.Allowed sent) hs _ pair.1
+          obtain ⟨valid,ch⟩ := safe.preserve ref stable (fun j _ => congrFun mem j)
           obtain ⟨g,le,run⟩ := read first
           let value := p.evalVal V ops (c.split ρ).1
           refine Spends.before run (Spends.mono ?_ (rt.allowedMono ch))
@@ -72,8 +72,8 @@ private def deliver {pl : Placement Θ} {p : Producer L A Γ}
     cases path.down.down
     obtain ⟨_,first,rest⟩ := Placed.before placed
     obtain ⟨_,drop,last⟩ := Placed.before rest
-    obtain ⟨t,read,mem,store,logs⟩ := arg.run cd (rt.Allowed sent) hs _ (held.split c).1
-    obtain ⟨valid,ch⟩ := safe.preserve ref store logs (fun j _ => congrFun mem j)
+    obtain ⟨t,read,mem,stable⟩ := arg.run cd (rt.Allowed sent) hs _ (held.split c).1
+    obtain ⟨valid,ch⟩ := safe.preserve ref stable (fun j _ => congrFun mem j)
     obtain ⟨g,le,run⟩ := read first
     let value := p.evalVal V ops (c.split ρ).1
     have trim : Runs _ cd _ _ _ := Runs.reindex

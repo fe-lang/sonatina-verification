@@ -83,9 +83,9 @@ variable {view : Observation} {P : Access → Prop} {σ : AccountMap} {cd : Call
 
 /-- A warm read charges less than the backend bound, and a cold read attains it. -/
 theorem sload_sim (a : AtStep (suffix := cd.codeTail) cd code m s .sload t)
-    (sr : AccountRel view cd P σ s.executionEnv.codeOwner m.world.storage m.world.transient s.accountMap)
-    {init : LogSeries} (lr : LogsRel s.executionEnv.codeOwner init m.world.logs s.substate) :
-    WorldSim view cd P σ init code s 2100 t := by
+    (sr : AccountRel view (current cd m.world) P σ s.executionEnv.codeOwner m.world.storage m.world.transient s.accountMap)
+    {init : Option LogSeries} (lr : Journal s.executionEnv.codeOwner init m.world.logs s.substate) :
+    WorldSim view (current cd m.world) P σ init code s 2100 t := by
   have exec := a.exec
   rw [Machine.exec] at exec
   cases hm : m.stack with
@@ -116,10 +116,10 @@ theorem sload_sim (a : AtStep (suffix := cd.codeTail) cd code m s .sload t)
 /-- The expiry of the call stipend is another out-of-gas case even if the
 dynamic storage cost alone could be paid. The static charge covers both. -/
 theorem sstore_sim (a : AtStep (suffix := cd.codeTail) cd code m s .sstore t)
-    (sr : AccountRel view cd P σ s.executionEnv.codeOwner m.world.storage m.world.transient s.accountMap)
+    (sr : AccountRel view (current cd m.world) P σ s.executionEnv.codeOwner m.world.storage m.world.transient s.accountMap)
     (perm : s.executionEnv.perm = true)
-    {init : LogSeries} (lr : LogsRel s.executionEnv.codeOwner init m.world.logs s.substate) :
-    WorldSim view cd P σ init code s 22100 t := by
+    {init : Option LogSeries} (lr : Journal s.executionEnv.codeOwner init m.world.logs s.substate) :
+    WorldSim view (current cd m.world) P σ init code s 22100 t := by
   have exec := a.exec
   rw [Machine.exec] at exec
   cases hm : m.stack with

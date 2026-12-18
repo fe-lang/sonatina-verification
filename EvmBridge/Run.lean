@@ -60,7 +60,7 @@ theorem endsIn_sim (sim : Simulates cd code) (rel : StateRel code m s)
     (s.machineState.gasAvailable.toNat < g ∧ runX code fuel s = .error .OutOfGass) ∨
     ∃ last : State, last.machineState.gasAvailable.toNat + g = s.machineState.gasAvailable.toNat ∧
       runX code fuel s = .ok (match out with
-        | .returned data _ _ _ => .success last ⟨data.toArray⟩
+        | .returned data _ _ _ _ => .success last ⟨data.toArray⟩
         | .reverted data => .revert last.machineState.gasAvailable.toUInt256 ⟨data.toArray⟩) := by
   obtain ⟨n, cost, pref, stop, rfl⟩ := terminal path
   rcases reachesIn_sim sim rel pref enough with ⟨low, oog⟩ | ⟨f, pre, hr, hf, gas, hx⟩

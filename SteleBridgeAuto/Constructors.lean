@@ -14,7 +14,7 @@ private def tokenLayout : SteleBridge.Layout := inputs
 namespace SteleBridge.Auto
 open Fixtures
 
-private theorem built {c : Stele.ContractDecl} {layout actual : Layout}
+theorem built {c : Stele.ContractDecl} {layout actual : Layout}
     (ing : Ingest.extended actual c = Ingest.extended layout c)
     {result : Except String Creation.Output} (link : result = Creation.build layout c)
     (h : result.toOption.isSome) :
@@ -28,7 +28,7 @@ noncomputable def ctorTruthLayout : Layout :=
   { storage := ctorTruthConfig.storageBackend.locate?, selectors := truthLayout.selectors }
 
 private theorem truthDeployment : ctorTruthLayout.Agrees ctorTruthConfig CtorTruth.contract :=
-  ⟨truthAgrees.1,rfl,rfl,(by intro d h; cases h),fun h => (h rfl).elim,by intro d h; cases h⟩
+  ⟨truthAgrees.1,rfl,⟨rfl,by intro m hm; cases hm⟩,(by intro d h; cases h),fun h => (h rfl).elim,by intro d h; cases h⟩
 
 open Frontend.Stele in
 private theorem sameTruth : compile truthLayout CtorTruth.contract = .ok truthCode := by
@@ -67,7 +67,7 @@ private def storeInput : Layout :=
     selectors := [] }
 
 private theorem store : ctorStoreLayout.Agrees ctorStoreConfig CtorStore.contract := by
-  refine ⟨rfl,rfl,rfl,?_,fun h => (h rfl).elim,by intro d h; cases h⟩
+  refine ⟨rfl,rfl,⟨rfl,by intro m hm; cases hm⟩,?_,fun h => (h rfl).elim,by intro d h; cases h⟩
   intro d h ks ne len
   change d ∈ [(_,0)] at h
   rw [List.mem_singleton] at h
@@ -98,7 +98,7 @@ private theorem scaleHash :
     (KEC (String.toByteArray "scale()")).extract 0 4 = bytes scaleId := by apply SteleBridge.Selector.check <;> decide +kernel
 
 private theorem selectors : Layout.Agrees { storage := config.storageBackend.locate?, selectors := ids } config contract := by
-  refine ⟨?_,rfl,rfl,(by intro d h; cases h),fun h => (h rfl).elim,by intro d h; cases h⟩
+  refine ⟨?_,rfl,⟨rfl,by intro m hm; cases hm⟩,(by intro d h; cases h),fun h => (h rfl).elim,by intro d h; cases h⟩
   change [_root_.Ethereum.KEC (String.toByteArray (transitionSigStr ownerTransition)) |>.extract 0 4,
     (KEC (String.toByteArray (transitionSigStr quoteTransition))).extract 0 4,
     (KEC (String.toByteArray (transitionSigStr scaleTransition))).extract 0 4] = _

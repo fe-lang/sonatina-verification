@@ -24,7 +24,7 @@ private def storeOp : Opcode → Bool
 
 set_option backward.match.sparseCases false in
 private def dynamicWrite : Opcode → Bool
-  | .codecopy => true
+  | .codecopy | .host _ => true
   | _ => false
 
 private def scanStores (endByte : Nat) : Bool → List Opcode → Bool
@@ -64,13 +64,13 @@ private theorem scanNext (ok : scanStores endByte ready code = true)
     | zero => cases here; exact scanHead ok next
     | succ i => exact ih ok here next
 
-private theorem noCopy (ok : scanStores endByte ready code = true)
-    (here : nth? code pc = some .codecopy) : False := by
+private theorem noCopy {o : Opcode} (bad : dynamicWrite o = true) (ok : scanStores endByte ready code = true)
+    (here : nth? code pc = some o) : False := by
   induction code generalizing pc ready with
   | nil => cases here
   | cons o os ih =>
     cases pc with
-    | zero => cases here; cases ok
+    | zero => cases here; rw [scanStores,bad] at ok; cases ok
     | succ i =>
       rw [scanStores] at ok
       split at ok
@@ -113,7 +113,7 @@ private theorem stepBelow (ok : writesBelow endByte code = true)
   | push0 | push =>
     cases exec
     exact ⟨fun h => ⟨_,_,rfl,of_decide_eq_true (next h)⟩,fun _ _ => rfl⟩
-  | codecopy => exact (noCopy ok here).elim
+  | codecopy | host => exact (noCopy rfl ok here).elim
   | jumpdest | codesize | selfbalance => cases exec; exact ⟨other rfl _ _,fun _ _ => rfl⟩
   | plain o =>
     rw [Machine.exec] at exec

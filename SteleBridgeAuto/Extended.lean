@@ -68,7 +68,7 @@ def atZero (name : String) : StorageLayout := fun ref =>
   else none
 
 def layout : Layout :=
-  ⟨atZero "total",[0x29e99f07,0x59e02dd7],atZero "cell"⟩
+  ⟨atZero "total",[0x29e99f07,0x59e02dd7],atZero "cell",[]⟩
 
 noncomputable def config : Config :=
   { storageBackend := solidityStorageBackend layout.storage
@@ -101,7 +101,7 @@ private theorem scalar (d : StorageDecl) (n : String) (t : d.ty = .elem (.int Re
   exact (ne (List.length_eq_zero_iff.mp len)).elim
 
 theorem agrees : layout.Agrees config contract := by
-  refine ⟨?_,rfl,rfl,scalar _ _ rfl,fun _ => rfl,scalar _ _ rfl⟩
+  refine ⟨?_,rfl,⟨rfl,by intro m hm; cases hm⟩,scalar _ _ rfl,fun _ => rfl,scalar _ _ rfl⟩
   change [(Ethereum.KEC (String.toByteArray (transitionSigStr test))).extract 0 4,
     (Ethereum.KEC (String.toByteArray (transitionSigStr peek))).extract 0 4] = _
   rw [test_selector,peek_selector]

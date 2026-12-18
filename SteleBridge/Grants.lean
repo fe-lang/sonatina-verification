@@ -69,7 +69,13 @@ private theorem keeps {op : L.Eff A B} {x : Val V A} {s t : State} {b : Val V B}
     | inr op =>
       cases op
       case extra f =>
-        cases f <;> have e := congrArg Prod.snd (Sum.inr.inj eq)
+        cases f
+        case invoke p =>
+          change p.respond x () s = _ at eq
+          unfold Procedure.respond at eq
+          cases ep : p.result x <;> rw [ep] at eq <;> cases eq
+          exact caps
+        all_goals have e := congrArg Prod.snd (Sum.inr.inj eq)
         all_goals dsimp only at e; rw [← e]; exact caps
       all_goals cases eq <;> exact caps
     | inl op => cases op <;> cases eq <;> exact caps

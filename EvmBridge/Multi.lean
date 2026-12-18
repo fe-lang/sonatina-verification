@@ -11,7 +11,7 @@ variable {cd : CallData} {code : List Opcode} {P : Access → Prop}
 def ExactMatches (owner : AccountAddress) (σ : AccountMap) (init : LogSeries)
     (available : UInt256) (g : Nat) (out : Outcome) (result : FrameResult) : Prop :=
   match out with
-  | .returned data st logs _ =>
+  | .returned data st logs _ _ =>
     ∃ σ' gas' A', result = .ok (.success (σ', gas', A') ⟨data.toArray⟩) ∧
       available.toNat ≤ gas'.toNat + g ∧ gas'.toNat ≤ available.toNat ∧
       ExactStorage owner σ st σ' ∧ LogsRel owner init logs A'

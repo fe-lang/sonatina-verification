@@ -159,7 +159,7 @@ theorem mapRead (w : Context) (n : String) {xs : Keys} (keys : KeySound w xs) (c
     Sim w (expr w.slots (.mapped n xs) checked) (source (.mapped n xs)) := by
   intro Γ D s ρ sync k d fuel out el run
   change (mappingSlot w.slots n >>= fun v => resolve w.slots xs v.keys s (lit v.slot) fun i a => do
-    return call (.inr (.inl .load)) a (← k (.skip i) (.word .uint256 (var .here)))) = .ok d at el
+    return call (.inr (.inl .load)) a (unpackSlot v (← k (.skip i) (.word v.ty (var .here))))) = .ok d at el
   cases h : mappingSlot w.slots n <;> rw [h] at el
   · cases el
   next entry =>
@@ -169,15 +169,17 @@ theorem mapRead (w : Context) (n : String) {xs : Keys} (keys : KeySound w xs) (c
     rcases result with
       ⟨rev,stop⟩ | ⟨ks,Δ,i,ρ',b,_,len,steps,back,pos,kb,path⟩
     · exact .inl ⟨w.storageRead.2.2.2 rev,stop⟩
-    cases kt : k (.skip i) (.word .uint256 (var .here)) <;> rw [kt] at kb <;> cases kb
+    cases kt : k (.skip i) (.word entry.ty (var .here)) <;> rw [kt] at kb <;> cases kb
     rename_i t
     let a := ks.foldl Cells.dig (.ofNat entry.slot)
     let v := wrap256 (w.st.store a.toNat)
     rw [loadRun w _ _ _ _ a.toNat pos a.val.isLt] at path
-    refine .inr ⟨W :: Δ,.skip i,.word .uint256 (var .here),t,(v,ρ'),.int v,kt,
-      back,w.storageRead.2.2.1 (mappingSlot_ok h) len steps,?_,path⟩
+    obtain ⟨x,eq,rep⟩ := w.storageRead.2.2.1 (mappingSlot_ok h) len steps
+    rw [unpackSlot_ok entry _ (show v < wordMod from Nat.mod_lt _ (by decide))] at path
+    refine .inr ⟨W :: Δ,.skip i,.word entry.ty (var .here),t,(Packed.get entry v,ρ'),x,kt,
+      back,eq,?_,path⟩
     rw [Rep,prod_var]
-    exact ⟨Nat.mod_lt _ (by decide),rfl⟩
+    exact rep
 
 /- Transient mappings share the persistent key evaluation order. -/
 theorem keySteps (cfg fr evm name pre) (keys : Keys) :
@@ -206,13 +208,11 @@ theorem tempRead (w : Context) (entry : Frontend.Stele.StorageDecl) {xs : Keys}
     Sim w (expr w.slots (.extra (.transient entry) xs) checked)
       (source (.extra (.transient entry) xs)) := by
   intro Γ D s ρ sync k d fuel out el run
-  obtain ⟨ty,layout,cfg,shape⟩ := w.extra.2.1 entry mem
+  obtain ⟨layout,cfg,shape⟩ := w.extra.2.1 entry mem
   change (do
-    Internal.check .uint256 entry.ty
     resolve w.slots xs entry.keys s (lit entry.slot) fun i key => do
       return call (.inr (.inr (.extra .tload))) key
-        (← k (.skip i) (.word .uint256 (var .here)))) = .ok d at el
-  rw [ty] at el
+        (unpackSlot entry (← k (.skip i) (.word entry.ty (var .here))))) = .ok d at el
   have result := resolve_ok keys _ (sync.cursor entry.name entry) el run
   dsimp only at result
   rcases result with
@@ -220,20 +220,24 @@ theorem tempRead (w : Context) (entry : Frontend.Stele.StorageDecl) {xs : Keys}
   · refine .inl ⟨?_,stop⟩
     simp only [srcTemp,Stele.evalExpr?,Stele.resolveTransientStorageRef?,Stele.evalTransientStorageRef,
       keySteps,rev,Stele.EvalResult.bind,Bind.bind]
-  cases kt : k (.skip i) (.word .uint256 (var .here)) <;> rw [kt] at kb <;> cases kb
+  cases kt : k (.skip i) (.word entry.ty (var .here)) <;> rw [kt] at kb <;> cases kb
   rename_i t
   let a := ks.foldl Cells.dig (.ofNat entry.slot)
   let v := wrap256 (w.st.aux.transient a.toNat)
   rw [tloadRun w _ _ _ _ a.toNat pos a.val.isLt] at path
-  refine .inr ⟨W :: Δ,.skip i,.word .uint256 (var .here),t,(v,ρ'),.int v,kt,back,?_,?_,path⟩
+  rw [unpackSlot_ok entry _ (show v < wordMod from Nat.mod_lt _ (by decide))] at path
+  refine .inr ⟨W :: Δ,.skip i,.word entry.ty (var .here),t,(Packed.get entry v,ρ'),
+    Stele.transientLocLoad w.evm (Packed.loc entry a),kt,back,?_,?_,path⟩
   · obtain ⟨ref,atKey⟩ := shape ks len
-    have read := Stele.solidityTransientStorageBackend_read_elem layout _ (.int Reuse.uint256Int)
+    have read := Stele.solidityTransientStorageBackend_read_elem layout _ (scalarName entry.ty)
       w.evm _ atKey
     simp only [srcTemp,Stele.evalExpr?,Stele.resolveTransientStorageRef?,Stele.evalTransientStorageRef,
       keySteps,steps,ref,cfg,Stele.EvalResult.ofOption,Stele.EvalResult.bind,Bind.bind,pure,
-      read,Cells.fullTransient,w.extra.2.2.1]
+      read]
     rfl
   · rw [Rep,prod_var]
-    exact ⟨Nat.mod_lt _ (by decide),rfl⟩
+    have eq := Packed.readTransient w.evm a entry
+    rw [w.extra.2.2.1] at eq
+    exact ⟨Packed.norm_lt _ (Packed.extract_lt _ _),eq⟩
 
 end SteleBridge.Elab

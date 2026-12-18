@@ -2,6 +2,7 @@ import Reasoning.Immutables
 import SteleBridge.Admission
 import SteleBridge.Runtime
 import EvmBridge.Prefix
+import EvmBridge.Transcript
 
 /-!
 # From finite source observations to quantified runtime refinement
@@ -38,8 +39,12 @@ noncomputable def runtimeCodeOf (code : List Opcode) (imms : Stele.Store) : Byte
 noncomputable def inputs (x : Tx) (imms : Stele.Store) : CallData :=
   { Elab.TxData x with imm := valOf imms, present := (x.σ.get? x.I.codeOwner).isSome }
 
+
+noncomputable def session (x : Tx) : Session :=
+  ⟨(script x).host x.σ₀ x.I,0,encodeToken x.σ⟩
+
 noncomputable def entryWorld (x : Tx) : World :=
-  { World.entry (persistentAt x.σ x.I.codeOwner) with transient := transientAt x.σ x.I.codeOwner }
+  { World.entry (persistentAt x.σ x.I.codeOwner) with transient := transientAt x.σ x.I.codeOwner, session := some (session x) }
 
 theorem inputs_env (x : Tx) (imms : Stele.Store) (tail : Bytes := []) :
     EnvRel {inputs x imms with imm := fun _ => 0, codeTail := tail} x.I tail := by
@@ -57,7 +62,8 @@ theorem inputs_entry (x : Tx) (imms : Stele.Store) :
   ExactAccount.entry _ _
 
 noncomputable def initial (x : Tx) (imms : Stele.Store) : State :=
-  Static.input (inputs x imms) (entryWorld x).storage (entryWorld x).transient true
+  { Static.input (inputs x imms) (entryWorld x).storage (entryWorld x).transient true with
+    aux.host := sourceHost (session x).host, aux.token := encodeToken x.σ }
 
 /-- The exact persistent and transient maps include the absence of a code owner. -/
 def Observes (x : Tx) (cfg : Stele.Config) (c : Stele.ContractDecl)
@@ -65,7 +71,7 @@ def Observes (x : Tx) (cfg : Stele.Config) (c : Stele.ContractDecl)
   | .inl _ => ∃ r abi, Stele.steleExec cfg c imms x.σ x.σ₀ x.gas x.A x.I r abi ∧ Failure r
   | .inr (z,t) => ∃ f s v abi,
     Stele.steleExec cfg c imms x.σ x.σ₀ x.gas x.A x.I (.returned f s v) abi ∧
-    ExactAccount x.I.codeOwner x.σ t.aux.present t.store t.aux.transient s.accountMap ∧
+    ExactAccount x.I.codeOwner (decodeToken t.aux.token) t.aux.present t.store t.aux.transient s.accountMap ∧
     Stele.returnDataEquiv ⟨(encodePair (ExitVal.get z)).toArray⟩ v abi
 
 def Watched (x : Tx) (cfg : Stele.Config) (c : Stele.ContractDecl)

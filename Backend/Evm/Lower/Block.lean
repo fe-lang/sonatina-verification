@@ -46,7 +46,7 @@ def pushTarget (a : Nat × Nat) (t : Targets) : Targets
 def Finishes (cd : CallData) (code : List Opcode) (allowed : Access → Prop) (m : Machine)
     (bound : Option Nat) (r : Result) (final : World) : Prop :=
   ∃ g, Within bound g ∧ match r with
-    | .ret x => Machine.EndsIn cd code allowed m g (.returned x final.storage final.logs final.transient)
+    | .ret x => Machine.EndsIn cd code allowed m g (.returned x final.storage final.logs final.transient final.snapshot)
     | .jump k xs => Machine.ReachesIn cd code allowed m g ⟨k, xs, final⟩
     | .abort data => Machine.EndsIn cd code allowed m g (.reverted data)
     | .resume addr xs => ∀ k, jumpTarget code addr = some k →
@@ -240,6 +240,15 @@ private theorem next_pc {x y : Machine}
     · exact bound
     · exact Nat.le_of_lt (instruction_lt (jumpTarget_spec hit).2)
   | push0 | push | pushSymbol | jumpdest | codesize | selfbalance => cases exec; exact bound
+  | host op =>
+    rw [Machine.exec] at exec
+    cases h : Machine.interact cd x op <;> rw [h] at exec <;> cases exec
+    unfold Machine.interact at h
+    split at h
+    all_goals try split at h
+    all_goals try cases e : x.world.session <;> rw [e] at h
+    all_goals cases h
+    all_goals exact bound
   | plain o =>
     rw [Machine.exec] at exec
     cases h : o.eval cd x.stack <;> rw [h] at exec <;> cases exec

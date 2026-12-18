@@ -110,21 +110,6 @@ def decl (src : ExtendedDecl) (ps : List Param) (body : List Stmt) : Decl :=
 abbrev Term (src : ExtendedDecl) (ps : List Param) (body : List Stmt) (code : List Opcode) :=
   Constructor.Term (decl src ps body) (outputs src.immutables code)
 
-/-- The auxiliary exit exists only to keep constructor bodies compatible
-with the ordinary block elaborator. Reject any use of that exit. -/
-def normalOnly {d : Decl} {outs : List Param} (program : Constructor.Term d outs) : Bool :=
-  (noHead machine ops (program.term.route (Route.swapHead _ _ []))).isSome
-
-theorem normalOnly_ok {d : Decl} {outs : List Param} {program : Constructor.Term d outs}
-    (h : normalOnly program) {ρ s y t}
-    (path : program.term.eval (ElgotModel.rel machine ops) ρ s (.inr (.inr (.inl y),t))) :
-    False := by
-  obtain ⟨ok,_⟩ := Option.isSome_iff_exists.mp h
-  have eq := program.term.evalRoute (LawfulElgotModel.rel machine ops) (Route.swapHead _ _ []) ρ
-    s (.inr (.inl y,t))
-  have other := eq.mpr ⟨⟨.inr (.inr (.inl y),t),path,⟨⟨rfl⟩⟩⟩⟩
-  exact ok.down (Classical.choice other)
-
 /-- The elaborated constructor and the concrete linked image it publishes. -/
 structure PreparedCtor where
   src : ExtendedDecl
@@ -142,11 +127,11 @@ private def finish (src : ExtendedDecl) (ps : List Param) (body : List Stmt) (co
   match elaborate (decl src ps body) (info.patches.map (resultParam src.immutables)) with
   | .error _ => .error "constructor scope or type error"
   | .ok d =>
-    if Grants.safe true true d.term && normalOnly d then
+    if Grants.safe true true d.term then
       match assembleImage d info.size (info.patches.map Prod.fst) with
       | .error _ => .error "constructor layout, assembly or size limit"
       | .ok img => .ok ⟨img.ops,code,img.object.link.maxStack⟩
-    else .error "unsupported constructor exit or access"
+    else .error "unsupported constructor access"
 
 def declared (c : Stele.ContractDecl) (info : Template.Summary) : Bool :=
   info.patches.all fun p => c.immutables.any fun d => d.name == p.2.2
@@ -200,7 +185,6 @@ structure PreparedCtor.Valid (p : PreparedCtor) (layout : Layout) (c : Stele.Con
   safe : Admission.statementsIn (context p.src) p.body = .ok ()
   el : elaborate (decl p.src p.params p.body) (outputs p.src.immutables p.code) = .ok p.program
   grants : Grants.safe true true p.program.term
-  normal : normalOnly p.program
 
 theorem build_ok (ok : build layout c = .ok o) :
     ∃ p : PreparedCtor, p.Valid layout c ∧ compile layout c = .ok p.code ∧
@@ -236,8 +220,7 @@ theorem build_ok (ok : build layout c = .ok o) :
         cases ok
         obtain ⟨publicNames,sites⟩ := (Bool.and_eq_true _ _ |>.mp pub)
         exact ⟨⟨src,ps,body,a.code,d,img⟩,
-          ⟨ing,good,parsed,publicNames,parsedBody,adm,el,
-            (Bool.and_eq_true _ _ |>.mp safe).1,(Bool.and_eq_true _ _ |>.mp safe).2⟩,
+          ⟨ing,good,parsed,publicNames,parsedBody,adm,el,safe⟩,
           rc,sites,rfl⟩
     · contradiction
   · contradiction

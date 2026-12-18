@@ -23,7 +23,7 @@ structure MixedRead (ops : PureOp L V) (p : Producer L A Γ) (pl : Placement Γ)
   run : ∀ cd (allowed : Access → Prop) {s : List Nat}, s.length = h →
     ∀ {n w} (ρ : Env V Γ), Located n w s ρ pl →
       ∃ w', RunsWith code cd allowed s w (enc A (p.evalVal V ops ρ) ++ s) w' gas ∧
-        w'.memory = w.memory ∧ w'.storage = w.storage ∧ w'.logs = w.logs
+        w'.memory = w.memory ∧ nonMemory w' = nonMemory w
 
 /-- The memory-only case is the same read with no resident stack operands. -/
 abbrev Read (ops : PureOp L V) (p : Producer L A Γ) (pl : Slots Γ) (h : Nat) :=
@@ -33,7 +33,7 @@ theorem MixedRead.sound {p : Producer L A Γ} {pl : Slots Γ} (x : Read ops p pl
     (cd : CallData) (allowed : Access → Prop) {s : List Nat} (hs : s.length = h)
     {n : Nat} {w : World} (ρ : Env V Γ) (hold : SlotsHold n w ρ pl) :
     ∃ w', RunsWith x.code cd allowed s w (enc A (p.evalVal V ops ρ) ++ s) w' x.gas ∧
-      w'.memory = w.memory ∧ w'.storage = w.storage ∧ w'.logs = w.logs :=
+      w'.memory = w.memory ∧ nonMemory w' = nonMemory w :=
   x.run cd allowed hs ρ (hold.located s)
 
 private def MixedRead.var (ops : PureOp L V) (A : Ty L.Base) (h : Nat)
@@ -56,7 +56,7 @@ private def MixedRead.var (ops : PureOp L V) (A : Ty L.Base) (h : Nat)
         unfold d
         rw [← hs,eq,len,len,encLength,hr,minusTail]
       refine ⟨w,Runs.withWorld (Runs.reindex (x.sound cd s (enc A ρ.1 ++ s)
-        (hs.trans e.symm) ?_) e e') w,rfl,rfl,rfl⟩
+        (hs.trans e.symm) ?_) e e') w,rfl,rfl⟩
       exact ⟨l,enc A ρ.1,r,hl,encLength _ _,eq.trans (cat _ _ _).symm,rfl⟩
     · exact none
 
@@ -64,7 +64,7 @@ private def MixedRead.unit (ops : PureOp L V) (pl : Placement []) (h : Nat) :
     MixedRead ops .unit pl h :=
   ⟨.skip,0,by
     intro _ _ _ _ _ w _ _
-    refine ⟨w,?_,rfl,rfl,rfl⟩
+    refine ⟨w,?_,rfl,rfl⟩
     intro _ _ _ p
     cases p.skip
     exact ⟨0,Nat.le_refl _,.refl _⟩⟩
@@ -73,8 +73,8 @@ private def MixedRead.prim {pl : Placement Γ} {p : Producer L A Γ} {op : L.Pur
     (x : MixedRead ops p pl h) (f : PureCode ops op h) : MixedRead ops (.prim op p) pl h :=
   ⟨x.code.before f.code,x.gas + f.gas,by
     intro cd allow s hs n w ρ hold
-    obtain ⟨v,run,mem,st,logs⟩ := x.run cd allow hs ρ hold
-    exact ⟨v,RunsWith.then run (Runs.withWorld (f.sound cd _ s hs) v),mem,st,logs⟩⟩
+    obtain ⟨v,run,mem,stable⟩ := x.run cd allow hs ρ hold
+    exact ⟨v,RunsWith.then run (Runs.withWorld (f.sound cd _ s hs) v),mem,stable⟩⟩
 
 private theorem reheight {g : Option Nat} {m n : Nat} {f : Closed h m}
     {cd allowed s w t w'} (r : RunsWith f cd allowed s w t w' g) (e : m = n) :
@@ -90,13 +90,13 @@ private def MixedRead.pair {pl : Placement Θ} {p : Producer L A Γ} {q : Produc
   ⟨cast (congr (congrArg Closed rfl) e) (y.code.before x.code),y.gas + x.gas,by
     intro cd allow s hs n w ρ hold
     have parts := hold.split v
-    obtain ⟨u,yr,ym,ys,yl⟩ := y.run cd allow hs _ parts.2
+    obtain ⟨u,yr,ym,ys⟩ := y.run cd allow hs _ parts.2
     have ht := pushed (encLength B (q.evalVal V ops (v.split ρ).2)) hs
-    obtain ⟨t,xr,xm,xs,xl⟩ := x.run cd allow ht _ (parts.1.push _
+    obtain ⟨t,xr,xm,xs⟩ := x.run cd allow ht _ (parts.1.push _
       (t := u) (fun a _ => congrArg (fun m => m a) ym))
     dsimp only [Producer.evalVal,enc]
     rw [cat]
-    exact ⟨t,reheight (RunsWith.then yr xr) e,xm.trans ym,xs.trans ys,xl.trans yl⟩⟩
+    exact ⟨t,reheight (RunsWith.then yr xr) e,xm.trans ym,xs.trans ys⟩⟩
 
 private def MixedRead.injection {pl : Placement Γ} {p : Producer L A Γ}
     (x : MixedRead ops p pl h) (q : Producer L B Γ) (tag : Bool) (n : Nat)
@@ -109,12 +109,12 @@ private def MixedRead.injection {pl : Placement Γ} {p : Producer L A Γ}
   ⟨cast (congr (congrArg Closed rfl) e) (f.before (tagWord _ tag)),
     x.gas + n*2 + (if tag then 3 else 2), by
     intro cd allow s hs next w ρ hold
-    obtain ⟨v,run,mem,st,logs⟩ := x.run cd allow hs _ hold
+    obtain ⟨v,run,mem,stable⟩ := x.run cd allow hs _ hold
     rw [encoded,List.cons_append,cat]
     have payload := pushed (encLength A (p.evalVal V ops ρ)) hs
     exact ⟨v,reheight (RunsWith.then (RunsWith.then run
       (Runs.withWorld (runPadding payload n) v))
-      (Runs.withWorld (runTag (pushed (zlen n) payload) tag) v)) e,mem,st,logs⟩⟩
+      (Runs.withWorld (runTag (pushed (zlen n) payload) tag) v)) e,mem,stable⟩⟩
 
 set_option backward.match.sparseCases false in
 def mixedProducer {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops) :

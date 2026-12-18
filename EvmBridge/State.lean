@@ -60,7 +60,7 @@ theorem active (h : StateRel code m s suffix) :
 end StateRel
 
 def output : Outcome → HaltCause × ByteArray
-  | .returned data _ _ _ => (.success, ⟨data.toArray⟩)
+  | .returned data _ _ _ _ => (.success, ⟨data.toArray⟩)
   | .reverted data => (.revert, ⟨data.toArray⟩)
 
 def Sim (code : List Opcode) (s : State) (g : Nat) (t : Sonatina.Step)

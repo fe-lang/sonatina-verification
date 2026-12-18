@@ -16,12 +16,12 @@ abbrev evmMachine : Backend.TargetMachine where
   Ret := Bytes
   Abort := Bytes
   Outcome := Outcome
-  returned data w := .returned data w.storage w.logs w.transient
+  returned data w := .returned data w.storage w.logs w.transient w.snapshot
   aborted := .reverted
   EndsIn cd code allowed w := Machine.EndsIn cd code allowed ⟨0, [], w⟩
   endsIn_mono incl run := run.mono incl
   Preserved P w w' :=
-    (∀ k, ¬ P (.sstore k) → w'.storage k = w.storage k) ∧ (¬ P .log → w'.logs = w.logs)
+    (Access.NoExternal P → ∀ k, ¬ P (.sstore k) → w'.storage k = w.storage k) ∧ (¬ P .log → w'.logs = w.logs)
   endsIn_frame run := run.frame
 
 variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
@@ -140,7 +140,7 @@ structure ReturnCode {S : Type u} (A : Ty S) where
   gas : Nat
   sound : ∀ {prog pc stop}, Placed code prog pc stop ⟨⟩ →
     ∀ cd w x, ∃ g, g ≤ gas ∧ Machine.EndsIn cd prog (fun _ => False)
-      ⟨pc,enc A x,w⟩ g (.returned (encode x) w.storage w.logs w.transient)
+      ⟨pc,enc A x,w⟩ g (.returned (encode x) w.storage w.logs w.transient w.snapshot)
 
 def ReturnCode.word {S : Type u} {a : S} : ReturnCode (.base a) :=
   ⟨beBytes 32,returnWord,13,fun p cd w x => runReturn p cd w x⟩
@@ -154,11 +154,14 @@ namespace Sonatina.Typed.Lower
 open Sonatina.Sequent
 variable {L : Sig.{u,p,e}} {R : Type r} {E : Type err} {rt : Runtime L R E}
 
+/-- The observable state outside the byte memory and its high-water mark.
+A spill preserves every field here, including account and host overrides. -/
+def nonMemory (w : World) : World := { w with memory := fun _ => 0, activeWords := 0 }
+
 /-- Spill code may change memory above the scratch area and the high-water mark.
 Effects must separately preserve this memory through Runtime.protect. -/
 structure SpillSafe (rt : Runtime L R E) (base : Nat) : Prop where
-  preserve : ∀ {s cd} {w w' : World}, rt.Refines s cd w → w'.storage = w.storage →
-    w'.logs = w.logs → (∀ a, a < base → w'.memory a = w.memory a) →
+  preserve : ∀ {s cd} {w w' : World}, rt.Refines s cd w → nonMemory w' = nonMemory w → (∀ a, a < base → w'.memory a = w.memory a) →
     rt.Refines s cd w' ∧ rt.Change s s w w'
 
 /-- Restrict the world transition for the duration of a primitive. -/

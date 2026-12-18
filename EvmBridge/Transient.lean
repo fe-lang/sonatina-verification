@@ -10,7 +10,7 @@ open Ethereum.UInt256 (ofNat)
 variable {suffix : Sonatina.Bytes} {cd : CallData} {code : List Opcode} {m : Machine} {s : State} {t : Sonatina.Step}
 
 theorem selfbalance_sim (a : AtStep (suffix := suffix) cd code m s .selfbalance t)
-    (sb : s.selfbalance = ofNat cd.selfbalance) : Sim (suffix := suffix) code s 5 t := by
+    (sb : s.selfbalance = ofNat (m.world.balance cd)) : Sim (suffix := suffix) code s 5 t := by
   have exec := a.exec
   rw [Machine.exec] at exec
   cases exec
@@ -26,7 +26,7 @@ theorem selfbalance_sim (a : AtStep (suffix := suffix) cd code m s .selfbalance 
       rfl, rfl, rfl, rfl, by decide, a.ranged, a.rel.code_eq, a.advance rfl, ?_,
       a.rel.memory, a.rel.active⟩
     change s.selfbalance :: s.machineState.stack =
-      ofNat (wrap256 cd.selfbalance) :: m.stack.map ofNat
+      ofNat (wrap256 (m.world.balance cd)) :: m.stack.map ofNat
     rw [sb, ofNat_wrap256, a.rel.stack]
 
 theorem tload_sim (a : AtStep (suffix := suffix) cd code m s .tload t)
@@ -58,13 +58,15 @@ theorem tload_sim (a : AtStep (suffix := suffix) cd code m s .tload t)
         rfl, rfl, rfl, rfl, by decide, a.ranged, a.rel.code_eq, a.advance rfl, rfl,
         a.rel.memory, a.rel.active⟩
 
-theorem tstore_sim {view : Observation} {P : Access → Prop} {σ : AccountMap}
+variable {view : Observation} {P : Access → Prop} {σ : AccountMap}
+
+theorem tstore_sim
     (a : AtStep (suffix := cd.codeTail) cd code m s .tstore t)
-    (sr : AccountRel view cd P σ s.executionEnv.codeOwner m.world.storage m.world.transient s.accountMap)
+    (sr : AccountRel view (current cd m.world) P σ s.executionEnv.codeOwner m.world.storage m.world.transient s.accountMap)
     (auth : ∀ k xs, m.stack = k :: xs → P (.tstore (wrap256 k)))
     (perm : s.executionEnv.perm = true)
-    {init : LogSeries} (lr : LogsRel s.executionEnv.codeOwner init m.world.logs s.substate) :
-    WorldSim view cd P σ init code s 100 t := by
+    {init : Option LogSeries} (lr : Journal s.executionEnv.codeOwner init m.world.logs s.substate) :
+    WorldSim view (current cd m.world) P σ init code s 100 t := by
   have exec := a.exec
   rw [Machine.exec] at exec
   cases hm : m.stack with

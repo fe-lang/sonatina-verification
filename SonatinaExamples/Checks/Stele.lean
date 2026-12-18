@@ -36,7 +36,7 @@ private def sample (code : List Opcode) (bytes : Bytes) (gas : Nat)
   match Machine.run (CallData.basic 23 value bytes fun _ => 0) code 20000
       ⟨0,[],World.entry (fun i => 100+i)⟩ with
   | none => false
-  | some (g,.returned data st logs _) =>
+  | some (g,.returned data st logs _ _) =>
     g == gas && some data == expected && st 0 == slot && st 1 == 101 && logs.isEmpty
   | some (g,.reverted data) => g == gas && expected.isNone && data.isEmpty
 
@@ -54,7 +54,7 @@ private def mixed : Bool := Id.run do
   let .ok code := (compilerFor mixedReturn).target.emit term | return false
   let result := fun sel =>
     match Machine.run (CallData.basic 0 0 (beBytes 4 sel) fun _ => 0) code code.length ⟨0,[],World.entry (fun _ => 0)⟩ with
-    | some (_,.returned data _ _ _) => some data
+    | some (_,.returned data _ _ _ _) => some data
     | _ => none
   return result 1 == some [] && result 2 == some (beBytes 32 0)
 

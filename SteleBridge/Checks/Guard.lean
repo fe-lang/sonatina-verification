@@ -7,7 +7,7 @@ namespace SteleBridge.Checks
 open Frontend.Stele
 
 private def debit (body : List Stmt) : ContractDecl :=
-  { name := "Debit", storage := [⟨⟨"balances",.uint256⟩,0,[.address]⟩]
+  { name := "Debit", storage := [⟨⟨"balances",.uint256⟩,0,[.address],.full⟩]
     transitions := [⟨⟨"debit",[⟨"n",.uint256⟩],some .uint256,body⟩,1⟩] }
 
 private def balance : Expr := .mapped "balances" (.cons (.env .caller) .nil)
@@ -27,6 +27,10 @@ theorem rejectChangedAmount : admit (debit [enough,.assign .localVar "n" (.intLi
 theorem rejectChangedBalance : admit (debit [enough,
     .storeMap "balances" (.cons (.env .caller) .nil) (.intLit 0),pay]) =
     .error "unchecked arithmetic or invalid range guard" := rfl
+
+theorem rejectStaleGuardAfterCall :
+    admit (debit [enough,.raw .call (.env .caller) (.intLit 0) "ok" "data",pay]) =
+      .error "unchecked arithmetic or invalid range guard" := rfl
 
 theorem rejectConditionalGuard :
     admit (debit [.ite (.boolLit false) [enough] [],pay]) =

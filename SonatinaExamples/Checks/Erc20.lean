@@ -24,7 +24,7 @@ inductive Observation where
 def run (cd : CallData) (b : Nat := 5) : Option Observation := do
   let (g,out) ← Machine.run cd code code.length ⟨0,[],World.entry (initial b)⟩
   match out with
-  | .returned data st logs _ => return .success g data (st 10) (st 20) (st 77) logs
+  | .returned data st logs _ _ => return .success g data (st 10) (st 20) (st 77) logs
   | .reverted data => return .revert g data
 
 /-- Check the compiled image once across layout, successful transfers,
@@ -59,7 +59,7 @@ theorem truncated : type_of% executions.2.2.2.2.2.2 := executions.2.2.2.2.2.2
 
 def readOnly : Access → Prop
   | .sload _ => True
-  | .sstore _ | .log | .tload _ | .tstore _ | .selfbalance => False
+  | .sstore _ | .log | .tload _ | .tstore _ | .selfbalance | .external _ | .query => False
 
 theorem apart : Apart (call 20 30) := by
   intro _

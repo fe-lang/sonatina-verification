@@ -60,6 +60,22 @@ Use existing checks or isolated probes with up-to-date imports via
 
 ## Apply the relevant checks
 
+- **Compiler generality, kernel replay and proof hygiene**
+  - Trace each feature through the generic compiler, [`compile_refines`](../../../SteleBridge/Compiler.lean),
+    [`compileContract_refines`](../../../SteleBridgeAuto/Deploy.lean) and the unified
+    [`FullStateRel`](../../../EvmBridge/FullStep.lean). Flag per-contract templates, shape
+    matchers, concrete-PC stepping and restricted bridge sidecars.
+  - For new `decide +kernel` checks, certificates or partitions, run
+    `lake env lean --run scripts/check_axioms.lean --profile --replay-only`.
+    Compare the top 15 declaration times and worker peak RSS with the
+    [replay baseline](../../../docs/notes/kernel-replay.md). Isolate heavy suites in leaf bridge partitions when RSS climbs.
+  - Check for duplicate lowering. Combine permission modes in one pass
+    ([`Static.target`](../../../SteleBridge/Static.lean)) and reuse checked runtimes
+    ([`Template.Ready`](../../../SteleBridge/Relocation.lean), [`Creation.buildWith_eq`](../../../SteleBridgeAuto/Constructor/Build.lean)).
+    Group closed probes to share reductions, prefer linear cursors
+    ([`Machine.run_succ`](../../../Backend/Evm/EvmMachine.lean)), and verify fast evaluators by
+    conversion against the pinned oracle ([`Selector.check`](../../../SteleBridge/Keccak.lean)).
+    Reject `native_decide` and [bundle ten or more related hypotheses](../../../AGENTS.md#boundaries) in named structures.
 - **Contexts and control.** For substitution, check that each outer test maps
   to one inner test preserving observations for every occupant of the hole.
   Compare [`Hole.swapped`](../../../Sonatina/Checks/Hole.lean) with

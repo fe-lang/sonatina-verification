@@ -45,9 +45,9 @@ theorem linkedCalls {T : Table} {answer : Nat} (p : Linked T)
   let program := p.toProgram asm
   obtain ⟨g,dst,_,ends,_,same⟩ := program.sound cd (w := World.entry st) proof path True.intro
   change Machine.EndsIn cd code (fun _ => False) ⟨0, [], World.entry st⟩ g
-    (.returned (beBytes 32 answer) dst.storage dst.logs dst.transient) at ends
-  have temp : dst.transient = fun _ => 0 := funext fun k => ends.transientFrame k (fun h => h)
-  rw [same.1, same.2, temp] at ends
+    (.returned (beBytes 32 answer) dst.storage dst.logs dst.transient dst.snapshot) at ends
+  have temp : dst.transient = fun _ => 0 := funext fun k => ends.transientFrame (fun _ h => h) k (fun h => h)
+  rw [same.1, same.2, temp, ends.noSnapshot (fun _ h => h)] at ends
   have perm : LegacyPerm (fun _ => False) I := ⟨fun _ h => h.elim, fun h => h.elim, fun _ h => h, fun _ h => h, fun h => h⟩
   exact ⟨g,ends,program.toOracle cancunBridge (cd := cd) (P := fun _ => False)
     (w := World.entry st) (i := I) (state := ⟨σ,σ₀,gas,A⟩)

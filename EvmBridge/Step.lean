@@ -47,7 +47,7 @@ theorem core_sim {o : Opcode} (_len : (encode code).length < wordMod)
   | swap => exact swap_sim a
   | ret => exact ret_sim a
   | revert => exact revert_sim a
-  | pushSymbol | log | keccak256 | sload | sstore | tload | tstore | codesize | codecopy | selfbalance => exact False.elim b
+  | host | pushSymbol | log | keccak256 | sload | sstore | tload | tstore | codesize | codecopy | selfbalance => exact False.elim b
 
 theorem step_sim
     (core : Core code) (len : (encode code).length < wordMod)

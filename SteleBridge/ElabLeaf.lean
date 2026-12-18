@@ -1,4 +1,4 @@
-import SteleBridge.ElabValue
+import SteleBridge.FieldOps
 
 /-! # Literals, local variables, environment and scalar storage reads -/
 
@@ -105,27 +105,27 @@ theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checke
     intro Γ D s ρ sync k d fuel out el run
     change (scalarSlot w.slots name >>= fun v =>
       k (.skip (Thin.id _)) (.word v.ty (var .here)) >>= fun t =>
-        Except.ok (call (L := L) (.inr (.inl .load)) (lit v.slot) (decoded v.ty t))) = .ok d at el
+        Except.ok (call (L := L) (.inr (.inl .load)) (lit v.slot) (unpackSlot v t))) = .ok d at el
     cases h : scalarSlot w.slots name <;> rw [h] at el
     · cases el
     next entry =>
       obtain ⟨atSlot,none⟩ := scalarSlot_ok h
-      obtain ⟨ty,lt,eq⟩ := w.scalarRead atSlot none
+      obtain ⟨lt,x,eq,rep⟩ := w.scalarRead atSlot none
       let n := wrap256 (w.st.store entry.slot)
       change (k (.skip (Thin.id _)) (.word entry.ty (var .here)) >>= fun t =>
-        Except.ok (call (L := L) (.inr (.inl .load)) (lit entry.slot) (decoded entry.ty t))) = .ok d at el
-      rw [ty] at el
-      cases ks : k (.skip (Thin.id _)) (.word .uint256 (var .here)) <;>
+        Except.ok (call (L := L) (.inr (.inl .load)) (lit entry.slot) (unpackSlot entry t))) = .ok d at el
+      cases ks : k (.skip (Thin.id _)) (.word entry.ty (var .here)) <;>
         rw [ks] at el <;> cases el
       rename_i t
       rw [cmd_call,prod_lit,wrap256_of_lt lt] at run
       have req : machineFor w.p (⟨.inr (.inl .load),entry.slot⟩,w.st) = .inr (n,w.st) := by
         cases w.p <;> simp [machineFor,machine,Static.machine,step,Static.step,n,wrap256_of_lt lt] <;> rfl
       simp only [Fuel.request,req,Fuel.resume] at run
-      refine .inr ⟨W :: Γ,.skip (Thin.id _),.word .uint256 (var .here),t,(n,ρ),.int n,ks,
+      rw [unpackSlot_ok entry _ (show n < wordMod from Nat.mod_lt _ (by decide))] at run
+      refine .inr ⟨W :: Γ,.skip (Thin.id _),.word entry.ty (var .here),t,(Packed.get entry n,ρ),x,ks,
         Thin.selectId _,eq,?_,run⟩
       rw [Rep,prod_var]
-      exact ⟨Nat.mod_lt _ (by decide),rfl⟩
+      exact rep
   | mapped n ks => exact (plain n ks rfl).elim
   | inRange t a => exact (notRange t a rfl).elim
   | unary | binary => rcases leaf with h|⟨_,h⟩ <;> cases h

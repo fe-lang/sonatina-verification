@@ -14,9 +14,6 @@ local instance : NeZero wordMod := ⟨by decide⟩
 
 abbrev ArithOp := Frontend.Stele.Arithmetic
 
-theorem scalar_val {a : Nat} (h : a < wordMod) : (Scalar.ofNat a).val = a :=
-  Nat.mod_eq_of_lt h
-
 theorem normal (a : Nat) :
     Stele.normalizeInt Reuse.uint256Int a = Int.ofNat (wrap256 a) := by
   change (a : Int) % (wordMod : Int) = ↑(a % wordMod)
@@ -115,29 +112,6 @@ set_option backward.match.sparseCases false in
 def divLike : ArithOp → Bool
   | .sdiv | .srem => true
   | _ => false
-
-theorem shr_ok {a b : Nat} (ha : a < wordMod) (hb : b < wordMod) :
-    (Scalar.shr (Scalar.ofNat b) (Scalar.ofNat a)).val = if 256 ≤ b then 0 else a / 2^b := by
-  rw [Scalar.shr]
-  change (if (256 : Scalar.W).val ≤ (Scalar.ofNat b).val then (0 : Scalar.W) else _).val = _
-  rw [scalar_val hb, show (256 : Scalar.W).val = 256 by decide]
-  split
-  · rfl
-  · change (((Scalar.ofNat a).val >>> (Scalar.ofNat b).val) % wordMod) = _
-    rw [scalar_val ha,scalar_val hb,Nat.shiftRight_eq_div_pow,
-      Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha)]
-
-theorem shl_ok {a b : Nat} (ha : a < wordMod) (hb : b < wordMod) :
-    (Scalar.shl (Scalar.ofNat b) (Scalar.ofNat a)).val =
-      if 256 ≤ b then 0 else wrap256 (a * 2^b) := by
-  rw [Scalar.shl]
-  change (if (256 : Scalar.W).val ≤ (Scalar.ofNat b).val then (0 : Scalar.W) else _).val = _
-  rw [scalar_val hb, show (256 : Scalar.W).val = 256 by decide]
-  split
-  · rfl
-  · change (((Scalar.ofNat a).val <<< (Scalar.ofNat b).val) % wordMod) = _
-    rw [scalar_val ha,scalar_val hb,Nat.shiftLeft_eq]
-    rfl
 
 theorem smod_ok {a b : Nat} (ha : a < 2^255) (hb : b < 2^255) (nz : b ≠ 0) :
     (Scalar.smod (Scalar.ofNat a) (Scalar.ofNat b)).val = a % b := by

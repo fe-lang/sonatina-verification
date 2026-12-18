@@ -236,11 +236,11 @@ theorem stores_run (words : List (Nat × UInt256)) {w : World} {n : Nat}
     ∃ g dst, Machine.ReachesIn cd code allowed
       ⟨pc,words.map (fun p => p.2.toNat),w⟩ g ⟨stop,[],dst⟩ ∧
       memReadBytes dst.memory 64 n = (writeCascade runtime words).data.toList ∧
-      dst.storage = w.storage ∧ dst.transient = w.transient ∧ dst.logs = w.logs := by
+      dst.storage = w.storage ∧ dst.transient = w.transient ∧ dst.logs = w.logs ∧ dst.snapshot = w.snapshot := by
   induction words generalizing runtime pc w with
   | nil =>
     cases Placed.skip placed
-    exact ⟨_,_,.refl _,img,rfl,rfl,rfl⟩
+    exact ⟨_,_,.refl _,img,rfl,rfl,rfl,rfl⟩
   | cons entry words ih =>
     rcases entry with ⟨addr,v⟩
     have fit : addr + 32 ≤ runtime.size := sz.symm ▸ bounds _ (.head _)
@@ -268,7 +268,7 @@ theorem publish_run (words : List (Nat × UInt256)) (w : World)
     (bounds : ∀ p ∈ words, p.1 + 32 ≤ runtime.size) :
     ∃ g, Machine.EndsIn cd code allowed
       ⟨pc,words.map (fun p => p.2.toNat),w⟩ g
-      (.returned (writeCascade runtime words).data.toList w.storage w.logs w.transient) := by
+      (.returned (writeCascade runtime words).data.toList w.storage w.logs w.transient w.snapshot) := by
   obtain ⟨_,copy,next⟩ := placed.before
   obtain ⟨_,body,next⟩ := next.before
   obtain ⟨_,size,next⟩ := next.before
@@ -278,13 +278,13 @@ theorem publish_run (words : List (Nat × UInt256)) (w : World)
   let tmp := copied w 64 runtime.size (codeSlice cd code (encode code).length runtime.size)
   have mem : memReadBytes tmp.memory 64 runtime.size = runtime.data.toList := by
     simpa only [Array.length_toList,ByteArray.size_data] using copyWindow w.memory tail (code := code)
-  obtain ⟨_,dst,run,window,a,b,c⟩ := stores_run words (cd := cd) (allowed := allowed)
+  obtain ⟨_,dst,run,window,a,b,c,d⟩ := stores_run words (cd := cd) (allowed := allowed)
     (w := tmp) body mem rfl limit bounds
   have len := Runs.push (cd := cd) short runtime.size (s := []) rfl dst size
   rw [show 256 ^ (short.val+1) = 65536 by decide,Nat.mod_eq_of_lt (by omega)] at len
   have off := Runs.push (cd := cd) byte 64 (s := [runtime.size]) rfl dst start
   have done := runReturnSlice (s := []) (allowed := allowed) ret rfl cd dst 64 runtime.size
-  rw [window,a,b,c] at done
+  rw [window,a,b,c,d] at done
   exact ⟨_,(load.trans run).ends (((len.trans off).mono fun _ h => h.elim).ends done)⟩
 
 end SteleBridge.Creation
@@ -318,12 +318,12 @@ def Simulation (img : Image d runtime.size sites)
   ∀ {x t}, d.term.eval (ElgotModel.rel machine ops) (env d args) s (.inr (.inl x,t)) →
     ∀ words : List (Nat × Ethereum.UInt256), sites = words.map Prod.fst →
     enc (Internal.frame outs) x = words.map (fun p => p.2.toNat) →
-    t.aux.present = cd.present ∧ ∃ g logs, Machine.EndsIn cd img.ops (permits s) ⟨0,[],w⟩ g
+    t.aux.present = cd.present ∧ t.aux.token = s.aux.token ∧ ∃ g logs, Machine.EndsIn cd img.ops (permits s) ⟨0,[],w⟩ g
       (.returned (writeCascade runtime words).data.toList t.store logs t.aux.transient)
 
 theorem simulation (img : Image d runtime.size sites)
     (tail : cd.codeTail = runtime.data.toList ++ args) (ref : refines s cd w)
-    (enabled : s.aux.enabled = true)
+    (idle : w.Idle) (enabled : s.aux.enabled = true)
     (verify : Command.Verify ops spec false (fun _ => Unit) d.term (env d args) s) :
     Simulation (runtime := runtime) img cd w args s := by
   have sim := @img.lowered.sound [] rfl (env d args) s (fun _ => Unit) false verify
@@ -335,8 +335,11 @@ theorem simulation (img : Image d runtime.size sites)
     (by rw [img.size,len]; exact img.fits)
   obtain ⟨_,dst,start,st,tr,_⟩ := loader_run (allowed := permits s) (w := w)
     decl.inputs tail valid d.thin (by rw [len]; exact load)
+  have fresh := start.idle idle
   have agree : rt.Refines s cd dst := by
     show refines s cd dst
+    unfold refines at *
+    rw [fresh.present,fresh.balance,← idle.present cd,← idle.balance cd]
     exact ⟨ref.1,ref.2.1.trans st.symm,ref.2.2.1,ref.2.2.2.1,
       fun h => ⟨(ref.2.2.2.2 h).1,(ref.2.2.2.2 h).2.1.trans tr.symm,(ref.2.2.2.2 h).2.2⟩⟩
   let a : Targets := fun _ => (0,0)
@@ -371,7 +374,7 @@ theorem simulation (img : Image d runtime.size sites)
     rw [← img.size] at handler
     obtain ⟨_,finish⟩ := publish_run (allowed := permits s) words mid handler tail short img.limit bounds
     have aux := ch.2.2.2.2.2.2.1.symm.trans enabled
-    rw [← ch.1.2.1,← (ch.1.2.2.2.2 aux).2.1] at finish
-    exact ⟨ch.1.2.2.2.1,_,mid.logs,((start.trans go).trans toHandler).ends finish⟩
+    rw [← ch.1.2.1,← (ch.1.2.2.2.2 aux).2.1, finish.idleSnapshot (go.idle fresh)] at finish
+    exact ⟨ch.1.2.2.2.1.trans ((go.idle fresh).present cd),ch.2.2.2.2.2.2.2.1.symm,_,mid.logs,((start.trans go).trans toHandler).ends finish⟩
 
 end SteleBridge.Creation

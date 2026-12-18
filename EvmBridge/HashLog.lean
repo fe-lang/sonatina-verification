@@ -161,17 +161,17 @@ theorem log_step {n : Fin 5} (a : AtStep (suffix := suffix) cd code m s (.log n)
         rw [if_pos disabled] at hop
         exact hop
 
-theorem log_sim {n : Fin 5} {init : LogSeries} {view : Observation} {P : Access → Prop}
+theorem log_sim {n : Fin 5} {init : Option LogSeries} {view : Observation} {P : Access → Prop}
     {σ : AccountMap} (a : AtStep cd code m s (.log n) t cd.codeTail)
     (perm : s.executionEnv.perm = true)
-    (sr : AccountRel view cd P σ s.executionEnv.codeOwner m.world.storage m.world.transient s.accountMap)
-    (lr : LogsRel s.executionEnv.codeOwner init m.world.logs s.substate) :
-    WorldSim view cd P σ init code s ((Opcode.log n).gasBound m.world.activeWords m.stack) t := by
+    (sr : AccountRel view (current cd m.world) P σ s.executionEnv.codeOwner m.world.storage m.world.transient s.accountMap)
+    (lr : Journal s.executionEnv.codeOwner init m.world.logs s.substate) :
+    WorldSim view (current cd m.world) P σ init code s ((Opcode.log n).gasBound m.world.activeWords m.stack) t := by
   rcases log_step a with low | next
   · exact .inl low
   rw [if_pos perm] at next
   obtain ⟨_,_,rfl,hop,debit,pos,same,map,rel,storage,transient,logs⟩ := next
-  refine .inr ⟨_,_,_,hop,Nat.le_refl _,debit,same,rfl,pos,by omega,rel,?_,logs init lr⟩
+  refine .inr ⟨_,_,_,hop,Nat.le_refl _,debit,same,rfl,pos,by omega,rel,?_,fun start e => logs start (lr start e)⟩
   rw [storage,transient,map]
   exact sr
 

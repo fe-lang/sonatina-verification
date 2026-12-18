@@ -1,4 +1,5 @@
 import SteleBridge.ExtraMath
+import SteleBridge.Calls
 
 /-! # Source simulation of scalar conversions, frame reads and word operators -/
 
@@ -189,6 +190,80 @@ private theorem wrapSim {o : BinaryOp}
     rw [modOk eval,← Nat.cast_mul,← Int.natCast_emod]
     exact Outcome.uint he run (prod_mul _ _ _) (Nat.mod_lt _ (by decide))
 
+private theorem castBytes (w : EVM.Word) :
+    Stele.castValue? (.fixedBytes ⟨31,by decide⟩ (EVM.Word.toBytesBE w))
+      (.elem (.int Reuse.uint256Int)) = some (.int (Int.ofNat w.toNat)) := by
+  have be : EVM.Word.toBytesBE w = beBytes 32 w.toNat := by
+    have eq := congrArg (fun b => b.data.toList) (EvmBridge.word_bytes w)
+    simpa [EVM.Word.toBytesBE,Ethereum.UInt256.toByteArray,BE,ByteArray.zeroes] using eq
+  have bv : Stele.fixedBytesValid ⟨31,by decide⟩ (EVM.Word.toBytesBE w) = true := by
+    rw [be,Stele.fixedBytesValid,length_beBytes]; rfl
+  have val : Stele.fixedBytesToNat? ⟨31,by decide⟩ (EVM.Word.toBytesBE w) = some w.toNat := by
+    rw [Stele.fixedBytesToNat?,if_pos bv,be,Ethereum.fromBytesBigEndian,Function.comp_apply,
+      EvmBridge.fromBytes_readBE,length_beBytes,readBE_word,wrap256_of_lt (show w.toNat < wordMod from w.val.isLt)]
+  change (match Stele.fixedBytesToNat? ⟨31,by decide⟩ (EVM.Word.toBytesBE w) with
+    | some k => some (.int (Int.ofNat k))
+    | none => none) = (some (.int (Int.ofNat w.toNat)) : Option Stele.Value)
+  rw [val]
+
+private theorem castHash {e : Stele.Expr} {v : EVM.Word}
+    (h : Stele.evalExpr? w.cfg w.fr w.evm e =
+      .ok (.fixedBytes ⟨31,by decide⟩ (EVM.Word.toBytesBE v))) :
+    Stele.evalExpr? w.cfg w.fr w.evm (.cast e (.elem (.int Reuse.uint256Int))) =
+      .ok (.int (Int.ofNat v.toNat)) := by
+  rw [Stele.evalExpr?,h]; simp only [Bind.bind,Stele.EvalResult.bind,castBytes]
+  rfl
+
+private theorem queryOk (q : Query) {a : Nat} {v : Stele.Value} {e : Stele.Expr}
+    (rep : Represents q.input a v) (h : Stele.evalExpr? w.cfg w.fr w.evm e = .ok v) :
+    Stele.evalExpr? w.cfg w.fr w.evm (querySource q e) =
+      .ok (.int (Int.ofNat (w.st.query q a))) := by
+  rw [w.queries]
+  have same : Calls.Aligned w.evm w.evm := ⟨rfl,rfl,rfl⟩
+  cases q
+  case blockhash =>
+    rw [rep.nat] at h
+    exact castHash (same.blockhash h)
+  all_goals
+    obtain ⟨lt,rfl⟩ := rep.address
+    have ha : (Ethereum.AccountAddress.ofNat a).val = a := Nat.mod_eq_of_lt lt
+  · have eq := (same.balanceOf h).2
+    rw [ha] at eq; exact eq
+  · have eq := (same.extCodeSize h).2
+    rw [ha] at eq; exact eq
+  · have eq := (same.extCodeHash h).2
+    rw [ha] at eq; exact castHash eq
+
+private theorem querySim (mode : Bool) (q : Query) (h : Sim w (expr w.slots x false) (source x)) :
+    Sim w (expr w.slots (.extra (.query q) (.cons x .nil)) mode)
+      (source (.extra (.query q) (.cons x .nil))) := by
+  intro Γ D s ρ sync k d fuel out ok run
+  change expr w.slots x false s (fun i v => asWord v fun j t p => do
+    check q.input t
+    return call (.inr (.inr (.extra (.query q)))) p
+      (← k (.skip (i.comp j)) (.word .uint256 (var .here)))) = .ok d at ok
+  change Outcome w k ρ (Stele.evalExpr? w.cfg w.fr w.evm (querySource q (source x))) fuel out
+  rcases h s ρ sync _ d fuel out ok run with ⟨err,stop⟩ | ⟨A,i,v,_,ρ₁,X,kx,sx,ex,hx,rx⟩
+  · refine .inl ⟨?_,stop⟩
+    cases q <;> rw [querySource,Stele.evalExpr?]
+    all_goals first | rw [err]; rfl | rw [Stele.evalExpr?,err]; rfl
+  dsimp only at kx
+  obtain ⟨B,j,t,p,_,ρ₂,ky,sy,hp,ry⟩ := asWord_ok (w := w) hx kx rx
+  obtain rfl : t = q.input := by
+    unfold check at ky
+    split at ky
+    · exact Eq.symm (by assumption)
+    · cases ky
+  have si : (i.comp j).select ρ₂ = ρ := by rw [Thin.selectComp,sy,sx]
+  rw [queryOk (w := w) q hp ex]
+  simp only [check,Bind.bind,Except.bind,↓reduceIte] at ky
+  cases he : k (.skip (i.comp j)) (.word .uint256 (var .here)) <;> rw [he] at ky <;> cases ky
+  apply Outcome.weaken si
+  refine answer (.inr (.inr (.extra (.query q)))) p
+    ⟨w.st.query q (prod p ρ₂),Nat.mod_lt _ (by decide)⟩ ?_ ?_ ry
+  · cases w.p <;> rfl
+  · rw [compSkipId]; exact he
+
 private theorem notSim (mode : Bool) (h : Sim w (expr w.slots x false) (source x)) :
     Sim w (expr w.slots (.extra .bitNot (.cons x .nil)) mode)
       (source (.extra .bitNot (.cons x .nil))) := by
@@ -294,6 +369,25 @@ theorem extraSim (w : Context) (o : ExtraOp) {ks : Keys}
     cases ks with
     | nil => exact envSim w f mode
     | cons => intro Γ D s ρ sync k d fuel out bad; cases bad
+  | ctorLocal name binding =>
+    cases ks with
+    | cons => intro Γ D s ρ sync k d fuel out bad; cases bad
+    | nil =>
+      obtain ⟨_,id⟩ := Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1
+      have eq := of_decide_eq_true id
+      subst binding
+      intro Γ D s ρ sync k d fuel out el run
+      change (findVar s (privateName name) >>= fun v => k (.id _) (.word v.1.ty (var v.2))) = .ok d at el
+      cases h : findVar s (privateName name) <;> rw [h] at el
+      · cases el
+      next a =>
+        obtain ⟨x,found,rep⟩ := sync.find h
+        rw [Data.private_get] at found
+        refine .inr ⟨Γ,.id _,.word a.1.ty (var a.2),d,ρ,x,el,Thin.selectId _,?_,?_,run⟩
+        · change Stele.evalExpr? w.cfg w.fr w.evm (.immutable name) = .ok x
+          change w.fr.immutables.get? name = some x at found
+          rw [Stele.evalExpr?,found]; rfl
+        · rw [Rep,prod_var]; exact rep
   | immutable d =>
     cases ks with
     | cons => intro Γ D s ρ sync k d fuel out bad; cases bad
@@ -309,6 +403,11 @@ theorem extraSim (w : Context) (o : ExtraOp) {ks : Keys}
     rcases ks with _|⟨x,_|⟨_,_⟩⟩
     · intro Γ D s ρ sync k d fuel out bad; cases bad
     · exact castSim mode t hs.1
+    · intro Γ D s ρ sync k d fuel out bad; cases bad
+  | query q =>
+    rcases ks with _|⟨x,_|⟨_,_⟩⟩
+    · intro Γ D s ρ sync k d fuel out bad; cases bad
+    · exact querySim mode q hs.1
     · intro Γ D s ρ sync k d fuel out bad; cases bad
   | bitNot =>
     rcases ks with _|⟨x,_|⟨_,_⟩⟩

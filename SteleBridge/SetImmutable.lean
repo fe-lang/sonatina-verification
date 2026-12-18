@@ -13,18 +13,6 @@ namespace SteleBridge.Elab
 open Sonatina Sequent Binding Prelude Frontend.Stele Frontend.Stele.Internal
 open Builder (cmd prod)
 
-theorem Data.private_get (l : Data) (n : String) :
-    l.get? (privateName n) = l.imms.get? n := by
-  rw [Data.get?, if_pos (secret_private n)]
-  have tail : (privateName n).toByteArray.extract 1 (privateName n).toByteArray.size = n.toByteArray := by
-    apply ByteArray.ext
-    apply Array.toList_inj.mp
-    simp only [ByteArray.data_extract,Array.toList_extract,List.extract_eq_take_drop,ByteArray.size,
-      ← Array.length_toList]
-    simp [privateName]
-  rw [tail,String.fromUTF8?,dif_pos n.isValidUTF8]
-  rfl
-
 private theorem private_eq {k n : String} (h : secret k = true)
     (hn : String.fromUTF8? (k.toByteArray.extract 1 k.toByteArray.size) = some n) :
     k = privateName n := by
@@ -123,7 +111,7 @@ set_option backward.match.sparseCases false in
 theorem setImmutable_ok {u : Site} {d : Param} {f : Eval} {v : Stele.Expr} {pre : Assume}
     (member : d ∈ u.b.immutables) (ctor : u.b.ctor = true) (read : Reads u f v pre) :
     Correct u (setLocal (privateName d.name) f (some d.ty) true) (S u (.setImmutable d.name v)) pre := by
-  intro l e t align valid Γ D s ρ sync names ty i k z fuel out hc run
+  intro l e t align valid Γ D s ρ sync names ty i ctrl k z fuel out hc run
   let n := privateName d.name
   rcases word_ok read align valid sync (D := D) (fun j b p => do
     Internal.check d.ty b

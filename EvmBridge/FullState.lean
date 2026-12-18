@@ -92,15 +92,25 @@ theorem writeTransient (h : AccountRel view cd P σ owner st tr τ) (k v : Nat)
 
 end AccountRel
 
-def FullStateRel (cd : CallData) (code : List Opcode) (allowed : Access → Prop)
-    (σ : AccountMap) (init : LogSeries) (m : Machine) (s : State)
-    (view : Observation := .account) : Prop :=
-  StateRel code m s cd.codeTail ∧ EnvRel cd s.executionEnv cd.codeTail ∧ PermRel allowed s.executionEnv ∧
-  AccountRel view cd allowed σ s.executionEnv.codeOwner m.world.storage m.world.transient s.accountMap ∧
-  LogsRel s.executionEnv.codeOwner init m.world.logs s.substate
+/-- Current account fields can differ from entry after re-entrancy. -/
+def current (cd : CallData) (w : World) : CallData :=
+  {cd with present := w.present cd, selfbalance := w.balance cd}
+
+theorem current_idle {w : World} (h : w.Idle) (cd : CallData) : current cd w = cd := by
+  rw [current,h.present,h.balance]
+
+/-- Exact journal equality for closed frames. Recursive messages have
+independent logs that are outside the scalar observation. -/
+def Journal (owner : AccountAddress) (initial : Option LogSeries) (logs : List Sonatina.Log)
+    (sub : Substate) : Prop :=
+  ∀ start, initial = some start → LogsRel owner start logs sub
+
+theorem Journal.exact {owner : AccountAddress} {start : LogSeries} {logs : List Sonatina.Log}
+    {sub : Substate} (h : Journal owner (some start) logs sub) : LogsRel owner start logs sub :=
+  h start rfl
 
 def WorldSim (view : Observation) (cd : CallData) (allowed : Access → Prop)
-    (σ : AccountMap) (init : LogSeries) (code : List Opcode) (s : State) (g : Nat)
+    (σ : AccountMap) (init : Option LogSeries) (code : List Opcode) (s : State) (g : Nat)
     (t : Sonatina.Step) : Prop :=
   (s.machineState.gasAvailable.toNat < g ∧
     Xstep (D_J s.executionEnv.code 0) s = .error .OutOfGass) ∨
@@ -110,11 +120,11 @@ def WorldSim (view : Observation) (cd : CallData) (allowed : Access → Prop)
     match t with
     | .next n => h = none ∧ 0 < δ ∧ g ≤ 22100 * δ ∧ StateRel code n s' cd.codeTail ∧
         AccountRel view cd allowed σ s.executionEnv.codeOwner n.world.storage n.world.transient s'.accountMap ∧
-        LogsRel s.executionEnv.codeOwner init n.world.logs s'.substate
+        Journal s.executionEnv.codeOwner init n.world.logs s'.substate
     | .halt o => h = some (output o) ∧
         match o with
-        | .returned _ st logs tr => AccountRel view cd allowed σ s.executionEnv.codeOwner st tr s'.accountMap ∧
-            LogsRel s.executionEnv.codeOwner init logs s'.substate
+        | .returned _ st logs tr _ => AccountRel view cd allowed σ s.executionEnv.codeOwner st tr s'.accountMap ∧
+            Journal s.executionEnv.codeOwner init logs s'.substate
         | .reverted _ => True
 
 end EvmBridge

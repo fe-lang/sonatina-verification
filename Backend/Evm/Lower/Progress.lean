@@ -57,7 +57,8 @@ def AtForbidden (cd : CallData) (code : List Opcode) (allowed : Access → Prop)
     (m : Machine) : Prop :=
   ∃ g t y, Machine.ReachesIn cd code allowed m g t ∧ t.step cd code = some (.next y) ∧
     ((∃ key, t.access code = some (.sstore key)) ∨ t.access code = some .log ∨
-      ∃ key, t.access code = some (.tstore key))
+      (∃ key, t.access code = some (.tstore key)) ∨
+      ∃ v, t.access code = some (.external v) ∧ v ≠ 0)
 
 theorem AtForbidden.before (run : Machine.ReachesIn cd code allowed m g t)
     (last : AtForbidden cd code allowed t) : AtForbidden cd code allowed m := by

@@ -118,11 +118,11 @@ private theorem saveBefore {pl' : Slots Δ} {ρ : Env V Γ} {δ : Env V Δ}
   · intro cd out st data path ref ok hold range a code pc stop placed hits adj
     obtain ⟨_,first,rest⟩ := Placed.before placed
     have live : StackRanged (xs ++ []) := by rw [nilR]; exact range
-    obtain ⟨mid,run,payload,pr,storage,logs⟩ :=
+    obtain ⟨mid,run,payload,pr,stable⟩ :=
       op.sound (s := []) len rfl live cd (rt.Allowed sent) st
     rw [nilR] at run
     obtain ⟨g,le,step⟩ := run first
-    obtain ⟨ref',ch⟩ := safe.preserve ref storage logs
+    obtain ⟨ref',ch⟩ := safe.preserve ref stable
       (fun i bound => pr i (.inl (Nat.lt_of_lt_of_le bound (Nat.le_add_right _ _))))
     have keeps := Keeps.save pr
     obtain ⟨dst,change,preserved,finish⟩ := next.run path ref' ok
@@ -134,11 +134,11 @@ private theorem saveBefore {pl' : Slots Δ} {ρ : Env V Γ} {δ : Env V Δ}
   · intro cd st k timeout ref hold range a code pc stop placed hits adj
     obtain ⟨_,first,rest⟩ := Placed.before placed
     have live : StackRanged (xs ++ []) := by rw [nilR]; exact range
-    obtain ⟨mid,run,payload,pr,storage,logs⟩ :=
+    obtain ⟨mid,run,payload,pr,stable⟩ :=
       op.sound (s := []) len rfl live cd (rt.Allowed sent) st
     rw [nilR] at run
     obtain ⟨g,le,step⟩ := run first
-    obtain ⟨ref',ch⟩ := safe.preserve ref storage logs
+    obtain ⟨ref',ch⟩ := safe.preserve ref stable
       (fun i bound => pr i (.inl (Nat.lt_of_lt_of_le bound (Nat.le_add_right _ _))))
     have keeps := Keeps.save pr
     exact Spends.before step ((next.progress timeout ref'

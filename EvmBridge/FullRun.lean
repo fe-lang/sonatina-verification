@@ -1,4 +1,4 @@
-import EvmBridge.FullState
+import EvmBridge.FullStep
 import EvmBridge.Run
 
 /-! Every continuing instruction consumes positive gas. An upper bound on
@@ -14,18 +14,18 @@ noncomputable abbrev runImage (code : List Opcode) (suffix : Sonatina.Bytes) (fu
 def FullSimulates (view : Observation) (cd : CallData) (code : List Opcode) (allowed : Access → Prop)
     (σ : AccountMap) (init : LogSeries) : Prop :=
   ∀ {m s t}, FullStateRel cd code allowed σ init m s view → m.step cd code = some t →
-    (∀ k, m.access code = some k → allowed k) → WorldSim view cd allowed σ init code s (m.gasBound code) t
+    (∀ k, m.access code = some k → allowed k) → WorldSim view cd allowed σ (some init) code s (m.gasBound code) t
 
 def FinalWorld (view : Observation) (cd : CallData) (P : Access → Prop) (owner : AccountAddress) (σ : AccountMap) (init : LogSeries)
     (out : Outcome) (last : State) : Prop :=
   match out with
-  | .returned _ st logs tr => AccountRel view cd P σ owner st tr last.accountMap ∧
+  | .returned _ st logs tr _ => AccountRel view cd P σ owner st tr last.accountMap ∧
       LogsRel owner init logs last.substate
   | .reverted _ => True
 
 /-- Terminal bytes and residual state before Ξ projects the frame result. -/
 noncomputable def terminal (last : State) : Outcome → ExecutionResult State
-  | .returned data _ _ _ => .success last ⟨data.toArray⟩
+  | .returned data _ _ _ _ => .success last ⟨data.toArray⟩
   | .reverted data => .revert last.machineState.gasAvailable.toUInt256 ⟨data.toArray⟩
 
 /-- The original account map and initial log prefix are fixed throughout the
@@ -52,7 +52,7 @@ theorem endsIn_sim_full (ctx : FrameCtx) {m : Machine} {s : State} {g fuel : Nat
       refine .inr ⟨last, by omega, by omega, ?_⟩
       cases out with
       | returned =>
-        exact ⟨final, Xstep_X_X_halt_success f _ _ _ _ he⟩
+        exact ⟨⟨final.1,final.2.exact⟩, Xstep_X_X_halt_success f _ _ _ _ he⟩
       | reverted => exact ⟨True.intro, Xstep_X_X_halt_revert f _ _ _ _ he⟩
   | @step m n g out step ok _ ih =>
     obtain _ | f := fuel
@@ -67,7 +67,7 @@ theorem endsIn_sim_full (ctx : FrameCtx) {m : Machine} {s : State} {g fuel : Nat
       have invariant : FullStateRel ctx.cd ctx.code ctx.allowed ctx.initial ctx.logs n next ctx.view := by
         refine ⟨nr, ?_⟩
         rw [env]
-        exact ⟨rel.2.1, rel.2.2.1, store, logs⟩
+        exact ⟨rel.2.1, rel.2.2.1, store, logs.exact, Machine.step_idle rel.2.2.2.2.2 step⟩
       rcases ih invariant (fuel := f) (by omega) with
         ⟨low, oog⟩ | ⟨last, bound, le, final, hx⟩
       · exact .inl ⟨by omega, nextX.trans oog⟩

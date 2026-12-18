@@ -22,7 +22,7 @@ private theorem onlyZero (cd : CallData) : ∀ a, allowed cd a → a = .sstore 0
   intro a h
   cases a with
   | sstore k => exact congrArg Access.sstore h.2
-  | sload | log | tload | tstore | selfbalance => cases h
+  | sload | log | tload | tstore | selfbalance | query | external => cases h
 
 private theorem small : (encode artifact.val.code).length < wordMod := by decide +kernel
 
@@ -135,7 +135,7 @@ private theorem checked (x : Tx) (code : x.I.code = EvmBridge.codeBytes artifact
             unfold answer
             dsimp only
             rw [if_pos ⟨dec,x.value.trans free,fits⟩,if_neg (fun h => pick ⟨forward.1,h⟩),
-              if_pos forward.2, if_pos (show cd.present = true from rfl)]
+              if_pos forward.2, if_pos (show seed.present cd = true from rfl)]
             rfl
           rw [writes] at path
           exact commit x code owner cost ⟨hit,decoded,free,fits⟩ path

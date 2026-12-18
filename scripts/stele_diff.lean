@@ -150,7 +150,7 @@ private def post (cfg : Stele.Config) (decl : Stele.ContractDecl) (imms : Stele.
 
 private def run (cfg : Stele.Config) (decl : Stele.ContractDecl) (obj : SteleBridge.Creation.Output)
     (args : List Stele.Value) (calls : List (Nat × List Nat × Option Nat × Bool))
-    (event := false) : IO (ByteArray × Stele.Store × AccountMap) := do
+    (event := false) (early := false) : IO (ByteArray × Stele.Store × AccountMap) := do
   let init := obj.initcode
   let runtime := fun imms : Stele.Store => EvmBridge.codeBytes (resolveCode
     { CallData.basic 0 0 [] (fun _ => 0) with
@@ -162,12 +162,14 @@ private def run (cfg : Stele.Config) (decl : Stele.ContractDecl) (obj : SteleBri
       sender := 1, source := 1, code := image, perm := true }
   let σ := (∅ : AccountMap).insert I.codeOwner default
   let high ← trace σ I
-  let some (.result (.returned frame e none),_) :=
+  let some (.result (.returned frame e result),_) :=
       Stele.Interp.steleCtorExecRun 2048 (Stele.Interp.thetaOracle budget) ()
         cfg decl args σ σ budget default I
     | throw (IO.userError s!"Stele constructor failed ({decl.name})")
   let .ok (.success (σ',gas,A) bytes) := Ξ σ σ budget default I
     | throw (IO.userError s!"Cancun deployment failed ({decl.name})")
+  unless result.isSome == early && (result.getD []).isEmpty do
+    throw (IO.userError s!"unexpected constructor return ({decl.name})")
   unless bytes == runtime frame.immutables && cells I σ' == cells I e.accountMap &&
       A.logSeries == (if event then #[⟨I.codeOwner,#[],.empty⟩] else #[]) do
     throw (IO.userError s!"deployment image, state, or event mismatch ({decl.name})")
@@ -192,7 +194,123 @@ private def rejectValue (cfg : Stele.Config) (decl : Stele.ContractDecl) (init :
   unless data.isEmpty do throw (IO.userError "nonempty constructor revert")
   IO.println s!"{decl.name} nonpayable constructor, gas {budget.toNat-gas.toNat}"
 
+private inductive Result where
+  | ok (word : Option Nat)
+  | reverted
+  | forbidden
+
+private structure Invocation where
+  cfg : Stele.Config
+  contract : Stele.ContractDecl
+  runtime : ByteArray
+  sender : Nat
+  time : Nat := 0
+  value : Nat := 0
+  writable : Bool := true
+
+/-- Restart both oracles from the same transaction snapshot. Compare the
+entire account map, including balances and state modified by callbacks. -/
+private def invoke (q : Invocation) (σ : AccountMap) (name : String) (selector : Nat)
+    (args : List Nat) (expect : Result) (imms : Stele.Store := ∅) (depth : Fin 1025 := 0) : IO AccountMap := do
+  let data := Sonatina.beBytes 4 selector ++ args.flatMap (Sonatina.beBytes 32)
+  let I : ExecutionEnv := { (default : ExecutionEnv) with
+    codeOwner := 100, sender := .ofNat q.sender, source := .ofNat q.sender,
+    depth := depth, weiValue := .ofNat q.value, code := q.runtime, perm := q.writable,
+    header.timestamp := q.time, calldata := ⟨data.toArray⟩ }
+  let (ref,_) := Stele.Interp.steleExecRun 2048 (Stele.Interp.thetaOracle budget) ()
+    q.cfg q.contract (Stele.restrictImmutables q.contract imms) σ σ budget default I
+  let (next,remain) ← match ref, Ξ σ σ budget default I, expect with
+    | .ran (.result (.returned _ st vs)) (.abi tys), .ok (.success (σ',gas,_) bs), .ok word => do
+      unless ABI.encodeReturnValues? tys (vs.getD []) == some bs &&
+          bs == word.elim ByteArray.empty (fun n => (UInt256.ofNat n).toByteArray) &&
+          σ'.toList == st.accountMap.toList do
+        throw (IO.userError s!"{name} return or account mismatch")
+      pure (σ',gas)
+    | .ran (.result .reverted) _, .ok (.revert gas _), .reverted => pure (σ,gas)
+    | .ran (.result .staticViolation) _, .error .StaticModeViolation, .forbidden => do
+      IO.println s!"  {name}, static violation"
+      return σ
+    | _, _, _ => throw (IO.userError s!"{name} external frame mismatch")
+  let high ← trace σ I
+  IO.println s!"  {name}, runtime peak {high}, gas {budget.toNat - remain.toNat}"
+  return next
+
+private def messages : IO Unit := do
+  let .ok power := SteleBridge.Creation.build checkedPowLayout checkedPow
+    | throw (IO.userError "checked Pow creation rejected")
+  let (pow,_,_) ← run powConfig checkedPow power [] []
+  let (caller,_,cs) ← run callerConfig Caller.callerContract callerImage [] []
+  let q : Invocation := ⟨callerConfig,Caller.callerContract,caller,20,0,0,true⟩
+  let callee := { (default : Account) with code := pow }
+  let σ := cs.insert 200 callee
+  let done ← invoke q σ "Caller.run" 0x381fd190 [200,5] (.ok none)
+  unless storage done 100 == some 32 do throw (IO.userError "Pow result missing")
+  let _ ← invoke q σ "call depth limit" 0x381fd190 [200,5] .reverted (depth := 1024)
+  let _ ← invoke q σ "callee revert" 0x381fd190 [200,256] .reverted
+  let _ ← invoke q (σ.insert 200 default) "empty return" 0x381fd190 [200,5] .reverted
+  let _ ← invoke {q with writable := false} σ "static run" 0x381fd190 [200,5] .forbidden
+  let (auction,_,s) ← run simpleAuctionConfig SimpleAuction.simpleAuctionContract
+    auctionImage [.int 12,.address 22] []
+  let a : Invocation := ⟨simpleAuctionConfig,SimpleAuction.simpleAuctionContract,auction,20,0,0,true⟩
+  -- Ξ starts after the transaction has credited the payment to the owner.
+  let credit := fun (σ : AccountMap) (v : Nat) =>
+    let acc := (σ.get? 100).getD default
+    σ.insert 100 {acc with balance := .ofNat (acc.balance.toNat + v)}
+  let first ← invoke {a with value := 7} (credit s 7) "bid" 0x1998aeef [] (.ok none)
+  let second ← invoke {a with value := 11,sender := 21} (credit first 11) "outbid" 0x1998aeef [] (.ok none)
+  for (name,sel,want) in [("beneficiary",0x38af3eed,22),("end time",0x4b449cba,12),
+      ("highest bidder",0x91f90157,21),("highest bid",0xd57bde79,11)] do
+    let _ ← invoke {a with writable := false} second name sel [] (.ok (some want))
+  let _ ← invoke {a with writable := false} second "static withdrawal" 0x3ccfd60b [] .forbidden
+  -- A reverting contract receives no refund. Its pending credit must survive.
+  let receiver := { (default : Account) with code := pow }
+  let failed ← invoke a (second.insert 20 receiver) "failed refund" 0x3ccfd60b [] (.ok (some 0))
+  unless cells { (default : ExecutionEnv) with codeOwner := 100 } failed ==
+      cells { (default : ExecutionEnv) with codeOwner := 100 } second do
+    throw (IO.userError "failed refund lost credit")
+  let paid ← invoke a (failed.insert 20 default) "withdraw" 0x3ccfd60b [] (.ok (some 1))
+  let endCall := {a with time := 13}
+  let _ ← invoke endCall (paid.insert 22 receiver) "failed auctionEnd" 0x2a24f46c [] .reverted
+  let done ← invoke endCall paid "auctionEnd" 0x2a24f46c [] (.ok none)
+  unless (done.get? 20).map (·.balance.toNat) == some 7 &&
+    (done.get? 22).map (·.balance.toNat) == some 11 && storage done 100 5 == some 1 do
+    throw (IO.userError "auction settlement mismatch")
+  let _ ← invoke endCall done "repeated auctionEnd" 0x2a24f46c [] .reverted
+
+
+private def controlConfig : Stele.Config :=
+  { storageBackend := Stele.solidityStorageBackend Control.layout.storage
+    externalABI := Stele.defaultExternalCallABI
+    selfDeployment := Stele.genSolidityConstructorDeployment Control.contract.ctor.params }
+
+private theorem controlConfig_eq : controlConfig = Control.config := rfl
+
+private def checkModes : IO Unit := do
+  let (runtime,imms,σ) ← run controlConfig Control.contract Control.image []
+    [(0x29e99f07,[0],some 1,false), (0x29e99f07,[2],some 1,false),
+     (0x29e99f07,[3],some 3,false), (0x29e99f07,[9],some 6,false)] (early := true)
+  let q : Invocation := ⟨controlConfig,Control.contract,runtime,200,0,0,true⟩
+  let funded := σ.insert 100 { (σ.get? 100).getD default with balance := .ofNat 9 }
+  let ownerOnly := funded.insert 200 default
+  let _ ← invoke q ownerOnly "Control.modes, value transfer" 0x87fa72e1 [5] (.ok (some 5)) imms
+  let _ ← invoke q ownerOnly "Control.modes, insufficient funds" 0x87fa72e1 [10] .reverted imms
+  let staticFrame := { q with writable := false }
+  let _ ← invoke staticFrame ownerOnly "Control.modes, static" 0x87fa72e1 [0] (.ok (some 0)) imms
+  let _ ← invoke staticFrame ownerOnly "Control.modes, static value transfer" 0x87fa72e1 [1] .forbidden imms
+
+private def earlyConfig : Stele.Config :=
+  { storageBackend := Stele.solidityStorageBackend Early.layout.storage
+    externalABI := Stele.defaultExternalCallABI
+    selfDeployment := Stele.genSolidityConstructorDeployment Early.contract.ctor.params }
+
+private theorem earlyConfig_eq : earlyConfig = Early.config := rfl
+
 def checkAll : IO Unit := do
+  checkModes
+  messages
+  for flag in [true,false] do
+    let _ ← run earlyConfig Early.contract Early.image [.bool flag]
+      [(0x59e02dd7,[],some (if flag then 1 else 99),false)] (early := flag)
   let _ ← run ctorTruthConfig CtorTruth.contract ctorTruthImage []
     [(0x9e9f51d2,[],some 1,false)]
   let _ ← run ctorStoreConfig CtorStore.contract ctorStoreImage [.int 77]
@@ -258,7 +376,7 @@ where
       let cd := { CallData.basic 0 0 p.data (fun _ => 0) with
         present := false, imm := fun name => (Reasoning.Immutables.wordsOf imms name).toNat }
       let program := resolveCode cd image.runtime
-      let some (_, .returned [] st [_] tr) := Sonatina.Machine.run cd program 1024
+      let some (_, .returned [] st [_] tr _) := Sonatina.Machine.run cd program 1024
           ⟨0,[],World.entry fun _ => 0⟩
         | throw (IO.userError "absent-owner execution failed")
       let .ran (.result (.returned _ state vs)) (.abi tys) := source
@@ -312,7 +430,7 @@ def main : IO Unit := do
     let name := if signal then "signal(uint256)" else "write(uint256)"
     let sel := (Ethereum.KEC name.toByteArray).extract 0 4
     let layout : SteleBridge.Layout := ⟨guardStorage,
-      [sel.data.toList.foldl (fun n b => 256*n + b.toNat) 0],fun _ => none⟩
+      [sel.data.toList.foldl (fun n b => 256*n + b.toNat) 0],fun _ => none,[]⟩
     let code ← IO.ofExcept (SteleBridge.compile layout decl)
     let cfg := {vaultCfg with storageBackend := Stele.solidityStorageBackend guardStorage}
     let I : Ethereum.ExecutionEnv := { (default : Ethereum.ExecutionEnv) with

@@ -177,4 +177,29 @@ theorem encodeTruth :
   change some (ByteArray.mk (EVM.Word.toBytesBE (EVM.word 1)).toArray) = _
   rw [bytesBE 1 (by decide)]
 
+
+/-- The default external ABI expects a uint256 word and accepts trailing
+bytes up to the signed-length guard. -/
+theorem decodeResult (name : String) (bs : ByteArray) :
+    Stele.defaultDecodeReturn? name bs =
+      if 32 ≤ bs.size ∧ bs.size < 2^255 then some [.int (readBE 32 bs.data.toList)] else none := by
+  change ABI.decodeReturnValues? [Pow.uint256] bs = _
+  rw [ABI.decodeReturnValues?,toList_data]
+  dsimp only
+  have len : bs.data.toList.length = bs.size := by rw [Array.length_toList,ByteArray.size_data]
+  by_cases huge : 2^255 ≤ bs.data.toList.length
+  · rw [if_pos ⟨rfl,huge⟩,if_neg (by omega)]
+  rw [if_neg (fun h => huge h.2),wordHeadSize]
+  dsimp only [bind,Option.bind]
+  by_cases fit : 32 ≤ bs.data.toList.length
+  · rw [decodeValue _ fit,if_pos (by omega)]
+  rw [if_neg (by omega),ABI.decodeABIValues?]
+  simp only [show ABI.isDynamicABIType Pow.uint256 = false by rfl,
+    show ABI.staticABIEncodedSize? Pow.uint256 = some 32 by rfl, Bool.false_eq_true,
+    ↓reduceIte, bind, Option.bind]
+  unfold Pow.uint256
+  rw [ABI.decodeABIValue?.eq_def]
+  rw [len] at fit
+  simp [ABI.readWord?,ABI.readBytes?,fit]
+
 end SteleBridge

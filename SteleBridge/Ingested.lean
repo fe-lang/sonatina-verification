@@ -67,9 +67,11 @@ private theorem throw_bind {α β : Type} (e : String) (k : α → Except String
 
 structure Parsed (layout : Layout) (c : Stele.ContractDecl) (src : ExtendedDecl) : Prop where
   len : layout.selectors.length = c.transitions.length
+  methods : src.external = layout.external
   unique : distinct (c.immutables.map Stele.ImmutableDecl.name) = true
   imms : c.immutables.mapM (fun d => do return (⟨d.name, ← scalar d.ty⟩ : Param)) = .ok src.immutables
   temporary : c.transient.zipIdx.mapM (storage layout.transient) = .ok src.transient
+  procs : c.functions.mapM procedure = .ok src.procedures
   slots : c.storage.zipIdx.mapM (storage layout.storage) = .ok src.storage
   rc : c.receive.mapM (handler (bindings src)) = .ok src.receive
   fb : c.fallback.mapM (handler (bindings src)) = .ok src.fallback
@@ -84,31 +86,31 @@ theorem parsed (ing : extended layout c = .ok src) : Parsed layout c src := by
   rename_i _ len unique
   obtain ⟨_,imms,ing⟩ := bind_ok ing
   obtain ⟨_,ts,ing⟩ := bind_ok ing
+  obtain ⟨_,procs,ing⟩ := bind_ok ing
   obtain ⟨_,slots,ing⟩ := bind_ok ing
   obtain ⟨_,rc,ing⟩ := bind_ok ing
   obtain ⟨_,fb,ing⟩ := bind_ok ing
   obtain ⟨_,table,ing⟩ := bind_ok ing
   cases ing
-  exact ⟨len,unique,imms,ts,slots,rc,fb,table⟩
+  exact ⟨len,rfl,unique,imms,ts,procs,slots,rc,fb,table⟩
 
 theorem imms_ok (ing : extended layout c = .ok src) :
     c.immutables.mapM (fun d => do return (⟨d.name, ← scalar d.ty⟩ : Param)) = .ok src.immutables :=
   (parsed ing).imms
 
 structure Admitted (src : ExtendedDecl) : Prop where
-  words : ∀ v ∈ src.storage, v.ty = .uint256
-  temp : ∀ v ∈ src.transient, v.ty = .uint256 ∧ named src.transient v = true
+  temp : ∀ v ∈ src.transient, named src.transient v = true
   rc : admitHandler (bindings src) src.receive = .ok ()
   fb : admitHandler (bindings src) src.fallback = .ok ()
   table : Admission.transitionsIn (bindings src) src.transitions = .ok ()
 
 theorem admitted (adm : admitExtended src = .ok ()) : Admitted src := by
   simp only [admitExtended,pure_bind,throw_bind] at adm
-  iterate 2 (split at adm <;> try contradiction)
-  rename_i a b
+  split at adm <;> try contradiction
+  rename_i a
   obtain ⟨_,rc,adm⟩ := bind_ok adm
   obtain ⟨_,fb,table⟩ := bind_ok adm
-  exact ⟨by simpa [List.all_eq_true] using a,by simpa [List.all_eq_true] using b,rc,fb,table⟩
+  exact ⟨by simpa [List.all_eq_true] using a,rc,fb,table⟩
 
 inductive Handler (b : Bindings) : Option Stele.TransitionDecl → Option FunctionDecl → Prop
   | none : Handler b none none

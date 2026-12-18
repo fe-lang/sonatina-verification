@@ -1,4 +1,5 @@
 import SteleBridge.Block
+import SteleBridge.FieldOps
 
 /-! # Local, storage and return statements -/
 
@@ -33,48 +34,60 @@ theorem goodCheck {a b} (h : Internal.check a b = .ok ()) : a = b := by
   unfold Internal.check at h; split at h <;> first | assumption | contradiction
 
 theorem returning_ok (read : Reads u f ex pre) : Correct u (returning f) (S u (.return [ex])) pre := by
-  intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
-  have first : ∃ k : WordCont Γ D, (f s (fun j v => asWord v fun n => k (j.comp n)) = .ok d) ∧
-      (∀ {Δ} (j : Thin Γ Δ) (b : RTy) (a : P Δ) d', k j b a = .ok d' → ty = some b ∧ d' = (Exit.envelope ty i).send a) := by
-    cases ty with
-    | none => exact ⟨fun _ _ _ => .error .invalidReturn,hc,by intros; contradiction⟩
-    | some y =>
-      refine ⟨fun _ b a => do Internal.check y b; return (Exit.envelope (some y) i).send a,hc,?_⟩
-      intro Δ j b a t ok
-      dsimp only at ok
-      cases ch : Internal.check y b <;> rw [ch] at ok <;> cases ok
-      exact ⟨congrArg some (goodCheck ch),rfl⟩
-  obtain ⟨fn,fc,okfn⟩ := first
-  rcases word_ok read align valid sync fn fc run with
+  intro l e t align valid Γ D s ρ sync names ty i ctrl k d fuel out hc run
+  rcases word_ok read align valid sync (D := D) (fun _ => (Exit.result ty i).value) hc run with
     ⟨eq,rfl⟩ | ⟨Δ,j,b,a,d',ρ',x,ok,_,eq,rep,path⟩
   · refine ⟨_,.returnRevert ?_,.reverted⟩
     simp only [Stele.evalExprs?,eq,Stele.EvalResult.bind,bind]
-  obtain ⟨rfl,rfl⟩ := okfn j b a d' ok
-  simp only [Exit.send,Builder.cmd_cut,Builder.cons_covar,Builder.prod_pair,
-    Builder.prod_lit, Fuel.ret] at path
-  cases path
-  refine ⟨_,.return ?_,.returned align (.scalar rep)⟩
-  simp only [Stele.evalExprs?,eq,Stele.EvalResult.bind,bind,pure]
+  rcases ty with ⟨_|r⟩|outs|vs|r
+  · cases ok
+  · change (Internal.check r b >>= fun _ => pure (returnABI (some r) i a)) = Except.ok d' at ok
+    cases ch : Internal.check r b <;> rw [ch] at ok <;> cases ok
+    cases goodCheck ch
+    simp only [returnABI,Builder.cmd_cut,Builder.cons_covar,Builder.prod_pair,
+      Builder.prod_lit, Fuel.ret] at path
+    cases path
+    refine ⟨_,.return ?_,.returned align (Return.scalar rep)⟩
+    simp only [Stele.evalExprs?,eq,Stele.EvalResult.bind,bind,pure]
+  · cases ok
+  · cases ok
+  · change (Internal.check r b >>= fun _ => pure (Sonatina.Frontend.cut a
+      (Sonatina.Frontend.covar i))) = Except.ok d' at ok
+    cases ch : Internal.check r b <;> rw [ch] at ok <;> cases ok
+    cases goodCheck ch
+    rw [Builder.cmd_cut,Builder.cons_covar] at path
+    cases path
+    refine ⟨_,.return ?_,.returned align (Exists.intro x ⟨rfl,rep⟩)⟩
+    simp only [Stele.evalExprs?,eq,Stele.EvalResult.bind,bind,pure]
 
 theorem void_ok : Correct u (stmt u.slots (.return [])) (S u (.return [])) pre := by
-  intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
-  cases ty with
-  | some _ => cases hc
-  | none =>
-    cases hc
-    simp only [Exit.send,Builder.cmd_cut,Builder.cons_covar,Builder.prod_pair,
+  intro l e t align valid Γ D s ρ sync names ty i ctrl k d fuel out hc run
+  have ret : Stele.ExecStmt u.cfg (u.fr l) e (.return []) (.returned (u.fr l) e (some [])) :=
+    .return (by rw [Stele.evalExprs?]; rfl)
+  rcases ty with ⟨_|r⟩|outs|vs|r
+  · cases hc
+    simp only [returnABI,Builder.cmd_cut,Builder.cons_covar,Builder.prod_pair,
       Builder.prod_lit,Fuel.ret] at run
     cases run
-    exact ⟨_,.return (by rw [Stele.evalExprs?]; rfl),.returned align .void⟩
+    exact ⟨_,ret,.returned align Return.void⟩
+  · cases hc
+  · change Internal.resume outs i s = .ok d at hc
+    unfold Internal.resume at hc
+    cases pk : pack s outs <;> rw [pk] at hc <;> cases hc
+    rw [Builder.cmd_cut,Builder.cons_covar] at run
+    cases run
+    exact ⟨_,ret,.returned align (And.intro rfl (pack_ok sync pk))⟩
+  · cases hc
+  · cases hc
 
 theorem slot_ok (read : Reads u f ex pre) (n : String) :
     Correct u (setSlot u.slots n f) (S u (.assign .storage {base := n} ex)) pre := by
-  intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
+  intro l e t align valid Γ D s ρ sync names ty i ctrl k d fuel out hc run
   rcases word_ok read align valid sync (D := D) (fun j b a => do
     let entry ← scalarSlot u.slots n
     Internal.check entry.ty b
-    return Sonatina.Frontend.perform (.inr (.inl .store)) (Sonatina.Frontend.pair (lit entry.slot) a)
-      (Sonatina.Frontend.drop (← k (Internal.shift j s)))) hc run with
+    return putSlot (.inr (.inl .load)) (.inr (.inl .store)) entry.range
+      (lit entry.slot) a (← k (Internal.shift j s))) hc run with
     ⟨eq,rfl⟩ | ⟨Δ,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩
   · exact ⟨_,.assignExprRevert eq,.reverted⟩
   cases sl : scalarSlot u.slots n with
@@ -85,14 +98,12 @@ theorem slot_ok (read : Reads u f ex pre) (n : String) :
     cases ch : Internal.check v.ty b <;> rw [ch] at ok
     · cases ok
     obtain ⟨atSlot,empty⟩ := scalarSlot_ok sl
-    obtain ⟨perm,bty,_,asgn,alg⟩ := align.write atSlot empty (prod a ρ')
-    rw [← goodCheck ch,bty] at rep
-    obtain ⟨_,hx⟩ := rep
-    rw [Decode.unpack] at hx
-    cases hx
+    rw [← goodCheck ch] at rep
+    obtain ⟨_,asgn,alg⟩ := align.write atSlot empty rep
+    have perm := align.permission
     cases tail : k (Internal.shift j s) <;> rw [tail] at ok <;> cases ok
-    rw [Builder.cmd_perform,Builder.prod_pair,Builder.prod_lit] at path
-    rw [wrap256_of_lt (u.cells atSlot).2.2.1] at path
+    have lt := (u.cells atSlot).2.1
+    rw [putStorage rep.1,Builder.prod_lit,wrap256_of_lt lt,wrap256_of_lt lt] at path
     clear run
     cases mode : u.p <;> rw [mode] at perm
     · have stop : out = .inl (violation u.p) := by
@@ -107,7 +118,7 @@ theorem slot_ok (read : Reads u f ex pre) (n : String) :
       unfold Obs; rw [mode]
       intro _ h; exact h
 
-private theorem local_frame (l : Data) (n : String) (x : Stele.Value) :
+theorem local_frame (l : Data) (n : String) (x : Stele.Value) :
     Rest [n] l (l.insert n x) := by
   intro j h
   have ne : j ≠ n := by simpa using h
@@ -116,7 +127,7 @@ private theorem local_frame (l : Data) (n : String) (x : Stele.Value) :
 set_option backward.match.sparseCases false in
 theorem let_ok (read : Reads u f ex pre) (n : String) (a : Option RTy) (ty' : Option ABI.ABIType) (pub : secret n = false) :
     Correct u (setLocal n f a true) (S u (.letDecl n ty' ex)) pre := by
-  intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
+  intro l e t align valid Γ D s ρ sync names ty i ctrl k d fuel out hc run
   let cont : WordCont Γ D := fun j b p => do
     if let some r := a then Internal.check r b
     return Sonatina.Frontend.letBind p (← k (pushVar ⟨n,b⟩ (Internal.shift j s)))
@@ -145,7 +156,7 @@ theorem let_ok (read : Reads u f ex pre) (n : String) (a : Option RTy) (ty' : Op
 
 theorem assign_ok (read : Reads u f ex pre) (n : String) (pub : secret n = false) :
     Correct u (setLocal n f none false) (S u (.assign .localVar {base := n} ex)) pre := by
-  intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
+  intro l e t align valid Γ D s ρ sync names ty i ctrl k d fuel out hc run
   rcases word_ok read align valid sync (D := D) (fun j b p => do
     Internal.check (← findVar s n).1.ty b
     return Sonatina.Frontend.letBind p (← k (pushVar ⟨n,b⟩ (Internal.shift j s)))) hc run with
@@ -164,5 +175,23 @@ theorem assign_ok (read : Reads u f ex pre) (n : String) (pub : secret n = false
   refine ⟨_,.assign (.inl rfl) eq ?_,.normal (align.insert rep n) (local_frame l n x)
     ((sync.shift j sel).pushVar ⟨n,b⟩ rep pub) ((names.shift j).pushVar _) tail path⟩
   simp only [Stele.assignStorageRef?,Site.fr,Data.insert,get,Stele.updateLocalPath?,Stele.EvalResult.bind,bind,pure]
+
+/-- Stele's gas observation can choose the exact word supplied by the
+current host session. No other source variable is affected. -/
+theorem gas_ok (n : String) (pub : secret n = false) :
+    Correct u (stmt u.slots (.letGas n)) (S u (.letGas n)) pre := by
+  intro l e t align _ Γ D s ρ sync names ty i ctrl k d fuel out hc run
+  let op : L.Eff .one W := .inr (.inr (.extra .gas))
+  change (do return Sonatina.Frontend.call op Sonatina.Frontend.unit (← k (pushVar ⟨n,.uint256⟩ s))) = Except.ok d at hc
+  cases tail : k (pushVar ⟨n,.uint256⟩ s) <;> rw [tail] at hc <;> cases hc
+  have gas : machineFor u.p (⟨op,Builder.prod (Sonatina.Frontend.unit (Γ := Γ)) ρ⟩,t)
+      = .inr t.gas := by cases u.p <;> rfl
+  rw [Builder.cmd_call] at run
+  simp only [Fuel.request,gas,Fuel.resume] at run
+  have lt : t.gas.1 < wordMod := Nat.mod_lt _ (by decide)
+  let v : EVM.Word := ⟨⟨t.gas.1,lt⟩⟩
+  have rep : Represents .uint256 t.gas.1 (.int (Int.ofNat v.toNat)) := ⟨lt,rfl⟩
+  exact ⟨_,.letGas v,.normal (align.afterGas.insert rep n) (local_frame l n _)
+    (sync.pushVar ⟨n,.uint256⟩ rep pub) (names.pushVar _) tail run⟩
 
 end SteleBridge.Elab

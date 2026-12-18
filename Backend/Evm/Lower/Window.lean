@@ -32,7 +32,7 @@ structure Window (Γ : Ctx S) where
   sound : ∀ cd (allowed : Access → Prop) (w : World) (ρ : Env V Γ), StackRanged (stack ρ) →
     ∃ w' s, s.length = height ∧ RunsWith code cd allowed (stack ρ) w s w' gas ∧
       Located slots w' s ρ pl ∧ Preserves 0 slots w w' ∧
-      w'.storage = w.storage ∧ w'.logs = w.logs
+      nonMemory w' = nonMemory w
 
 namespace Window
 
@@ -98,10 +98,10 @@ private def emit (cut : Cut 0 Γ) (p : Save 0 cut.count cut.depth) : Window Γ :
       intro cd allowed w ρ ranged
       obtain ⟨xs,s,eq,hx,hs,ok⟩ := cut.split ρ
       rw [eq] at ranged ⊢
-      obtain ⟨w',run,stored,pr,hst,hl⟩ := p.sound hx hs ranged cd allowed w
+      obtain ⟨w',run,stored,pr,stable⟩ := p.sound hx hs ranged cd allowed w
       have valid := ok w' stored
       rw [Nat.zero_add] at valid pr
-      exact ⟨w',s,hs,reindex cut.size run,valid,pr,hst,hl⟩⟩
+      exact ⟨w',s,hs,reindex cut.size run,valid,pr,stable⟩⟩
 
 /-- With no stack suffix, even zero-width values receive slot offsets.
 This gives branches and loops one uniform representation of captures. -/

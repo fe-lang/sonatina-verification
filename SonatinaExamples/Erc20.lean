@@ -24,7 +24,7 @@ theorem toCell (cd : CallData) (st : Storage) :
 
 def rights (cd : CallData) : Access → Prop
   | .sload k | .sstore k => k = src cd ∨ k = dst cd
-  | .tload _ | .tstore _ | .selfbalance => False
+  | .tload _ | .tstore _ | .selfbalance | .external _ | .query => False
   | .log => True
 
 private theorem permit {cd : CallData} {st : Storage} :
@@ -38,7 +38,7 @@ private theorem permit {cd : CallData} {st : Storage} :
   cases a with
   | sstore k | sload k => exact keys k ok
   | log => trivial
-  | tload | tstore | selfbalance => cases ok
+  | tload | tstore | selfbalance | query | external => cases ok
 
 private def owned (cd : CallData) (st : Storage) : Own cd (before cd (footprint cd st)) :=
   ⟨rfl,⟨_,⟨(congrArg _ (stableSrc cd)).trans (fromCell cd st)⟩⟩,
@@ -190,10 +190,10 @@ private theorem commitRun {q : Cells} {a b : Nat}
   have logs : [eventLog cd] = w.logs := (Prod.mk.inj (Option.some.inj ref'.token)).2
   refine ⟨g,w.storage,le,?_,ref'.cell _ _ h₁,ref'.cell _ _ h₂,?_⟩
   · rw [logs]
-    rw [done.noTransient (fun _ h => h)] at done
+    rw [done.noTransient (fun _ h => h) (fun _ h => h), done.noSnapshot (fun _ h => h)] at done
     exact done.mono (permit (st := st))
   · intro k s t
-    exact (done.mono (permit (st := st))).frame.1 k (fun h => Or.elim h s t)
+    exact (done.mono (permit (st := st))).frame.1 (fun _ h => h) k (fun h => Or.elim h s t)
 
 private theorem moved {a b : Nat} (ha : a < wordMod) (ok : amount cd ≤ a)
     (space : b + amount cd < wordMod) (ne : sender cd ≠ recipientId cd)

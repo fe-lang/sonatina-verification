@@ -28,7 +28,10 @@ private def rt : Runtime L Unit Unit where
   refl := ⟨rfl,rfl⟩
   trans x y := ⟨y.1.trans x.1,y.2.trans x.2⟩
 
-private theorem safe : SpillSafe rt 64 := ⟨fun h hs hl _ => ⟨h,hs,hl⟩⟩
+private theorem safe : SpillSafe rt 64 := ⟨fun h e _ =>
+    let st := congrArg World.storage e
+    let lg := congrArg World.logs e
+    ⟨h,st,lg⟩⟩
 
 private def compiler : PureCompiler (L := L) ops :=
   PureCompiler.sum (E₁ := Word.Eff) (E₂ := Stop.Eff)
@@ -92,8 +95,8 @@ theorem fixture_endsIn (flag : Bool) (cd : CallData) (st : Storage) :
       obtain ⟨g,dst,le,ends,_,ch⟩ := p.snd.soundFree asm cd (w := World.entry st) v ⟨trivial,trivial⟩
         (z := .inl (1 : Nat)) (sent' := ()) rfl True.intro
       rw [cap] at le
-      have temp : dst.transient = fun _ => 0 := funext fun k => ends.transientFrame k (fun h => h)
-      rw [ch.1.1, ch.1.2, temp] at ends
+      have temp : dst.transient = fun _ => 0 := funext fun k => ends.transientFrame (fun _ h => h) k (fun h => h)
+      rw [ch.1.1, ch.1.2, temp, ends.noSnapshot (fun _ h => h)] at ends
       exact ⟨g, le, ends⟩
     | false =>
       obtain ⟨path⟩ := (guard.evalFree_rel rt.machine ops ⟨trivial,trivial⟩ ((input false).read cd)

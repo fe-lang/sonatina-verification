@@ -144,10 +144,10 @@ private def close {d : Command L [A] Γ} (safe : SpillSafe rt 64)
         obtain ⟨_,load,rest⟩ := Placed.before (assemble_placed asm)
         obtain ⟨_,saveAt,bodyAt⟩ := Placed.before rest
         have enter := input.sound cd w load
-        obtain ⟨u,s,hs,write,held,pr,st,logs⟩ :=
+        obtain ⟨u,s,hs,write,held,pr,stable⟩ :=
           entry.sound cd (rt.Allowed sent) w (input.read cd) (StackRanged.nil.reachesIn enter)
         obtain ⟨_,le,spill⟩ := write saveAt
-        obtain ⟨ref',ch⟩ := safe.preserve ref st logs (fun a ha => pr a (.inl ha))
+        obtain ⟨ref',ch⟩ := safe.preserve ref stable (fun a ha => pr a (.inl ha))
         obtain ⟨dst,change,keep,done⟩ := (sound _ v hs).run path ref' clean held
           ((StackRanged.nil.reachesIn enter).reachesIn spill)
           (a := fun _ => (0,0)) bodyAt True.intro (fun h => False.elim (h rfl))
@@ -166,10 +166,10 @@ private def close {d : Command L [A] Γ} (safe : SpillSafe rt 64)
         obtain ⟨_,load,rest⟩ := Placed.before (assemble_placed asm)
         obtain ⟨_,saveAt,bodyAt⟩ := Placed.before rest
         have enter := input.sound cd w load
-        obtain ⟨u,s,hs,write,held,pr,st,logs⟩ :=
+        obtain ⟨u,s,hs,write,held,pr,stable⟩ :=
           entry.sound cd (rt.Allowed sent) w (input.read cd) (StackRanged.nil.reachesIn enter)
         obtain ⟨_,le,spill⟩ := write saveAt
-        obtain ⟨ref',ch⟩ := safe.preserve ref st logs (fun a ha => pr a (.inl ha))
+        obtain ⟨ref',ch⟩ := safe.preserve ref stable (fun a ha => pr a (.inl ha))
         exact Spends.before (enter.mono fun _ no => no.elim) (Spends.before spill <|
           ((sound _ v hs).progress timeout ref' held ((StackRanged.nil.reachesIn enter).reachesIn spill)
             (a := fun _ => (0,0)) bodyAt True.intro (fun h => False.elim (h rfl))).mono

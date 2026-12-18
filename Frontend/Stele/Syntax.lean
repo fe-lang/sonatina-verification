@@ -1,7 +1,9 @@
+import Frontend.Stele.Procedure
+
 /-! # Scalar Stele runtime declarations
 
 The source ABI carries a selector supplied by the contract producer. Storage
-indices refer to full-word persistent or transient slots. Constructors and
+indices refer to byte ranges within persistent or transient slots. Constructors and
 dynamic objects are outside this runtime language. -/
 
 set_option autoImplicit false
@@ -25,9 +27,23 @@ structure Param where
   name : String
   ty : Ty
 
+/-- A little-endian byte interval in a 32-byte word. -/
+structure Slice where
+  offset : Fin 32
+  size : Fin 33
+  fits : offset.val + size.val - 1 < 32
+  deriving DecidableEq
+
+def Slice.full : Slice := ⟨⟨0,by decide⟩,⟨32,by decide⟩,by decide⟩
+def Slice.shift (s : Slice) := 8 * s.offset.val
+def Slice.bits (s : Slice) := 8 * s.size.val
+def Slice.mask (s : Slice) := 2 ^ s.bits - 1
+def Slice.whole (s : Slice) := s.offset.val == 0 && s.size.val == 32
+
 structure StorageDecl extends Param where
   slot : Nat
   keys : List Ty := []
+  range : Slice := .full
 
 inductive Field where
   | this | origin | gasprice | coinbase | timestamp | number | prevrandao
@@ -38,12 +54,39 @@ as two's-complement integers. -/
 inductive Arithmetic where
   | bitAnd | bitOr | bitXor | shl | shr | sar | sdiv | srem | exp
 
+inductive Query where
+  | balance | extcodesize | extcodehash | blockhash
+  deriving DecidableEq
+
+def Query.input : Query → Ty
+  | .blockhash => .uint256
+  | .balance | .extcodesize | .extcodehash => .address
+
+inductive CallKind where
+  | call | staticcall | delegatecall
+  deriving DecidableEq
+
+structure CallInfo (arity : Nat) where
+  kind : CallKind
+  selector : Option Nat
+
+structure External where
+  name : String
+  selector : Nat
+  params : List Ty
+  deriving DecidableEq
+
+def CallKind.ofPerm (perm : Bool) := if perm then CallKind.call else .staticcall
+
 inductive ExtraOp where
+  | query (q : Query)
   | env (f : Field)
   | bitNot
   | binary (op : Arithmetic)
   | transient (entry : StorageDecl)
   | immutable (decl : Param)
+  /-- Constructor reads use the current private binding, before publication. -/
+  | ctorLocal (name binding : String)
   | cast (t : Ty)
   | wrapping (op : BinaryOp)
 
@@ -69,6 +112,13 @@ end
 inductive Location where
   | localVar | storage
 
+/-- Type and code of a resolved, single-word, nonrecursive procedure. -/
+structure Entry where
+  name : String
+  arg : Param
+  ret : Ty
+  code : Procedure
+
 inductive Stmt where
   | letDecl (name : String) (ty : Option Ty) (value : Expr)
   | assign (loc : Location) (name : String) (value : Expr)
@@ -78,7 +128,17 @@ inductive Stmt where
   | require (cond : Expr)
   | ite (cond : Expr) (yes no : List Stmt)
   | while (cond : Expr) (body : List Stmt)
+  | for (init : List Stmt) (cond : Expr) (post body : List Stmt)
+  | break
+  | continue
+  | invoke (target : Entry) (arg : Expr) (dest : String)
   | internalCall (name : String) (args : List Expr) (dest : String)
+  | letGas (dest : String)
+  | external (perm : Bool) (receiver payment : Expr) (method : External)
+      (args : List Expr) (ret : String)
+  | checked (perm : Bool) (receiver payment : Expr) (method : External)
+      (args : List Expr) (ret err : String) (onSuccess onFail : List Stmt)
+  | raw (kind : CallKind) (receiver payment : Expr) (ok data : String)
   | return (values : List Expr)
 
 structure FunctionDecl where
@@ -97,10 +157,12 @@ structure ContractDecl where
   transitions : List TransitionDecl
 
 structure ExtendedDecl extends ContractDecl where
+  procedures : List Entry := []
   transient : List StorageDecl := []
   immutables : List Param := []
   receive : Option FunctionDecl := none
   fallback : Option FunctionDecl := none
+  external : List External := []
 
 inductive SteleError where
   | unknownLocal (name : String)

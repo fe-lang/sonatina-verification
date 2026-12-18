@@ -12,7 +12,7 @@ open Sonatina.Typed.Lower (callFields)
 
 def allowed (cd : CallData) : Access → Prop
   | .sstore k => readBE 4 cd.bytes = gId ∧ k = 0
-  | .sload _ | .log | .tload _ | .tstore _ | .selfbalance => False
+  | .sload _ | .log | .tload _ | .tstore _ | .selfbalance | .external _ | .query => False
 
 def state (cd : CallData) (w : World) : State :=
   { entry cd w with writes := fun i => decide (readBE 4 cd.bytes = gId ∧ i = 0) }
@@ -23,7 +23,7 @@ theorem permission (cd : CallData) (w : World) :
 
 def observe (w : World) : Relational.Out State Unit (Nat × Nat) → Outcome
   | .inl _ => .reverted []
-  | .inr (z,t) => .returned (encodePair z) t.store w.logs w.transient
+  | .inr (z,t) => .returned (encodePair z) t.store w.logs w.transient w.snapshot
 
 private theorem execute (a : Driver.Artifact compiler.target) (src : a.source = main)
     (cd : CallData) (w : World) :
@@ -37,7 +37,7 @@ private theorem execute (a : Driver.Artifact compiler.target) (src : a.source = 
     cases q with
     | sload => cases h
     | sstore i => exact of_decide_eq_true (p := readBE 4 cd.bytes = gId ∧ i = 0) h
-    | log | tload | tstore | selfbalance => cases h
+    | log | tload | tstore | selfbalance | external | query => cases h
   obtain ⟨⟨p,code,bound⟩⟩ := compiler.certify a
   change p.bound = a.metrics.gas at bound
   rw [← code,← bound]
@@ -49,17 +49,17 @@ private theorem execute (a : Driver.Artifact compiler.target) (src : a.source = 
     rw [receipt.down]
     exact ⟨g,le,ends.mono incl⟩
   · obtain ⟨g,dst,le,ends,ref,ch⟩ := done
-    change Machine.EndsIn _ _ _ _ _ (.returned _ dst.storage dst.logs dst.transient) at ends
-    rw [← ref.2.1,(ch.2.2.2.2.2.2 rfl).2.2.1,(ch.2.2.2.2.2.2 rfl).2.2.2] at ends
+    change Machine.EndsIn _ _ _ _ _ (.returned _ dst.storage dst.logs dst.transient dst.snapshot) at ends
+    rw [ch.2.2.2.2.2.2.2 rfl,← ref.2.1] at ends
     rw [receipt.down]
     exact ⟨g,le,ends.mono incl⟩
 
 def answer (cd : CallData) (w : World) : Outcome :=
   let v := 2 * cd.word 4 + 1
   if (36 ≤ cd.size ∧ cd.size < 2^255 + 4) ∧ wrap256 cd.callvalue = 0 ∧ v < wordMod then
-    if readBE 4 cd.bytes = fId then .returned (beBytes 32 v) w.storage w.logs w.transient
+    if readBE 4 cd.bytes = fId then .returned (beBytes 32 v) w.storage w.logs w.transient w.snapshot
     else if readBE 4 cd.bytes = gId then
-      .returned [] (if cd.present then Machine.store w.storage 0 v else w.storage) w.logs w.transient
+      .returned [] (if w.present cd then Machine.store w.storage 0 v else w.storage) w.logs w.transient w.snapshot
     else .reverted []
   else .reverted []
 
@@ -122,25 +122,25 @@ theorem readOnly (cd : CallData) (w : World) (h : cd.size < wordMod)
   intro a ha
   cases a with
   | sstore => exact (by decide : fId ≠ gId) (f.symm.trans ha.1)
-  | sload | log | tload | tstore | selfbalance => cases ha
+  | sload | log | tload | tstore | selfbalance | external | query => cases ha
 
 /-- The forwarding entry returns no bytes and changes exactly the designated
 slot. The frame follows from confinement of every intermediate access. -/
 theorem store (cd : CallData) (w : World) (size : (36 ≤ cd.size ∧ cd.size < 2^255 + 4))
     (method : readBE 4 cd.bytes = gId) (free : wrap256 cd.callvalue = 0)
-    (present : cd.present = true) (fits : 2 * cd.word 4 + 1 < wordMod) :
+    (present : w.present cd = true) (fits : 2 * cd.word 4 + 1 < wordMod) :
     ∃ gas st, Machine.EndsIn cd artifact.val.code (allowed cd) ⟨0,[],w⟩ gas
-      (.returned [] st w.logs w.transient) ∧ st 0 = 2 * cd.word 4 + 1 ∧
+      (.returned [] st w.logs w.transient w.snapshot) ∧ st 0 = 2 * cd.word 4 + 1 ∧
       ∀ q, q ≠ 0 → st q = w.storage q := by
   obtain ⟨g,done⟩ := runABI cd w (Nat.lt_trans size.2 (by decide))
   have out : answer cd w =
-      .returned [] (Machine.store w.storage 0 (2 * cd.word 4 + 1)) w.logs w.transient := by
+      .returned [] (Machine.store w.storage 0 (2 * cd.word 4 + 1)) w.logs w.transient w.snapshot := by
     unfold answer
     dsimp only
     rw [if_pos (And.intro size (And.intro free fits)),method,if_neg (by decide : gId ≠ fId),
       if_pos rfl,if_pos present]
   rw [out] at done
   exact ⟨g,_,done,(Machine.store_same w.storage 0 (2 * cd.word 4 + 1)).trans (wrap256_of_lt fits),
-    fun q ne => done.frame.1 q (fun grant => ne grant.2)⟩
+    fun q ne => done.frame.1 (fun _ h => h) q (fun grant => ne grant.2)⟩
 
 end SonatinaExamples.Stele.Reuse

@@ -35,7 +35,7 @@ private def result (d : Term) (flag : Nat) : Option Bytes := do
   let code ← (emit d).toOption
   let cd : CallData := .ofWords 0 0 [2, flag]
   let (_, result) ← Machine.run cd code 80 ⟨0, [], World.entry (fun _ => 0)⟩
-  let .returned data _ [] _ := result | none
+  let .returned data _ [] _ _ := result | none
   return data
 
 theorem bypass : result nested 0 = some (beBytes 32 77) ∧ result nested 1 = some (beBytes 32 14) := by decide +kernel
@@ -238,7 +238,7 @@ private def measure (d : Term) (flag : Nat := 0) : Option (Nat × Nat × Nat × 
   let p ← (lower d).toOption
   let code ← assemble p.fragment
   let cd := CallData.ofWords 0 0 [3, flag]
-  let (gas, .returned data _ [] _) ← Machine.run cd code 500 ⟨0, [], World.entry (fun _ => 0)⟩
+  let (gas, .returned data _ [] _ _) ← Machine.run cd code 500 ⟨0, [], World.entry (fun _ => 0)⟩
     | none
   return (code.length, codeSize code, p.fragment.maxStack, gas, data)
 
