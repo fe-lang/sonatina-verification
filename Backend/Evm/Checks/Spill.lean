@@ -139,7 +139,7 @@ theorem executes (hd : d.isAcyclic) (a : Typed.Driver.Artifact (target d))
     obtain ⟨g,dst,le,ends,_,same⟩ :=
       StateProgram.soundFree p asm cd (w := World.entry st) proof hd path rfl
     rw [← cost]
-    rw [same.1, same.2] at ends
+    rw [same.1, same.2,ends.noTransient (fun _ h => h)] at ends
     exact ⟨g, le, ends⟩
 
 set_option backward.match.sparseCases false in
@@ -147,7 +147,7 @@ set_option backward.match.sparseCases false in
 def measure (d : Term n) (limit : Nat) (cd : CallData) :
     Option (Nat × Nat × Nat × Option Nat × Nat × Nat) := do
   let ⟨a,_⟩ ← ((target d).prepare limit).toOption
-  let some (g, .returned data _ []) := Machine.run cd
+  let some (g, .returned data _ [] _) := Machine.run cd
       a.code a.code.length ⟨0, [], World.entry (fun _ => 0)⟩ | none
   return (a.bytes, a.peak, a.gas.1, a.gas.2, g, readBE 32 data)
 

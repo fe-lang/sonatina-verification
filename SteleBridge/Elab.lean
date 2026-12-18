@@ -1,6 +1,7 @@
 import SteleBridge.Decode
 import SteleBridge.Cells
 import SteleBridge.Certify
+import SteleBridge.Mode
 import SteleBridge.Builder
 
 /-! # Scalar value and scope simulation -/
@@ -40,15 +41,33 @@ def Rep (v : Value Γ) (ρ : Env V Γ) (x : Stele.Value) : Prop :=
   | .word t a => Represents t (prod a ρ) x
   | .test inv b => x = .bool (asBool inv (prod b ρ))
 
-def Sync (s : Locals Γ) (ρ : Env V Γ) (l : Stele.Store) : Prop :=
+/-- Separate namespaces for source locals and immutable bindings. The
+builder reserves a prefix for the latter during construction. -/
+structure Bindings (Store : Type) where
+  locals : Store
+  imms : Store
+
+noncomputable abbrev Data := Bindings Stele.Store
+
+noncomputable def Data.get? (l : Data) (name : String) : Option Stele.Value :=
+  if secret name then (String.fromUTF8? (name.toByteArray.extract 1 name.toByteArray.size)).bind fun n => l.imms.get? n else l.locals.get? name
+
+noncomputable def Data.insert (l : Data) (name : String) (v : Stele.Value) : Data :=
+  { l with locals := l.locals.insert name v }
+
+noncomputable def Data.ofFrame (fr : Stele.Frame) : Data := ⟨fr.locals,fr.immutables⟩
+
+def Sync (s : Locals Γ) (ρ : Env V Γ) (l : Data) : Prop :=
   ∀ a ∈ s, ∃ x, l.get? a.1.name = some x ∧ Represents a.1.ty (All.lookup ρ a.2) x
 
 /-- Parameterization keeps the external oracle types confined to the
 noncomputable instantiation. -/
 structure Evaluation (Config Frame World : Type)
     (payment senderOK : State → World → Prop)
+    (more : Ingest.Bindings → Config → Frame → World → State → Prop)
     (reads : Config → Frame → World → Slots → State → Prop) where
   p : Bool
+  b : Ingest.Bindings
   slots : Slots
   st : State
   cfg : Config
@@ -56,6 +75,7 @@ structure Evaluation (Config Frame World : Type)
   evm : World
   value : payment st evm
   sender : senderOK st evm
+  extra : more b cfg fr evm st
   storageRead : reads cfg fr evm slots st
 
 /-- Each access uses freshly evaluated indices, in source order. The
@@ -74,10 +94,32 @@ def StorageReads (cfg : Stele.Config) (fr : Stele.Frame) (e : EVM.State)
   ∀ {name steps}, Stele.evalStorageRefSteps cfg fr e name [] steps = .revert →
     Stele.evalExpr? cfg fr e (.storage ⟨name,steps⟩) = .revert
 
+def ImmutableReads (b : Ingest.Bindings) (imms : Stele.Store) (read : String → Nat) : Prop :=
+  b.ctor = false → ∀ d ∈ b.immutables, ∃ v, imms.get? d.name = some v ∧
+    Represents d.ty (wrap256 (read d.name)) v
+
+def AtTransient (cfg : Stele.Config) (c : Stele.ContractDecl) (v : Frontend.Stele.StorageDecl) : Prop :=
+  v.ty = .uint256 ∧ ∃ layout, cfg.transientBackend = Stele.solidityTransientStorageBackend layout ∧
+  ∀ ks : List Stele.KeyValue, ks.length = v.keys.length →
+    let ref := Stele.EvaledStorageRef.mk v.name (ks.map Stele.EvaledStorageRefStep.mindex)
+    Stele.storageTypeAt? c.transient ref = some (.elem (.int Reuse.uint256Int)) ∧
+    layout ref = some (.leaf (Cells.loc (ks.foldl Cells.dig (.ofNat v.slot))))
+
+set_option backward.match.sparseCases false in
+def ExtraReads (b : Ingest.Bindings) (cfg : Stele.Config) (fr : Stele.Frame)
+    (e : EVM.State) (s : State) :=
+  ImmutableReads b fr.immutables s.aux.imm ∧
+  (∀ v ∈ b.transient, AtTransient cfg fr.contract v) ∧
+  (∀ k, Stele.EVM.transientLoad e e.executionEnv.codeOwner k =
+    Ethereum.UInt256.ofNat (s.aux.transient k.toNat)) ∧
+  (∀ f : Frontend.Stele.Field, Represents (match f with
+    | .this | .origin | .coinbase => .address
+    | _ => .uint256) (wrap256 (s.aux.read f)) (Stele.envValue e (fieldName f)))
+
 noncomputable abbrev Context := Evaluation Stele.Config Stele.Frame EVM.State
   (fun st evm => Represents .uint256 st.fields.callvalue (Stele.envValue evm .callvalue))
   (fun st evm => Represents .address st.fields.caller (Stele.envValue evm .caller))
-  StorageReads
+  ExtraReads StorageReads
 
 theorem Context.hash (w : Context) (slot : Ethereum.UInt256) (k : Stele.KeyValue) :
     w.st.hash (Stele.keyValueToWord k).toNat slot.toNat = (Cells.dig slot k).toNat :=
@@ -100,7 +142,7 @@ theorem Context.scalarRead (w : Context) {name v} (atSlot : slot w.slots name = 
 
 def Names (s : Locals Γ) : Prop := (s.map (fun b => b.1.name)).Nodup
 
-variable {s : Locals Γ} {ρ : Env V Γ} {l : Stele.Store}
+variable {s : Locals Γ} {ρ : Env V Γ} {l : Data}
 
 theorem Sync.empty : Sync ([] : Locals Γ) ρ l := by simp [Sync]
 
@@ -124,17 +166,17 @@ theorem Sync.find (h : Sync s ρ l) {name a} (eq : findVar s name = .ok a) :
     exact ⟨x,he ▸ hx,hv⟩
   · cases eq
 
-theorem Sync.pushVar (h : Sync s ρ l) (v : Param) {n x} (rep : Represents v.ty n x) :
+theorem Sync.pushVar (h : Sync s ρ l) (v : Param) {n x} (rep : Represents v.ty n x) (pub : secret v.name = false) :
     Sync (Internal.pushVar v s) (n,ρ) (l.insert v.name x) := by
   intro a ha
   rcases List.mem_cons.mp ha with rfl|ha
-  · exact ⟨x,by simp,rep⟩
+  · exact ⟨x,by simp [Data.get?,Data.insert,pub],rep⟩
   obtain ⟨⟨p,j⟩,hmem,rfl⟩ := List.mem_map.mp ha
   obtain ⟨hmem,ne⟩ := List.mem_filter.mp hmem
   obtain ⟨y,hy,hv⟩ := h _ hmem
   have neq : p.name ≠ v.name := by simpa using ne
   refine ⟨y,?_,?_⟩
-  · simpa [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert,Ne.symm neq] using hy
+  · simpa [Data.get?,Data.insert,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert,Ne.symm neq] using hy
   · rw [lookup_embed]
     change Represents p.ty (All.lookup ((Thin.id Γ).select ρ) j) y
     rw [Thin.selectId]

@@ -17,6 +17,7 @@ def Apart (cd : CallData) := sender cd ≠ recipientId cd → src cd ≠ dst cd
 
 structure Refines (s : R) (cd : CallData) (w : World) : Prop where
   apart : Apart cd
+  present : cd.present = true
   token : s.1 = some (cd,w.logs)
   cell : ∀ k v, s.2 k = some v → w.storage k = v
   word : ∀ k v, s.2 k = some v → wrap256 v = v
@@ -28,6 +29,7 @@ structure Change (s t : R) (w w' : World) : Prop where
 
 def Allowed (s : R) : Access → Prop
   | .sload k | .sstore k => s.2 k ≠ none
+  | .tload _ | .tstore _ | .selfbalance => False
   | .log => True
 
 def runtime : Lower.Runtime L R Stop where
@@ -42,6 +44,7 @@ def runtime : Lower.Runtime L R Stop where
     intro _ _ _ _ h a p
     cases a with
     | log => trivial
+    | tload | tstore | selfbalance => cases p
     | sload k | sstore k => exact fun e => p (h.owned k e)
   refl := ⟨fun _ h => h,fun _ _ => rfl,fun _ _ => rfl⟩
   trans x y := ⟨fun k h => y.owned k (x.owned k h),
@@ -189,7 +192,7 @@ private def hashOp (h : Nat) : Lower.EffectCode runtime .slot h :=
     unfold Provider.work at step
     rw [ref.token] at step
     cases step
-    refine ⟨hashed w x,⟨ref.apart,rfl,ref.cell,ref.word⟩,⟨fun _ e => e,?_,fun _ _ => rfl⟩,hashRun w x⟩
+    refine ⟨hashed w x,⟨ref.apart,ref.present,rfl,ref.cell,ref.word⟩,⟨fun _ e => e,?_,fun _ _ => rfl⟩,hashRun w x⟩
     intro j hj
     exact (outside (memWriteWord w.memory 0 x) 0 (Nat.le_refl 32) hj).trans
       (outside w.memory x (Nat.zero_le 32) hj))
@@ -231,7 +234,7 @@ private def emit (h : Nat) : Lower.EffectCode runtime .log3 h :=
     unfold Provider.work at step
     rw [ref.token] at step
     cases step
-    refine ⟨logged w (v,(0:Nat),j,f,t),⟨ref.apart,rfl,ref.cell,ref.word⟩,⟨fun _ e => e,?_,fun _ _ => rfl⟩,
+    refine ⟨logged w (v,(0:Nat),j,f,t),⟨ref.apart,ref.present,rfl,ref.cell,ref.word⟩,⟨fun _ e => e,?_,fun _ _ => rfl⟩,
       fun s hs => logRun w v j f t s hs trivial⟩
     exact fun _ hj => outside w.memory v (Nat.zero_le 32) hj)
     (absent .log3 (by rintro _ ⟨_|_,p⟩ <;> exact fun h => nomatch h))⟩
@@ -263,10 +266,10 @@ private def store (h : Nat) : Lower.EffectCode runtime .store h :=
     change machine (⟨.store,(x,v)⟩,s) = .inr (y,u) at step
     rw [storeStep own] at step
     cases step
-    refine ⟨{ w with storage := Machine.store w.storage x v },⟨ref.apart,ref.token,?_,?_⟩,
+    refine ⟨{ w with storage := Machine.store w.storage x v },⟨ref.apart,ref.present,ref.token,?_,?_⟩,
       ⟨fun _ e => (PMap.set_other _ (free e) _).trans e,fun _ _ => rfl,
         fun _ e => Machine.store_other _ (free e) _⟩,
-      fun _ hs => RunsWith.sstore (x := x) (y := v) hs w ok⟩
+      fun _ hs => RunsWith.sstorePresent (x := x) (y := v) hs w ref.present ok⟩
     intro k b e
     change s.2.set (wrap256 x) (wrap256 v) k = some b at e
     change Machine.store w.storage x v k = b

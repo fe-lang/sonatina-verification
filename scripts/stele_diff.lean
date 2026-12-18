@@ -1,4 +1,5 @@
 import SteleBridge.Checks
+import SteleBridgeAuto.Checks
 import SonatinaExamples.Stele
 
 /-! Execute the pinned source interpreter and Cancun oracle on identical messages.
@@ -99,7 +100,199 @@ private def check (cfg : Stele.Config) (decl : Stele.ContractDecl) (I : Ethereum
   unless targetOK I σ gas expected do
     throw (IO.userError s!"Cancun Ξ mismatch ({details})")
 
+namespace Deployment
+open Ethereum Ethereum.EVM SteleBridge.Auto
+
+private def peak (valid : Array UInt256) : Nat → State → Nat → IO Nat
+  | 0, _, _ => throw (IO.userError "initcode step count exceeded gas")
+  | n+1, s, high => do
+    let high := max high s.machineState.stack.length
+    match Xstep valid s with
+    | .ok (next, none) => peak valid n next high
+    | .ok (next, some _) => return max high next.machineState.stack.length
+    | .error err => throw (IO.userError s!"deployment trace raised {repr err}")
+
+private def budget := UInt256.ofNat 100000
+
+private def trace (σ : AccountMap) (I : ExecutionEnv) : IO Nat :=
+  peak (D_J I.code 0) (budget.toNat + 1)
+    { (default : State) with
+      accountMap := σ, σ₀ := σ,
+      executionEnv := I, machineState.gasAvailable := .ofUInt256 budget } 0
+
+private def cells (I : ExecutionEnv) (σ : AccountMap) :=
+  (σ.get? I.codeOwner).map (·.storage.toList)
+
+/-- Use the actual output of the Cancun deployment as code. The Stele
+interpreter restarts with the immutable store of its constructor run. -/
+private def post (cfg : Stele.Config) (decl : Stele.ContractDecl) (imms : Stele.Store)
+    (σ : AccountMap) (I : ExecutionEnv) (id : Nat) (args : List Nat)
+    (expected : Option Nat) (log : Bool) : IO Unit := do
+  let data := Sonatina.beBytes 4 id ++ args.flatMap (Sonatina.beBytes 32)
+  let I := { I with calldata := ⟨data.toArray⟩ }
+  let name := s!"{decl.name} selector {id}"
+  let high ← trace σ I
+  let (ref,_) := Stele.Interp.steleExecRun 2048 (Stele.Interp.thetaOracle budget) ()
+    cfg decl (Stele.restrictImmutables decl imms) σ σ budget default I
+  let remain ← match ref, Ξ σ σ budget default I, expected with
+    | .ran (.result (.returned _ st vs)) (.abi tys),
+      .ok (.success (σ',gas,A) bytes), some want => do
+      unless ABI.encodeReturnValues? tys (vs.getD []) == some bytes &&
+          bytes == (UInt256.ofNat want).toByteArray && cells I σ' == cells I st.accountMap &&
+          A.logSeries == (if log then #[⟨I.codeOwner,#[],.empty⟩] else #[]) do
+        throw (IO.userError s!"deployed data, state, or event mismatch ({name})")
+      pure gas
+    | .ran (.result .noMatch) _, .ok (.revert gas bytes), none => do
+      unless bytes.isEmpty do throw (IO.userError s!"nonempty deployed revert ({name})")
+      pure gas
+    | _, _, _ => throw (IO.userError s!"post-deployment mismatch ({name})")
+  IO.println s!"  {name}, runtime peak {high}, gas {budget.toNat - remain.toNat}"
+
+private def run (cfg : Stele.Config) (decl : Stele.ContractDecl) (obj : SteleBridge.Creation.Output)
+    (args : List Stele.Value) (calls : List (Nat × List Nat × Option Nat × Bool))
+    (event := false) : IO (ByteArray × Stele.Store × AccountMap) := do
+  let init := obj.initcode
+  let runtime := fun imms : Stele.Store => EvmBridge.codeBytes (resolveCode
+    { CallData.basic 0 0 [] (fun _ => 0) with
+      imm := fun n => (Reasoning.Immutables.wordsOf imms n).toNat } obj.runtime)
+  let some image := cfg.selfDeployment init args
+    | throw (IO.userError s!"constructor ABI rejected {decl.name}")
+  let I : ExecutionEnv := { (default : ExecutionEnv) with
+      codeOwner := 100,
+      sender := 1, source := 1, code := image, perm := true }
+  let σ := (∅ : AccountMap).insert I.codeOwner default
+  let high ← trace σ I
+  let some (.result (.returned frame e none),_) :=
+      Stele.Interp.steleCtorExecRun 2048 (Stele.Interp.thetaOracle budget) ()
+        cfg decl args σ σ budget default I
+    | throw (IO.userError s!"Stele constructor failed ({decl.name})")
+  let .ok (.success (σ',gas,A) bytes) := Ξ σ σ budget default I
+    | throw (IO.userError s!"Cancun deployment failed ({decl.name})")
+  unless bytes == runtime frame.immutables && cells I σ' == cells I e.accountMap &&
+      A.logSeries == (if event then #[⟨I.codeOwner,#[],.empty⟩] else #[]) do
+    throw (IO.userError s!"deployment image, state, or event mismatch ({decl.name})")
+  IO.println s!"{decl.name} init {init.size} B + {image.size-init.size} B ABI, runtime {bytes.size} B, init peak {high}, gas {budget.toNat-gas.toNat}"
+  for (id,params,want,log) in calls do
+    post cfg decl frame.immutables σ' { I with code := bytes } id params want log
+  return (bytes, frame.immutables, σ')
+
+private def rejectValue (cfg : Stele.Config) (decl : Stele.ContractDecl) (init : ByteArray)
+    (args : List Stele.Value) : IO Unit := do
+  let some image := cfg.selfDeployment init args
+    | throw (IO.userError s!"constructor ABI rejected {decl.name}")
+  let I : ExecutionEnv := { (default : ExecutionEnv) with
+    codeOwner := 100, sender := 1, source := 1, code := image, perm := true, weiValue := ⟨1⟩ }
+  let σ := (∅ : AccountMap).insert I.codeOwner default
+  let some (.result .reverted,_) :=
+      Stele.Interp.steleCtorExecRun 2048 (Stele.Interp.thetaOracle budget) ()
+        cfg decl args σ σ budget default I
+    | throw (IO.userError s!"Stele expected nonpayable revert ({decl.name})")
+  let .ok (.revert gas data) := Ξ σ σ budget default I
+    | throw (IO.userError s!"Cancun expected nonpayable revert ({decl.name})")
+  unless data.isEmpty do throw (IO.userError "nonempty constructor revert")
+  IO.println s!"{decl.name} nonpayable constructor, gas {budget.toNat-gas.toNat}"
+
+def checkAll : IO Unit := do
+  let _ ← run ctorTruthConfig CtorTruth.contract ctorTruthImage []
+    [(0x9e9f51d2,[],some 1,false)]
+  let _ ← run ctorStoreConfig CtorStore.contract ctorStoreImage [.int 77]
+    [(0,[],none,false)]
+  for flag in [true,false] do
+    let scale := if flag then 5 else 0
+    let _ ← run TinyImmutable.config TinyImmutable.contract tinyImmutableImage [.address 1,.int 5,.bool flag]
+      [(0x8da5cb5b,[],some 1,false),
+       (0xf51e181a,[],some scale,false),
+       (0xed1bd76c,[7],some (7*scale),false),
+       (0xed1bd76c,[2^255],some (if flag then 2^255 else 0),false)]
+  let _ ← run erc20Config ERC20.erc20Contract erc20Image [.int 100]
+    [(0x18160ddd,[],some 100,false),(0x70a08231,[1],some 100,false),
+     (0xa9059cbb,[2,7],some 1,true)] true
+  rejectValue TinyImmutable.config TinyImmutable.contract tinyImmutableImage.initcode [.address 1,.int 5,.bool false]
+  rejectValue erc20Config ERC20.erc20Contract erc20Image.initcode [.int 100]
+
+end Deployment
+
+namespace SteleBridge.Extended
+open Stele
+
+private def query : Config :=
+  { storageBackend := solidityStorageBackend layout.storage
+    transientBackend := solidityTransientStorageBackend layout.transient
+    externalABI := defaultExternalCallABI
+    selfDeployment := genSolidityConstructorDeployment contract.ctor.params }
+
+private theorem query_eq : query = config := rfl
+
+private def expectedAccounts (owner : Bool) (word total : Nat) : Ethereum.AccountMap :=
+  let account := (Ethereum.Account.updateStorage default ⟨0⟩ (.ofNat total)).updateTransientStorage
+    ⟨0⟩ (.ofNat word)
+  if owner then (∅ : Ethereum.AccountMap).insert 100 account else ∅
+
+private def storageOK (p : Probe) (word total : Nat) (σ : Ethereum.AccountMap) : Bool :=
+  let look := fun (accounts : Ethereum.AccountMap) => (accounts.get? 100).map fun a =>
+    (a.storage.toList, a.tstorage.toList)
+  look σ == look (expectedAccounts p.owner word total)
+
+def check : IO Unit := do
+  for n in ([0,1,4] : List Nat) do
+    let (code,imms,σ) ← Deployment.run query contract image [.int n]
+      [(0x59e02dd7,[],some 0,false)]
+    let mask := (Reasoning.Immutables.wordsOf imms "mask").toNat
+    unless mask == (if n == 0 then 0 else 3) && storage σ 100 == some n do
+      throw (IO.userError "incorrect persistent count or patched mask")
+    checkMessages code imms mask
+where
+ checkMessages (code : ByteArray) (imms : Stele.Store) (mask : Nat) : IO Unit := do
+  let gas := Ethereum.UInt256.ofNat 100000
+  for p in probes do
+    let I := { (default : Ethereum.ExecutionEnv) with
+      codeOwner := 100, calldata := ⟨p.data.toArray⟩, perm := p.perm,
+      code }
+    let σ := expectedAccounts p.owner 77 91
+    let (source, _) := Interp.steleExecRun 2048 (Interp.thetaOracle gas) ()
+      query contract imms σ σ gas default I
+    -- Pinned EVMLean executes AccountMap.get! on a missing owner in
+    -- SLOAD and SSTORE pricing. Its logical default is covered by the
+    -- account theorem. Exercise the same image here without that panic.
+    if !p.owner && p.data.take 4 == beBytes 4 0x29e99f07 then
+      let cd := { CallData.basic 0 0 p.data (fun _ => 0) with
+        present := false, imm := fun name => (Reasoning.Immutables.wordsOf imms name).toNat }
+      let program := resolveCode cd image.runtime
+      let some (_, .returned [] st [_] tr) := Sonatina.Machine.run cd program 1024
+          ⟨0,[],World.entry fun _ => 0⟩
+        | throw (IO.userError "absent-owner execution failed")
+      let .ran (.result (.returned _ state vs)) (.abi tys) := source
+        | throw (IO.userError "absent-owner source failed")
+      unless EvmBridge.codeBytes program == code && st 0 == 0 && tr 0 == 0 &&
+          storageOK p 0 0 state.accountMap && ABI.encodeReturnValues? tys (vs.getD []) == some .empty do
+        throw (IO.userError "absent-owner write changed storage or returned unexpected data")
+      IO.println "  absent-owner writes preserved both empty maps (Machine.run)"
+      continue
+    match p.expect, source, Ethereum.EVM.Ξ σ σ gas default I with
+    | .success data slot, .ran (.result (.returned _ state vs)) (.abi tys),
+      .ok (.success (target,g,A) bytes) =>
+      let wrote := p.data.take 4 == beBytes 4 0x29e99f07
+      let total := if wrote then 91 ^^^ slot else 91
+      let word := if wrote then mask ^^^ slot else slot
+      let logs : Array Ethereum.LogEntry := if wrote then #[⟨I.codeOwner,#[],ByteArray.empty⟩] else #[]
+      unless bytes == ⟨data.toArray⟩ && ABI.encodeReturnValues? tys (vs.getD []) == some bytes &&
+          storageOK p word total state.accountMap && storageOK p word total target && A.logSeries == logs do
+        throw (IO.userError s!"TransientProbe {p.label} returned unexpected data or state")
+      let high ← Deployment.trace σ I
+      IO.println s!"  {p.label} peak {high}, gas {gas.toNat - g.toNat}"
+    | .fail, .ran (.result .reverted) _, .ok (.revert g bytes)
+    | .decode, .ran (.result .decodingFailed) _, .ok (.revert g bytes) =>
+      unless bytes.isEmpty do throw (IO.userError s!"Unexpected {p.label} revert data")
+      IO.println s!"  {p.label} revert gas {gas.toNat - g.toNat}"
+    | .forbidden, .ran (.result .staticViolation) _, .error .StaticModeViolation =>
+      IO.println s!"  {p.label} violation"
+    | _, _, _ => throw (IO.userError s!"TransientProbe {p.label} outcome mismatch")
+
+end SteleBridge.Extended
+
 def main : IO Unit := do
+  Deployment.checkAll
+  SteleBridge.Extended.check
   for c in cases, n in [:cases.length] do
     let (cfg, decl, code) := fixture c.fixture
     let sender : Ethereum.AccountAddress :=
@@ -119,7 +312,7 @@ def main : IO Unit := do
     let name := if signal then "signal(uint256)" else "write(uint256)"
     let sel := (Ethereum.KEC name.toByteArray).extract 0 4
     let layout : SteleBridge.Layout := ⟨guardStorage,
-      [sel.data.toList.foldl (fun n b => 256*n + b.toNat) 0]⟩
+      [sel.data.toList.foldl (fun n b => 256*n + b.toNat) 0],fun _ => none⟩
     let code ← IO.ofExcept (SteleBridge.compile layout decl)
     let cfg := {vaultCfg with storageBackend := Stele.solidityStorageBackend guardStorage}
     let I : Ethereum.ExecutionEnv := { (default : Ethereum.ExecutionEnv) with

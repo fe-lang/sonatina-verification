@@ -1,3 +1,4 @@
+import SteleBridge.Constructor
 import SteleBridge
 import SteleBridge.Checks.Guard
 import SteleBridge.Fixtures

@@ -23,6 +23,7 @@ structure Input where
   whole : Mem
   split : PRSA.Sep (PMap.single 0 old : Mem) frame whole
   grants : Access → Prop
+  present : cd.present = true
 
 def Input.sent (x : Input) : Mem := PMap.single 0 x.old
 def Input.n (x : Input) : Nat := wrap256 (x.cd.word 0)
@@ -39,7 +40,7 @@ def Input.allowed (x : Input) (a : Access) :=
 theorem Input.permits (x : Input) (write : x.grants (.sstore 0)) (a : Access) (h : runtime.Allowed x.sent a) : x.allowed a := by
   refine ⟨WordStorage.permitsFrame (reads := False) x.split a h, ?_⟩
   cases a with
-  | log => exact False.elim h
+  | log | tload | tstore | selfbalance => exact False.elim h
   | sload => exact h.1.elim
   | sstore q =>
     by_cases eq : q = 0
@@ -154,7 +155,7 @@ private theorem reverted {base : Artifact input} {d : Term Γ}
   | inl e =>
     have eq : e = .inr () := Sum.inl.inj he
     cases eq
-    obtain ⟨g,le,ends,_⟩ := p.framedAbort framing asm x.cd x.split (World.entry st) ref
+    obtain ⟨g,le,ends,_⟩ := p.framedAbort framing asm x.cd x.split (World.entry st) ⟨ref,x.present⟩
       proof run (data := []) ⟨rfl,rfl⟩
     exact ⟨g,gas ▸ le,ends.mono (x.permits write)⟩
 
@@ -205,7 +206,7 @@ private theorem Receipt.exhausted {old n : Nat} {b : Flag} : {o : Result} →
 both the local heap and the caller frame must retain their raw values. -/
 def Expected (x : Input) (st : Nat → Nat) : Outcome → Prop
   | .reverted bytes => x.flag = .inr () ∧ bytes = []
-  | .returned bytes st' logs => x.flag = .inl () ∧ bytes = beBytes 32 0 ∧ logs = [] ∧
+  | .returned bytes st' logs _ => x.flag = .inl () ∧ bytes = beBytes 32 0 ∧ logs = [] ∧
     wrap256 (st' 0) = wrap256 (finalWord x.old x.n) ∧
     (∀ q, x.sent q = none → st' q = st q) ∧
     ∃ whole', WordStorage.Refines whole' st' ∧
@@ -246,17 +247,17 @@ private theorem executes :
     | inl => exact nomatch same 0
     | inr y =>
       obtain ⟨g,w,whole',_,ends,small,big,kept,logs,_,⟨sep⟩⟩ :=
-        p.framed framing asm x.cd x.split (World.entry st) ref proof run
+        p.framed framing asm x.cd x.split (World.entry st) ⟨ref,x.present⟩ proof run
       have cell (q : Nat) : (y.1,y.2 q) = (z.1,z.2 q) := Sum.inr.inj (same q)
       have exitEq := congrArg Prod.fst (cell 0)
       change y.1 = z.1 at exitEq
-      rw [logs (fun bad => bad), exitEq, hz] at ends
+      rw [logs (fun bad => bad), ends.noTransient (fun _ h => h), exitEq, hz] at ends
       have localFinal : Heap.PointsTo 0 (finalWord x.old x.n) z.2 :=
         progress.final rfl ▸ progress.owns
       have final : Heap.PointsTo 0 (finalWord x.old x.n) y.2 := fun q =>
         ⟨⟨(congrArg Prod.snd (cell q)).trans (localFinal q).down.down⟩⟩
       exact ⟨g,.returned (beBytes 32 0) w.storage [],ends.mono (x.permits write),ok,rfl,rfl,
-        small _ _ final.cell,fun q free => kept q (fun own => own free),whole',big,
+        small.1 _ _ final.cell,fun q free => kept q (fun own => own free),whole',big.1,
         ⟨PRSA.resp final (PRSA.eqvRefl _) (PRSA.eqvRefl _) sep⟩⟩
 
 /-- Determinism transports the framed source receipt to any derivation of

@@ -15,7 +15,7 @@ private def selectors : List Nat :=
   [0xa9059cbb,0x095ea7b3,0x23b872dd,0x70a08231,0xdd62ed3e,0x18160ddd]
 
 /-- The specification computes the concrete location for arbitrary keys. -/
-noncomputable def erc20Layout : Layout := ⟨erc20StorageLayout,selectors⟩
+noncomputable def erc20Layout : Layout := ⟨erc20StorageLayout,selectors, fun _ => none⟩
 
 /-- At compile time only totalSupply requires a scalar lookup. The two mapping
 bases follow declaration order and the keys are hashed at run time. -/
@@ -23,7 +23,7 @@ private def inputs : Layout :=
   ⟨fun ref => if ref.base == "totalSupply" && ref.steps.isEmpty then
     some (.leaf { slot := ⟨⟨2,by decide⟩⟩, offset := ⟨0,by decide⟩, size := ⟨32,by decide⟩,
                   hbound := by decide, type := .int ERC20.uint256Int })
-    else none, selectors⟩
+    else none, selectors, fun _ => none⟩
 
 private theorem erc20Covers : Cells.Covers erc20StorageLayout erc20StorageDecls := by
   intro row mem ks ne len
@@ -64,7 +64,7 @@ private theorem totalSupplySelector :
       selectorBytes 0x18160ddd := by decide +kernel
 
 theorem erc20Agrees : erc20Layout.Agrees erc20Config erc20Contract := by
-  refine ⟨?_,rfl,rfl,erc20Covers⟩
+  refine ⟨?_,rfl,rfl,erc20Covers,fun h => (h rfl).elim,by intro row h; cases h⟩
   simp only [erc20Contract, List.map_cons, List.map_nil, transitionSigStr, ABI.printSignature,
     transitionSignature, transferTransition, approveTransition, transferFromTransition,
     balanceOfTransition, allowanceTransition, totalSupplyTransition, ERC20.uint256, ERC20.addr,
@@ -85,11 +85,10 @@ def erc20Code : List Sonatina.Opcode :=
 
 theorem erc20Compiled : compile erc20Layout erc20Contract = .ok erc20Code := by
   have same : compile erc20Layout erc20Contract = compile inputs erc20Contract := by
-    have ingestion : Ingest.contract erc20Contract erc20Layout.storage selectors =
-        Ingest.contract erc20Contract inputs.storage selectors := by rfl
+    have ingestion : Ingest.extended erc20Layout erc20Contract =
+        Ingest.extended inputs erc20Contract := by rfl
     unfold compile compileWith
-    simp only [show erc20Layout.selectors = selectors from rfl,
-      show inputs.selectors = selectors from rfl,ingestion]
+    rw [ingestion]
   rw [same]
   generalize_proofs h
   apply (show ∀ (r : Except String (List Sonatina.Opcode)) (h : r.toOption.isSome),

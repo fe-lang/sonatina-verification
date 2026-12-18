@@ -1,3 +1,5 @@
+import SteleBridge.TempRead
+import SteleBridge.Extra
 import SteleBridge.Keys
 import SteleBridge.ElabRange
 import SteleBridge.ElabAffine
@@ -17,21 +19,21 @@ open Sonatina Sonatina.Sequent Sonatina.Binding Sonatina.Frontend Prelude
 open Frontend.Stele Frontend.Stele.Internal Builder
 
 private def Sound (w : Context) (e : Expr) : Prop :=
-  Admission.checked e = true → ∀ mode : Bool, (mode = true → scalarLeaf e = true) →
+  Admission.checkedIn w.b e = true → ∀ mode : Bool, (mode = true → scalarLeaf e = true) →
     Sim w (expr w.slots e mode) (source e)
 
-private theorem plain {o : BinaryOp} {x y : Expr}
-    (h : Admission.checked (.binary o x y) = true) :
-    arithmetic o = false ∧ Admission.checked x = true ∧ Admission.checked y = true := by
+private theorem plain {w : Context} {o : BinaryOp} {x y : Expr}
+    (h : Admission.checkedIn w.b (.binary o x y) = true) :
+    arithmetic o = false ∧ Admission.checkedIn w.b x = true ∧ Admission.checkedIn w.b y = true := by
   cases o <;> first | contradiction | exact ⟨rfl,Bool.and_eq_true_iff.mp h⟩
 
-private theorem guarded {o : BinaryOp} {x y : Expr}
+private theorem guarded {w : Context} {o : BinaryOp} {x y : Expr}
     (plain : ¬∃ e a b, o = .add ∧ x = .binary .mul e (.intLit a) ∧ y = .intLit b)
-    (h : Admission.checked (.inRange .uint256 (.binary o x y)) = true)
+    (h : Admission.checkedIn w.b (.inRange .uint256 (.binary o x y)) = true)
     (k : checkable (.binary o x y) = true) :
-    Admission.checked x = true ∧ Admission.checked y = true ∧
+    Admission.checkedIn w.b x = true ∧ Admission.checkedIn w.b y = true ∧
       scalarLeaf x = true ∧ scalarLeaf y = true := by
-  have same : Admission.checked (.inRange .uint256 (.binary o x y)) = (Admission.checked x && Admission.checked y)
+  have same : Admission.checkedIn w.b (.inRange .uint256 (.binary o x y)) = (Admission.checkedIn w.b x && Admission.checkedIn w.b y)
       ∧ checkable (.binary o x y) = (scalarLeaf x && scalarLeaf y) := by
     cases o <;> try exact ⟨rfl,rfl⟩
     cases x <;> try exact ⟨rfl,rfl⟩
@@ -46,7 +48,7 @@ private theorem guarded {o : BinaryOp} {x y : Expr}
 
 private theorem rangeBinary {w : Context} {o : BinaryOp} {x y : Expr}
     (ih : ∀ e, sizeOf e < sizeOf (Expr.inRange .uint256 (.binary o x y)) → Sound w e)
-    (ok : Admission.checked (.inRange .uint256 (.binary o x y)) = true)
+    (ok : Admission.checkedIn w.b (.inRange .uint256 (.binary o x y)) = true)
     (valid : checkable (.binary o x y) = true) : Range w (.binary o x y) := by
   by_cases aff : ∃ e a b, o = .add ∧ x = .binary .mul e (.intLit a) ∧ y = .intLit b
   · obtain ⟨e,a,b,rfl,rfl,rfl⟩ := aff
@@ -59,10 +61,11 @@ private theorem rangeBinary {w : Context} {o : BinaryOp} {x y : Expr}
     (l cx false (by nofun)) (r cy false (by nofun))
 
 private theorem rangeOther {w : Context} {x : Expr} (ih : Sound w x)
-    (ok : Admission.checked (.inRange .uint256 x) = true)
+    (ok : Admission.checkedIn w.b (.inRange .uint256 x) = true)
     (other : ∀ o a b, x ≠ .binary o a b) : Range w x := by
   refine ⟨_,.inl rfl,?_⟩
   cases x with
+  | extra => exact ih ok true (fun _ => rfl)
   | binary => exact (other _ _ _ rfl).elim
   | intLit => exact ih ok true (fun _ => ok)
   | var | storage | mapped | env | inRange => exact ih ok true (fun _ => rfl)
@@ -70,7 +73,7 @@ private theorem rangeOther {w : Context} {x : Expr} (ih : Sound w x)
 
 private theorem keysBelow (w : Context) (xs : Keys) (N : Nat)
     (ih : ∀ e : Expr, sizeOf e < N → Sound w e)
-    (sm : sizeOf xs < N) (ok : Admission.checkedKeys xs = true) : KeySound w xs := by
+    (sm : sizeOf xs < N) (ok : Admission.checkedKeysIn w.b xs = true) : KeySound w xs := by
   cases xs with
   | nil => trivial
   | cons a rest =>
@@ -84,9 +87,18 @@ private theorem structural (w : Context) (a : Expr) : Sound w a := by
     change ∀ x, sizeOf x < sizeOf a → Sound w x at ih
     intro ok mode leaf
     cases a with
-    | intLit => exact leafSim _ _ _ ok (.inl ok) (by intro _ _ h; cases h) (by intro _ _ h; cases h)
-    | boolLit b => exact leafSim _ _ _ ok (.inr ⟨b,rfl⟩) (by intro _ _ h; cases h) (by intro _ _ h; cases h)
-    | var | env | storage => exact leafSim _ _ _ ok (.inl rfl) (by intro _ _ h; cases h) (by intro _ _ h; cases h)
+    | extra o xs =>
+      have keys : Admission.checkedKeysIn w.b xs = true := by
+        cases o <;> first | exact ok | exact (Bool.and_eq_true_iff.mp ok).2
+      have hs := keysBelow w xs _ ih (by simp) keys
+      intro Γ D
+      rcases Classical.em (∃ d, o = .transient d) with t | t
+      · obtain ⟨d,rfl⟩ := t
+        exact tempRead w d (Admission.mem (Bool.and_eq_true_iff.mp ok).1) hs mode
+      exact extraSim w o ok hs mode (fun d h => t ⟨d,h⟩)
+    | intLit => exact leafSim _ _ _ ok (.inl ok) (by intro _ _ h; cases h) (by intro _ _ h; cases h) (by intro _ _ h; cases h)
+    | boolLit b => exact leafSim _ _ _ ok (.inr ⟨b,rfl⟩) (by intro _ _ h; cases h) (by intro _ _ h; cases h) (by intro _ _ h; cases h)
+    | var | env | storage => exact leafSim _ _ _ ok (.inl rfl) (by intro _ _ h; cases h) (by intro _ _ h; cases h) (by intro _ _ h; cases h)
     | mapped n xs => exact mapRead w n (keysBelow w xs _ ih (by simp) ok) mode
     | unary op x =>
       cases op
@@ -109,14 +121,14 @@ private theorem structural (w : Context) (a : Expr) : Sound w a := by
           exact rangeBinary ih ok valid
         · exact rangeOther (ih x (by simp)) ok (fun o a b h => binary ⟨o,a,b,h⟩)
 
-theorem keySim (w : Context) (xs : Keys) (ok : Admission.checkedKeys xs = true) : KeySound w xs :=
+theorem keySim (w : Context) (xs : Keys) (ok : Admission.checkedKeysIn w.b xs = true) : KeySound w xs :=
   keysBelow w xs (sizeOf xs + 1) (fun e _ => structural w e) (Nat.lt_succ_self _) ok
 
-theorem exprSourceSim (w : Context) {a : Expr} (ok : Admission.checked a = true) :
+theorem exprSourceSim (w : Context) {a : Expr} (ok : Admission.checkedIn w.b a = true) :
     Sim w (expr w.slots a false) (source a) := structural w a ok false (by nofun)
 
-theorem exprSim (w : Context) {e : Stele.Expr} {a : Expr} (ing : Ingest.expr e = .ok a)
-    (ok : Admission.checked a = true) : Sim w (expr w.slots a false) e := by
+theorem exprSim (w : Context) {e : Stele.Expr} {a : Expr} (ing : Ingest.exprIn w.b e = .ok a)
+    (ok : Admission.checkedIn w.b a = true) : Sim w (expr w.slots a false) e := by
   rw [shape ing]
   exact structural w a ok false (by nofun)
 

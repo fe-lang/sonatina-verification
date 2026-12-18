@@ -12,7 +12,7 @@ open Frontend.Stele Frontend.Stele.Internal Builder
 
 variable {u : Site} {Γ D : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ}
     {ty : Option RTy} {i : Elem Pair D} {k : Tail D} {fuel : Nat}
-    {l : Stele.Store} {e : EVM.State} {t : State} {out : Obs u D}
+    {l : Data} {e : EVM.State} {t : State} {out : Obs u D}
     {a b : Block} {expr : Stele.Expr} {xs ys : List Stele.Stmt}
 
 private theorem Post.widen {x w w' z} (post : Post u l w ty i k fuel x z)

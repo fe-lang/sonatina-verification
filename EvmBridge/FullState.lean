@@ -1,81 +1,88 @@
-import EvmBridge.State
+import EvmBridge.Accounts
 
-/-! The source uses mathematical storage functions and owner-free log entries.
-The oracle uses one account map and tags entries with the executing owner. -/
-
+/-! Every step transports the same frame invariant. Only the account observation
+varies. A caller that provides normalized persistent reads alone cannot authorize
+transient reads or balance queries. Exact observations include explicit zeros. -/
 namespace EvmBridge
-
 open Sonatina Ethereum Ethereum.EVM
+open Ethereum.UInt256 (ofNat)
 
-theorem ofNat_wrap256 (x : Nat) : UInt256.ofNat (wrap256 x) = UInt256.ofNat x :=
-  congrArg UInt256.mk (Fin.ext (wrap256_idempotent x))
+inductive Observation where
+  | words
+  | slots
+  | account
 
-/-- The pinned oracle reads CALLER from the source of the current call. -/
-def EnvRel (cd : CallData) (I : ExecutionEnv) : Prop :=
-  wrap256 cd.caller = I.source.val ∧
-  wrap256 cd.callvalue = I.weiValue.toNat ∧
-  I.calldata = ⟨cd.bytes.toArray⟩ ∧
-  ∀ xs, cd.hash xs = fromByteArrayBigEndian (KEC ⟨xs.toArray⟩)
+def BalanceRel (cd : CallData) (owner : AccountAddress) (σ : AccountMap) : Prop :=
+  (σ.get? owner).elim ⟨0⟩ (·.balance) = ofNat cd.selfbalance
 
-/-- Canonical call data for any oracle environment, including its hash function. -/
-noncomputable def frameData (I : ExecutionEnv) : CallData :=
-  ⟨I.source.val, I.weiValue.toNat, I.calldata.data.toList,
-    fun xs => fromByteArrayBigEndian (KEC ⟨xs.toArray⟩)⟩
+def AccountRel (view : Observation) (cd : CallData) (allowed : Access → Prop)
+    (initial : AccountMap) (owner : AccountAddress) (st tr : Sonatina.Storage) (σ : AccountMap) : Prop :=
+  match view with
+  | .words => cd.present = true ∧ NoAux allowed ∧ StorageRel owner st σ ∧ Others owner initial σ
+  | .slots => cd.present = true ∧ NoAux allowed ∧ ExactStorage owner initial st σ
+  | .account => ExactAccount owner initial cd.present st tr σ ∧ BalanceRel cd owner initial
 
-theorem frameData_rel (I : ExecutionEnv) : EnvRel (frameData I) I := by
-  refine ⟨wrap256_of_lt (I.source.isLt.trans (by decide : AccountAddress.size < wordMod)),
-    wrap256_of_lt I.weiValue.val.isLt, ?_, fun _ => rfl⟩
-  simp [frameData]
+namespace AccountRel
 
-def PermRel (allowed : Access → Prop) (I : ExecutionEnv) : Prop :=
-  (∀ k, allowed (.sstore k) → I.perm = true) ∧ (allowed .log → I.perm = true)
+variable {view : Observation} {cd : CallData} {P : Access → Prop}
+  {σ τ : AccountMap} {owner : AccountAddress} {st tr : Sonatina.Storage}
 
-def StorageRel (owner : AccountAddress) (st : Sonatina.Storage) (σ : AccountMap) : Prop :=
-  ∃ acc, σ.get? owner = some acc ∧ ∀ k : Nat, k < wordMod →
-    acc.storage.getD (UInt256.ofNat k) ⟨0⟩ = UInt256.ofNat (st k)
+theorem read (h : AccountRel view cd P σ owner st tr τ) (k : Nat) (small : k < wordMod) :
+    (τ.get? owner).option ⟨0⟩ (fun a => a.storage.getD (ofNat k) ⟨0⟩) = ofNat (st k) := by
+  have use (sr : StorageRel owner st τ) :
+      (τ.get? owner).option ⟨0⟩ (fun a => a.storage.getD (ofNat k) ⟨0⟩) = ofNat (st k) := by
+    obtain ⟨a, he, slots⟩ := sr
+    rw [he]; exact slots k small
+  cases view with
+  | account => exact h.1.read k small
+  | words => exact use h.2.2.1
+  | slots => exact use h.2.2.toStorageRel
 
-/-- An existing account supplies a total, zero-defaulted local storage. -/
-noncomputable def accountStorage (acc : Account) : Sonatina.Storage :=
-  fun k => (acc.storage.getD (UInt256.ofNat k) ⟨0⟩).toNat
+theorem readTransient (h : AccountRel view cd P σ owner st tr τ) (auth : ∃ i, P (.tload i))
+    (k : Nat) (small : k < wordMod) :
+    (τ.get? owner).option ⟨0⟩ (fun a => a.tstorage.getD (ofNat k) ⟨0⟩) = ofNat (tr k) := by
+  cases view with
+  | account => exact h.1.readTransient k small
+  | words | slots => exact (h.2.1.1 _ auth.choose_spec).elim
 
-theorem accountStorage_rel {owner : AccountAddress} {σ : AccountMap} {acc : Account}
-    (present : σ.get? owner = some acc) : StorageRel owner (accountStorage acc) σ := by
-  refine ⟨acc, present, fun k _ => ?_⟩
-  let v := acc.storage.getD (UInt256.ofNat k) ⟨0⟩
-  exact congrArg UInt256.mk (Fin.ext (wrap256_of_lt v.val.isLt).symm)
+theorem balance (h : AccountRel view cd P σ owner st tr τ) (auth : P .selfbalance) :
+    BalanceRel cd owner τ := by
+  cases view with
+  | account => exact h.1.balance.trans h.2
+  | words | slots => exact (h.2.1.2.2 auth).elim
 
-def Others (owner : AccountAddress) (before after : AccountMap) : Prop :=
-  ∀ a, a ≠ owner → after.get? a = before.get? a
+theorem writeTransient (h : AccountRel view cd P σ owner st tr τ) (k v : Nat)
+    (auth : P (.tstore (wrap256 k))) :
+    AccountRel view cd P σ owner st (if cd.present then Machine.store tr k v else tr)
+      ((τ.get? owner).option τ (fun a => τ.insert owner (a.updateTransientStorage (ofNat k) (ofNat v)))) := by
+  cases view with
+  | account => exact ⟨h.1.writeTransient k v, h.2⟩
+  | words | slots => exact (h.2.1.2.1 _ auth).elim
 
-noncomputable def encodeLog (owner : AccountAddress) (l : Sonatina.Log) : LogEntry :=
-  ⟨owner, (l.topics.map UInt256.ofNat).toArray, ⟨l.data.toArray⟩⟩
-
-def LogsRel (owner : AccountAddress) (init : LogSeries) (logs : List Sonatina.Log)
-    (A : Substate) : Prop :=
-  A.logSeries = init ++ (logs.map (encodeLog owner)).toArray
+end AccountRel
 
 def FullStateRel (cd : CallData) (code : List Opcode) (allowed : Access → Prop)
-    (σ : AccountMap) (init : LogSeries) (m : Machine) (s : State) : Prop :=
-  StateRel code m s ∧ EnvRel cd s.executionEnv ∧ PermRel allowed s.executionEnv ∧
-  StorageRel s.executionEnv.codeOwner m.world.storage s.accountMap ∧
-  Others s.executionEnv.codeOwner σ s.accountMap ∧
+    (σ : AccountMap) (init : LogSeries) (m : Machine) (s : State)
+    (view : Observation := .account) : Prop :=
+  StateRel code m s cd.codeTail ∧ EnvRel cd s.executionEnv cd.codeTail ∧ PermRel allowed s.executionEnv ∧
+  AccountRel view cd allowed σ s.executionEnv.codeOwner m.world.storage m.world.transient s.accountMap ∧
   LogsRel s.executionEnv.codeOwner init m.world.logs s.substate
 
-def WorldSim (init : LogSeries) (code : List Opcode) (s : State) (g : Nat)
+def WorldSim (view : Observation) (cd : CallData) (allowed : Access → Prop)
+    (σ : AccountMap) (init : LogSeries) (code : List Opcode) (s : State) (g : Nat)
     (t : Sonatina.Step) : Prop :=
   (s.machineState.gasAvailable.toNat < g ∧
     Xstep (D_J s.executionEnv.code 0) s = .error .OutOfGass) ∨
   ∃ s' h δ, Xstep (D_J s.executionEnv.code 0) s = .ok (s', h) ∧
     δ ≤ g ∧ s'.machineState.gasAvailable.toNat + δ = s.machineState.gasAvailable.toNat ∧
     s'.executionEnv = s.executionEnv ∧
-    Others s.executionEnv.codeOwner s.accountMap s'.accountMap ∧
     match t with
-    | .next n => h = none ∧ 0 < δ ∧ StateRel code n s' ∧
-        StorageRel s.executionEnv.codeOwner n.world.storage s'.accountMap ∧
+    | .next n => h = none ∧ 0 < δ ∧ g ≤ 22100 * δ ∧ StateRel code n s' cd.codeTail ∧
+        AccountRel view cd allowed σ s.executionEnv.codeOwner n.world.storage n.world.transient s'.accountMap ∧
         LogsRel s.executionEnv.codeOwner init n.world.logs s'.substate
     | .halt o => h = some (output o) ∧
         match o with
-        | .returned _ st logs => StorageRel s.executionEnv.codeOwner st s'.accountMap ∧
+        | .returned _ st logs tr => AccountRel view cd allowed σ s.executionEnv.codeOwner st tr s'.accountMap ∧
             LogsRel s.executionEnv.codeOwner init logs s'.substate
         | .reverted _ => True
 

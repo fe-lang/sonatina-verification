@@ -1,4 +1,6 @@
-import SteleBridge.ElabABI
+import SteleBridge.BodySound
+import SteleBridge.Immutable
+import SteleBridge.Ingested
 import SteleBridge.Basic
 import SteleBridge.Encode
 
@@ -14,7 +16,7 @@ open EvmBridge Sonatina Sonatina.Sequent Frontend.Stele Frontend.Stele.Internal
 open SonatinaExamples.Stele (encodePair)
 open Builder (cmd)
 
-variable {cfg : Stele.Config} {layout : Layout} {c : Stele.ContractDecl} {src : ContractDecl}
+variable {cfg : Stele.Config} {layout : Layout} {c : Stele.ContractDecl} {src : ExtendedDecl}
 
 private theorem leaf_ok (loc : Stele.StorageLoc)
     (off : loc.offset.val = 0) (len : loc.size.val = 32) (bits : loc.bitOffset = none)
@@ -162,23 +164,75 @@ private theorem lookup_ok {layout : Layout} {c : Stele.ContractDecl} {ds : List 
       simp only [List.find?_cons,hn,eq]
       exact ty
 
-private theorem words_ok (h : admit src = .ok ()) :
-    ∀ v ∈ src.storage, v.ty = .uint256 := by
-  unfold admit at h
-  by_cases ok : src.storage.all (fun s => decide (s.ty = Frontend.Stele.Ty.uint256)) = true
-  · simpa [List.all_eq_true] using ok
-  · rw [if_neg ok] at h
-    contradiction
+theorem distinct_ok {xs : List String} (ok : Ingest.distinct xs = true) : xs.Nodup := by
+  induction xs with
+  | nil => exact .nil
+  | cons x xs ih =>
+    rw [Ingest.distinct] at ok
+    obtain ⟨h,r⟩ := Bool.and_eq_true_iff.mp ok
+    exact List.nodup_cons.mpr ⟨by simpa using h,ih r⟩
 
-private theorem matched {u : Site} {fr : Stele.Frame} {e : EVM.State} {s : State}
+private theorem immutable_ok {is : List Stele.ImmutableDecl} {ps : List Param}
+    (dups : (is.map Stele.ImmutableDecl.name).Nodup)
+    (ing : is.mapM (fun d => do return (⟨d.name, ← Ingest.scalar d.ty⟩ : Param)) = .ok ps) :
+    ∀ p ∈ ps, ∃ t, (is.find? (·.name == p.name)).map (·.ty) = some t ∧ Ingest.scalar t = .ok p.ty := by
+  induction is generalizing ps with
+  | nil => cases ing; simp
+  | cons i is ih =>
+    rw [List.mapM_cons] at ing
+    obtain ⟨q,first,rest⟩ := Ingest.bind_ok ing
+    obtain ⟨qs,tail,last⟩ := Ingest.bind_ok rest
+    obtain ⟨_,kind,eq⟩ := Ingest.bind_ok first
+    cases last; cases eq
+    obtain ⟨no,nd⟩ := List.nodup_cons.mp dups
+    intro p hp
+    rcases List.mem_cons.mp hp with rfl|mem
+    · exact ⟨_,by simp,kind⟩
+    obtain ⟨t,get,ok⟩ := ih nd tail p mem
+    refine ⟨t,?_,ok⟩
+    by_cases bad : i.name = p.name
+    · cases found : is.find? (·.name == p.name) with
+      | none => rw [found] at get; contradiction
+      | some d =>
+        have h := List.find?_some found
+        simp only [beq_iff_eq] at h
+        exact (no (List.mem_map.mpr ⟨d,List.mem_of_find?_eq_some found,h.trans bad.symm⟩)).elim
+    · simpa [bad] using get
+
+private theorem locateTemp (agree : layout.Agrees cfg c) (h : Ingest.Parsed layout c src)
+    (checked : Ingest.Admitted src) (v : Frontend.Stele.StorageDecl) (m : v ∈ src.transient) :
+    AtTransient cfg c v := by
+  obtain ⟨_,named⟩ := checked.temp v m
+  have eq : slot src.transient v.name = .ok v := by
+    unfold SteleBridge.named at named
+    unfold slot
+    split at named
+    · rename_i e
+      rw [e,of_decide_eq_true named]
+    · contradiction
+  obtain ⟨ne,ty,_,ok⟩ := lookup_ok (layout := {layout with storage := layout.transient})
+    (c := {c with storage := c.transient}) agree.2.2.2.2.2
+    (fun _ m => m) h.temporary (fun v m => (checked.temp v m).1) eq
+  exact ⟨ty,layout.transient,agree.2.2.2.2.1 ne,ok⟩
+
+noncomputable def site (agree : layout.Agrees cfg c) (ing : Ingest.extended layout c = .ok src)
+    (adm : admitExtended src = .ok ()) (x : Tx) (p : Bool) (mode : p = x.I.perm)
+    (ctor : Bool) : Site :=
+  let h := Ingest.parsed ing
+  let a := Ingest.admitted adm
+  let unique := distinct_ok h.unique
+  ⟨{bindings src with ctor},cfg,layout,c,src.storage,x,p,mode,agree,
+    fun eq => lookup_ok agree.2.2.2.1 (fun _ m => m) h.slots a.words eq,
+    unique,locateTemp agree h a,immutable_ok unique h.imms⟩
+
+private theorem matched {imms} {u : Site} {fr : Stele.Frame} {e : EVM.State} {s : State}
     {values conv} {result : Nat × Nat}
-    (h : Stele.steleExec u.cfg u.c ∅ u.x.σ u.x.σ₀ u.x.gas u.x.A u.x.I
+    (h : Stele.steleExec u.cfg u.c imms u.x.σ u.x.σ₀ u.x.gas u.x.A u.x.I
       (.returned fr e values) conv)
-    (mem : u.memory s.store e.accountMap)
+    (mem : u.memory s e.accountMap)
     (eq : Stele.returnDataEquiv ⟨(encodePair result).toArray⟩ values conv) :
-    Match u.x u.cfg u.c u.p (.inr (.inl result, s)) := by
-  cases u.p <;> refine ⟨fr,e,values,conv,h,?_,eq⟩ <;>
-    by_cases empty : u.c.storage.isEmpty <;> simpa [Site.memory,empty] using mem
+    Match u.x u.cfg u.c imms u.p (.inr (.inl result, s)) := by
+  cases u.p <;> exact ⟨fr,e,values,conv,h,mem,eq⟩
 
 private theorem done_eq {Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ}
     {p k d ty} {σ : State} {out : Result p}
@@ -193,17 +247,13 @@ private theorem done_eq {Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ}
     exact ⟨rfl, (Option.some.inj run).symm⟩
 
 private theorem finish {u : Site} {t : Stele.TransitionDecl} {locals writes ty k r out}
-    (dispatch : Stele.selectorDispatchMsg u.c u.x.I.calldata = some t)
-    (decoded : u.cfg.externalABI.decodeCalldata? (t.params.map Stele.Param.name)
-      (Stele.transitionSignature t).paramTypes u.x.I.calldata = some locals)
+    {imms : Stele.Store}
+    (call : Invoke u.x u.cfg u.c imms locals t)
     (types : Ingest.resultType Ingest.abi t.returnType = .ok ty)
-    (exec : Seq u t.body (u.fr locals) u.x.state r)
-    (post : Post (D := [Pair]) u locals writes ty .here
+    (exec : Seq u t.body (u.fr ⟨locals,imms⟩) u.x.state r)
+    (post : Post (D := [Pair]) u ⟨locals,imms⟩ writes ty .here
       (done (.envelope ty .here)) k r out) :
-    Match u.x u.cfg u.c u.p out := by
-  have call : ∀ {r}, Stele.ExecFuncBody u.cfg (u.fr locals) u.x.state t.body r →
-      Stele.steleExec u.cfg u.c ∅ u.x.σ u.x.σ₀ u.x.gas u.x.A u.x.I r (.abi t.returnType) :=
-    fun h => .intro dispatch rfl decoded rfl h
+    Match u.x u.cfg u.c imms u.p out := by
   cases post with
   | normal align _ _ _ el run =>
     obtain ⟨rfl,rfl⟩ := done_eq el run
@@ -220,25 +270,20 @@ private theorem finish {u : Site} {t : Stele.TransitionDecl} {locals writes ty k
 
 /-- A correct block on its validated Solidity layout supplies the complete
 transition obligation, including the void fallthrough and both stop kinds. -/
-theorem applyBody (agree : layout.Agrees cfg c) (ing : Ingest.contract c layout.storage layout.selectors = .ok src)
-    (adm : admit src = .ok ()) {t : Stele.TransitionDecl} {ft : TransitionDecl}
-    (i : Ingest.transition t ft.selector = .ok ft)
-    (correct : ∀ u : Site, u.layout = layout → u.c = c → u.slots = src.storage →
+theorem applyBody (agree : layout.Agrees cfg c) (ing : Ingest.extended layout c = .ok src)
+    (adm : admitExtended src = .ok ()) {imms : Stele.Store} (fit : Stele.immutablesFit c imms)
+    {t : Stele.TransitionDecl} {ft : TransitionDecl}
+    (i : Ingest.transitionIn (bindings src) t ft.selector = .ok ft)
+    (correct : ∀ u : Site, u.b = bindings src →
       Correct u (Internal.stmts u.slots ft.body) (Seq u t.body)) :
-    BodySound cfg c src t ft := by
-  intro x p st args mode store hit dec Γ s ρ sync names clean d el k out run
-  obtain ⟨_,_,_,slots,_⟩ := Ingest.contract_ok ing
-  let u : Site := ⟨cfg,layout,c,src.storage,x,p,mode,agree,fun h =>
-    lookup_ok agree.2.2.2 (fun _ m => m) slots (words_ok adm) h⟩
-  have env : Aligned u args x.state (initial x st (!c.storage.isEmpty) (!c.storage.isEmpty)) := by
-    refine ⟨clean,rfl,rfl,rfl,?_⟩
-    rw [Site.memory]
-    split
-    · rfl
-    · rename_i h
-      exact store (fun eq => h (List.isEmpty_iff.mpr eq))
-  obtain ⟨r,exec,post⟩ := correct u rfl rfl rfl env True.intro sync names ft.returnType .here
+    BodySound cfg c src.toContractDecl t ft imms := by
+  intro x p args mode call Γ s ρ sync names clean d el k out run
+  let u := site agree ing adm x p mode false
+  have env : Aligned u ⟨args,imms⟩ x.state (initial x imms) :=
+    ⟨clean,rfl,rfl,rfl,inputs_entry x imms,fun _ => fit,
+      immutableReads (b := u.b) fit u.declaration,rfl⟩
+  obtain ⟨r,exec,post⟩ := correct u rfl env True.intro sync names ft.returnType .here
     (done (.envelope ft.returnType .here)) el run
-  exact finish (u := u) hit dec (Ingest.transition_ok i).2.2.2.1 exec post
+  exact finish (u := u) call (Ingest.transition_ok i).2.2.2.1 exec post
 
 end SteleBridge.Elab

@@ -28,7 +28,7 @@ def mixedReturn : ReturnCode Pair where
     obtain ⟨_,pop,halt⟩ := rest.before
     change Nat at len x
     change ∃ g, g ≤ 27 ∧ Machine.EndsIn cd code _ ⟨pc,[len,x],w⟩ g
-      (.returned (if len = 0 then [] else beBytes 32 x) w.storage w.logs)
+      (.returned (if len = 0 then [] else beBytes 32 x) w.storage w.logs w.transient)
     by_cases e : len = 0
     · subst len
       exact ⟨15,by decide, (test.runJumpiZero (s := [x]) rfl cd w).ends
@@ -54,12 +54,12 @@ def shared (T : Table) : Runtime Lc State Unit where
 private theorem updated {cd : CallData} {s t : State} {w dst : World}
     (ref : refines t cd dst) (ch : change true s t w dst) :
     dst = {w with storage := t.store} := by
-  obtain ⟨m,a,l⟩ := ch.2.2.2.2.2 rfl
+  obtain ⟨m,a,l,tmem⟩ := ch.2.2.2.2.2.2 rfl
   rw [ref.2.1]
   cases dst
   cases w
   dsimp only at *
-  cases m; cases a; cases l
+  cases m; cases a; cases l; cases tmem
   rfl
 
 def widthPC : Fin 32 := ⟨1,by decide⟩
@@ -68,7 +68,7 @@ def widthPC : Fin 32 := ⟨1,by decide⟩
 The world relation below separately accounts for the new storage. -/
 def Stable (T : Table) : Prop :=
   ∀ x s y t, T.post () x s (.inr (y,t)) →
-    t.fields = s.fields ∧ s.reads = t.reads ∧ s.writes = t.writes ∧ s.logs = t.logs ∧ t.hash = s.hash
+    t.fields = s.fields ∧ s.reads = t.reads ∧ s.writes = t.writes ∧ s.logs = t.logs ∧ t.hash = s.hash ∧ t.aux = s.aux
 
 private def invoke (T : Table) (stable : Stable T) (n : Nat)
     (body : Calls.Routine (Calls.runtime closedRt T) (.call ()) n) :
@@ -78,9 +78,9 @@ private def invoke (T : Table) (stable : Stable T) (n : Nat)
     have ev := (Calls.runtime closedRt T).ev (⟨.call (),x⟩,s) ⟨⟩
     change (Calls.runtime closedRt T).machine (⟨.call (),x⟩,s) = .inr (y,t) at eq
     rw [eq] at ev
-    obtain ⟨fields,reads,writes,logs,hash⟩ := stable _ _ _ _ ev
-    refine ⟨{w with storage := t.store},⟨fields.trans ref.1,rfl,hash.trans ref.2.2⟩,
-      changeStore reads writes logs rfl rfl rfl,?_⟩
+    obtain ⟨fields,reads,writes,logs,hash,aux⟩ := stable _ _ _ _ ev
+    refine ⟨{w with storage := t.store},⟨fields.trans ref.1,rfl,hash.trans ref.2.2.1,by rw [aux]; exact ref.2.2.2⟩,
+      changeStore reads writes logs rfl rfl rfl rfl (congrArg Aux.enabled aux.symm),?_⟩
     · intro suffix hn code pc stop placed
       obtain ⟨dst,⟨valid,ch⟩,done⟩ := body.runClosed (data := []) placed hn eq ref True.intro
       rw [updated valid ch] at done

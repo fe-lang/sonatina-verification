@@ -8,6 +8,7 @@ set_option genInjectivity false
 namespace Sonatina.Typed
 
 inductive EvmReject where
+  | runtimeSize
   | stackLimit
   | jumpWidthOverflow
   | stackReach

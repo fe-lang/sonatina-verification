@@ -26,7 +26,7 @@ private def w := World.entry (fun _ => wordMod)
 private theorem resume (x : Nat) (path : Machine.Ends cd code ⟨90,[x],w⟩ g out) :
     g = 22121 ∧ out ≠ .reverted [] := by
   obtain ⟨e,rfl⟩ := path.det (Machine.run_sound 8 _ 22121
-    (.returned [] (Machine.store w.storage 0 x) []) (by exactRefl))
+    (.returned [] (if cd.present then Machine.store w.storage 0 x else w.storage) []) (by exactRefl))
   exact ⟨e,by intro h; cases h⟩
 
 private theorem publicReturn (x : Nat) (path : Machine.Ends cd code ⟨104,[x],w⟩ g out) :

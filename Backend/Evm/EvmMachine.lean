@@ -10,7 +10,7 @@ The cost model uses cold upper bounds for storage, and charges memory expansion
 on every nonempty range, including terminal reads. The hash function is supplied
 by the environment.
 
-The minimum fork is Shanghai (PUSH0). See Wood, *Ethereum Yellow Paper*,
+PUSH0 requires Shanghai. TLOAD and TSTORE require Cancun. See Wood, *Ethereum Yellow Paper*,
 Shanghai edition efc5f9a (2025-02-04), §9 and Appendices G–H, and Buterin and
 Swende, EIP-2929 (2020). The refinement target is Cancun EVMLean pinned in
 CITATIONS.md. This machine does not model transaction gas exhaustion or refunds.
@@ -34,8 +34,12 @@ structure World where
   activeWords : Nat
   storage : Storage
   logs : List Log
+  transient : Storage := fun _ => 0
 
-def World.entry (st : Storage) : World := ⟨fun _ => 0, 0, st, []⟩
+def World.basic (memory : Memory) (activeWords : Nat) (storage : Storage) (logs : List Log) : World :=
+  { memory, activeWords, storage, logs }
+
+def World.entry (st : Storage) : World := .basic (fun _ => 0) 0 st []
 
 structure Machine where
   pc : Nat
@@ -43,7 +47,7 @@ structure Machine where
   world : World
 
 inductive Outcome where
-  | returned (data : Bytes) (storage : Storage) (logs : List Log)
+  | returned (data : Bytes) (storage : Storage) (logs : List Log) (transient : Storage := fun _ => 0)
   | reverted (data : Bytes)
 
 inductive Step where
@@ -53,6 +57,9 @@ inductive Step where
 inductive Access where
   | sload (key : Nat)
   | sstore (key : Nat)
+  | tload (key : Nat)
+  | tstore (key : Nat)
+  | selfbalance
   | log
   deriving DecidableEq
 
@@ -67,6 +74,11 @@ def exchange : List Nat → Nat → Option (List Nat)
 
 def memReadBytes (m : Memory) (off len : Nat) : Bytes :=
   (List.range' off len).map m
+
+/-- Read from the executing image, zero-padding past its data tail. -/
+def codeSlice (cd : CallData) (code : List Opcode) (src len : Nat) : Bytes :=
+  let image := encode (resolveCode cd code) ++ cd.codeTail
+  memReadBytes (fun i => nthD image i 0) src len
 
 def memWriteBytes (m : Memory) (off : Nat) (data : Bytes) : Memory :=
   fun i => if off ≤ i then
@@ -174,6 +186,15 @@ def expansion (aw off len : Nat) : Nat :=
 def Opcode.gasBound (aw : Nat) (s : List Nat) : Opcode → Nat
   | .stop => 0
   | .plain op => op.gas
+  | .exp => match s with
+    | _ :: b :: _ => Scalar.expGas b
+    | [_] | [] => 0
+  | .codesize => 2
+  | .selfbalance => 5
+  | .codecopy => match s with
+    | d :: _ :: n :: _ => 3 + 3 * ((n + 31) / 32) + expansion aw d n
+    | [_,_] | [_] | [] => 0
+  | .tload | .tstore => 100
   | .mload => match s with
     | a :: _ => 3 + expansion aw a 32
     | [] => 0
@@ -195,7 +216,7 @@ def Opcode.gasBound (aw : Nat) (s : List Nat) : Opcode → Nat
   | .jumpi => 10
   | .jumpdest => 1
   | .push0 => 2
-  | .push _ _ => 3
+  | .pushSymbol _ | .push _ _ => 3
   | .dup _ => 3
   | .swap _ => 3
 
@@ -251,8 +272,24 @@ theorem store_other (st : Nat → Nat) {k j : Nat} (ne : j ≠ wrap256 k) (v : N
   if_neg ne
 
 def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option Step
-  | .stop => some (.halt (.returned [] m.world.storage m.world.logs))
+  | .stop => some (.halt (.returned [] m.world.storage m.world.logs m.world.transient))
   | .plain op => (op.eval cd m.stack).map m.advance
+  | .exp => match m.stack with
+    | a :: b :: t => some (m.advance ((Scalar.exp (Scalar.ofNat a) (Scalar.ofNat b)).val :: t))
+    | [_] | [] => none
+  | .codesize => some (m.advance (wrap256 ((encode code).length + cd.codeTail.length) :: m.stack))
+  | .selfbalance => some (m.advance (wrap256 cd.selfbalance :: m.stack))
+  | .codecopy => match m.stack with
+    | d :: src :: n :: t => some (.next ⟨m.pc+1, t,
+        { m.world.expand d n with memory := memWriteBytes m.world.memory d (codeSlice cd code src n) }⟩)
+    | [_,_] | [_] | [] => none
+  | .tload => match m.stack with
+    | k :: t => some (m.advance (wrap256 (m.world.transient (wrap256 k)) :: t))
+    | [] => none
+  | .tstore => match m.stack with
+    | k :: v :: t => some (.next ⟨m.pc+1, t,
+        { m.world with transient := if cd.present then store m.world.transient k v else m.world.transient }⟩)
+    | [_] | [] => none
   | .mload => match m.stack with
     | a :: t => some (.next ⟨m.pc+1, memReadWord m.world.memory a :: t, m.world.expand a 32⟩)
     | [] => none
@@ -277,7 +314,7 @@ def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option 
     | [] => none
   | .sstore => match m.stack with
     | k :: v :: t => some (.next ⟨m.pc+1, t,
-        { m.world with storage := store m.world.storage k v }⟩)
+        { m.world with storage := if cd.present then store m.world.storage k v else m.world.storage }⟩)
     | [_] | [] => none
   | .jump =>
       match m.stack with
@@ -290,12 +327,13 @@ def exec (cd : CallData) (code : List Opcode) (m : Machine) : Opcode → Option 
       | [] => none
   | .jumpdest => some (m.advance m.stack)
   | .push0 => some (m.advance (0 :: m.stack))
+  | .pushSymbol name => some (m.advance (wrap256 (cd.imm name) :: m.stack))
   | .push w v => some (m.advance (v % 256 ^ (w.val + 1) :: m.stack))
   | .dup n => (nth? m.stack n.val).map fun v => m.advance (v :: m.stack)
   | .swap n => (exchange m.stack n.val).map m.advance
 
   | .ret => match m.stack with
-    | a :: n :: _ => some (.halt (.returned (memReadBytes m.world.memory a n) m.world.storage m.world.logs))
+    | a :: n :: _ => some (.halt (.returned (memReadBytes m.world.memory a n) m.world.storage m.world.logs m.world.transient))
     | [_] | [] => none
   | .revert => match m.stack with
     | a :: n :: _ => some (.halt (.reverted (memReadBytes m.world.memory a n)))
@@ -389,6 +427,9 @@ set_option backward.match.sparseCases false in
 def storageKey (o : Opcode) (s : List Nat) : Option Access :=
   match o with
   | .sload => s.head?.map (fun k => .sload (wrap256 k))
+  | .tload => s.head?.map (fun k => .tload (wrap256 k))
+  | .tstore => s.head?.map (fun k => .tstore (wrap256 k))
+  | .selfbalance => some .selfbalance
   | .sstore => s.head?.map (fun k => .sstore (wrap256 k))
   | .log _ => some .log
   | _ => none
@@ -610,7 +651,7 @@ private theorem exec_halt {cd : CallData} {code : List Opcode} {m : Machine} {o 
   | jumpi =>
     obtain ⟨_, _, _, _, hx⟩ := jumpi_eq_some h
     rcases hx with ⟨_, hx⟩ | ⟨_, _, _, hx⟩ <;> cases hx
-  | jumpdest | push0 | push => cases h
+  | jumpdest | push0 | push | pushSymbol | codesize | selfbalance => cases h
   | plain op => rw [exec] at h; cases e : op.eval cd m.stack <;> rw [e] at h <;> cases h
   | swap n => rw [exec] at h; cases e : exchange m.stack n.val <;> rw [e] at h <;> cases h
   | dup n => rw [exec] at h; cases e : nth? m.stack n.val <;> rw [e] at h <;> cases h
@@ -620,11 +661,11 @@ private theorem exec_halt {cd : CallData} {code : List Opcode} {m : Machine} {o 
     · split at h <;> cases h
     · cases h
     · cases h
-  | sload | sstore | mload | mstore | keccak256 => rw [exec] at h; split at h <;> cases h
+  | sload | sstore | mload | mstore | keccak256 | codecopy | tload | tstore | exp => rw [exec] at h; split at h <;> cases h
 
 theorem exec_returned {cd : CallData} {code : List Opcode} {m : Machine} {o : Opcode}
-    {data : Bytes} {σ : Storage} {logs : List Log}
-    (h : m.exec cd code o = some (.halt (.returned data σ logs))) :
+    {data : Bytes} {σ : Storage} {logs : List Log} {tr : Storage}
+    (h : m.exec cd code o = some (.halt (.returned data σ logs tr))) :
     o = .stop ∨ o = .ret := exec_halt h
 
 theorem exec_reverted {cd : CallData} {code : List Opcode} {m : Machine} {o : Opcode}
@@ -639,7 +680,9 @@ variable {cd : CallData} {code : List Opcode} {m n : Machine} {P : Access → Pr
 private theorem step_frame (hs : m.step cd code = some (.next n))
     (ok : ∀ a, m.access code = some a → P a) :
     (∀ k, (¬ P (.sstore k) ∨ ¬ P (.sstore (wrap256 k))) → n.world.storage k = m.world.storage k) ∧
-    (¬ P .log → n.world.logs = m.world.logs) := by
+    (¬ P .log → n.world.logs = m.world.logs) ∧
+    (∀ k, ¬ P (.tstore k) → n.world.transient k = m.world.transient k) ∧
+    ((∀ k, ¬ P (.tstore k)) → n.world.transient = m.world.transient) := by
   obtain ⟨op, _, atPC, he, hb⟩ := step_eq_some hs
   obtain ⟨rfl,_⟩ := bounded_next hb
   unfold access at ok
@@ -650,33 +693,46 @@ private theorem step_frame (hs : m.step cd code = some (.next n))
   | jump =>
     obtain ⟨_,_,_,_,_,e⟩ := jump_eq_some he
     cases e
-    exact ⟨fun _ _ => rfl,fun _ => rfl⟩
+    exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
   | jumpi =>
     obtain ⟨_,_,_,_,e⟩ := jumpi_eq_some he
-    rcases e with ⟨_,e⟩ | ⟨_,_,_,e⟩ <;> cases e <;> exact ⟨fun _ _ => rfl,fun _ => rfl⟩
-  | jumpdest | push0 | push => cases he; exact ⟨fun _ _ => rfl,fun _ => rfl⟩
+    rcases e with ⟨_,e⟩ | ⟨_,_,_,e⟩ <;> cases e <;> exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+  | jumpdest | push0 | push | pushSymbol | codesize | selfbalance => cases he; exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
   | plain op =>
     rw [exec] at he
     cases e : op.eval cd m.stack <;> rw [e] at he <;> cases he
-    exact ⟨fun _ _ => rfl,fun _ => rfl⟩
+    exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
   | swap i =>
     rw [exec] at he
     cases e : exchange m.stack i.val <;> rw [e] at he <;> cases he
-    exact ⟨fun _ _ => rfl,fun _ => rfl⟩
+    exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
   | dup i =>
     rw [exec] at he
     cases e : nth? m.stack i.val <;> rw [e] at he <;> cases he
-    exact ⟨fun _ _ => rfl,fun _ => rfl⟩
-  | sload | mload | mstore | keccak256 =>
+    exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+  | sload | mload | mstore | keccak256 | codecopy | tload | exp =>
     rw [exec] at he
     split at he <;> cases he
-    exact ⟨fun _ _ => rfl,fun _ => rfl⟩
+    exact ⟨fun _ _ => rfl,fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+  | tstore =>
+    rw [exec] at he
+    split at he <;> cases he
+    rename_i key v t eq _
+    rw [eq] at ok
+    cases cd.present
+    · exact ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+    refine ⟨fun _ _ => rfl, fun _ => rfl, fun k denied => store_other _ ?_ _, fun none => False.elim (none _ (ok _ rfl))⟩
+    intro hk
+    rw [hk] at denied
+    exact denied (ok _ rfl)
   | sstore =>
     rw [exec] at he
     split at he <;> cases he
     rename_i key v t eq _
     rw [eq] at ok
-    refine ⟨fun k denied => store_other _ ?_ _, fun _ => rfl⟩
+    cases cd.present
+    · exact ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+    refine ⟨fun k denied => store_other _ ?_ _, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
     intro hk
     rw [hk, wrap256_idempotent] at denied
     exact denied.elim (fun d => d (ok _ rfl)) (fun d => d (ok _ rfl))
@@ -684,9 +740,22 @@ private theorem step_frame (hs : m.step cd code = some (.next n))
     rw [exec] at he
     split at he
     · split at he <;> cases he
-      exact ⟨fun _ _ => rfl, fun denied => False.elim (denied (ok _ rfl))⟩
+      exact ⟨fun _ _ => rfl, fun denied => False.elim (denied (ok _ rfl)), fun _ _ => rfl, fun _ => rfl⟩
     · cases he
     · cases he
+
+
+theorem step_transient (hs : m.step cd code = some (.next n))
+    (ok : ∀ a, m.access code = some a → P a) (k : Nat) (denied : ¬ P (.tstore k)) :
+    n.world.transient k = m.world.transient k :=
+  (step_frame hs ok).2.2.1 k denied
+
+theorem ReachesIn.transientFrame (run : ReachesIn cd code P m g n)
+    (k : Nat) (denied : ¬ P (.tstore k)) :
+    n.world.transient k = m.world.transient k := by
+  induction run with
+  | refl => rfl
+  | step hs ok _ ih => exact ih.trans (step_transient hs ok k denied)
 
 /-- Arbitrary prefixes preserve every protected key verbatim, including raw
 backing values above the modulus, and preserve all logs if logging is denied. -/
@@ -696,7 +765,7 @@ private theorem ReachesIn.protectedSlots (run : ReachesIn cd code P m g n) :
   induction run with
   | refl => exact ⟨fun _ _ => rfl, fun _ => rfl⟩
   | step hs ok _ ih =>
-    obtain ⟨slots,logs⟩ := step_frame hs ok
+    obtain ⟨slots,logs,_⟩ := step_frame hs ok
     exact ⟨fun k h => (ih.1 k h).trans (slots k h), fun h => (ih.2 h).trans (logs h)⟩
 
 theorem ReachesIn.frame (run : ReachesIn cd code P m g n) :
@@ -710,10 +779,10 @@ theorem ReachesIn.rawFrame (run : ReachesIn cd code P m g n) :
     (¬ P .log → n.world.logs = m.world.logs) :=
   ⟨fun k h => run.protectedSlots.1 k (.inl h), run.protectedSlots.2⟩
 
-private theorem EndsIn.returnPrefix {data : Bytes} {st : Storage} {logs : List Log}
-    (run : EndsIn cd code P m g (.returned data st logs)) :
-    ∃ last gas, ReachesIn cd code P m gas last ∧ st = last.world.storage ∧ logs = last.world.logs := by
-  generalize eq : Outcome.returned data st logs = out at run
+private theorem EndsIn.returnPrefix {data : Bytes} {st : Storage} {logs : List Log} {tr : Storage}
+    (run : EndsIn cd code P m g (.returned data st logs tr)) :
+    ∃ last gas, ReachesIn cd code P m gas last ∧ st = last.world.storage ∧ logs = last.world.logs ∧ tr = last.world.transient := by
+  generalize eq : Outcome.returned data st logs tr = out at run
   induction run with
   | step hs allowed _ ih =>
     obtain ⟨last, _, path, ok⟩ := ih eq
@@ -727,18 +796,33 @@ private theorem EndsIn.returnPrefix {data : Bytes} {st : Storage} {logs : List L
     | halt =>
       cases hb
       rcases exec_returned he with rfl | rfl
-      · cases he; exact ⟨rfl,rfl⟩
+      · cases he; exact ⟨rfl,rfl,rfl⟩
       · rw [exec] at he
         split at he <;> cases he
-        exact ⟨rfl,rfl⟩
+        exact ⟨rfl,rfl,rfl⟩
 
 /-- Both successful terminals expose the storage and logs of their incoming prefix. -/
-theorem EndsIn.frame {data : Bytes} {st : Storage} {logs : List Log}
-    (run : EndsIn cd code P m g (.returned data st logs)) :
+theorem EndsIn.frame {data : Bytes} {st : Storage} {logs : List Log} {tr : Storage}
+    (run : EndsIn cd code P m g (.returned data st logs tr)) :
     (∀ k, ¬ P (.sstore k) → st k = m.world.storage k) ∧
     (¬ P .log → logs = m.world.logs) := by
-  obtain ⟨_, _, path, rfl, rfl⟩ := run.returnPrefix
+  obtain ⟨_, _, path, rfl, rfl, rfl⟩ := run.returnPrefix
   exact path.rawFrame
+
+theorem EndsIn.transientFrame {data : Bytes} {st tr : Storage} {logs : List Log}
+    (run : EndsIn cd code P m g (.returned data st logs tr)) (k : Nat) (denied : ¬ P (.tstore k)) :
+    tr k = m.world.transient k := by
+  obtain ⟨_, _, path, _, _, rfl⟩ := run.returnPrefix
+  exact path.transientFrame k denied
+
+theorem EndsIn.noTransient {data : Bytes} {st tr : Storage} {logs : List Log}
+    (run : EndsIn cd code P m g (.returned data st logs tr)) (denied : ∀ k, ¬ P (.tstore k)) :
+    tr = m.world.transient := by
+  obtain ⟨last,gas,path,rfl,rfl,rfl⟩ := run.returnPrefix
+  clear run
+  induction path with
+  | refl => rfl
+  | step hs ok _ ih => exact ih.trans ((step_frame hs ok).2.2.2 denied)
 
 end Frame
 
@@ -765,23 +849,6 @@ private theorem wrap256_lt (n : Nat) : wrap256 n < wordMod :=
 
 private theorem pow_256_le_wordMod : ∀ w : Fin 32, 256 ^ (w.val + 1) ≤ wordMod := by
   decide +kernel
-
-private theorem div_le (x d : Nat) : x / d ≤ x := by
-  change Nat.div x d ≤ x
-  unfold Nat.div
-  split
-  · rename_i hd
-    have bound (fuel n : Nat) (h : n < fuel) : Nat.div.go d hd fuel n h ≤ n := by
-      induction fuel generalizing n with
-      | zero => exact (Nat.not_lt_zero _ h).elim
-      | succ fuel ih =>
-        rw [Nat.div.go]
-        split
-        · rename_i le
-          exact Nat.succ_le_of_lt (Nat.lt_of_le_of_lt (ih _ _) (Nat.div_rec_lemma ⟨hd, le⟩))
-        · exact Nat.zero_le _
-    exact bound _ _ _
-  · exact Nat.zero_le _
 
 private theorem nth?_mem : ∀ {xs : List Nat} {n v : Nat}, nth? xs n = some v → v ∈ xs
   | [], _, _, h => by cases h
@@ -824,13 +891,30 @@ private theorem le_maxNat (a b : Nat) : a ≤ maxNat a b := by
 private theorem plain_words {cd : CallData} {op : PlainOp} {s t : List Nat}
     (hs : StackRanged s) (eval : op.eval cd s = some t) : StackRanged t := by
   cases op with
-  | caller | callvalue | calldatasize =>
+  | caller | callvalue | calldatasize | address | origin | gasprice | coinbase
+  | timestamp | number | prevrandao | gaslimit | chainid | basefee =>
     cases eval
     exact StackRanged.cons (wrap256_lt _) hs
   | pop =>
     cases s with
     | nil => cases eval
     | cons => cases eval; exact hs.tail
+  | not =>
+    cases s with
+    | nil => cases eval
+    | cons a s =>
+      cases eval
+      exact StackRanged.cons (Scalar.lnot (Scalar.ofNat a)).isLt hs.tail
+  | sdiv | smod | signextend | slt | sgt | and | or | xor | byteAt | shl | shr | sar =>
+    cases s with
+    | nil => cases eval
+    | cons a s =>
+      cases s with
+      | nil => cases eval
+      | cons b s =>
+        cases eval
+        dsimp only [PlainOp.eval, PlainOp.table, PlainOp.binaryWord]
+        exact StackRanged.cons (Fin.isLt _) hs.tail.tail
   | iszero | calldataload =>
     cases s with
     | nil => cases eval
@@ -852,7 +936,7 @@ private theorem plain_words {cd : CallData} {op : PlainOp} {s t : List Nat}
         refine StackRanged.cons ?_ hs.tail.tail
         first
         | exact wrap256_lt _
-        | exact Nat.lt_of_le_of_lt (div_le _ _) (wrap256_lt _)
+        | exact Nat.lt_of_le_of_lt (Scalar.div_le _ _) (wrap256_lt _)
         | change (if wrap256 b = 0 then 0 else wrap256 a % wrap256 b) < wordMod
           split
           · exact zero_lt_wordMod
@@ -886,6 +970,39 @@ private theorem cleanWrite {w : World} (h : WorldClean w) (a v : Nat) :
     rw [length_beBytes]
     exact Nat.le_trans (coverWord a) (Nat.le_trans (Nat.mul_le_mul_left 32 hw) hi)))]
   exact cleanExpand h a 32 i hi
+
+theorem codeSlice_length (cd : CallData) (code : List Opcode) (src n : Nat) :
+    (codeSlice cd code src n).length = n := by
+  induction n generalizing src with
+  | zero => rfl
+  | succ n ih => exact congrArg Nat.succ (ih (src+1))
+
+private theorem cleanCopy {w : World} (h : WorldClean w) (cd : CallData)
+    (code : List Opcode) (a src n : Nat) :
+    WorldClean {w.expand a n with memory := memWriteBytes w.memory a (codeSlice cd code src n)} := by
+  intro i hi
+  change memWriteBytes w.memory a (codeSlice cd code src n) i = _
+  cases n with
+  | zero =>
+    rw [memWriteBytes]
+    split <;> exact cleanExpand h a 0 i hi
+  | succ n =>
+    have hw : memWords a (n+1) ≤ maxNat w.activeWords (memWords a (n+1)) := by
+      unfold maxNat
+      split
+      · exact Nat.le_refl _
+      · exact Nat.le_of_lt (Nat.lt_of_not_ge (by assumption))
+    let z := a + (n+1) + 31
+    have hz : z < 32 * (z / 32) + 32 := by
+      exact Nat.lt_of_le_of_lt (Nat.le_of_eq (divMod z 32 (by decide)))
+        (Nat.add_lt_add_left (Nat.mod_lt _ (by decide : 0 < 32)) _)
+    have cover : a + (n+1) ≤ 32 * memWords a (n+1) :=
+      Nat.le_of_lt_succ (Nat.lt_of_add_lt_add_right
+        (show z < (32 * (z / 32) + 1) + 31 from hz))
+    rw [memWriteBytes_outside _ _ _ (.inr (by
+      rw [codeSlice_length]
+      exact Nat.le_trans cover (Nat.le_trans (Nat.mul_le_mul_left 32 hw) hi)))]
+    exact cleanExpand h a (n+1) i hi
 
 private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o : Opcode}
     (hs : StackRanged m.stack) (hx : m.exec cd code o = some (.next m')) :
@@ -925,7 +1042,29 @@ private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o
       exact ⟨fun h => cleanExpand h a n, StackRanged.drop _ hs.tail.tail, fun _ h => h⟩
     · cases hx
     · cases hx
-  | sload =>
+  | codesize | selfbalance =>
+    cases hx
+    exact ⟨id, StackRanged.cons (wrap256_lt _) hs, fun _ h => h⟩
+  | exp =>
+    rw [exec] at hx
+    split at hx <;> cases hx
+    rename_i a b t eq
+    rw [eq] at hs
+    exact ⟨id, StackRanged.cons (Scalar.exp (Scalar.ofNat a) (Scalar.ofNat b)).isLt hs.tail.tail,
+      fun _ h => h⟩
+  | tstore =>
+    rw [exec] at hx
+    split at hx <;> cases hx
+    rename_i a b t eq
+    rw [eq] at hs
+    exact ⟨id, hs.tail.tail, fun _ h => h⟩
+  | codecopy =>
+    rw [exec] at hx
+    split at hx <;> cases hx
+    rename_i a src n t eq
+    rw [eq] at hs
+    exact ⟨fun h => cleanCopy h cd code a src n, hs.tail.tail.tail, fun _ h => h⟩
+  | tload | sload =>
     rw [exec] at hx
     split at hx <;> cases hx
     rename_i a t eq
@@ -938,7 +1077,9 @@ private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o
     rw [eq] at hs
     refine ⟨id, hs.tail.tail, ?_⟩
     intro j hjlt
-    change store m.world.storage k v j < wordMod
+    change (if cd.present then store m.world.storage k v else m.world.storage) j < wordMod
+    split
+    case isFalse => exact hjlt
     by_cases hj : j = wrap256 k
     · rw [hj, store_same]; exact wrap256_lt _
     · rw [store_other _ hj]; exact hjlt
@@ -954,6 +1095,7 @@ private theorem exec_wf {cd : CallData} {code : List Opcode} {m m' : Machine} {o
       exact ⟨id, hs.tail.tail, fun _ h => h⟩
   | jumpdest => cases hx; exact ⟨id, hs, fun _ h => h⟩
   | push0 => cases hx; exact ⟨id, StackRanged.cons zero_lt_wordMod hs, fun _ h => h⟩
+  | pushSymbol => cases hx; exact ⟨id, StackRanged.cons (wrap256_lt _) hs, fun _ h => h⟩
   | push w v =>
     cases hx
     have hpv : v % 256 ^ (w.val + 1) < wordMod :=
@@ -1011,13 +1153,13 @@ theorem entry_range {cd : CallData} {code : List Opcode} {st : Storage} {m : Mac
 /-- A normal halt exposes a slice of the actual terminal memory, plus the
 terminal storage and log. This includes STOP's empty slice. -/
 theorem Ranged.ends {cd : CallData} {code : List Opcode} {m : Machine} {g : Nat}
-    {data : Bytes} {st : Storage} {logs : List Log} (wf : Ranged m)
-    (run : Ends cd code m g (.returned data st logs)) :
+    {data : Bytes} {st : Storage} {logs : List Log} {tr : Storage} (wf : Ranged m)
+    (run : Ends cd code m g (.returned data st logs tr)) :
     ∃ last gas a len, Reaches cd code m gas last ∧ last.Ranged ∧
-      last.step cd code = some (.halt (.returned data st logs)) ∧
+      last.step cd code = some (.halt (.returned data st logs tr)) ∧
       data = memReadBytes last.world.memory a len ∧
-      st = last.world.storage ∧ logs = last.world.logs := by
-  generalize eq : Outcome.returned data st logs = out at run
+      st = last.world.storage ∧ logs = last.world.logs ∧ tr = last.world.transient := by
+  generalize eq : Outcome.returned data st logs tr = out at run
   induction run with
   | @step m m' _ _ hs _ ih =>
     obtain ⟨last, gas, a, len, path, ok⟩ := ih (wf.step hs) eq
@@ -1032,16 +1174,16 @@ theorem Ranged.ends {cd : CallData} {code : List Opcode} {m : Machine} {g : Nat}
       cases hb
       rcases exec_returned he with rfl | rfl
       · cases he
-        exact ⟨0,0,.refl _,wf,hs,rfl,rfl,rfl⟩
+        exact ⟨0,0,.refl _,wf,hs,rfl,rfl,rfl,rfl⟩
       · rw [exec] at he
         split at he <;> cases he
         rename_i a n _ _
-        exact ⟨a,n,.refl _,wf,hs,rfl,rfl,rfl⟩
+        exact ⟨a,n,.refl _,wf,hs,rfl,rfl,rfl,rfl⟩
 
 /-- Word range at arbitrary offsets, also for partial words padded on the right. -/
 theorem entry_words {cd : CallData} {code : List Opcode} {st st' : Storage} {g : Nat}
-    {data : Bytes} {logs : List Log}
-    (run : Ends cd code ⟨0, [], World.entry st⟩ g (.returned data st' logs)) :
+    {data : Bytes} {logs : List Log} {tr : Storage}
+    (run : Ends cd code ⟨0, [], World.entry st⟩ g (.returned data st' logs tr)) :
     ∀ off, readBE 32 (data.drop off) < wordMod := by
   obtain ⟨_,_,_,_,_,_,_,rfl,_⟩ := (Ranged.entry st).ends run
   exact fun _ => readBE_lt 32 _
@@ -1071,6 +1213,79 @@ theorem Ends.det {cd : CallData} {code : List Opcode} {m : Machine} {g₁ g₂ :
       rw [hs] at hs'; cases hs'
       obtain ⟨hg,hr⟩ := ih htail
       exact ⟨congrArg _ hg,hr⟩
+
+/-! ### Fixed-width symbolic PUSH32 resolution
+
+Every symbolic step has exactly the same concrete step after patching. This
+also accounts for CODECOPY of the resolved executing image. -/
+
+theorem exec_resolve (cd : CallData) (code : List Opcode) (m : Machine) (o : Opcode) :
+    m.exec { cd with imm := fun _ => 0 } (resolveCode cd code) (o.resolve cd) = m.exec cd code o := by
+  cases o with
+  | plain op => cases op <;> rfl
+  | codesize => rw [Opcode.resolve,exec,exec,length_resolveCode] <;> first | rfl | exact fun _ h => nomatch h
+  | pushSymbol name =>
+    have ok : wrap256 (cd.imm name) % 256 ^ 32 = wrap256 (cd.imm name) := by
+      rw [show 256 ^ 32 = wordMod by decide]
+      exact wrap256_idempotent _
+    change some (m.advance (_ :: m.stack)) = some (m.advance (_ :: m.stack))
+    rw [ok]
+  | codecopy =>
+    have same (src n : Nat) :
+        codeSlice {cd with imm := fun _ => 0} (resolveCode cd code) src n = codeSlice cd code src n := by
+      rw [codeSlice,codeSlice,resolveCode_idem]
+    rw [Opcode.resolve,exec,exec]
+    case x_1 => exact fun _ h => nomatch h
+    split <;> first | rfl | rw [same]
+  | jump | jumpi =>
+    rw [Opcode.resolve,exec,exec]
+    case x_1 => exact fun _ h => nomatch h
+    split <;> first | rfl | unfold jumpTo; rw [jumpTarget_resolveCode]
+  | _ => rfl
+
+theorem step_resolve (cd : CallData) (code : List Opcode) (m : Machine) :
+    m.step {cd with imm := fun _ => 0} (resolveCode cd code) = m.step cd code := by
+  rw [step,step,nth?_resolveCode]
+  cases nth? code m.pc with
+  | none => rfl
+  | some o =>
+    split
+    · exact congrArg (·.bind bounded) (exec_resolve cd code m o)
+    · rfl
+
+theorem access_resolve (cd : CallData) (code : List Opcode) (m : Machine) :
+    m.access (resolveCode cd code) = m.access code := by
+  rw [access,access,nth?_resolveCode]
+  cases nth? code m.pc with
+  | none => rfl
+  | some o => cases o <;> rfl
+
+theorem gasBound_resolve (cd : CallData) (code : List Opcode) (m : Machine) :
+    m.gasBound (resolveCode cd code) = m.gasBound code := by
+  rw [gasBound,gasBound,nth?_resolveCode]
+  cases nth? code m.pc with
+  | none => rfl
+  | some o => cases o <;> rfl
+
+theorem ReachesIn.resolve {cd : CallData} {code : List Opcode} {m n : Machine}
+    {P : Access → Prop} {g : Nat} (run : ReachesIn cd code P m g n) :
+    ReachesIn {cd with imm := fun _ => 0} (resolveCode cd code) P m g n := by
+  induction run with
+  | refl => exact .refl _
+  | @step m _ _ _ hs ok _ ih =>
+    rw [← gasBound_resolve cd code m]
+    exact .step ((step_resolve cd code m).trans hs) (by rw [access_resolve]; exact ok) ih
+
+theorem EndsIn.resolve {cd : CallData} {code : List Opcode} {m : Machine}
+    {P : Access → Prop} {g : Nat} {out : Outcome} (run : EndsIn cd code P m g out) :
+    EndsIn {cd with imm := fun _ => 0} (resolveCode cd code) P m g out := by
+  induction run with
+  | @halt m _ hs ok =>
+    rw [← gasBound_resolve cd code m]
+    exact .halt ((step_resolve cd code m).trans hs) (by rw [access_resolve]; exact ok)
+  | @step m _ _ _ hs ok _ ih =>
+    rw [← gasBound_resolve cd code m]
+    exact .step ((step_resolve cd code m).trans hs) (by rw [access_resolve]; exact ok) ih
 
 end Machine
 

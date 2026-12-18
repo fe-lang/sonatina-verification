@@ -184,9 +184,9 @@ def answer (cd : CallData) : Nat :=
 
 /-- For arbitrary calldata the first word counts down to zero. With no
 sent cells the machine may neither read nor write storage, nor emit logs. -/
-theorem loopRuns (a : Typed.Driver.Artifact (target loop)) (cd : CallData) (w : World) :
+theorem loopRuns (a : Typed.Driver.Artifact (target loop)) (cd : CallData) (w : World) (present : cd.present = true) :
     ∃ g st, Machine.EndsIn cd a.code (fun _ => False) ⟨0,[],w⟩ g
-      (.returned (beBytes 32 (answer cd)) st w.logs) ∧ ∀ i, st i = w.storage i := by
+      (.returned (beBytes 32 (answer cd)) st w.logs w.transient) ∧ ∀ i, st i = w.storage i := by
   unfold answer
   rw [← evalSum]
   obtain ⟨p,asm,_⟩ := certified a
@@ -198,26 +198,26 @@ theorem loopRuns (a : Typed.Driver.Artifact (target loop)) (cd : CallData) (w : 
   | inr z =>
     obtain ⟨⟨hz⟩,_⟩ := post
     obtain ⟨g,dst,_,ends,_,_⟩ := p.sound asm cd (w := w) proof run
-      (by intro _ _ h; cases h)
+      ⟨(by intro _ _ h; cases h),present⟩
     have none : ∀ a, rt.Allowed (fun _ => none) a → False := by
       intro a h
       cases a with
-      | log => exact h
+      | tload | tstore | selfbalance | log => exact h
       | sload => exact h.1
       | sstore => exact h rfl
     have safe := ends.mono (larger := fun _ => False) none
-    rw [safe.frame.2 (fun h => h), hz] at safe
+    rw [safe.frame.2 (fun h => h), safe.noTransient (fun _ h => h), hz] at safe
     exact ⟨g,dst.storage,safe,fun i => safe.frame.1 i (fun h => h)⟩
 
 /-- The only successful access is a write to the owned cell. The precise
 caller frame is rejoined, including slots omitted from the local heap. -/
-theorem storeRuns (a : Typed.Driver.Artifact (target store)) (cd : CallData) (w : World)
+theorem storeRuns (a : Typed.Driver.Artifact (target store)) (cd : CallData) (w : World) (present : cd.present = true)
     {sent frame whole : Mem} {old : Nat} (own : Heap.PointsTo 0 old sent)
     (σ : PRSA.Sep sent frame whole) (ref : WordStorage.Refines whole w.storage) :
     let v := sumWords cd 18 0
     ∃ g st whole', Within a.gas.2 g ∧
       Machine.EndsIn cd a.code (WordStorage.permits False (fun q => sent q ≠ none ∧ frame q = none))
-        ⟨0,[],w⟩ g (.returned (beBytes 32 v) st w.logs) ∧
+        ⟨0,[],w⟩ g (.returned (beBytes 32 v) st w.logs w.transient) ∧
       wrap256 (st 0) = wrap256 v ∧ (∀ q, sent q = none → st q = w.storage q) ∧
       WordStorage.Refines whole' st ∧
       Nonempty (PRSA.Sep (PMap.single 0 (wrap256 v) : Mem) frame whole') := by
@@ -230,12 +230,12 @@ theorem storeRuns (a : Typed.Driver.Artifact (target store)) (cd : CallData) (w 
   | inr z =>
     obtain ⟨⟨hz⟩,cell⟩ := post
     obtain ⟨g,dst,whole',le,ends,localRef,big,kept,logs,_,⟨sep⟩⟩ :=
-      p.framed (framing.protect _) asm cd σ w ref proof run
-    rw [logs (fun bad => bad), hz] at ends
+      p.framed (framing.protect _) asm cd σ w ⟨ref,present⟩ proof run
+    rw [logs (fun bad => bad), ends.noTransient (fun _ h => h), hz] at ends
     rw [← gas]
     exact ⟨g,dst.storage,whole',le,ends.mono (WordStorage.permitsFrame σ),
-      (localRef _ _ cell.cell).trans (wrap256_idempotent _),
-      fun q free => kept q (fun h => h free),big,
+      (localRef.1 _ _ cell.cell).trans (wrap256_idempotent _),
+      fun q free => kept q (fun h => h free),big.1,
       ⟨PRSA.resp cell (PRSA.eqvRefl _) (PRSA.eqvRefl _) sep⟩⟩
 
 /-- A save never affects either scratch word. -/
@@ -267,7 +267,7 @@ set_option backward.match.sparseCases false in
 def measure {n : Nat} (d : Term n) (args : List Nat) : Option Sample := do
   let ⟨a,_⟩ ← ((target d).prepare 14).toOption
   let st : Storage := fun i => if i = 0 then 5 else wordMod + 77
-  let some (gas, .returned data dst []) := Machine.run (.ofWords 0 0 args)
+  let some (gas, .returned data dst [] _) := Machine.run (.ofWords 0 0 args)
       a.code (a.code.length * 3) ⟨0,[], World.entry st⟩ | none
   return ⟨a.bytes, a.peak, a.gas.1, a.gas.2, gas, readBE 32 data, dst 0, dst 1⟩
 

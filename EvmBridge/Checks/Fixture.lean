@@ -92,7 +92,8 @@ theorem fixture_endsIn (flag : Bool) (cd : CallData) (st : Storage) :
       obtain ⟨g,dst,le,ends,_,ch⟩ := p.snd.soundFree asm cd (w := World.entry st) v ⟨trivial,trivial⟩
         (z := .inl (1 : Nat)) (sent' := ()) rfl True.intro
       rw [cap] at le
-      rw [ch.1.1, ch.1.2] at ends
+      have temp : dst.transient = fun _ => 0 := funext fun k => ends.transientFrame k (fun h => h)
+      rw [ch.1.1, ch.1.2, temp] at ends
       exact ⟨g, le, ends⟩
     | false =>
       obtain ⟨path⟩ := (guard.evalFree_rel rt.machine ops ⟨trivial,trivial⟩ ((input false).read cd)

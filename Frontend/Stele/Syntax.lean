@@ -1,8 +1,8 @@
 /-! # Scalar Stele runtime declarations
 
 The source ABI carries a selector supplied by the contract producer. Storage
-indices refer to full-word scalar slots. Constructors, deployment and dynamic
-objects are outside this runtime language. -/
+indices refer to full-word persistent or transient slots. Constructors and
+dynamic objects are outside this runtime language. -/
 
 set_option autoImplicit false
 set_option genInjectivity false
@@ -23,6 +23,32 @@ inductive BinaryOp where
   | add | sub | mul | div | mod
   | eq | ne | lt | le | gt | ge | and | or
 
+structure Param where
+  name : String
+  ty : Ty
+
+structure StorageDecl extends Param where
+  slot : Nat
+  keys : List Ty := []
+
+inductive Field where
+  | this | origin | gasprice | coinbase | timestamp | number | prevrandao
+  | gaslimit | chainid | selfbalance | basefee
+
+/-- Shift operands use amount first. Signed operations interpret words
+as two's-complement integers. -/
+inductive Arithmetic where
+  | bitAnd | bitOr | bitXor | shl | shr | sar | sdiv | srem | exp
+
+inductive ExtraOp where
+  | env (f : Field)
+  | bitNot
+  | binary (op : Arithmetic)
+  | transient (entry : StorageDecl)
+  | immutable (decl : Param)
+  | cast (t : Ty)
+  | wrapping (op : BinaryOp)
+
 mutual
 inductive Expr where
   | intLit (n : Nat)
@@ -34,6 +60,7 @@ inductive Expr where
   | unary (op : UnaryOp) (e : Expr)
   | binary (op : BinaryOp) (a b : Expr)
   | inRange (ty : Ty) (e : Expr)
+  | extra (op : ExtraOp) (args : Keys)
 
 /-- Indices ordered from the declared root towards its full-word leaf. -/
 inductive Keys where
@@ -47,6 +74,7 @@ inductive Location where
 inductive Stmt where
   | letDecl (name : String) (ty : Option Ty) (value : Expr)
   | assign (loc : Location) (name : String) (value : Expr)
+  | tstore (entry : StorageDecl) (keys : Keys) (value : Expr)
   | storeMap (name : String) (keys : Keys) (value : Expr)
   | emit (name : String) (args : List Expr)
   | require (cond : Expr)
@@ -54,14 +82,6 @@ inductive Stmt where
   | while (cond : Expr) (body : List Stmt)
   | internalCall (name : String) (args : List Expr) (dest : String)
   | return (values : List Expr)
-
-structure Param where
-  name : String
-  ty : Ty
-
-structure StorageDecl extends Param where
-  slot : Nat
-  keys : List Ty := []
 
 structure FunctionDecl where
   name : String
@@ -77,6 +97,12 @@ structure ContractDecl where
   storage : List StorageDecl := []
   functions : List FunctionDecl := []
   transitions : List TransitionDecl
+
+structure ExtendedDecl extends ContractDecl where
+  transient : List StorageDecl := []
+  immutables : List Param := []
+  receive : Option FunctionDecl := none
+  fallback : Option FunctionDecl := none
 
 inductive SteleError where
   | unknownLocal (name : String)

@@ -31,8 +31,15 @@ The index of PUSH, DUP and SWAP is zero-based, as in `Opcode`. -/
 inductive Fragment : Nat → Option Nat → LabelIntf Nat → Type where
   | skip {h} : Fragment h (some h) ⟨[], []⟩
   | push0 {h} : Fragment h (some (h + 1)) ⟨[], []⟩
+  | pushSymbol {h} (name : String) : Fragment h (some (h + 1)) ⟨[], []⟩
   | push {h} (w : Fin 32) (v : Nat) : Fragment h (some (h + 1)) ⟨[], []⟩
   | plain {h} (op : PlainOp) : Fragment (h + op.pops) (some (h + op.pushes)) ⟨[], []⟩
+  | exp {h} : Fragment (h + 2) (some (h + 1)) ⟨[], []⟩
+  | codecopy {h} : Fragment (h + 3) (some h) ⟨[], []⟩
+  | codesize {h} : Fragment h (some (h + 1)) ⟨[], []⟩
+  | selfbalance {h} : Fragment h (some (h + 1)) ⟨[], []⟩
+  | tload {h} : Fragment (h + 1) (some (h + 1)) ⟨[], []⟩
+  | tstore {h} : Fragment (h + 2) (some h) ⟨[], []⟩
   | keccak256 {h} : Fragment (h + 2) (some (h + 1)) ⟨[], []⟩
   | log {h} (n : Fin 5) : Fragment (h + n.val + 2) (some h) ⟨[], []⟩
   | dup {h} (n : Fin 16) (accessible : n.val < h) : Fragment h (some (h + 1)) ⟨[], []⟩
@@ -170,9 +177,16 @@ resumption so skewed trees use heap frames instead of interpreter frames. -/
 private def planAt {α : Type} : {pre : Nat} → {post : Option Nat} → {K : LabelIntf Nat} →
     Fragment pre post K → Nat → (Plan K → Bounce α) → Bounce α
   | h, _, _, .skip, _, k => k ⟨0, h, ⟨⟩, .skip⟩
+  | h, _, _, .pushSymbol name, _, k => k (plain (h + 1) (.pushSymbol name))
   | h, _, _, .push0, _, k => k (plain (h + 1) .push0)
   | h, _, _, .push w v, _, k => k (plain (h + 1) (.push w v))
   | _, _, _, .plain (h := h) op, _, k => k (plain (h + Nat.max op.pops op.pushes) (.plain op))
+  | _, _, _, .exp (h := h), _, k => k (plain (h + 2) .exp)
+  | _, _, _, .codecopy (h := h), _, k => k (plain (h + 3) .codecopy)
+  | _, _, _, .codesize (h := h), _, k => k (plain (h + 1) .codesize)
+  | _, _, _, .selfbalance (h := h), _, k => k (plain (h + 1) .selfbalance)
+  | _, _, _, .tload (h := h), _, k => k (plain (h + 1) .tload)
+  | _, _, _, .tstore (h := h), _, k => k (plain (h + 2) .tstore)
   | _, _, _, .keccak256 (h := h), _, k => k (plain (h + 2) .keccak256)
   | _, _, _, .log (h := h) n, _, k => k (plain (h + n.val + 2) (.log n))
   | h, _, _, .dup n _, _, k => k (plain (h + 1) (.dup n))
@@ -241,6 +255,7 @@ private inductive Metric where
 private def metric (m : Metric) : {pre : Nat} → {post : Option Nat} → {K : LabelIntf Nat} →
     Fragment pre post K → (Nat → Bounce Nat) → Bounce Nat
   | h, _, _, .skip, k => k (m.pick 0 h)
+  | h, _, _, .pushSymbol _, k => k (m.pick 33 (h+1))
   | h, _, _, .push w _, k | h, _, _, .pushLabel w _, k => k (m.pick (w.val + 1 + 1) (h+1))
   | h, _, _, .push0, k | h, _, _, .dup _ _, k => k (m.pick 1 (h+1))
   | h, _, _, .jump w, k => k (m.pick (w.val + 1 + 1 + 1) (h+1))
@@ -258,6 +273,10 @@ private def metric (m : Metric) : {pre : Nat} → {post : Option Nat} → {K : L
     .more fun _ => k (m.pick (l + (1 + r)) (Nat.max l (Nat.max h r)))
   | _, _, _, .plain (h := h) op, k => k (m.pick 1 (h + Nat.max op.pops op.pushes))
   | _, _, _, .log (h := h) n, k => k (m.pick 1 (h + n.val + 2))
+  | h, _, _, .codesize, k | h, _, _, .selfbalance, k => k (m.pick 1 (h+1))
+  | h+3, _, _, .codecopy, k => k (m.pick 1 (h+3))
+  | h+1, _, _, .tload, k => k (m.pick 1 (h+1))
+  | h+2, _, _, .exp, k | h+2, _, _, .tstore, k
   | h+2, _, _, .keccak256, k | h+2, _, _, .mstore, k
   | h+2, _, _, .sstore, k | h+2, _, _, .ret, k | h+2, _, _, .revert, k => k (m.pick 1 (h+2))
   | h+1, _, _, .mload, k | h+1, _, _, .sload, k => k (m.pick 1 (h+1))
@@ -304,7 +323,7 @@ theorem Fragment.entry_le_maxStack (f : Fragment pre post K) : pre ≤ f.maxStac
     rw [(estimates _ 0).2] at ih
     exact Nat.le_trans ih (leMax _ _)
   | plain op => exact Nat.add_le_add_left (leMax op.pops op.pushes) _
-  | push0 | push | dup | jump | jumpi | pushLabel => exact Nat.le_succ _
+  | codesize | selfbalance | push0 | push | pushSymbol | dup | jump | jumpi | pushLabel => exact Nat.le_succ _
   | callJump => exact Nat.le_trans (Nat.le_succ _) (leMax _ _)
   | _ => exact Nat.le_refl _
 
@@ -788,6 +807,18 @@ theorem Single.plain (op : PlainOp) :
     Single (.plain (h := h) op) (.plain op) (h + Nat.max op.pops op.pushes) := rfl
 
 theorem Single.stop : Single (.stop (h := h)) .stop h := rfl
+
+theorem Single.exp : Single (.exp (h := h)) .exp (h + 2) := rfl
+
+theorem Single.codecopy : Single (.codecopy (h := h)) .codecopy (h + 3) := rfl
+
+theorem Single.codesize : Single (.codesize (h := h)) .codesize (h + 1) := rfl
+
+theorem Single.selfbalance : Single (.selfbalance (h := h)) .selfbalance (h + 1) := rfl
+
+theorem Single.tload : Single (.tload (h := h)) .tload (h + 1) := rfl
+
+theorem Single.tstore : Single (.tstore (h := h)) .tstore (h + 2) := rfl
 
 theorem Single.keccak256 : Single (.keccak256 (h := h)) .keccak256 (h + 2) := rfl
 

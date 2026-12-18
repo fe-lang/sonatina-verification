@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Build external verification targets separately and omit them from native
 # probes. The checker derives replay partitions from its module policy.
-BRIDGES = ["EvmBridge", "SteleBridge"]
+BRIDGES = ["EvmBridge", "SteleBridge", "SteleBridgeAuto"]
 
 ARTIFACT_SUFFIXES = (
     ".olean.private.hash",

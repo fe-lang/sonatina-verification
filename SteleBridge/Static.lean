@@ -1,3 +1,4 @@
+import SteleBridge.Mode
 import SonatinaExamples.Stele.Link
 
 /-!
@@ -19,33 +20,19 @@ open Frontend.Stele SonatinaExamples.Stele
 
 def reads (r : Bool) : Access → Prop
   | .sload _ => r = true
-  | .sstore _ => False
-  | .log => False
+  | .tload _ | .selfbalance => True
+  | .sstore _ | .log | .tstore _ => False
 
-theorem reads_false (a : Access) : reads false a → False := by
-  cases a <;> intro h <;> cases h
-
-def input (cd : CallData) (st : Storage) (r : Bool) : State :=
-  ⟨callFields cd,st,fun _ => r,fun _ => r,hashPair cd,true⟩
-
-/-- False denotes a clean revert. True is a forbidden static write. -/
-def step {A B : Sequent.Ty Unit} (s : State) :
-    L.Eff A B → Val Lower.V A → Relational.Out State Bool (Val Lower.V B)
-  | .inl op, x => .inr (CallEnv.read (V := Lower.V) s.fields op x,s)
-  | .inr (.inl .load), k => .inr (wrap256 (s.store (wrap256 k)),s)
-  | .inr (.inl .store), _ => .inl true
-  | .inr (.inr .revert), _ => .inl false
-  | .inr (.inr .hash), x => .inr (s.hash x.1 x.2,s)
-  | .inr (.inr .log), _ => .inl true
-
-def machine : Container.Machine (Eff L Lower.V) State Bool :=
-  fun q => step q.2 q.1.op q.1.arg
+def input (cd : CallData) (st tr : Storage) (r : Bool) : State :=
+  { fields := callFields cd, store := st, reads := fun _ => r, writes := fun _ => r
+    hash := hashPair cd, logs := true
+    aux := { enabled := true, read := envData cd, transient := tr, imm := cd.imm, present := cd.present } }
 
 def runtime (r : Bool) : Runtime L State Bool where
   machine := machine
   spec := Container.DepPoly.trivial.{_,_,0,0} _
   ev _ _ := ⟨⟩
-  Refines := refines
+  Refines s cd w := refines s cd w ∧ s.aux.enabled = true
   Change _ _ w t := t.logs = w.logs ∧ ∀ j, 64 ≤ j → t.memory j = w.memory j
   Reverts flag data := flag = false ∧ data = []
   Allowed _ := reads r
@@ -58,7 +45,7 @@ private def fields (r : Bool) : EffectCompiler
   compileCallEnv _ (by
     intro req s cd w ref
     change Sum.inr (CallEnv.read (V := Lower.V) s.fields req.op req.arg,s) = _
-    rw [ref.1])
+    rw [ref.1.1])
     (by intro _ _ _ _ bad; cases bad)
 
 /-- Recognized at the exact step the external interpreter would check
@@ -67,7 +54,19 @@ private theorem first {r : Bool} {h : Nat} :
     Detects (runtime r) (· = true) (.inr (.inl .store)) h (.sstore (h := h)) := by
   rintro cd ⟨k,x⟩ s e w pre eq mark ref l rfl code pc stop p
   obtain ⟨atPc,_,limit⟩ := p.op .sstore
-  refine ⟨0,_,⟨pc+1,l,{w with storage := Machine.store w.storage k x}⟩,.refl _,?_,.inl ⟨wrap256 k,?_⟩⟩
+  refine ⟨0,_,⟨pc+1,l,{w with storage := if cd.present then Machine.store w.storage k x else w.storage}⟩,.refl _,?_,.inl ⟨wrap256 k,?_⟩⟩
+  · change Machine.step cd code ⟨pc,k :: x :: l,w⟩ = _
+    simp only [Machine.step,List.length_cons,if_pos limit,atPc]
+    exact if_pos (Nat.le_trans (Nat.le_add_right _ 2) limit)
+  · change Machine.access code ⟨pc,k :: x :: l,w⟩ = _
+    simp only [Machine.access, atPc]; rfl
+
+private theorem firstTransient {r : Bool} {h : Nat} :
+    Detects (runtime r) (· = true) (.inr (.inr (.extra .tstore))) h (.tstore (h := h)) := by
+  rintro cd ⟨k,x⟩ s e w pre eq mark ref l rfl code pc stop p
+  obtain ⟨atPc,_,limit⟩ := p.op .tstore
+  let tr := if cd.present then Machine.store w.transient k x else w.transient
+  refine ⟨0,_,⟨pc+1,l,{w with transient := tr}⟩,.refl _,?_,.inr (.inr ⟨wrap256 k,?_⟩)⟩
   · change Machine.step cd code ⟨pc,k :: x :: l,w⟩ = _
     simp only [Machine.step,List.length_cons,if_pos limit,atPc]
     exact if_pos (Nat.le_trans (Nat.le_add_right _ 2) limit)
@@ -83,7 +82,7 @@ private theorem firstLog {r : Bool} {h : Nat} :
   have go := (Runs.push0 (s := l) (cd := cd) rfl w push₁).trans
     (Runs.push0 (s := 0::l) rfl w push₂)
   refine AtForbidden.before (go.mono (fun _ h => h.elim)) ?_
-  refine ⟨0,_,⟨k+1,l,eventWorld w⟩,.refl _,?_,.inr ?_⟩
+  refine ⟨0,_,⟨k+1,l,eventWorld w⟩,.refl _,?_,.inr (.inl ?_)⟩
   · change Machine.step cd code ⟨k,0::0::l,w⟩ = _
     change l.length + 2 ≤ 1024 at limit
     simp only [Machine.step,List.length_cons,if_pos limit,atPc]
@@ -115,7 +114,7 @@ private def observers (r : Bool) : Observers (runtime r) (· = true) := by
           refine ⟨w,ref,(runtime r).refl,?_⟩
           intro l hl
           change RunsWith _ cd _ (x :: l) w (wrap256 (s.store (wrap256 x)) :: l) w _
-          rw [ref.2.1]
+          rw [ref.1.2.1]
           exact RunsWith.sload hl w hr
         · intro x s e data eq; cases eq
         · intro cd x s e w pre eq; cases eq
@@ -137,10 +136,68 @@ private def observers (r : Bool) : Observers (runtime r) (· = true) := by
           refine ⟨hashed w key base,ref,⟨rfl,hashScratch w key base⟩,?_⟩
           intro l hl
           change RunsWith _ cd _ (key :: base :: l) w (s.hash key base :: l) _ _
-          rw [ref.2.2]
+          rw [ref.1.2.2.1]
           exact hashRun w key base l hl
         · intro x s e data eq; cases eq
         · intro cd x s e w pre eq; cases eq
+      | extra f => cases f with
+        | tstore =>
+          refine some ⟨.returning .tstore (some 100) ?_ ?_,?_⟩
+          · intro cd x s y t w pre eq; cases eq
+          · intro x s e data eq clean; cases eq; cases clean.1
+          · exact firstTransient
+        | tload =>
+          refine some ⟨.returning .tload (some 100) ?_ ?_,?_⟩
+          · intro cd x s y t w pre eq ref
+            cases eq
+            refine ⟨w,ref,(runtime r).refl,?_⟩
+            intro l hl
+            change RunsWith _ cd _ (x :: l) w (wrap256 (s.aux.transient (wrap256 x)) :: l) w _
+            rw [(ref.1.2.2.2.2 ref.2).2.1]
+            exact RunsWith.tload hl w trivial
+          · intro x s e data eq; cases eq
+          · intro cd x s e w pre eq; cases eq
+        | env field =>
+          refine some ⟨.returning (readCode h field) (some (readGas field)) ?_ ?_,?_⟩
+          · intro cd x s y t w pre eq ref
+            cases eq
+            refine ⟨w,ref,(runtime r).refl,?_⟩
+            intro l hl
+            change RunsWith _ cd _ l w (wrap256 (s.aux.read field) :: l) w _
+            rw [(ref.1.2.2.2.2 ref.2).1]
+            exact envRun h field cd w _ trivial l hl
+          · intro x s e data eq; cases eq
+          · intro cd x s e w pre eq; cases eq
+        | bitNot =>
+          refine some ⟨.returning (.plain .not) (some 3) ?_ ?_,?_⟩
+          · intro cd x s y t w pre eq ref
+            change Sum.inr (α := Bool) ((Scalar.lnot (Scalar.ofNat x)).val,s) = Sum.inr (y,t) at eq
+            obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Sum.inr.inj eq)
+            refine ⟨w,ref,(runtime r).refl,?_⟩
+            intro l hl
+            subst h
+            apply Runs.withWorld
+            refine Runs.plain .not ?_ ?_ ?_ <;> rfl
+          · intro x s e data eq; cases eq
+          · intro cd x s e w pre eq; cases eq
+        | binary op =>
+          refine some ⟨.returning (mathCode h op) (mathGas op) ?_ ?_,?_⟩
+          · rintro cd ⟨x,y⟩ s z t w pre eq ref
+            cases eq
+            exact ⟨w,ref,(runtime r).refl,mathRun h op x y cd w _⟩
+          · intro x s e data eq; cases eq
+          · intro cd x s e w pre eq; cases eq
+        | immutable name =>
+          refine some ⟨.returning (.pushSymbol name) (some 3) ?_ ?_,?_⟩
+          · intro cd x s y t w pre eq ref
+            cases eq
+            refine ⟨w,ref,(runtime r).refl,?_⟩
+            intro l hl
+            change RunsWith _ cd _ l w (wrap256 (s.aux.imm name) :: l) w _
+            rw [(ref.1.2.2.2.2 ref.2).2.2]
+            exact Runs.withWorld (Runs.pushSymbol name hl) w
+          · intro x s e data eq; cases eq
+          · intro cd x s e w pre eq; cases eq
       | log =>
         refine some ⟨.returning (eventCode h) (some 379) ?_ ?_,?_⟩
         · intro cd x s y t w pre eq; cases eq
@@ -158,7 +215,7 @@ def checked (d : Term) (code : List Opcode) (r : Bool := true) : Bool :=
   | .error _ => false
   | .ok p => decide (assemble p.fragment = some code)
 
-variable {r : Bool} {d : Term} {cd : CallData} {code : List Opcode} {st : Storage}
+variable {r : Bool} {d : Term} {cd : CallData} {code : List Opcode} {st tr : Storage}
 
 theorem assembled (ok : checked d code r = true) : ∃ p : Program d r, assemble p.fragment = some code := by
   unfold checked at ok
@@ -168,32 +225,32 @@ theorem assembled (ok : checked d code r = true) : ∃ p : Program d r, assemble
 
 abbrev Out := Relational.Out State Bool (ExitVal Lower.V [Pair])
 
-def Witness (r : Bool) (cd : CallData) (st : Storage) (code : List Opcode) : Out → Prop
-  | .inl true => AtForbidden cd code (reads r) ⟨0,[],World.entry st⟩
-  | .inl false => ∃ g, Machine.EndsIn cd code (reads r) ⟨0,[],World.entry st⟩ g (.reverted [])
-  | .inr (z,t) => ∃ g, Machine.EndsIn cd code (reads r) ⟨0,[],World.entry st⟩ g
-      (.returned (encodePair (ExitVal.get z)) t.store [])
+def Witness (r : Bool) (cd : CallData) (st tr : Storage) (code : List Opcode) : Out → Prop
+  | .inl true => AtForbidden cd code (reads r) ⟨0,[],{World.entry st with transient := tr}⟩
+  | .inl false => ∃ g, Machine.EndsIn cd code (reads r) ⟨0,[],{World.entry st with transient := tr}⟩ g (.reverted [])
+  | .inr (z,t) => t.aux.present = cd.present ∧ ∃ g, Machine.EndsIn cd code (reads r) ⟨0,[],{World.entry st with transient := tr}⟩ g
+      (.returned (encodePair (ExitVal.get z)) t.store [] t.aux.transient)
 
 theorem staticRun {out : Out} (compiled : checked d code r = true)
-    (run : d.eval (ElgotModel.rel machine ops) ⟨⟩ (input cd st r) out) : Witness r cd st code out := by
+    (run : d.eval (ElgotModel.rel machine ops) ⟨⟩ (input cd st tr r) out) : Witness r cd st tr code out := by
   obtain ⟨p,asm⟩ := assembled compiled
-  have ref : (runtime r).Refines (input cd st r) cd (World.entry st) := ⟨rfl,rfl,rfl⟩
-  have safe := Command.Verify.trivial (E := Bool) ops d ⟨⟩ (input cd st r)
+  have ref : (runtime r).Refines (input cd st tr r) cd ({World.entry st with transient := tr}) := ⟨⟨rfl,rfl,rfl,rfl,fun _ => ⟨rfl,rfl,rfl⟩⟩,rfl⟩
+  have safe := Command.Verify.trivial (E := Bool) ops d ⟨⟩ (input cd st tr r)
   rcases out with (_|_) | ⟨z,t⟩
   · obtain ⟨g,_,ends⟩ := p.abort asm cd safe run (data := []) ⟨rfl,rfl⟩ ref
     exact ⟨g,ends⟩
   · exact p.trap asm cd safe run rfl ref
   · obtain ⟨g,w,_,ends,fresh,same⟩ := p.sound asm cd safe run ref
-    refine ⟨g,?_⟩
-    change Machine.EndsIn _ _ _ _ g (.returned _ w.storage w.logs) at ends
-    rw [← fresh.2.1,same.1] at ends
+    refine ⟨fresh.1.2.2.2.1,g,?_⟩
+    change Machine.EndsIn _ _ _ _ g (.returned _ w.storage w.logs w.transient) at ends
+    rw [← fresh.1.2.1,same.1, ← (fresh.1.2.2.2.2 fresh.2).2.1] at ends
     exact ends
 
 theorem diverges (compiled : checked d code r = true)
-    (div : ∀ k, d.eval (ElgotModel.fuel machine ops) ⟨⟩ (input cd st r) k = none) (k : Nat) :
-    ∃ g m, k ≤ g ∧ Machine.ReachesIn cd code (reads r) ⟨0,[],World.entry st⟩ g m := by
+    (div : ∀ k, d.eval (ElgotModel.fuel machine ops) ⟨⟩ (input cd st tr r) k = none) (k : Nat) :
+    ∃ g m, k ≤ g ∧ Machine.ReachesIn cd code (reads r) ⟨0,[],{World.entry st with transient := tr}⟩ g m := by
   obtain ⟨p,asm⟩ := assembled compiled
-  have ref : (runtime r).Refines (input cd st r) cd (World.entry st) := ⟨rfl,rfl,rfl⟩
+  have ref : (runtime r).Refines (input cd st tr r) cd ({World.entry st with transient := tr}) := ⟨⟨rfl,rfl,rfl,rfl,fun _ => ⟨rfl,rfl,rfl⟩⟩,rfl⟩
   exact p.diverges asm cd (Command.Verify.trivial ops d ⟨⟩ _) ref div k
 
 end SteleBridge.Static

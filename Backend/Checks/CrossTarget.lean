@@ -87,8 +87,8 @@ theorem executes (xs : List (backend.Eligible base.val)) (cost : Driver.Artifact
   have ends := result.execution
   rw [result.receipt.down] at ends
   obtain ⟨g,dst,le,path,_,storage,logs⟩ := ends
-  change Machine.EndsIn _ _ _ _ _ (.returned _ dst.storage dst.logs) at path
-  rw [storage,logs] at path
+  change Machine.EndsIn _ _ _ _ _ (.returned _ dst.storage dst.logs dst.transient) at path
+  rw [storage,logs,path.noTransient (fun _ h => h)] at path
   exact ⟨g,le,path⟩
 
 def prices := (base.val :: pool.map Candidate.term).map fun a =>

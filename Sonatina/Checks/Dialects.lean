@@ -3,6 +3,7 @@ import Sonatina.Dialects.Compose
 import Sonatina.Dialects.CallEnv
 import Sonatina.Dialects.KVStorage
 import Sonatina.Dialects.WordArith
+import Sonatina.Dialects.Scalar
 import Sonatina.Dialects.Abort
 import Sonatina.Sequent.Verify
 import Sonatina.Sequent.Fuel
@@ -14,6 +15,13 @@ set_option genInjectivity false
 
 namespace Sonatina.Checks.Dialects
 open Prelude Prelude.Container Sonatina.Sequent
+
+/-- Bit extraction and sign extension are defined over words independent
+of the target that carries them. -/
+theorem scalarWords :
+    (Scalar.byteAt (Scalar.ofNat 30) (Scalar.ofNat 0x12ab)).val = 0x12 ∧
+    (Scalar.signextend (Scalar.ofNat 0) (Scalar.ofNat 255)).val = wordMod - 1 ∧
+    (Scalar.exp (Scalar.ofNat 2) (Scalar.ofNat 255)).val = 2^255 := by decide +kernel
 
 inductive Asset where
   | addr | word | amount

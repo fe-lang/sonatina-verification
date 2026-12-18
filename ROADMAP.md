@@ -11,7 +11,7 @@ The [core design brief](CHARTER.md#core-design-brief) and [formation rules](docs
 
 **M7-1 — ERC20 runtime.** [Certify all six transitions](#erc20-runtime-and-compiler-comparison-m7-1) with nested mappings, guarded subtraction and static event checks. Measure runtime size, peak stack and gas against unoptimized solc.
 
-**M7-2 — Deployment.** Add bitwise operations, shifts, signed arithmetic and `EXP`, constructor and initcode support with `CODECOPY`, immutables and transient storage (`TLOAD` and `TSTORE`). Enforce EIP-170’s 24,576-byte runtime limit (P3-10). Check CtorTruth, CtorStore and TinyImmutable and prove ERC20 `contractRefinement` including deployment.
+**M7-2 — Deployment.** The [constructor and runtime compiler](#deployment-and-immutable-runtimes-m7-2) checks a single declaration, including its deployment ABI, mutable state, immutable reads and default handlers. [Runtime admission](Backend/Evm/Driver.lean) enforces EIP-170.
 
 **M7-3 — External calls.** Check Caller through `CALL`, `STATICCALL` and `DELEGATECALL` against the oracle’s message-call function `Θ`.
 
@@ -106,7 +106,7 @@ The [runtime sweep](SonatinaExamples/Checks/Stele.lean) measures local machine g
 
 ### Automatic runtime certificates (M6-7c)
 
-[`SteleBridge.compile_refines`](SteleBridge/Compiler.lean) certifies every successful [scalar compilation](SteleBridge/Admission.lean) given [selector and layout agreement](SteleBridge/Admission.lean). Full-word storage requires an existing owner. [`compile_refines_stateless`](SteleBridge/Compiler.lean) removes this requirement for empty storage declarations. Both cover dynamic and static frames, including checked arithmetic failures and nontermination. The [proof boundary](docs/architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) specifies the accepted syntax and gas observations.
+[`SteleBridge.compile_refines`](SteleBridge/Compiler.lean) certifies [successful compilation](SteleBridge/Admission.lean) under [layout agreement](SteleBridge/Admission.lean) for every fitting immutable valuation. [`compile_refines_empty`](SteleBridge/Compiler.lean) applies directly to the encoded image when there are no immutables. Both theorems cover arbitrary account maps, static and mutable frames, checked arithmetic failures and nontermination. See the [certified language and gas observations](docs/architecture/verification.md#automatic-scalar-certificates).
 
 | Compiled certificate | Bytes | Peak stack words | Behavior exercised |
 |---|---:|---:|---|
@@ -119,7 +119,7 @@ The [differential suite](scripts/stele_diff.lean) compares concrete executions i
 
 ### ERC20 runtime and compiler comparison (M7-1)
 
-[`Auto.erc20`](SteleBridge/Auto.lean) applies the generic refinement theorem to EquiVM’s unmodified six-transition contract and configuration. [Layout agreement](SteleBridge/ERC20.lean) checks selectors and the slot formula for every key. The executing account must exist. Both permission modes are covered. The [proof boundary](docs/architecture/verification.md#automatic-scalar-certificates) includes checked argument evaluation and the first forbidden store or log. The constructor is ignored during runtime ingestion. Deployment remains open.
+[`Auto.erc20`](SteleBridge/Auto.lean) applies the generic runtime theorem to EquiVM’s unmodified six-transition contract and configuration. [Layout agreement](SteleBridge/ERC20.lean) checks selectors and the slot formula for every key. The proof covers both permission modes and absent owners. It checks [argument evaluation and the first forbidden store or log](docs/architecture/verification.md#automatic-scalar-certificates). The [deployment certificate](#deployment-and-immutable-runtimes-m7-2) also covers the initial mint.
 
 Run `lake env lean --run scripts/erc20_bench.lean` after `lake build SteleBridge`. The [benchmark](scripts/erc20_bench.lean) reads EquiVM’s decimal runtime bytes as data. Sonatina emits **1,843 bytes** (peak 8 stack words), compared with **2,708 bytes** (observed peak 23) for `solc --bin-runtime --evm-version shanghai`, optimizer **off**. Each row starts a fresh cold Cancun frame with 100,000 gas. Supply and balance of account 1 are 100, account 2 has zero and spender 3 has allowance 40 from account 1. Successful writes use 7. Caller 1 invokes all methods except transferFrom, which uses caller 3. Gas is the frame debit in Ξ before refunds. Peak is the maximum stack height observed in Xstep on that path.
 
@@ -139,6 +139,24 @@ Run `lake env lean --run scripts/erc20_bench.lean` after `lake build SteleBridge
 | transferFrom 41, insufficient allowance | 2,549 | 7 | 3,447 | 23 |
 
 The benchmark checks returned words and owner storage, plus each compiler’s event shape and revert payload convention. Sonatina emits an empty `LOG0` and empty reverts. Solidity emits `LOG3` with indexed topics and amount data, and includes strings for insufficient balance and allowance. EquiVM’s observation permits those differences. They affect the gas comparison, so these figures cannot establish a general optimizer advantage. Solidity rejects nonzero payment before dispatch, saving gas in all four payment probes.
+
+### Deployment and immutable runtimes (M7-2)
+
+[`compileContract_refines`](SteleBridgeAuto/Deploy.lean) connects the [constructor to the runtime](docs/architecture/verification.md#how-does-deployment-link-to-runtime-refinement) through one compiler for all five fixtures. A template can use the same immutable at multiple sites. [Patching](SteleBridge/Relocation.lean) preserves instruction boundaries and valid jump destinations for every valuation. The [Cancun frame theorem](EvmBridge/Full.lean) covers persistent and transient storage, log emission, balance reads and trailing code data in the same execution. The certificates use EquiVM’s functional observation with no sufficient-gas claim.
+
+The [differential driver](scripts/stele_diff.lean) measures Cancun frame gas and peak stack words on the listed paths. Init size includes the template and excludes the separately appended ABI arguments. Gas excludes transaction intrinsic charges and code deposit. The comparison columns count the pinned EquiVM fixtures’ byte literals, without importing their bytecode modules.
+
+| Certificate | Init + ABI bytes | Runtime bytes | Init peak / gas | Runtime path, peak / gas | Pinned init / runtime bytes |
+|---|---:|---:|---:|---|---:|
+| [`Auto.ctorTruth`](SteleBridgeAuto/Constructors.lean) | 109 + 0 | 94 | 3 / 42 | truth 3 / 120 | 138 / 123 |
+| [`Auto.ctorStore`](SteleBridgeAuto/Constructors.lean) | 31 + 32 | 3 | 3 / 22,152 | no match 2 / 4 | 28 / 8 |
+| [`Auto.tinyImmutable`](SteleBridgeAuto/Constructors.lean) | 698 + 96 | 585 | 7 / 335 or 322 | owner 5 / 144, scale 5 / 185, quote 5 / 279 | 634 / 432 |
+| [`Auto.erc20Deployment`](SteleBridgeAuto/Constructors.lean) | 1,992 + 32 | 1,843 | 4 / 45,124 | supply 5 / 2,375, balance 5 / 2,446, transfer 6 / 28,285 | — |
+| [`Extended.refines`](SteleBridgeAuto/Transient.lean) | 461 + 32 | 340 | 4 / 166, 6 / 22,416 or 23,496 | test(5) 5 / 6,233, peek 5 / 230, receive 3 / 61 | — |
+
+TinyImmutable costs 335 gas with `useScale = true` and 322 with `false`. The runtime costs agree across both valuations. Sending one wei to the TinyImmutable or ERC20 constructor reverts in 100 or 52 gas respectively. The ERC20 constructor mints 100 units and the transfer moves 7. The [six-transition benchmark](#erc20-runtime-and-compiler-comparison-m7-1) also exercises the eight-word peak in `transferFrom`.
+
+The [extended contract](SteleBridgeAuto/Extended.lean) exercises a constructor loop and branch, storage and immutable initialization, and runtime interleavings of persistent and transient storage with environment reads, bit operations and modular exponentiation. The three deployment paths use 0, 1 and 4 rounds respectively. The runtime probe seeds persistent slot 0 with 91 and transient slot 0 with 77. Its receive handler accepts empty calldata. Short and unknown messages reach the reverting fallback in 64 and 120 gas respectively. The [static monitor](SteleBridge/Static.lean) allows reads and intercepts the first forbidden store or log.
 
 ## Checked in Lean
 

@@ -101,10 +101,10 @@ private def onChain := (allTarget.prepare guardedCandidate.term).toOption.get (b
 
 def guardArtifact : Typed.Driver.Artifact allTarget := onChain.val
 
-/-- Every slot of EVM storage exists. The certified branch, for all calldata
+/-- Every slot of EVM storage exists. The certified branch, for all present-account calldata
 and every initial state, returns the original word and preserves the original
 program's final value at each slot. No host-side admission is needed. -/
-theorem runGuarded (cd : CallData) (st : Nat → Nat) :
+theorem runGuarded (cd : CallData) (present : cd.present = true) (st : Nat → Nat) :
     ∃ g st' z, g ≤ guardArtifact.gas ∧
       Machine.EndsIn cd guardArtifact.code (WordStorage.permits True (fun _ => True))
         (entry st) g (.returned (beBytes 32 z) st' []) ∧
@@ -129,22 +129,22 @@ theorem runGuarded (cd : CallData) (st : Nat → Nat) :
     have proof := completed c.term cd s (fun bad => nomatch path.symm.trans bad)
     have ref : Refines s st := by intro q v own; cases own; rfl
     obtain ⟨g,dst,le,ends,ref',_⟩ :=
-      p.1.soundFree asm cd (w := World.entry st) proof c.term.term.property path ref
+      p.1.soundFree asm cd (w := World.entry st) proof c.term.term.property path ⟨ref,present⟩
     have bound : p.1.gas = some guardArtifact.gas := p.2.property.trans (congrArg some gas)
     rw [bound] at le
-    rw [ends.frame.2 (fun bad => bad)] at ends
+    rw [ends.frame.2 (fun bad => bad),ends.noTransient (fun _ h => h)] at ends
     refine ⟨g,dst.storage,r.1.get,le,ends.mono ?_,?_⟩
     · intro access own
       cases access with
       | sload => exact ⟨trivial,trivial⟩
       | sstore => trivial
-      | log => exact own
+      | log | tload | tstore | selfbalance => exact own
     · intro q
       obtain ⟨v,own⟩ := full q
       have same := agrees q
       rw [path,own] at same
       have eq : (r.1.get, r.2 q) = (z.get, some v) := Sum.inr.inj same
-      refine ⟨v,?_,ref' q v (congrArg Prod.snd eq)⟩
+      refine ⟨v,?_,ref'.1 q v (congrArg Prod.snd eq)⟩
       have returned : r.1.get = z.get := congrArg Prod.fst eq
       rw [sourceResult,returned]
       exact congrArg (fun cell => Sum.inr (z.get, cell)) own
@@ -188,10 +188,10 @@ theorem execute (c : Candidate tests baseline) (x : Input) (a : Admission x)
       ((selectedInput c.term.val).read x.cd) s o
   obtain ⟨path⟩ := (bridge x.sent (.inr r)).mpr (success c x a).property
   obtain ⟨g, dst, after, le, ends, part, full, kept, logs, big, _⟩ :=
-    p.framed framing asm x.cd x.split (World.entry st) ref (certificate c x a) path
-  rw [logs (fun bad => bad)] at ends
+    p.framed framing asm x.cd x.split (World.entry st) ⟨ref,x.present⟩ (certificate c x a) path
+  rw [logs (fun bad => bad),ends.noTransient (fun _ h => h)] at ends
   refine ⟨g, dst.storage, after, le, ends.mono (WordStorage.permitsFrame x.split),
-    part, full, fun q free => kept q (fun own => own free), (bridge _ _).mp big, ?_⟩
+    part.1, full.1, fun q free => kept q (fun own => own free), (bridge _ _).mp big, ?_⟩
   obtain ⟨lifted⟩ := big
   exact ⟨(framedCertificate c x a).run callEvidence lifted⟩
 

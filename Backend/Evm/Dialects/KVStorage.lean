@@ -51,7 +51,7 @@ private def loadCode (distinct : ∀ data, clean (fault ()) data → False) (can
       refine ⟨w,ref,((WordStorage.runtime ev reads clean).protect 64).refl,?_⟩
       intro s hs
       change RunsWith _ cd _ (x :: s) w (wrap256 z :: s) w _
-      rw [← ref _ _ own]
+      rw [← ref.1 _ _ own]
       exact RunsWith.sload hs w ⟨canRead,fun bad => nomatch own.symm.trans bad⟩)
     (fun _ _ _ _ stopped => notRevert fault clean distinct ((provider _).symm.trans stopped))⟩
 
@@ -67,9 +67,9 @@ private def storeCode (distinct : ∀ data, clean (fault ()) data → False) (h 
     | some _ =>
       rw [own] at step
       cases step
-      obtain ⟨dst,valid,ch,keep,path⟩ := WordStorage.storeProtected (h := h) cd key val reads
-        (fun bad => nomatch own.symm.trans bad) ref
-      exact ⟨dst,valid,⟨ch,keep⟩,path⟩)
+      obtain ⟨dst,valid,ch,keep,path⟩ := WordStorage.storeProtected (h := h) cd ref.2 key val reads
+        (fun bad => nomatch own.symm.trans bad) ref.1
+      exact ⟨dst,⟨valid,ref.2⟩,⟨ch,keep⟩,path⟩)
     (fun _ _ _ _ stopped => notRevert fault clean distinct ((provider _).symm.trans stopped))⟩
 
 /-- Different admission policies can share the same primitive proof.

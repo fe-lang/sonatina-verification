@@ -13,6 +13,17 @@ set_option backward.match.sparseCases false in
 /-- Opcodes whose execution requires no external state, hash oracle or call data. -/
 def B1 : Opcode → Prop
   | .plain .caller | .plain .callvalue | .plain .calldatasize | .plain .calldataload
+  | .plain .address
+  | .plain .origin
+  | .plain .gasprice
+  | .plain .coinbase
+  | .plain .timestamp
+  | .plain .number
+  | .plain .prevrandao
+  | .plain .gaslimit
+  | .plain .chainid
+  | .plain .basefee
+  | .pushSymbol _ | .selfbalance | .codesize | .codecopy | .tload | .tstore
   | .sload | .sstore | .keccak256 | .log _ => False
   | _ => True
 
@@ -49,6 +60,35 @@ def operation : Opcode → Operation
   | .plain .calldataload => .CALLDATALOAD
   | .plain .calldatasize => .CALLDATASIZE
   | .plain .pop => .POP
+  | .plain .sdiv => .SDIV
+  | .plain .smod => .SMOD
+  | .plain .signextend => .SIGNEXTEND
+  | .plain .slt => .SLT
+  | .plain .sgt => .SGT
+  | .plain .and => .AND
+  | .plain .or => .OR
+  | .plain .xor => .XOR
+  | .plain .not => .NOT
+  | .plain .byteAt => .BYTE
+  | .plain .shl => .SHL
+  | .plain .shr => .SHR
+  | .plain .sar => .SAR
+  | .plain .address => .ADDRESS
+  | .plain .origin => .ORIGIN
+  | .plain .gasprice => .GASPRICE
+  | .plain .coinbase => .COINBASE
+  | .plain .timestamp => .TIMESTAMP
+  | .plain .number => .NUMBER
+  | .plain .prevrandao => .PREVRANDAO
+  | .plain .gaslimit => .GASLIMIT
+  | .plain .chainid => .CHAINID
+  | .plain .basefee => .BASEFEE
+  | .selfbalance => .SELFBALANCE
+  | .exp => .EXP
+  | .codesize => .CODESIZE
+  | .codecopy => .CODECOPY
+  | .tload => .TLOAD
+  | .tstore => .TSTORE
   | .keccak256 => .KECCAK256
   | .log n => ([.LOG0, .LOG1, .LOG2, .LOG3, .LOG4] : List Operation).get n
   | .mload => .MLOAD
@@ -59,6 +99,7 @@ def operation : Opcode → Operation
   | .jumpi => .JUMPI
   | .jumpdest => .JUMPDEST
   | .push0 => .PUSH0
+  | .pushSymbol _ => .Push .PUSH32
   | .push w _ => .Push (pushOp w)
   | .dup n => .Dup (dupOp n)
   | .swap n => .Exchange (swapOp n)
@@ -69,6 +110,7 @@ set_option backward.match.sparseCases false in
 /-- PUSH carries only the low bytes that fit in the encoded immediate. -/
 noncomputable def instruction (o : Opcode) : Operation × Option (UInt256 × Nat) :=
   (operation o, match o with
+    | .pushSymbol _ => some (UInt256.ofNat 0, 32)
     | .push w v => some (UInt256.ofNat (v % 256 ^ (w.val + 1)), w.val + 1)
     | _ => none)
 

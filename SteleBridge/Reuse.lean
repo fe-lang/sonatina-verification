@@ -22,7 +22,7 @@ private theorem onlyZero (cd : CallData) : ∀ a, allowed cd a → a = .sstore 0
   intro a h
   cases a with
   | sstore k => exact congrArg Access.sstore h.2
-  | sload | log => cases h
+  | sload | log | tload | tstore | selfbalance => cases h
 
 private theorem small : (encode artifact.val.code).length < wordMod := by decide +kernel
 
@@ -49,7 +49,7 @@ private theorem commit (x : Tx) (code : x.I.code = EvmBridge.codeBytes artifact.
   have changed : Machine.store seed.storage 0 (2*n+1) 0 ≠ seed.storage 0 :=
     fun e => Nat.ne_of_lt fits (value.symm.trans e)
   rcases endsIn_to_Ξ_writeOnly x.σ x.σ₀ x.gas x.A x.I small code (frameData_rel x.I)
-      present (onlyZero _) path changed (cost.trans_lt (by decide)) with ⟨low,err⟩ | ok
+      rfl present (onlyZero _) path changed (cost.trans_lt (by decide)) with ⟨low,err⟩ | ok
   · exact .inl ⟨low.trans_le cost,err⟩
   right
   unfold WriteOnlyMatches at ok
@@ -85,7 +85,7 @@ private theorem checked (x : Tx) (code : x.I.code = EvmBridge.codeBytes artifact
       answer cd seed = .reverted [] := if_neg (fun e => h e.1)
   have paid (h : x.I.weiValue.toNat ≠ 0) : answer cd seed = .reverted [] :=
     if_neg (fun e => h (x.value.symm.trans e.2.1))
-  have over (h : ¬ 2*n+1 < wordMod) : answer cd seed = .reverted [] :=
+  have overflow (h : ¬ 2*n+1 < wordMod) : answer cd seed = .reverted [] :=
     if_neg (fun e => h e.2.2)
   by_cases pick : 4 ≤ cd.size ∧ readBE 4 cd.bytes = fId
   · rw [if_pos pick] at dispatch
@@ -103,13 +103,14 @@ private theorem checked (x : Tx) (code : x.I.code = EvmBridge.codeBytes artifact
             unfold answer
             dsimp only
             rw [if_pos ⟨dec,x.value.trans free,fits⟩, if_pos pick.2]
+            rfl
           rw [returns] at pure
           refine Tx.passive small code pure cost ?_
           rintro ⟨gas,A,done,_⟩
           obtain ⟨f,run⟩ := Bodies.f x.state n free fits
           exact ⟨_,_,.intro hit rfl decoded rfl run,
             .success done rfl rfl (.abi (.returned rfl (encodeWord _ fits)))⟩
-        · exact revertPath (over fits) fun _ done =>
+        · exact revertPath (overflow fits) fun _ done =>
             ⟨_,_,.intro hit rfl decoded rfl (Bodies.fOverflow x.state n free (Nat.le_of_not_lt fits)),
               .revert done rfl⟩
       · exact revertPath (paid free) fun _ done =>
@@ -130,10 +131,11 @@ private theorem checked (x : Tx) (code : x.I.code = EvmBridge.codeBytes artifact
             unfold answer
             dsimp only
             rw [if_pos ⟨dec,x.value.trans free,fits⟩,if_neg (fun h => pick ⟨forward.1,h⟩),
-              if_pos forward.2]
+              if_pos forward.2, if_pos (show cd.present = true from rfl)]
+            rfl
           rw [writes] at path
           exact commit x code owner g cost hit decoded free fits path
-        · exact revertPath (over fits) fun _ done =>
+        · exact revertPath (overflow fits) fun _ done =>
             ⟨_,_,.intro hit rfl decoded rfl (Bodies.gOverflow x.state n free (Nat.le_of_not_lt fits)),
               .revert done rfl⟩
       · exact revertPath (paid free) fun _ done =>

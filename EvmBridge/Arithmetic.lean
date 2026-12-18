@@ -1,3 +1,4 @@
+import EvmBridge.Scalar
 import EvmBridge.State
 import Ethereum.Theory.OpcodeLemmas
 import Mathlib.Tactic.FinCases
@@ -75,7 +76,7 @@ private theorem zero_word (a : Nat) :
   simp only [UInt256.isZero, UInt256.eq0, UInt256.fromBool, Bool.toUInt256, beq_iff_eq, h]
   rw [apply_ite ofNat]
 
-variable {cd : CallData} {code : List Opcode} {m : Machine} {s : State}
+variable {suffix : Sonatina.Bytes} {cd : CallData} {code : List Opcode} {m : Machine} {s : State}
   {o : Opcode} {t : Sonatina.Step}
 
 noncomputable def stackResult (s : State) (g : Nat) (xs : List Nat) :
@@ -88,10 +89,10 @@ noncomputable def stackResult (s : State) (g : Nat) (xs : List Nat) :
     machineState.execLength := s.machineState.execLength + 1 }, none)
 
 theorem stackSim {xs : List Nat} {g : Nat}
-    (a : AtStep cd code m s o t) (sz : o.size = 1) (pos : 0 < g)
+    (a : AtStep (suffix := suffix) cd code m s o t) (sz : o.size = 1) (pos : 0 < g)
     (out : t = m.advance xs)
     (run : xs.length ≤ 1024 → Xstep (D_J s.executionEnv.code 0) s = stackResult s g xs) :
-    Sim code s g t := by
+    Sim (suffix := suffix) code s g t := by
   subst t
   have ranged := a.rel.ranged.step a.step
   have step := run ranged.stack_len
@@ -103,8 +104,8 @@ theorem stackSim {xs : List Nat} {g : Nat}
       ranged, a.rel.code_eq, a.advance sz, rfl, a.rel.memory, a.rel.active⟩
 
 /-- Fixed-cost arithmetic, comparisons and POP. -/
-theorem plain_sim {op : PlainOp} (b : B1 (.plain op)) (a : AtStep cd code m s (.plain op) t) :
-    Sim code s ((Opcode.plain op).gasBound m.world.activeWords m.stack) t := by
+theorem plain_sim {op : PlainOp} (b : B1 (.plain op)) (a : AtStep (suffix := suffix) cd code m s (.plain op) t) :
+    Sim (suffix := suffix) code s ((Opcode.plain op).gasBound m.world.activeWords m.stack) t := by
   have he := a.exec
   change (op.eval cd m.stack).map m.advance = some t at he
   obtain ⟨xs, hx, ht⟩ := Option.map_eq_some_iff.mp he
@@ -124,6 +125,19 @@ theorem plain_sim {op : PlainOp} (b : B1 (.plain op)) (a : AtStep cd code m s (.
     | rw [step_eq s hd]
     | rw [step_iszero s hd]
     | rw [step_pop s hd]
+    | rw [step_sdiv s hd]
+    | rw [step_smod s hd]
+    | rw [step_signextend s hd]
+    | rw [step_slt s hd]
+    | rw [step_sgt s hd]
+    | rw [step_and s hd]
+    | rw [step_or s hd]
+    | rw [step_xor s hd]
+    | rw [step_not s hd]
+    | rw [step_byte s hd]
+    | rw [step_shl s hd]
+    | rw [step_shr s hd]
+    | rw [step_sar s hd]
     rw [a.rel.stack]
     generalize m.stack = src at *
     cases src
@@ -132,7 +146,9 @@ theorem plain_sim {op : PlainOp} (b : B1 (.plain op)) (a : AtStep cd code m s (.
     first | cases hx | (cases tail <;> cases hx)
     simp only [List.map_cons, List.length_cons, List.length_map, Nat.succ_sub_succ_eq_sub,
       Nat.sub_zero, Nat.add_zero, add_word, mul_word, sub_word, div_word, mod_word,
-      lt_word, gt_word, eq_word, zero_word]
+      lt_word, gt_word, eq_word, zero_word, Words.sdiv_eq, Words.smod_eq, Words.signextend_eq,
+      Words.slt_eq, Words.sgt_eq, Words.land_eq, Words.lor_eq, Words.xor_eq, Words.lnot_eq,
+      Words.byteAt_eq, Words.shl_eq, Words.shr_eq, Words.sar_eq, Words.as_word]
     erw [if_neg (Nat.not_lt_of_ge bound)]
     rfl
 
@@ -181,8 +197,8 @@ private theorem dupStep {n : Fin 16} {v : Nat} {p : Fin n.val → Nat} {tail : L
     erw [if_neg hl]
     rfl
 
-theorem dup_sim {n : Fin 16} (a : AtStep cd code m s (.dup n) t) :
-    Sim code s 3 t := by
+theorem dup_sim {n : Fin 16} (a : AtStep (suffix := suffix) cd code m s (.dup n) t) :
+    Sim (suffix := suffix) code s 3 t := by
   have he := a.exec
   rw [Machine.exec] at he
   obtain ⟨v, hv, ht⟩ := Option.map_eq_some_iff.mp he
@@ -226,8 +242,8 @@ private theorem swapStep {n : Fin 16} {x v : Nat} {p : Fin n.val → Nat} {tail 
     erw [if_neg hl]
     rfl
 
-theorem swap_sim {n : Fin 16} (a : AtStep cd code m s (.swap n) t) :
-    Sim code s 3 t := by
+theorem swap_sim {n : Fin 16} (a : AtStep (suffix := suffix) cd code m s (.swap n) t) :
+    Sim (suffix := suffix) code s 3 t := by
   have he := a.exec
   rw [Machine.exec] at he
   cases h : m.stack with
@@ -247,5 +263,23 @@ theorem swap_sim {n : Fin 16} (a : AtStep cd code m s (.swap n) t) :
     simp only [List.length_map, List.length_append, List.length_cons, List.length_ofFn,
       List.set_cons_zero] at bound ⊢
     omega
+
+theorem exp_sim (a : AtStep (suffix := suffix) cd code m s .exp t) :
+    Sim (suffix := suffix) code s (Opcode.exp.gasBound m.world.activeWords m.stack) t := by
+  have exec := a.exec
+  rw [Machine.exec] at exec
+  split at exec <;> try contradiction
+  rename_i x y xs stack
+  cases exec
+  rw [stack]
+  change Sim (suffix := suffix) code s (Scalar.expGas y) _
+  refine stackSim a rfl (by unfold Scalar.expGas; split <;> omega) rfl ?_
+  intro bound
+  rw [step_exp s a.decoded,a.rel.stack,stack]
+  simp only [List.map_cons,List.length_cons,List.length_map,Nat.succ_sub_succ_eq_sub,
+    Nat.sub_zero, Words.exp_eq,Words.exp_charge]
+  rw [Words.as_word (Scalar.exp _ _)]
+  erw [if_neg (Nat.not_lt_of_ge bound)]
+  rfl
 
 end EvmBridge

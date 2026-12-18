@@ -257,7 +257,7 @@ theorem sliceOutcomes (cd : CallData) (base : World) :
     let data := memReadBytes base.memory 1 32
     let cost := expansion base.activeWords 1 32
     Machine.EndsIn cd [.ret] (fun _ => False) ⟨0, [1, 32], base⟩ cost
-      (.returned data base.storage base.logs) ∧
+      (.returned data base.storage base.logs base.transient) ∧
     Machine.EndsIn cd [.revert] (fun _ => False) ⟨0, [1, 32], base⟩ cost (.reverted data) :=
   ⟨runReturnSlice (assemble_placed (f := .ret (h := 0)) rfl) (s := []) rfl cd base 1 32,
    runRevertSlice (assemble_placed (f := .revert (h := 0)) rfl) (s := []) rfl cd base 1 32⟩
@@ -305,7 +305,7 @@ theorem notEquivalent :
   rw [(differentWords st).1, (differentWords st).2] at h
   have impossible : (7 : Nat) = 42 :=
     congrArg (fun r => match r with
-      | some (.returned bytes _ _) => readBE 32 bytes
+      | some (.returned bytes _ _ _) => readBE 32 bytes
       | _ => 0) h
   exact absurd impossible (by decide)
 
@@ -513,7 +513,7 @@ theorem asymmetricResult (cd : CallData) (st : Nat → Nat) :
 
 set_option backward.match.sparseCases false in
 private def runFlag (x flag : Nat) : Option (Nat × Bytes) := do
-  let (gas, .returned bytes _ []) ← Machine.run (.ofWords 0 0 [x, flag])
+  let (gas, .returned bytes _ [] _) ← Machine.run (.ofWords 0 0 [x, flag])
     emitted 20 ⟨0, [], World.entry (fun _ => 0)⟩ | none
   return (gas, bytes)
 
@@ -681,5 +681,17 @@ theorem abortByte (cd : CallData) (st : Storage) (byte : UInt8) :
   with_unfolding_all rfl
 
 end Terminal
+
+/-- A one-byte excess rejects even if the extra byte is an immediate. -/
+theorem runtimeBoundary {p q : List Opcode} (hp : (encode p).length = 24576)
+    (hq : (encode q).length = 24577) :
+    Typed.Driver.admitRuntime p = .ok p ∧
+    Typed.Driver.admitRuntime q = .error ⟨[],.runtimeSize⟩ := by
+  refine ⟨Typed.Driver.admitRuntime_iff.mpr ⟨hp ▸ Nat.le_refl _,rfl⟩,?_⟩
+  rw [Typed.Driver.admitRuntime, if_neg]
+  intro ok
+  have bound := (runtimeFits_iff q).mp ok
+  rw [hq] at bound
+  exact Nat.not_succ_le_self _ bound
 
 end Sonatina.Checks.Typed

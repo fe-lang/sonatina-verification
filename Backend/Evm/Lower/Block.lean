@@ -48,7 +48,7 @@ def pushTarget (a : Nat × Nat) (t : Targets) : Targets
 def Finishes (cd : CallData) (code : List Opcode) (allowed : Access → Prop) (m : Machine)
     (bound : Option Nat) (r : Result) (final : World) : Prop :=
   ∃ g, Within bound g ∧ match r with
-    | .ret x => Machine.EndsIn cd code allowed m g (.returned x final.storage final.logs)
+    | .ret x => Machine.EndsIn cd code allowed m g (.returned x final.storage final.logs final.transient)
     | .jump k xs => Machine.ReachesIn cd code allowed m g ⟨k, xs, final⟩
     | .abort data => Machine.EndsIn cd code allowed m g (.reverted data)
     | .resume addr xs => ∀ k, jumpTarget code addr = some k →
@@ -241,7 +241,7 @@ private theorem next_pc {x y : Machine}
     rcases e with ⟨_,e⟩ | ⟨_,_,hit,e⟩ <;> cases e
     · exact bound
     · exact Nat.le_of_lt (instruction_lt (jumpTarget_spec hit).2)
-  | push0 | push | jumpdest => cases exec; exact bound
+  | push0 | push | pushSymbol | jumpdest | codesize | selfbalance => cases exec; exact bound
   | plain o =>
     rw [Machine.exec] at exec
     cases h : o.eval cd x.stack <;> rw [h] at exec <;> cases exec
@@ -254,7 +254,7 @@ private theorem next_pc {x y : Machine}
     rw [Machine.exec] at exec
     cases h : nth? x.stack i.val <;> rw [h] at exec <;> cases exec
     exact bound
-  | sload | mload | mstore | sstore | keccak256 =>
+  | sload | mload | mstore | sstore | keccak256 | exp | tload | tstore | codecopy =>
     rw [Machine.exec] at exec
     split at exec <;> cases exec
     exact bound

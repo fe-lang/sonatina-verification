@@ -115,9 +115,39 @@ theorem sload (hs : s.length = h) (w : World) (ok : allowed (.sload (wrap256 x))
 
 theorem sstore (hs : s.length = h) (w : World) (ok : allowed (.sstore (wrap256 x))) :
     RunsWith (.sstore (h := h)) cd allowed (x :: y :: s) w s
-      { w with storage := Machine.store w.storage x y } (some 22100) := by
+      { w with storage := if cd.present then Machine.store w.storage x y else w.storage } (some 22100) := by
   subst h
   exact single .sstore _ .sstore (Nat.le_refl _) (Nat.le_add_right _ 2)
+    (fun _ h => Option.some.inj h ▸ ok) (fun _ _ => rfl) (Nat.le_refl _)
+
+theorem sstorePresent (hs : s.length = h) (w : World) (present : cd.present = true)
+    (ok : allowed (.sstore (wrap256 x))) :
+    RunsWith (.sstore (h := h)) cd allowed (x :: y :: s) w s
+      { w with storage := Machine.store w.storage x y } (some 22100) := by
+  intro code pc stop placed
+  have run := sstore (cd := cd) (y := y) hs w ok placed
+  rw [if_pos present] at run
+  exact run
+
+theorem tload (hs : s.length = h) (w : World) (ok : allowed (.tload (wrap256 x))) :
+    RunsWith (.tload (h := h)) cd allowed (x :: s) w
+      (wrap256 (w.transient (wrap256 x)) :: s) w (some 100) := by
+  subst h
+  exact single .tload _ .tload (Nat.le_refl _) (Nat.le_refl _)
+    (fun _ h => Option.some.inj h ▸ ok) (fun _ _ => rfl) (Nat.le_refl _)
+
+theorem tstore (hs : s.length = h) (w : World) (ok : allowed (.tstore (wrap256 x))) :
+    RunsWith (.tstore (h := h)) cd allowed (x :: y :: s) w s
+      { w with transient := if cd.present then Machine.store w.transient x y else w.transient } (some 100) := by
+  subst h
+  exact single .tstore _ .tstore (Nat.le_refl _) (Nat.le_add_right _ 2)
+    (fun _ h => Option.some.inj h ▸ ok) (fun _ _ => rfl) (Nat.le_refl _)
+
+theorem selfbalance (hs : s.length = h) (w : World) (ok : allowed .selfbalance) :
+    RunsWith (.selfbalance (h := h)) cd allowed s w
+      (wrap256 cd.selfbalance :: s) w (some 5) := by
+  subst h
+  exact single .selfbalance _ .selfbalance (Nat.le_succ _) (Nat.le_refl _)
     (fun _ h => Option.some.inj h ▸ ok) (fun _ _ => rfl) (Nat.le_refl _)
 
 theorem mstore (hs : s.length = h) (w : World) :
@@ -165,6 +195,29 @@ theorem log (n : Fin 5) {topics : List Nat} (hn : topics.length = n.val)
 
 end RunsWith
 
+/-- CODESIZE and CODECOPY inspect the enclosing image, including its trailing
+data, so their results refer to the code in the placement witness. -/
+theorem runCodeSize (hs : s.length = h) (w : World)
+    (p : Placed (.codesize (h := h)) code pc stop ⟨⟩) :
+    Machine.ReachesIn cd code allowed ⟨pc, s, w⟩ 2
+      ⟨stop, wrap256 ((encode code).length + cd.codeTail.length) :: s, w⟩ := by
+  subst h
+  obtain ⟨o,rfl,hp⟩ := p.op .codesize
+  exact step (a := ⟨pc, s, w⟩)
+    (b := ⟨pc+1, wrap256 ((encode code).length + cd.codeTail.length) :: s, w⟩)
+    (o := .codesize) o (Nat.le_trans (Nat.le_succ _) hp) hp (fun _ e => nomatch e) rfl
+
+theorem runCodeCopy {src len : Nat} (hs : s.length = h) (w : World)
+    (p : Placed (.codecopy (h := h)) code pc stop ⟨⟩) :
+    Machine.ReachesIn cd code allowed ⟨pc, x :: src :: len :: s, w⟩
+      (3 + 3 * ((len + 31) / 32) + expansion w.activeWords x len)
+      ⟨stop,s,{ w.expand x len with memory := memWriteBytes w.memory x (codeSlice cd code src len) }⟩ := by
+  subst h
+  obtain ⟨o,rfl,hp⟩ := p.op .codecopy
+  exact step (a := ⟨pc, x :: src :: len :: s, w⟩)
+    (b := ⟨pc+1,s,{ w.expand x len with memory := memWriteBytes w.memory x (codeSlice cd code src len) }⟩)
+    (o := .codecopy) o hp (Nat.le_trans (Nat.le_add_right _ 3) hp) (fun _ e => nomatch e) rfl
+
 theorem Runs.then {f : Closed n h} {q : Closed h m}
     (a : Runs f cd s t g) (b : Runs q cd t u g') :
     Runs (f.before q) cd s u (g + g') := by
@@ -189,6 +242,13 @@ theorem single {f : Closed n m} (o : Opcode) (peak : Nat)
   exact step atPc (Nat.le_trans start limit) (Nat.le_trans finish limit)
     (fun _ eq => nomatch clean.symm.trans eq) (exec code pc w)
 
+theorem exp (hs : s.length = h) :
+    Runs (.exp (h := h)) cd (x :: y :: s)
+      ((Scalar.exp (Scalar.ofNat x) (Scalar.ofNat y)).val :: s) (Scalar.expGas y) := by
+  subst h
+  exact single .exp _ .exp (Nat.le_refl _) (Nat.le_succ _) rfl
+    (fun _ => rfl) (fun _ _ _ => rfl)
+
 theorem push0 (hs : s.length = h) :
     Runs (.push0 (h := h)) cd s (0 :: s) 2 := by
   subst h
@@ -199,6 +259,12 @@ theorem push (w : Fin 32) (v : Nat) (hs : s.length = h) :
     Runs (.push (h := h) w v) cd s (v % 256 ^ (w.val + 1) :: s) 3 := by
   subst h
   exact single (f := .push (h := s.length) w v) (.push w v) (s.length + 1) rfl
+    (Nat.le_succ _) (Nat.le_refl _) rfl (fun _ => rfl) (fun _ _ _ => rfl)
+
+theorem pushSymbol (name : String) (hs : s.length = h) :
+    Runs (.pushSymbol (h := h) name) cd s (wrap256 (cd.imm name) :: s) 3 := by
+  subst h
+  exact single (f := .pushSymbol (h := s.length) name) (.pushSymbol name) (s.length + 1) rfl
     (Nat.le_succ _) (Nat.le_refl _) rfl (fun _ => rfl) (fun _ _ _ => rfl)
 
 /-- A single stack/environment rule for every descriptor in the plain table. -/
@@ -358,14 +424,14 @@ private theorem terminal {f : Fragment h none ⟨[], []⟩} {w : World} {out : O
 
 /-- The unit result commits the world without writing a memory slice. -/
 theorem runStop (p : Placed (.stop (h := 0)) code pc stop ⟨⟩) (cd : CallData) (w : World) :
-    Machine.EndsIn cd code allowed ⟨pc, [], w⟩ 0 (.returned [] w.storage w.logs) :=
+    Machine.EndsIn cd code allowed ⟨pc, [], w⟩ 0 (.returned [] w.storage w.logs w.transient) :=
   terminal p .stop .stop rfl rfl rfl
 
 /-- A byte slice can begin at any offset. Returning it commits storage and logs. -/
 theorem runReturnSlice (p : Placed (.ret (h := h)) code pc stop ⟨⟩)
     (hs : s.length = h) (cd : CallData) (w : World) (off len : Nat) :
     Machine.EndsIn cd code allowed ⟨pc, off :: len :: s, w⟩ (expansion w.activeWords off len)
-      (.returned (memReadBytes w.memory off len) w.storage w.logs) :=
+      (.returned (memReadBytes w.memory off len) w.storage w.logs w.transient) :=
   terminal p .ret rfl (congrArg (· + 2) hs) rfl rfl
 
 /-- Revert reports the slice but discards the world. -/
@@ -407,7 +473,7 @@ reads the same slice and pays no additional expansion. -/
 theorem runReturn (p : Placed returnWord code pc stop ⟨⟩)
     (cd : CallData) (w : World) (x : Nat) :
     ∃ g, g ≤ 13 ∧ Machine.EndsIn cd code allowed ⟨pc, [x], w⟩ g
-      (.returned (beBytes 32 x) w.storage w.logs) := by
+      (.returned (beBytes 32 x) w.storage w.logs w.transient) := by
   unfold returnWord at p
   obtain ⟨_, first, p⟩ := p.before
   obtain ⟨_, store, p⟩ := p.before
@@ -422,7 +488,7 @@ theorem runReturn (p : Placed returnWord code pc stop ⟨⟩)
     · exact Nat.le_of_not_le (by assumption)
   have finish := runReturnSlice (s := []) (allowed := allowed) ret rfl cd w' 0 32
   rw [noExpansion paid] at finish
-  change Machine.EndsIn _ _ _ _ _ (.returned (memReadBytes (memWriteWord w.memory 0 x) 0 32) _ _) at finish
+  change Machine.EndsIn _ _ _ _ _ (.returned (memReadBytes (memWriteWord w.memory 0 x) 0 32) _ _ _) at finish
   rw [memReadBytes_writeWord] at finish
   have zero := Runs.push0 (cd := cd) (s := [x]) rfl w first
   obtain ⟨g, le, write⟩ := RunsWith.mstore (allowed := allowed) (cd := cd) (s := [])

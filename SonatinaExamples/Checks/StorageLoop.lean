@@ -15,7 +15,7 @@ private def full : Mem := retained.set 0 9
 
 private def sample (n guard : Nat) : Input :=
   ⟨.ofWords 0 0 [n, guard],9,retained,full,
-    PMap.singleSep 0 9 retained rfl, (· = .sstore 0)⟩
+    PMap.singleSep 0 9 retained rfl, (· = .sstore 0),rfl⟩
 
 private def state (q : Nat) := (full q).getD 33
 
@@ -69,7 +69,7 @@ value of the caller's slot. A reverted run returns neither. -/
 private def execute (code : List Opcode) (n b : Nat) := do
   let r ← Machine.run (sample n b).cd code (code.length*(n+1)) (entry state)
   match r.2 with
-  | .returned data st [] => some (r.1, some (data, st 0, st 1))
+  | .returned data st [] _ => some (r.1, some (data, st 0, st 1))
   | .reverted [] => some (r.1, none)
   | _ => none
 

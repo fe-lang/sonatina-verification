@@ -54,7 +54,7 @@ private theorem hashRun (w : Context) (a b : P Γ) (ρ : Env V Γ)
 set_option backward.match.sparseCases false in
 theorem resolve_ok {Γ : Internal.Ctx} {xs : Keys} (hs : KeySound w xs) (ts : List Frontend.Stele.Ty)
     (n : String) (pre : List Stele.EvaledStorageRefStep)
-    (s : Locals Γ) (ρ : Env V Γ) (sync : Sync s ρ w.fr.locals)
+    (s : Locals Γ) (ρ : Env V Γ) (sync : Sync s ρ (Data.ofFrame w.fr))
     (a : P Γ) (slot : Ethereum.UInt256) (atSlot : prod a ρ = slot.toNat)
     (k : KeyCont Γ D) (d : C D Γ) fuel out
     (el : resolve w.slots xs ts s a k = .ok d)

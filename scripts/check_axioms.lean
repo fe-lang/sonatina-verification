@@ -62,17 +62,23 @@ private def policy (m : Name) : Option Policy :=
   | `SteleBridge => some {
       imports := [`Prelude, `Sonatina, `Backend, `Frontend, `SonatinaExamples, `EvmBridge, `SteleBridge]
       propAxioms := ``Classical.choice :: constructive, bridge := true
-      oracleImports := [`Stele, `ABI, `EVM, `Ethereum, `Mathlib, `Examples] }
+      oracleImports := [`Stele, `ABI, `EVM, `Ethereum, `Mathlib, `Reasoning, `Examples] }
+  | `SteleBridgeAuto => some {
+      imports := [`Prelude, `Sonatina, `Backend, `Frontend, `SonatinaExamples, `EvmBridge, `SteleBridge, `SteleBridgeAuto]
+      propAxioms := ``Classical.choice :: constructive, bridge := true
+      oracleImports := [`Stele, `ABI, `EVM, `Ethereum, `Mathlib, `Reasoning, `Examples] }
   | _ => none
 
 /-- A package may need other toolchain modules transitively. Direct package
 imports and all references to the oracles themselves must be authorized.
-Only the source declarations of the four external examples are admitted. -/
+Example imports are limited to source specs and their immutable declarations. -/
 private def Policy.external (rule : Policy) (m : Name) (direct : Bool) : Bool :=
   let root := m.getRoot
-  let oracle := [`Stele, `ABI, `EVM, `Examples, `Ethereum, `Mathlib].contains root
+  let oracle := [`Stele, `ABI, `EVM, `Examples, `Ethereum, `Mathlib, `Reasoning].contains root
   root == `Init || (rule.bridge && ((!direct && !oracle) || rule.oracleImports.contains root) &&
-    (root != `Examples || [`Examples.Truth.Spec, `Examples.Pow.Spec, `Examples.Reuse.Spec, `Examples.ERC20.Spec].contains m))
+    (root != `Examples || [`Examples.Truth.Spec, `Examples.Pow.Spec, `Examples.Reuse.Spec, `Examples.ERC20.Spec,
+      `Examples.CtorTruth.Spec, `Examples.CtorStore.Spec, `Examples.TinyImmutable.Spec,
+      `Examples.TinyImmutable.Immutables].contains m))
 
 def isPropSort : Expr → Bool
   | .sort .zero => true

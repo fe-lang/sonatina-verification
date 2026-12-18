@@ -1,0 +1,341 @@
+import SteleBridge.ExtraMath
+
+/-! # Source simulation of scalar conversions, frame reads and word operators -/
+
+set_option autoImplicit false
+set_option genInjectivity false
+
+namespace SteleBridge.Elab
+open Sonatina Sonatina.Sequent Sonatina.Binding Sonatina.Frontend Prelude
+open Frontend.Stele Frontend.Stele.Internal Builder
+
+variable {Γ D Δ : Internal.Ctx} {w : Context} {ρ : Env V Γ}
+  {fuel : Nat} {d : C D Γ} {out : Relational.Out State (Stop w.p) (ExitVal V D)}
+  {k : Next Γ D} {a b : P Γ} {x y : Expr}
+
+private theorem answer {d : C D (W :: Γ)} {A : Sequent.Ty Unit} (op : L.Eff A W) (p : TProd L A Γ)
+    (r : Scalar.W) (step : machineFor w.p (⟨op, prod p ρ⟩,w.st) = .inr (r.val,w.st))
+    (h : k (.skip (Thin.id _)) (.word .uint256 (var .here)) = .ok d)
+    (run : cmd (machineFor w.p) (call op p d) ρ w.st fuel = some out) :
+    Outcome w k ρ (.ok (.int r.val)) fuel out := by
+  rw [cmd_call] at run
+  simp only [Fuel.request,step,Fuel.resume] at run
+  refine .inr ⟨_,.skip (Thin.id _),.word .uint256 (var .here),d,(r.val,ρ),.int r.val,h,
+    Thin.selectId _,rfl,?_,run⟩
+  rw [Rep,prod_var]
+  exact ⟨r.isLt,rfl⟩
+
+private theorem modFail {z : Stele.Expr}
+    (h : Stele.evalExpr? w.cfg w.fr w.evm z = .revert) :
+    Stele.evalExpr? w.cfg w.fr w.evm (modular z) = .revert := by
+  rw [modular,Stele.evalExpr?.eq_23 _ _ _ _ _ _ (by decide) (by decide),h]
+  rfl
+
+private theorem strictError {u v : Stele.Expr} {o : Stele.BinaryOp}
+    (na : o ≠ .and) (nr : o ≠ .or)
+    (err : Stele.evalExpr? w.cfg w.fr w.evm u = .revert ∨
+      (∃ x, Stele.evalExpr? w.cfg w.fr w.evm u = .ok x) ∧
+       Stele.evalExpr? w.cfg w.fr w.evm v = .revert) :
+    Stele.evalExpr? w.cfg w.fr w.evm (.binary o u v) = .revert := by
+  rw [Stele.evalExpr?.eq_23 _ _ _ _ _ _ na nr]
+  rcases err with h|⟨⟨_,h⟩,h'⟩
+  · rw [h]; rfl
+  · rw [h,h']; rfl
+
+private theorem mathFail {u v : Stele.Expr} (o : ArithOp)
+    (err : Stele.evalExpr? w.cfg w.fr w.evm u = .revert ∨
+      (∃ x, Stele.evalExpr? w.cfg w.fr w.evm u = .ok x) ∧
+       Stele.evalExpr? w.cfg w.fr w.evm v = .revert) :
+    Stele.evalExpr? w.cfg w.fr w.evm (mathSource o u v) = .revert := by
+  unfold mathSource
+  split
+  · exact modFail (strictError (by decide) (by decide) err)
+  · exact strictError (by cases o <;> decide) (by cases o <;> decide) err
+
+set_option backward.match.sparseCases false in
+private def operands (o : ArithOp) (a b : P Γ) : TProd L Pair Γ :=
+  match o with
+  | .shl | .shr | .sar => pair b a
+  | _ => pair a b
+
+private def mathBody (o : ArithOp) (a b : P Γ) (t : C D (W :: Γ)) : C D Γ :=
+  let r := call (L := L) (.inr (.inr (.extra (.binary o)))) (operands o a b) t
+  if divLike o then branch (prim .iszero b) fail r else r
+
+private theorem mathRun {o : ArithOp}
+    (ok : Admission.extraSafe (.binary o) (.cons x (.cons y .nil)) = true)
+    (ha : (show Nat from prod a ρ) < wordMod) (hb : (show Nat from prod b ρ) < wordMod)
+    (ex : Stele.evalExpr? w.cfg w.fr w.evm (source x) = .ok (.int (show Nat from prod a ρ)))
+    (ey : Stele.evalExpr? w.cfg w.fr w.evm (source y) = .ok (.int (show Nat from prod b ρ)))
+    (h : (k (.skip (Thin.id _)) (.word .uint256 (var .here)) >>= fun t =>
+      Except.ok (mathBody o a b t)) = .ok d)
+    (run : cmd (machineFor w.p) d ρ w.st fuel = some out) :
+    Outcome w k ρ (Stele.evalExpr? w.cfg w.fr w.evm (mathSource o (source x) (source y))) fuel out := by
+  cases he : k (.skip (Thin.id _)) (.word .uint256 (var .here)) <;> rw [he] at h <;> cases h
+  rename_i t
+  rw [math_ok w o ha hb ex ey ok]
+  have step : machineFor w.p (⟨.inr (.inr (.extra (.binary o))), prod (operands o a b) ρ⟩,w.st) =
+      .inr ((scalarResult o (prod a ρ) (prod b ρ)).val,w.st) := by
+    cases o <;> unfold operands <;> rw [prod_pair] <;> cases w.p <;> rfl
+  unfold mathBody at run
+  dsimp only at run
+  by_cases dz : divLike o = true
+  · rw [if_pos dz,branch_iff (prod_iszero b ρ),wrap256_of_lt hb] at run
+    simp only [dz,Bool.true_and,decide_eq_true_eq]
+    split at run
+    · next z => rw [if_pos z]; exact Outcome.failed run
+    · next nz => rw [if_neg nz]; exact answer _ _ _ step he run
+  · rw [if_neg dz] at run
+    rw [if_neg (fun h => dz (Bool.and_eq_true_iff.mp h).1)]
+    exact answer _ _ _ step he run
+
+private theorem compId (t : Thin Γ Δ) : t.comp (.id Δ) = t := by
+  induction t with
+  | nil => rfl
+  | keep _ ih => exact congrArg Thin.keep ih
+  | skip _ ih => exact congrArg Thin.skip ih
+
+private theorem compSkipId (t : Thin Γ Δ) :
+    t.comp (.skip (x := W) (.id Δ)) = .skip t :=
+  congrArg Thin.skip (compId t)
+
+private theorem mathEq (o : ArithOp) (x y : Eval) (s : Locals Γ) (k : Next Γ D) :
+    math o x y s k = (x s fun i v => asWord v fun j t a => do
+      check .uint256 t
+      let ij := i.comp j
+      y (shift ij s) fun m w => asWord w fun n u b => do
+        check .uint256 u
+        let mn := m.comp n
+        let d ← k (.skip (ij.comp mn)) (.word .uint256 (var .here))
+        return mathBody o (rename mn a) b d) := by
+  cases o <;> rfl
+
+private theorem mathSim (o : ArithOp)
+    (ok : Admission.extraSafe (.binary o) (.cons x (.cons y .nil)) = true)
+    (l : Sim w (expr w.slots x false) (source x))
+    (r : Sim w (expr w.slots y false) (source y)) :
+    Sim w (math o (expr w.slots x false) (expr w.slots y false)) (mathSource o (source x) (source y)) := by
+  intro Γ D s ρ sync k d fuel out h run
+  change math o (expr w.slots x false) (expr w.slots y false) s k = .ok d at h
+  rw [mathEq o (expr w.slots x false) (expr w.slots y false) s k] at h
+  rcases l s ρ sync _ d fuel out h run with ⟨err,stop⟩ | ⟨A,i,v,_,ρ₁,X,kx,sx,ex,hx,rx⟩
+  · exact .inl ⟨mathFail o (.inl err),stop⟩
+  dsimp only at kx
+  obtain ⟨B,j,t,p,_,ρ₂,ky,sy,hp,ry⟩ := asWord_ok (w := w) hx kx rx
+  have si : (i.comp j).select ρ₂ = ρ := by rw [Thin.selectComp,sy,sx]
+  obtain rfl : t = .uint256 := by cases t <;> first | rfl | cases ky
+  simp only [check,↓reduceIte,Bind.bind,Except.bind] at ky
+  rcases r _ ρ₂ (sync.shift _ si) _ _ fuel out ky ry with
+    ⟨err,stop⟩ | ⟨A',m,v',_,ρ₃,Y,kz,sz,ey,hy,rz⟩
+  · exact .inl ⟨mathFail o (.inr ⟨⟨_,ex⟩,err⟩),stop⟩
+  dsimp only at kz
+  obtain ⟨B',n,u,q,_,ρ₄,ko,so,hq,ro⟩ := asWord_ok (w := w) hy kz rz
+  obtain rfl : u = .uint256 := by cases u <;> first | rfl | cases ko
+  have sm : (m.comp n).select ρ₄ = ρ₂ := by rw [Thin.selectComp,so,sz]
+  have hl : Represents .uint256 (prod (rename (m.comp n) p) ρ₄) X := by rw [prod_rename,sm]; exact hp
+  have se : ((i.comp j).comp (m.comp n)).select ρ₄ = ρ := by rw [Thin.selectComp,sm,si]
+  rw [hl.nat] at ex
+  rw [hq.nat] at ey
+  apply Outcome.weaken se
+  apply mathRun ok hl.1 hq.1 ex ey _ ro
+  dsimp only
+  rw [compSkipId]
+  exact ko
+
+private theorem modOk {z : Stele.Expr} {n : Int}
+    (h : Stele.evalExpr? w.cfg w.fr w.evm z = .ok (.int n)) :
+    Stele.evalExpr? w.cfg w.fr w.evm (modular z) = .ok (.int (n % wordMod)) := by
+  rw [modular,Stele.evalExpr?.eq_23 _ _ _ _ _ _ (by decide) (by decide),h,Stele.evalExpr?]
+  change Stele.evalBinaryOp? .mod (.int n) (.int wordMod) = _
+  rfl
+
+private theorem wrapSim {o : BinaryOp}
+    (allowed : o = .add ∨ o = .sub ∨ o = .mul)
+    (l : Sim w (expr w.slots x false) (source x))
+    (r : Sim w (expr w.slots y false) (source y)) :
+    Sim w (strictOp o false (expr w.slots x false) (expr w.slots y false))
+      (modular (.binary (bin o) (source x) (source y))) := by
+  have na : bin o ≠ .and := by rcases allowed with rfl|rfl|rfl <;> decide
+  have nr : bin o ≠ .or := by rcases allowed with rfl|rfl|rfl <;> decide
+  apply strictSimWith l r (fun err => modFail (strictError na nr err))
+  intro Γ D ρ t u k a b X Y d fuel out ha hb ex ey h run
+  obtain ⟨rfl,rfl⟩ : t = .uint256 ∧ u = .uint256 := by
+    rcases allowed with rfl|rfl|rfl <;> cases t <;> cases u <;> first | exact ⟨rfl,rfl⟩ | cases h
+  rw [ha.nat] at ex
+  rw [hb.nat] at ey
+  let i := (show Nat from prod a ρ)
+  let j := (show Nat from prod b ρ)
+  have eval : Stele.evalExpr? w.cfg w.fr w.evm (.binary (bin o) (source x) (source y)) =
+      Stele.evalBinaryOp? (bin o) (.int i) (.int j) := by
+    rw [Stele.evalExpr?.eq_23 _ _ _ _ _ _ na nr,ex,ey]; rfl
+  rcases allowed with rfl|rfl|rfl
+  · simp only [binary, Bind.bind, Except.bind, check,↓reduceIte] at h
+    cases he : k (.id _) (.word .uint256 (prim .add (pair a b))) <;> rw [he] at h <;> cases h
+    change Stele.evalExpr? _ _ _ _ = Stele.EvalResult.ok (Stele.Value.int ((i : Int) + j)) at eval
+    rw [modOk eval,← Nat.cast_add,← Int.natCast_emod]
+    exact Outcome.uint he run (prod_add _ _ _) (Nat.mod_lt _ (by decide))
+  · simp only [binary, Bind.bind, Except.bind, check,↓reduceIte] at h
+    cases he : k (.id _) (.word .uint256 (prim .sub (pair a b))) <;> rw [he] at h <;> cases h
+    change Stele.evalExpr? _ _ _ _ = Stele.EvalResult.ok (Stele.Value.int ((i : Int) - j)) at eval
+    have le : j ≤ wordMod + i := Nat.le_trans (Nat.le_of_lt hb.1) (Nat.le_add_right _ _)
+    have sub : ((i : Int) - j) % wordMod = ↑((wordMod + i - j) % wordMod) := by
+      rw [Int.natCast_emod,Int.ofNat_sub le,Nat.cast_add,add_sub_assoc,Int.add_emod_left]
+    rw [modOk eval,sub]
+    refine Outcome.uint (p := prim .sub (pair a b)) he run ?_ (Nat.mod_lt _ (by decide))
+    rw [prod_prim,prod_pair]
+    change wrap256 (wordMod + wrap256 (prod a ρ) - wrap256 (prod b ρ)) = _
+    rw [wrap256_of_lt ha.1,wrap256_of_lt hb.1]; rfl
+  · simp only [binary, Bind.bind, Except.bind, check,↓reduceIte] at h
+    cases he : k (.id _) (.word .uint256 (prim .mul (pair a b))) <;> rw [he] at h <;> cases h
+    change Stele.evalExpr? _ _ _ _ = Stele.EvalResult.ok (Stele.Value.int ((i : Int) * j)) at eval
+    rw [modOk eval,← Nat.cast_mul,← Int.natCast_emod]
+    exact Outcome.uint he run (prod_mul _ _ _) (Nat.mod_lt _ (by decide))
+
+private theorem notSim (mode : Bool) (h : Sim w (expr w.slots x false) (source x)) :
+    Sim w (expr w.slots (.extra .bitNot (.cons x .nil)) mode)
+      (source (.extra .bitNot (.cons x .nil))) := by
+  intro Γ D s ρ sync k d fuel out ok run
+  change expr w.slots x false s (fun i v => asWord v fun j t p => do
+    check .uint256 t
+    return call (.inr (.inr (.extra .bitNot))) p
+      (← k (.skip (i.comp j)) (.word .uint256 (var .here)))) = .ok d at ok
+  rw [srcBitNot,Stele.evalExpr?]
+  rcases h s ρ sync _ d fuel out ok run with ⟨err,stop⟩ | ⟨A,i,v,_,ρ₁,X,kx,sx,ex,hx,rx⟩
+  · rw [err]; exact .inl ⟨rfl,stop⟩
+  dsimp only at kx
+  obtain ⟨B,j,t,p,_,ρ₂,ky,sy,hp,ry⟩ := asWord_ok (w := w) hx kx rx
+  obtain rfl : t = .uint256 := by cases t <;> first | rfl | cases ky
+  have si : (i.comp j).select ρ₂ = ρ := by rw [Thin.selectComp,sy,sx]
+  rw [hp.nat] at ex
+  rw [ex]
+  simp only [Bind.bind,Stele.EvalResult.bind,bitNot_ok hp.1,Stele.EvalResult.ofOption]
+  simp only [check,Bind.bind,Except.bind,↓reduceIte] at ky
+  cases he : k (.skip (i.comp j)) (.word .uint256 (var .here)) <;> rw [he] at ky <;> cases ky
+  apply Outcome.weaken si
+  refine answer (.inr (.inr (.extra .bitNot))) p _ ?_ ?_ ry
+  · cases w.p <;> rfl
+  · rw [compSkipId]; exact he
+
+private theorem castSame {n : Nat} {t : Frontend.Stele.Ty} {x : Stele.Value}
+    (h : Represents t n x) : Stele.castValue? x (.elem (scalarName t)) = some x := by
+  cases t with
+  | uint256 =>
+    rw [h.nat]
+    change some (Stele.Value.int (Stele.normalizeInt Reuse.uint256Int n)) = _
+    rw [normal_small h.1]; rfl
+  | address => rw [h.address.2]; rfl
+  | bool => rcases h.bool with ⟨_,rfl⟩|⟨_,rfl⟩ <;> rfl
+
+private theorem castAddr (i : Int) :
+    Stele.castValue? (.int i) (.elem .address) =
+      if i < 0 then none else some (.address (.ofNat i.toNat)) := rfl
+
+private theorem castInt (a : Ethereum.AccountAddress) :
+    Stele.castValue? (.address a) (.elem (.int Reuse.uint256Int)) =
+      if a.toNat < EVM.twoPow 256 then some (.int (Int.ofNat a.toNat)) else none := rfl
+
+private theorem castSim (mode : Bool) (target : Frontend.Stele.Ty)
+    (h : Sim w (expr w.slots x false) (source x)) :
+    Sim w (expr w.slots (.extra (.cast target) (.cons x .nil)) mode)
+      (source (.extra (.cast target) (.cons x .nil))) := by
+  intro Γ D s ρ sync k d fuel out ok run
+  change castWord target (expr w.slots x false) s k = .ok d at ok
+  unfold castWord at ok
+  rw [srcCast,Stele.evalExpr?]
+  rcases h s ρ sync _ d fuel out ok run with ⟨err,stop⟩ | ⟨A,i,v,_,ρ₁,X,kx,sx,ex,hx,rx⟩
+  · rw [err]; exact .inl ⟨rfl,stop⟩
+  dsimp only at kx
+  obtain ⟨B,j,t,p,z,ρ₂,ky,sy,hp,ry⟩ := asWord_ok (w := w) hx kx rx
+  have si : (i.comp j).select ρ₂ = ρ := by rw [Thin.selectComp,sy,sx]
+  rw [ex]
+  simp only [Bind.bind,Stele.EvalResult.bind]
+  by_cases same : target = t
+  · subst target
+    rw [if_pos rfl] at ky
+    rw [castSame hp]
+    exact .inr ⟨B,_,_,z,ρ₂,X,ky,si,rfl,hp,ry⟩
+  have either : (target = .address ∧ t = .uint256) ∨ (target = .uint256 ∧ t = .address) := by
+    cases target <;> cases t <;> try contradiction
+    all_goals first | exact .inl ⟨rfl,rfl⟩ | exact .inr ⟨rfl,rfl⟩
+  let n := (show Nat from prod p ρ₂)
+  rcases either with ⟨rfl,rfl⟩|⟨rfl,rfl⟩
+  · rw [hp.nat,scalarName,castAddr,if_neg (by omega)]
+    refine .inr ⟨B,i.comp j,.word .address (prim .mod (pair p (lit (2^160)))),z,ρ₂,
+      .address (.ofNat n),ky,si,rfl,?_,ry⟩
+    rw [Rep,prod_prim,prod_pair,prod_lit]
+    change Represents .address
+      (if wrap256 (wrap256 (2^160)) = 0 then 0 else wrap256 n % wrap256 (wrap256 (2^160))) _
+    have bound : n % 2^160 < 2^160 := Nat.mod_lt _ (by decide)
+    rw [wrap256_idempotent,wrap256_of_lt (by decide : 2^160 < wordMod),if_neg (by decide),
+      wrap256_of_lt hp.1,Represents,Decode.unpack,if_pos bound]
+    refine ⟨Nat.lt_trans bound (by decide),?_⟩
+    have eq : Ethereum.AccountAddress.ofNat (n % 2^160) = .ofNat n :=
+      Fin.ext (Nat.mod_mod _ _)
+    rw [eq]
+  · obtain ⟨lt,rfl⟩ := hp.address
+    have eq : (Ethereum.AccountAddress.ofNat (prod p ρ₂)).toNat = n := Nat.mod_eq_of_lt lt
+    rw [scalarName,castInt,eq,if_pos (show n < EVM.twoPow 256 from hp.1)]
+    exact .inr ⟨B,i.comp j,.word .uint256 p,z,ρ₂,.int n,ky,si,rfl,⟨hp.1,rfl⟩,ry⟩
+
+private theorem envSim (w : Context) (f : Frontend.Stele.Field) (mode : Bool) :
+    Sim w (expr w.slots (.extra (.env f) .nil) mode) (source (.extra (.env f) .nil)) := by
+  have h := w.extra.2.2.2 f
+  have rep : Represents (addressField f) (wrap256 (w.st.aux.read f))
+      (Stele.envValue w.evm (fieldName f)) := by cases f <;> exact h
+  intro Γ D s ρ
+  exact readSim w (.inr (.inr (.extra (.env f)))) (addressField f) _ rep
+    (by cases w.p <;> rfl) (by rw [srcEnv,Stele.evalExpr?]; rfl) s ρ
+
+theorem extraSim (w : Context) (o : ExtraOp) {ks : Keys}
+    (ok : Admission.checkedIn w.b (.extra o ks) = true)
+    (hs : KeySound w ks) (mode : Bool) (nt : ∀ d, o ≠ .transient d) :
+    Sim w (expr w.slots (.extra o ks) mode) (source (.extra o ks)) := by
+  cases o with
+  | transient d => exact (nt d rfl).elim
+  | env f =>
+    cases ks with
+    | nil => exact envSim w f mode
+    | cons => intro Γ D s ρ sync k d fuel out bad; cases bad
+  | immutable d =>
+    cases ks with
+    | cons => intro Γ D s ρ sync k d fuel out bad; cases bad
+    | nil =>
+      have h := Bool.and_eq_true_iff.mp (show ((!w.b.ctor && Admission.member d w.b.immutables) &&
+        Admission.checkedKeysIn w.b .nil) = true from ok)
+      obtain ⟨ctor,mem⟩ := Bool.and_eq_true_iff.mp h.1
+      obtain ⟨v,eq,rep⟩ := w.extra.1 (by simpa using ctor) d (Admission.mem mem)
+      intro Γ D s ρ
+      exact readSim w (.inr (.inr (.extra (.immutable d.name)))) d.ty _ rep
+        (by cases w.p <;> rfl) (by rw [srcImm,Stele.evalExpr?,eq]; rfl) s ρ
+  | cast t =>
+    rcases ks with _|⟨x,_|⟨_,_⟩⟩
+    · intro Γ D s ρ sync k d fuel out bad; cases bad
+    · exact castSim mode t hs.1
+    · intro Γ D s ρ sync k d fuel out bad; cases bad
+  | bitNot =>
+    rcases ks with _|⟨x,_|⟨_,_⟩⟩
+    · intro Γ D s ρ sync k d fuel out bad; cases bad
+    · exact notSim mode hs.1
+    · intro Γ D s ρ sync k d fuel out bad; cases bad
+  | binary op =>
+    rcases ks with _|⟨x,_|⟨y,_|⟨_,_⟩⟩⟩
+    · intro Γ D s ρ sync k d fuel out bad; cases bad
+    · intro Γ D s ρ sync k d fuel out bad; cases bad
+    · have h := Bool.and_eq_true_iff.mp (show (Admission.extraSafe (.binary op) (.cons x (.cons y .nil)) &&
+        Admission.checkedKeysIn w.b (.cons x (.cons y .nil))) = true from ok)
+      intro Γ D s ρ
+      have result := mathSim op h.1 hs.1 hs.2.1 (D := D) s ρ
+      cases op <;> exact result
+    · intro Γ D s ρ sync k d fuel out bad; cases bad
+  | wrapping op =>
+    rcases ks with _|⟨x,_|⟨y,_|⟨_,_⟩⟩⟩
+    · intro Γ D s ρ sync k d fuel out bad; cases bad
+    · intro Γ D s ρ sync k d fuel out bad; cases bad
+    · cases op <;> first
+      | exact wrapSim (o := .add) (.inl rfl) hs.1 hs.2.1
+      | exact wrapSim (o := .sub) (.inr (.inl rfl)) hs.1 hs.2.1
+      | exact wrapSim (o := .mul) (.inr (.inr rfl)) hs.1 hs.2.1
+      | intro Γ D s ρ sync k d fuel out bad; cases bad
+    · intro Γ D s ρ sync k d fuel out bad; cases bad
+
+end SteleBridge.Elab

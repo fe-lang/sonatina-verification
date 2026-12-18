@@ -1,20 +1,20 @@
 # Audit remediation tracker (baseline `1394653`)
 
-Living register tracking all 59 merged register entries (across 262 verified findings) from the commit `1394653` adversarial audit of Sonatina v2. The scoreboard includes checked work on the named base. A working-tree checkpoint is listed separately from committed results. Partial entries state the remaining work.
+Living register tracking all 59 merged register entries (across 262 verified findings) from the commit `1394653` adversarial audit of Sonatina v2. The scoreboard includes checked work on the named base and the M7-2 working tree. Partial entries state the remaining work.
 
 See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-audit.md](prototype-audit.md) for earlier semantic audit cases.
 
 ## Scoreboard
 
-**Base** M6-7c (`c5b3cde`) closes 0.0.x. The [0.1.0 release](../../ROADMAP.md#planned-compiler-milestones) requires M7-1 through M7-4, followed by Fe region scheduling in 0.1.x and the Fe frontend and production code generation benchmarks in 0.2.0.
+**Base** M7-1 (`fe92ff6`) and CI cache pruning (`e22c154`). M6-7c (`c5b3cde`) closes 0.0.x. The [0.1.0 release](../../ROADMAP.md#planned-compiler-milestones) requires M7-1 through M7-4, followed by Fe region scheduling in 0.1.x and the Fe frontend and production code generation benchmarks in 0.2.0.
 
 | Severity | Total | Closed | Partial | Open / Planned / Deferred |
 |---|---:|---:|---:|---:|
 | **P0** | 3 | **3** | 0 | 0 |
 | **P1** | 12 | **11** | 0 | 1 |
 | **P2** | 30 | **22** | 2 | 6 |
-| **P3** | 14 | **3** | 5 | 6 |
-| **Total** | **59** | **39** | **7** | **13** |
+| **P3** | 14 | **4** | 5 | 5 |
+| **Total** | **59** | **40** | **7** | **12** |
 
 - **Pre-Milestone VI blockers:** **22 / 22 closed** (3/3 P0, 6/6 P1, 13/13 P2) + ERC-20 `transfer` exit test passed (`a008046`).
 - **Completed remediation waves:**
@@ -108,11 +108,11 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P3-05** | Verification polish (universe lift, `Verify.caseSum`, `ImplDep` laws) | **Partial** | `c22111e` + VI+ | `Verify.raise` (via unified `transport`) and `Consumer.Verify.caseSum` landed in `c22111e`; `ImplDep` algebra laws remain for VI+. |
 | **P3-06** | Multi-site selection composition, tie-breaking, closed `runSelected` | **Closed** | M6-3 | [`Candidate.compose`](../../Sonatina/Core/Choice.lean) chains certificates. [`Candidate.First`](../../Sonatina/Core/Choice.lean) proves the tie rule. [`Discover.runSelected`](../../Sonatina/Analysis/Discover.lean) transfers closed executions and [`Pressure.runSelected`](../../SonatinaExamples/Pressure.lean) covers emitted winners. |
 | **P3-07** | `Int(Poly★)` string-diagram trace from Elgot `iter` | **Deferred** | Research | No compiler dependency; `Prelude.Loop` resolves the constructive concern. |
-| **P3-08** | Authoring & ABI (named syntax, mapping pattern, init code, payload sums, reply-or-stop) | **Partial** | `a008046`, `8d6cf9f`, `e3ba4e0`, `c5b3cde` + M7-1 | [Scoped builders](../../Sonatina/Frontend.lean), [scalar dispatch](../architecture/verification.md#what-does-stele-elaboration-establish), payload sums and the [mapping-slot example](../architecture/verification.md#erc-20-transfer). [Runtime refinement](../architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) covers the three pinned contracts and [admitted scalar runtimes](../../SteleBridge/Compiler.lean). [Reply-or-stop requests](../../Backend/Evm/Lower/Interface.lean) support the shared Reuse callee. [ERC20 runtime refinement](../../SteleBridge/Auto.lean) covers nested mapping access and static event checks. Deployment, external calls and dynamic ABI data remain open through M7-4. |
+| **P3-08** | Authoring & ABI (named syntax, mapping pattern, init code, payload sums, reply-or-stop) | **Partial** | `a008046`, `8d6cf9f`, `e3ba4e0`, `c5b3cde`, `fe92ff6` | [Scoped builders](../../Sonatina/Frontend.lean), [scalar dispatch](../architecture/verification.md#what-does-stele-elaboration-establish), payload sums and the [mapping-slot example](../architecture/verification.md#erc-20-transfer). [Runtime refinement](../architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) covers the three pinned contracts and [admitted scalar runtimes](../../SteleBridge/Compiler.lean). [Reply-or-stop requests](../../Backend/Evm/Lower/Interface.lean) support the shared Reuse callee. [ERC20 runtime refinement](../../SteleBridge/Auto.lean) covers nested mapping access and static event checks. [Constructor compilation](../../SteleBridgeAuto/Constructor/Build.lean) uses the scalar elaborator for branches and loops. [Immutable relocation](../../SteleBridge/Relocation.lean) links deployed bytes to the same runtime theorem. External calls and dynamic ABI data remain open through M7-4. |
 | **P3-09** | Peephole codegen (`SWAP1 SWAP1`, pre-`REVERT` pops, double `JUMPDEST`, per-label width) | **Open** | 0.2.0 | Peephole laws after spilling/placement lands. |
-| **P3-10** | EIP-170 24,576-byte code-size limit in `assemble` | **Open** | M7-2 | One check in `assemble`. |
+| **P3-10** | EIP-170 24,576-byte deployed runtime limit | **Closed** | M7-2 | [`admitRuntime_iff`](../../Backend/Evm/Driver.lean) checks encoded byte length. [Stele runtime admission](../../SteleBridge/Admission.lean) and [`Constructor.assembleImage`](../../SonatinaExamples/Stele/Constructor.lean) both enforce the cap. Raw fragments and initcode are outside the runtime limit. |
 | **P3-11** | Duplicate jump steps and legacy bridge helpers | **Partial** | M6-4 B2 | The bridge uses [`StateRel`](../../EvmBridge/State.lean) with [`Machine.Ranged`](../../Backend/Evm/EvmMachine.lean). [`WellFormed.step`](../../Backend/Evm/EvmMachine.lean) has a [regression client](../../Backend/Evm/Checks/EvmMachine.lean) for the stronger storage invariant. [`assemble_jump`](../../Backend/Evm/Typed.lean) and [`assemble_jumpi`](../../Backend/Evm/Typed.lean) expose two-step guarantees for direct jumps and conditional jumps. Dynamic returns use [`Placed.runJumpDyn`](../../Backend/Evm/Steps.lean). Consolidating their proofs with placement lemmas remains open. |
-| **P3-12** | Word range, calldata, owner presence and storage gas | **Closed** | M6-4 B2 | [`decode_offset`](../../EvmBridge/Code.lean) handles truncated PUSH arguments. [`calldata_word`](../../EvmBridge/Call.lean) covers padded reads. [`StorageRel`](../../EvmBridge/FullState.lean) requires the owner and compares normalized words. [`sstore_sim`](../../EvmBridge/Storage.lean) covers the stipend check. Bitwise AND, OR and XOR are outside the emitted opcode language. |
+| **P3-12** | Word range, calldata, owner presence and storage gas | **Closed** | M6-4 B2 | [`decode_offset`](../../EvmBridge/Code.lean) handles truncated PUSH arguments. [`calldata_word`](../../EvmBridge/Call.lean) covers padded reads. [`ExactAccount`](../../EvmBridge/Accounts.lean) tracks persistent and transient slots, including missing owners. [`sstore_sim`](../../EvmBridge/Storage.lean) covers the stipend check. [`reachesIn_to_Ξ_static`](../../EvmBridge/Prefix.lean) covers both stores and logs after a read-only prefix. |
 | **P3-13** | Gate polish (ambiguous doc suffixes, root policy table, native build) | **Closed** | `62b91a6` | Ambiguous doc suffixes rejected, root policy table unified, native driver compiled & executed in [verify.py](../../scripts/verify.py). |
 | **P3-14** | Host-stack recursion (`outer`/`unite`/evaluators), check critical path, 25-arm eq lemmas | **Open** | Backlog (VI+) | Trampoline on demand when a client hits depth limits. |
 
@@ -139,4 +139,6 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | 2026-12-17 | `8d6cf9f` | M6-7a | [Named and heterogeneous bindings](../../Sonatina/Checks/Frontend.lean), [two-target result agreement](../../Backend/Checks/CrossTarget.lean) and [scalar Stele elaboration](../../Frontend/Stele/Elaborate.lean). `P3-08` remains partial. |
 | 2026-12-17 | `e3ba4e0` | M6-7b | 0.0.x [runtime proofs](../../ROADMAP.md#pinned-runtime-refinement-m6-7b) cover trailing calldata and both permissions. [Replay](../../scripts/check_axioms.lean) follows bridge dependencies. `P3-08` remains partial. |
 | 2026-12-17 | `c5b3cde` | M6-7c | 0.0.x [automatic certificates](../../ROADMAP.md#automatic-runtime-certificates-m6-7c) cover checked expressions, framed scalar writes, static violations and diverging loops. Deployment and dynamic ABI support keep `P3-08` partial. |
-| 2026-12-17 | M7-1 (post-c5b3cde) | M7-1 | [ERC20](../../ROADMAP.md#erc20-runtime-and-compiler-comparison-m7-1) covers all six transitions, guarded subtraction and nested mappings. P3-08 remains partial through deployment and dynamic ABI work. |
+| 2026-12-17 | `fe92ff6` | M7-1 | [ERC20](../../ROADMAP.md#erc20-runtime-and-compiler-comparison-m7-1) covers all six transitions, guarded subtraction and nested mappings. P3-08 remains partial through deployment and dynamic ABI work. |
+| 2026-12-17 | `e22c154` | CI | [Verification](../../scripts/verify.py) prunes restored orphan artifacts before the CI build and rejects any remaining orphans after the build. |
+| 2026-12-17 | M7-2 (post-e22c154) | M7-2 | [Constructor and runtime proofs](../../ROADMAP.md#deployment-and-immutable-runtimes-m7-2), [joint account refinement](../../EvmBridge/Accounts.lean) and [EIP-170 admission](../../Backend/Evm/Driver.lean). P3-10 is closed. P3-08 remains partial. |

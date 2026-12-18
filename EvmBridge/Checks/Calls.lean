@@ -33,7 +33,7 @@ are ordinary EVM instructions, even in a frame without write permission. -/
 theorem linkedCalls {T : Table} {answer : Nat} (p : Linked T)
     (asm : assemble p.fragment = some code) (proof : Verified T cd answer)
     (size : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
-    (env : EnvRel cd I) (store : StorageRel I.codeOwner st σ) :
+    (env : EnvRel cd I) (present : cd.present = true) (store : StorageRel I.codeOwner st σ) :
     ∃ g, Machine.EndsIn cd code (fun _ => False) ⟨0, [], World.entry st⟩ g
         (.returned (beBytes 32 answer) st []) ∧
       ((gas.toNat < g ∧ Ξ σ σ₀ gas A I = .error .OutOfGass) ∨
@@ -44,12 +44,13 @@ theorem linkedCalls {T : Table} {answer : Nat} (p : Linked T)
   let program := p.toProgram asm
   obtain ⟨g,dst,_,ends,_,same⟩ := program.sound cd (w := World.entry st) proof path True.intro
   change Machine.EndsIn cd code (fun _ => False) ⟨0, [], World.entry st⟩ g
-    (.returned (beBytes 32 answer) dst.storage dst.logs) at ends
-  rw [same.1, same.2] at ends
-  have perm : PermRel (fun _ => False) I := ⟨fun _ h => h.elim, fun h => h.elim⟩
+    (.returned (beBytes 32 answer) dst.storage dst.logs dst.transient) at ends
+  have temp : dst.transient = fun _ => 0 := funext fun k => ends.transientFrame k (fun h => h)
+  rw [same.1, same.2, temp] at ends
+  have perm : LegacyPerm (fun _ => False) I := ⟨fun _ h => h.elim, fun h => h.elim, fun _ h => h, fun _ h => h, fun h => h⟩
   exact ⟨g,ends,program.toOracle cancunBridge (cd := cd) (P := fun _ => False)
     (w := World.entry st) (i := I) (state := ⟨σ,σ₀,gas,A⟩)
-    ⟨rfl,size,bytes,env,store,perm⟩ ends⟩
+    ⟨rfl,size,bytes,env,present,store,perm⟩ ends⟩
 
 private def inc (x : Nat) := wrap256 (1 + x)
 
@@ -131,13 +132,13 @@ private theorem small : (encode callerCode).length < wordMod := by decide +kerne
 
 /-- For every calldata and storage satisfying the Cancun entry relations,
 the shared increment routine returns the first word plus two modulo 2^256. -/
-theorem compiledInc (bytes : I.code = codeBytes callerCode) (env : EnvRel cd I)
+theorem compiledInc (bytes : I.code = codeBytes callerCode) (env : EnvRel cd I) (present : cd.present = true)
     (store : StorageRel I.codeOwner st σ) (enough : 91 ≤ gas.toNat) :
     FullMatches I.codeOwner σ A.logSeries gas 91
       (.returned (beBytes 32 (result cd)) st []) (Ξ σ σ₀ gas A I) := by
   obtain ⟨p, asm⟩ := built
   obtain ⟨g, path, sim⟩ :=
-    linkedCalls σ σ₀ gas A I p asm (verified cd) small bytes env store
+    linkedCalls σ σ₀ gas A I p asm (verified cd) small bytes env present store
   obtain ⟨_, run⟩ := price cd st
   have cost : g = 91 := (path.toEnds.det run).1
   subst g

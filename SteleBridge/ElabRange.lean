@@ -33,7 +33,7 @@ theorem wrapSim {w : Context} {e : Expr} (mode : Bool) (sub : checkable e = true
   · left
     refine ⟨?_,stop⟩
     rcases tag with rfl|rfl
-    · rw [source,Stele.evalExpr?.eq_26,err]; rfl
+    · rw [srcRange,Stele.evalExpr?.eq_26,err]; rfl
     · exact err
   dsimp only at kv
   obtain ⟨_,j,t,p,body,ρ'',kp,sj,word,last⟩ := asWord_ok (w := w) rep kv path
@@ -41,9 +41,9 @@ theorem wrapSim {w : Context} {e : Expr} (mode : Bool) (sub : checkable e = true
   refine .inr ⟨_,i.comp j,.word .uint256 p,body,ρ'',X,kp,
     by rw [Thin.selectComp,sj,si],?_,word,last⟩
   rcases tag with rfl|rfl
-  · rw [source]
+  · rw [srcRange]
     rw [word.nat] at hx ⊢
-    rw [Arithmetic.inRange _ hx,if_pos]
+    erw [Arithmetic.inRange _ hx,if_pos]
     exact ⟨Int.natCast_nonneg _, Int.ofNat_lt.mpr word.1⟩
   · exact hx
 

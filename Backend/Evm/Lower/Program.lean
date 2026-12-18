@@ -33,7 +33,7 @@ structure StateProgram (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ
     d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inr (z,sent')) →
     rt.Refines sent cd w →
     ∃ g w', Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g
-      (.returned (encode (ExitVal.get z)) w'.storage w'.logs) ∧
+      (.returned (encode (ExitVal.get z)) w'.storage w'.logs w'.transient) ∧
       rt.Refines sent' cd w' ∧ rt.Change sent sent' w w'
   abort : ∀ {code}, assemble fragment = some code → ∀ cd {sent e data w}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
@@ -80,7 +80,7 @@ theorem StateProgram.soundFree (p : StateProgram.{u,p,e,r,err,q} rt ops input d 
     (run : rt.machine.run (d.evalFree V ops ha (input.read cd)) sent = .inr (z, sent'))
     (ref : rt.Refines sent cd w) :
     ∃ g w', Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g
-      (.returned (encode (ExitVal.get z)) w'.storage w'.logs) ∧
+      (.returned (encode (ExitVal.get z)) w'.storage w'.logs w'.transient) ∧
       rt.Refines sent' cd w' ∧ rt.Change sent sent' w w' :=
   (p.toProgram asm).soundFree cd verify ha run ref
 
@@ -92,7 +92,7 @@ theorem StateProgram.framed [PRSA R] {Bad : E → Type b}
     (verify : Command.Verify ops rt.spec tot Q d (input.read cd) sent)
     (run : d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inr (z,sent'))) :
     ∃ g w' whole', Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g
-      (.returned (encode (ExitVal.get z)) w'.storage w'.logs) ∧ rt.Refines sent' cd w' ∧
+      (.returned (encode (ExitVal.get z)) w'.storage w'.logs w'.transient) ∧ rt.Refines sent' cd w' ∧
       rt.Refines whole' cd w' ∧ (∀ j, ¬ rt.Allowed sent (.sstore j) → w'.storage j = w.storage j) ∧
       (¬ rt.Allowed sent .log → w'.logs = w.logs) ∧
       Nonempty (d.eval (ElgotModel.rel rt.machine ops) (input.read cd) whole (.inr (z,whole'))) ∧

@@ -1,5 +1,8 @@
 import SteleBridge.Selectors
-import EvmBridge.Slots
+import Reasoning.Memory
+import EvmBridge.Accounts
+import EvmBridge.Code
+import EvmBridge.Memory
 
 /-! # Full Solidity words and exact account updates
 
@@ -37,7 +40,7 @@ theorem dig_eq (I : Ethereum.ExecutionEnv) (slot : Ethereum.UInt256) (k : KeyVal
     apply ByteArray.ext
     rw [ByteArray.data_append]
     simp
-  rw [(frameData_rel I).2.2.2 _, concat, ← word_bytes, ← word_bytes, hash_word]
+  rw [(frameData_rel I).2.2.2.1 _, concat, ← word_bytes, ← word_bytes, hash_word]
   rfl
 
 set_option backward.match.sparseCases false in
@@ -87,16 +90,29 @@ variable {σ : Ethereum.AccountMap} {st : Sonatina.Storage}
 private theorem recover (v : Ethereum.UInt256) : Ethereum.UInt256.ofNat v.toNat = v :=
   congrArg Ethereum.UInt256.mk (Fin.ext (Sonatina.wrap256_of_lt v.val.isLt))
 
-theorem write_exact (evm : EVM.State) (slot : Ethereum.UInt256) (x : Nat)
-    (h : ExactStorage evm.executionEnv.codeOwner σ st evm.accountMap) :
-    ExactStorage evm.executionEnv.codeOwner σ (Sonatina.Machine.store st slot.toNat x)
-      (Stele.EVM.storageStore evm evm.executionEnv.codeOwner slot (Ethereum.UInt256.ofNat x)).accountMap := by
-  obtain ⟨a, present, _⟩ := h.toStorageRel
-  have lookup : evm.lookupAccount evm.executionEnv.codeOwner = some a := present
-  rw [Stele.EVM.storageStore, lookup]
-  have step := h.write present slot.toNat x
-  rw [recover] at step
-  exact step
+variable {p : Bool} {tr : Sonatina.Storage}
+
+theorem writeTransient (evm : EVM.State) (slot : Ethereum.UInt256) (x : Nat) :
+    transientLocStore evm (loc slot) (.int x) =
+      some (Stele.EVM.transientStore evm evm.executionEnv.codeOwner slot (Ethereum.UInt256.ofNat x)) := by
+  let v := Ethereum.UInt256.ofNat x
+  have val : EVM.wordOfInt x = v := by
+    rw [EVM.wordOfInt, if_neg (by omega)]
+    rfl
+  have bytes := bytesLE v
+  unfold transientLocStore storageLocWriteWord loc
+  simp only [valueToWord, val, bind, Option.bind, pure]
+  congr 2
+  apply congrArg Ethereum.UInt256.mk
+  apply Fin.ext
+  change Ethereum.fromBytes' (List.take (0 : Fin 32).val _ ++ List.take (32 : Fin 33).val _
+        ++ List.drop ((0 : Fin 32).val + (32 : Fin 33).val) _) = v.toNat
+  rw [show (0 : Fin 32).val = 0 from rfl, show (32 : Fin 33).val = 32 from rfl,
+    List.take_zero, List.nil_append, List.drop_eq_nil_of_le (by
+      rw [(EVM.Word.toBytesLEWithSizeProof _).2]),
+    List.append_nil, List.take_of_length_le (by rw [(EVM.Word.toBytesLEWithSizeProof v).2]),
+    bytes, EvmBridge.fromBytes_readBE, Sonatina.length_beBytes, Sonatina.readBE_beBytes,
+    Nat.mod_eq_of_lt (show v.toNat < 256 ^ 32 from v.val.isLt)]
 
 private theorem fullWord (evm : EVM.State) (slot : Ethereum.UInt256) :
     storageLocLoad evm (loc slot) =
@@ -112,14 +128,56 @@ private theorem fullWord (evm : EVM.State) (slot : Ethereum.UInt256) :
   simp only [wordToElem, Reuse.uint256Int, normalizeInt_uint256_word]
   exact congrArg (fun n : Nat => Value.int (Int.ofNat n)) roundtrip
 
+theorem fullTransient (evm : EVM.State) (slot : Ethereum.UInt256) :
+    transientLocLoad evm (loc slot) =
+      .int (Stele.EVM.transientLoad evm evm.executionEnv.codeOwner slot).toNat := by
+  let w := Stele.EVM.transientLoad evm evm.executionEnv.codeOwner slot
+  have roundtrip : Ethereum.fromBytes' ((EVM.Word.toBytesLEWithSizeProof w).val.extract 0 32)
+      = w.toNat := by
+    simp only [List.extract, List.drop_zero, List.take_of_length_le
+      ((EVM.Word.toBytesLEWithSizeProof w).property.le)]
+    rw [bytesLE, EvmBridge.fromBytes_readBE, Sonatina.length_beBytes, Sonatina.readBE_beBytes,
+      Nat.mod_eq_of_lt (show w.toNat < 256 ^ 32 from w.val.isLt)]
+  unfold transientLocLoad loc
+  simp only [wordToElem, Reuse.uint256Int, normalizeInt_uint256_word]
+  exact congrArg (fun n : Nat => Value.int (Int.ofNat n)) roundtrip
+
 theorem read (evm : EVM.State) (slot : Ethereum.UInt256)
-    (h : ExactStorage evm.executionEnv.codeOwner σ st evm.accountMap) :
+    (h : ExactAccount evm.executionEnv.codeOwner σ p st tr evm.accountMap) :
     storageLocLoad evm (loc slot) = .int (Sonatina.wrap256 (st slot.toNat)) := by
-  obtain ⟨a, present, cells⟩ := h.toStorageRel
-  have lookup : evm.lookupAccount evm.executionEnv.codeOwner = some a := present
-  rw [fullWord, Stele.EVM.storageLoad, lookup]
-  have value := cells slot.toNat slot.val.isLt
+  have value := h.read slot.toNat slot.val.isLt
   rw [recover] at value
+  rw [fullWord, Stele.EVM.storageLoad]
   exact congrArg (fun w : Ethereum.UInt256 => Value.int w.toNat) value
+
+theorem readTransient (evm : EVM.State) (slot : Ethereum.UInt256)
+    (h : ExactAccount evm.executionEnv.codeOwner σ p st tr evm.accountMap) :
+    transientLocLoad evm (loc slot) = .int (Sonatina.wrap256 (tr slot.toNat)) := by
+  have value := h.readTransient slot.toNat slot.val.isLt
+  rw [recover] at value
+  rw [fullTransient, Stele.EVM.transientLoad]
+  exact congrArg (fun w : Ethereum.UInt256 => Value.int w.toNat) value
+
+theorem write_exact (evm : EVM.State) (slot : Ethereum.UInt256) (x : Nat)
+    (h : ExactAccount evm.executionEnv.codeOwner σ p st tr evm.accountMap) :
+    ExactAccount evm.executionEnv.codeOwner σ p
+      (if p then Sonatina.Machine.store st slot.toNat x else st) tr
+      (Stele.EVM.storageStore evm evm.executionEnv.codeOwner slot (Ethereum.UInt256.ofNat x)).accountMap := by
+  have step := h.write slot.toNat x
+  rw [recover] at step
+  rw [Stele.EVM.storageStore]
+  change ExactAccount _ _ _ _ _ (((evm.accountMap.get? _).option evm _).accountMap)
+  cases lookup : evm.accountMap.get? evm.executionEnv.codeOwner <;> rw [lookup] at step <;> exact step
+
+theorem writeTransient_exact (evm : EVM.State) (slot : Ethereum.UInt256) (x : Nat)
+    (h : ExactAccount evm.executionEnv.codeOwner σ p st tr evm.accountMap) :
+    ExactAccount evm.executionEnv.codeOwner σ p
+      st (if p then Sonatina.Machine.store tr slot.toNat x else tr)
+      (Stele.EVM.transientStore evm evm.executionEnv.codeOwner slot (Ethereum.UInt256.ofNat x)).accountMap := by
+  have step := h.writeTransient slot.toNat x
+  rw [recover] at step
+  rw [Stele.EVM.transientStore]
+  change ExactAccount _ _ _ _ _ (((evm.accountMap.get? _).option evm _).accountMap)
+  cases lookup : evm.accountMap.get? evm.executionEnv.codeOwner <;> rw [lookup] at step <;> exact step
 
 end SteleBridge.Cells

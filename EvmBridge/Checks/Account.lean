@@ -41,6 +41,7 @@ private def act : {A B : Ty Bool} → StateOps A B → Val V A → R → Unit �
 
 def access (write : Bool) : Access → Prop
   | .sload _ => True
+  | .tload _ | .tstore _ | .selfbalance => False
   | .sstore _ | .log => write = true
 
 private def rt (write : Bool) : Runtime L R Unit where
@@ -48,7 +49,7 @@ private def rt (write : Bool) : Runtime L R Unit where
     (fun q => act q.1.op q.1.arg q.2)
   spec := Prelude.Container.DepPoly.trivial.{_,_,0,0} _
   ev := fun _ _ => ⟨⟩
-  Refines s cd w := s = (cd,w.storage,w.logs)
+  Refines s cd w := s = (cd,w.storage,w.logs) ∧ cd.present = true
   Change _ _ _ _ := True
   Reverts _ data := data = []
   Allowed _ := access write
@@ -115,50 +116,50 @@ private def stateCompiler (write : Bool) : EffectCompiler (stateRuntime write)
   | _, _, .inl .revert, _ => some ⟨.emptyRevert (fun _ _ h => h)⟩
   | _, _, .inr (.inl .load), _ => some ⟨.returning .sload (some 2100) (by
       intro cd k s y t w _ step ref
-      change s = (cd,w.storage,w.logs) at ref
+      obtain ⟨ref,present⟩ := ref
       cases ref
       change Sum.inr (wrap256 (w.storage (wrap256 k)),(cd,w.storage,w.logs)) =
         (Sum.inr (y,t) : Unit ⊕ Nat × R) at step
       cases step
-      exact ⟨w,rfl,trivial,fun _ hs => RunsWith.sload hs w trivial⟩)
+      exact ⟨w,⟨rfl,present⟩,trivial,fun _ hs => RunsWith.sload hs w trivial⟩)
       (fun _ _ _ _ step => nomatch step)⟩
   | _, _, .inr (.inl .store), _ => match write with
     | false => none
     | true => some ⟨.returning .sstore (some 22100) (by
         rintro cd ⟨k,v⟩ s y t w _ step ref
-        change s = (cd,w.storage,w.logs) at ref
+        obtain ⟨ref,present⟩ := ref
         cases ref
         change Sum.inr (⟨⟩,(cd,Machine.store w.storage k v,w.logs)) =
           (Sum.inr (y,t) : Unit ⊕ PUnit × R) at step
         cases step
-        exact ⟨{w with storage := Machine.store w.storage k v},rfl,trivial,
-          fun _ hs => RunsWith.sstore (allowed := access true) hs w rfl⟩)
+        exact ⟨{w with storage := Machine.store w.storage k v},⟨rfl,present⟩,trivial,
+          fun _ hs => RunsWith.sstorePresent (allowed := access true) hs w present rfl⟩)
         (fun _ _ _ _ step => nomatch step)⟩
   | _, _, .inr (.inr .hash), h => some ⟨.returning (hashCode h) (some 52) (by
       intro cd x s y t w _ step ref
-      change s = (cd,w.storage,w.logs) at ref
+      obtain ⟨ref,present⟩ := ref
       cases ref
       change Sum.inr (hash cd x,(cd,w.storage,w.logs)) =
         (Sum.inr (y,t) : Unit ⊕ Nat × R) at step
       cases step
-      exact ⟨(put w x).expand 0 32,rfl,trivial,hashRun w x⟩)
+      exact ⟨(put w x).expand 0 32,⟨rfl,present⟩,trivial,hashRun w x⟩)
       (fun _ _ _ _ step => nomatch step)⟩
   | _, _, .inr (.inr .emit), h => match write with
     | false => none
     | true => some ⟨.returning (emitCode h) (some 1030) (by
         rintro cd ⟨v,k⟩ s y t w _ step ref
-        change s = (cd,w.storage,w.logs) at ref
+        obtain ⟨ref,present⟩ := ref
         cases ref
         change Sum.inr (wrap256 v,(cd,w.storage,w.logs ++ [record v k])) =
           (Sum.inr (y,t) : Unit ⊕ Nat × R) at step
         cases step
-        exact ⟨logged w v k,rfl,trivial,emitRun w v k⟩)
+        exact ⟨logged w v k,⟨rfl,present⟩,trivial,emitRun w v k⟩)
         (fun _ _ _ _ step => nomatch step)⟩
 
 private def effects (write : Bool) : EffectCompiler (rt write) :=
   EffectCompiler.sum _ (compileCallEnv _ (by
     intro req s cd w ref
-    change s = (cd,w.storage,w.logs) at ref
+    obtain ⟨ref,present⟩ := ref
     cases ref
     rfl) (by rintro ⟨_,_⟩ _ _ _ step; cases step)) (stateCompiler write)
 
@@ -246,7 +247,7 @@ private theorem source (cd : CallData) (st : Storage) :
   rw [wrap256_idempotent]
   split <;> rfl
 
-theorem update_endsIn (cd : CallData) (st : Storage) (ok : wrap256 cd.callvalue = 0) :
+theorem update_endsIn (cd : CallData) (st : Storage) (present : cd.present = true) (ok : wrap256 cd.callvalue = 0) :
     ∃ g, g ≤ 25345 ∧ Machine.EndsIn cd updateCode (access true) (entry st) g
       (.returned (beBytes 32 (amount cd st)) (Machine.store st (key cd) (amount cd st))
         [event cd st]) := by
@@ -255,18 +256,20 @@ theorem update_endsIn (cd : CallData) (st : Storage) (ok : wrap256 cd.callvalue 
   rw [if_pos ok] at run
   have v : Command.Verify ops (rt true).spec false (fun _ => PUnit.{1}) update ⟨⟩ (cd,st,[]) :=
     Command.Verify.trivial ops update _ _
-  obtain ⟨g,w,le,ends,ref,_⟩ :=
-    p.soundFree asm cd (w := World.entry st) v (by repeat' constructor) run rfl
+  obtain ⟨g,w,le,ends,⟨ref,_⟩,_⟩ :=
+    p.soundFree asm cd (w := World.entry st) v (by repeat' constructor) run ⟨rfl,present⟩
   rw [cap] at le
   change (cd,Machine.store st (key cd) (amount cd st),[event cd st]) =
     (cd,w.storage,w.logs) at ref
   have same := congrArg Prod.snd ref
   obtain ⟨store,logs⟩ := Prod.mk.inj same
-  change Machine.EndsIn _ _ _ _ _ (.returned (beBytes 32 (wrap256 (amount cd st))) _ _) at ends
-  rw [← store, ← logs, show wrap256 (amount cd st) = amount cd st from wrap256_idempotent _] at ends
+  change Machine.EndsIn _ _ _ _ _ (.returned (beBytes 32 (wrap256 (amount cd st))) _ _ w.transient) at ends
+  have temp : w.transient = fun _ => 0 :=
+    funext fun k => ends.transientFrame k (fun h => h)
+  rw [temp, ← store, ← logs, show wrap256 (amount cd st) = amount cd st from wrap256_idempotent _] at ends
   exact ⟨g,le,ends⟩
 
-theorem revert_endsIn (cd : CallData) (st : Storage) (bad : wrap256 cd.callvalue ≠ 0) :
+theorem revert_endsIn (cd : CallData) (st : Storage) (present : cd.present = true) (bad : wrap256 cd.callvalue ≠ 0) :
     ∃ g, g ≤ 25345 ∧ Machine.EndsIn cd updateCode (access true) (entry st) g (.reverted []) := by
   obtain ⟨p, cap, asm⟩ := checked compileUpdate
   have run := source cd st
@@ -275,24 +278,26 @@ theorem revert_endsIn (cd : CallData) (st : Storage) (bad : wrap256 cd.callvalue
     Command.Verify.trivial ops update _ _
   obtain ⟨path⟩ := (update.evalFree_rel (rt true).machine ops (by repeat' constructor)
     ⟨⟩ (cd,st,[]) (.inl ())).mpr run
-  obtain ⟨g,le,ends⟩ := p.abort asm cd (w := World.entry st) v path (data := []) rfl rfl
+  obtain ⟨g,le,ends⟩ := p.abort asm cd (w := World.entry st) v path (data := []) rfl ⟨rfl,present⟩
   rw [cap] at le
   exact ⟨g,le,ends⟩
 
-theorem read_endsIn (cd : CallData) (st : Storage) :
+theorem read_endsIn (cd : CallData) (st : Storage) (present : cd.present = true) :
     ∃ g, g ≤ 2115 ∧ Machine.EndsIn cd readCode (access false) (entry st) g
       (.returned (beBytes 32 (wrap256 (st (wrap256 cd.caller)))) st []) := by
   obtain ⟨p, cap, asm⟩ := checked compileRead
   have v : Command.Verify ops (rt false).spec false (fun _ => PUnit.{1}) lookup ⟨⟩ (cd,st,[]) :=
     Command.Verify.trivial ops lookup _ _
-  obtain ⟨g,w,le,ends,ref,_⟩ := p.soundFree asm cd (w := World.entry st) v
+  obtain ⟨g,w,le,ends,⟨ref,_⟩,_⟩ := p.soundFree asm cd (w := World.entry st) v
     (z := .inl (wrap256 (st (wrap256 (wrap256 cd.caller))))) (sent' := (cd,st,[]))
-    (by repeat' constructor) rfl rfl
+    (by repeat' constructor) rfl ⟨rfl,present⟩
   rw [cap] at le
   change (cd,st,([] : List Log)) = (cd,w.storage,w.logs) at ref
   have same := congrArg Prod.snd ref
   obtain ⟨store,logs⟩ := Prod.mk.inj same
-  rw [← store, ← logs, wrap256_idempotent] at ends
+  have temp : w.transient = fun _ => 0 :=
+    funext fun k => ends.transientFrame k (fun h => h)
+  rw [temp, ← store, ← logs, wrap256_idempotent] at ends
   exact ⟨g,le,ends⟩
 
 end EvmBridge.Checks.Account

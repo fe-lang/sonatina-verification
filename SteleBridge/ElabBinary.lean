@@ -265,7 +265,7 @@ private theorem binary_ok {o : BinaryOp}
   · have no : arithmetic o = false := by cases o <;> first | rfl | simp at ar
     exact compare_ok no and or (fun e => ar (by simp [e])) (fun e => ar (by simp [e])) ha hb ex ey h run
 
-private theorem strictSimWith {o : BinaryOp} {f g : Eval} {z : Stele.Expr}
+theorem strictSimWith {o : BinaryOp} {f g : Eval} {z : Stele.Expr}
     (l : Sim w f x) (r : Sim w g y)
     (error : Stele.evalExpr? w.cfg w.fr w.evm x = .revert ∨
       (∃ v, Stele.evalExpr? w.cfg w.fr w.evm x = .ok v) ∧

@@ -42,7 +42,7 @@ def Outcome (w : Context) (k : Next Γ D) (ρ : Env V Γ) (r : Stele.EvalResult 
     r = .ok x ∧ Rep v ρ' x ∧ cmd (machineFor w.p) t ρ' w.st fuel = some out
 
 def Sim (w : Context) (f : Eval) (e : Stele.Expr) : Prop :=
-  ∀ {Γ D} (s : Locals Γ) (ρ : Env V Γ), Sync s ρ w.fr.locals →
+  ∀ {Γ D} (s : Locals Γ) (ρ : Env V Γ), Sync s ρ (Data.ofFrame w.fr) →
     ∀ (k : Next Γ D) d fuel out, f s k = .ok d →
     cmd (machineFor w.p) d ρ w.st fuel = some out →
     Outcome w k ρ (Stele.evalExpr? w.cfg w.fr w.evm e) fuel out
@@ -114,7 +114,7 @@ theorem guard_ok {b : Bool × B Γ} (rep : Rep v ρ x)
 
 theorem asCond_ok {f : Eval} {e : Stele.Expr}
     {k : ∀ {Δ : Internal.Ctx}, Thin Γ Δ → Bool × B Δ → Checked (C D Δ)}
-    (sim : Sim w f e) (sync : Sync s ρ w.fr.locals) (h : asCond f s k = .ok d)
+    (sim : Sim w f e) (sync : Sync s ρ (Data.ofFrame w.fr)) (h : asCond f s k = .ok d)
     (run : cmd (machineFor w.p) d ρ w.st fuel = some out) :
     (Stele.evalExpr? w.cfg w.fr w.evm e = .revert ∧ out = .inl (revert w.p)) ∨
     ∃ (Δ : Internal.Ctx) (i : Thin Γ Δ) (b : Bool × B Δ) (t : C D Δ) (ρ' : Env V Δ), k i b = .ok t ∧ i.select ρ' = ρ ∧

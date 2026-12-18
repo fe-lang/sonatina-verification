@@ -1,3 +1,4 @@
+import Frontend.Stele.Constructor
 import Frontend.Stele
 import Frontend.Stele.Contracts
 

@@ -72,7 +72,7 @@ def code : Option (List Opcode) := do
 set_option backward.match.sparseCases false in
 def execute (cd : CallData) : Option Bytes := do
   let p ← code
-  let some (_, .returned data _ []) := Machine.run cd p 32 ⟨0, [], World.entry (fun _ => 0)⟩
+  let some (_, .returned data _ [] _) := Machine.run cd p 32 ⟨0, [], World.entry (fun _ => 0)⟩
     | none
   return data
 
@@ -106,7 +106,7 @@ set_option backward.match.sparseCases false in
 private def load : Option Bytes := do
   let p ← code True
   let s : Storage := fun k => if k = 9 then wordMod + 12 else 1
-  let some (_, .returned data _ []) :=
+  let some (_, .returned data _ [] _) :=
     Machine.run (.ofWords 0 0 [9]) p 32 ⟨0, [], World.entry s⟩ | none
   return data
 

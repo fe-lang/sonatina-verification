@@ -1,4 +1,6 @@
+import SonatinaExamples.Stele.Constructor
 import SonatinaExamples.Stele
+import SonatinaExamples.Checks.Stele.Extras
 
 /-! # Scalar runtime acceptance checks
 
@@ -33,10 +35,10 @@ private def shared : List Opcode → Bool
 
 private def sample (code : List Opcode) (bytes : Bytes) (gas : Nat)
     (expected : Option Bytes) (slot := 100) (value := 0) : Bool :=
-  match Machine.run ⟨23,value,bytes,fun _ => 0⟩ code 20000
+  match Machine.run (CallData.basic 23 value bytes fun _ => 0) code 20000
       ⟨0,[],World.entry (fun i => 100+i)⟩ with
   | none => false
-  | some (g,.returned data st logs) =>
+  | some (g,.returned data st logs _) =>
     g == gas && some data == expected && st 0 == slot && st 1 == 101 && logs.isEmpty
   | some (g,.reverted data) => g == gas && expected.isNone && data.isEmpty
 
@@ -53,8 +55,8 @@ private def mixed : Bool := Id.run do
   let .ok term := _root_.Frontend.Stele.elaborateABI decl | return false
   let .ok code := (compilerFor mixedReturn).target.emit term | return false
   let result := fun sel =>
-    match Machine.run ⟨0,0,beBytes 4 sel,fun _ => 0⟩ code code.length ⟨0,[],World.entry (fun _ => 0)⟩ with
-    | some (_,.returned data _ _) => some data
+    match Machine.run (CallData.basic 0 0 (beBytes 4 sel) fun _ => 0) code code.length ⟨0,[],World.entry (fun _ => 0)⟩ with
+    | some (_,.returned data _ _ _) => some data
     | _ => none
   return result 1 == some [] && result 2 == some (beBytes 32 0)
 
@@ -68,7 +70,7 @@ def sweep : Bool :=
   let g := beBytes 4 Reuse.gId
   let word := beBytes 32
   let out := fun n => some (word n)
-  mixed && (encode t.code).length == 85 && t.metrics.peak == 3 && t.metrics.gas == some 103 &&
+  SteleExtras.sweep && mixed && (encode t.code).length == 85 && t.metrics.peak == 3 && t.metrics.gas == some 103 &&
   (encode p.code).length == 206 && p.metrics.peak == 5 &&
   (encode r.code).length == 269 && r.metrics.peak == 5 && shared r.code &&
   sample t.code sel 103 (out 1) && sample t.code sel 90 none (value := 1) &&

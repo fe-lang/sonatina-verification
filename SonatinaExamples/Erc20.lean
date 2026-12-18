@@ -26,6 +26,7 @@ theorem toCell (cd : CallData) (st : Storage) :
 
 def rights (cd : CallData) : Access → Prop
   | .sload k | .sstore k => k = src cd ∨ k = dst cd
+  | .tload _ | .tstore _ | .selfbalance => False
   | .log => True
 
 private theorem permit {cd : CallData} {st : Storage} :
@@ -39,15 +40,16 @@ private theorem permit {cd : CallData} {st : Storage} :
   cases a with
   | sstore k | sload k => exact keys k ok
   | log => trivial
+  | tload | tstore | selfbalance => cases ok
 
 private def owned (cd : CallData) (st : Storage) : Own cd (before cd (footprint cd st)) :=
   ⟨rfl,⟨_,⟨(congrArg _ (stableSrc cd)).trans (fromCell cd st)⟩⟩,
     ⟨_,⟨(congrArg _ (stableDst cd)).trans (toCell cd st)⟩⟩⟩
 
-private theorem entry {cd : CallData} {st : Storage} (apart : Apart cd)
+private theorem entry {cd : CallData} {st : Storage} (apart : Apart cd) (present : cd.present = true)
     (a : st (src cd) < wordMod) (b : st (dst cd) < wordMod) :
     Refines (before cd (footprint cd st)) cd (World.entry st) := by
-  refine ⟨apart,rfl,?_,?_⟩
+  refine ⟨apart,present,rfl,?_,?_⟩
   · intro k v h
     change footprint cd st k = some v at h
     unfold footprint at h
@@ -190,6 +192,7 @@ private theorem commitRun {q : Cells} {a b : Nat}
   have logs : [eventLog cd] = w.logs := (Prod.mk.inj (Option.some.inj ref'.token)).2
   refine ⟨g,w.storage,le,?_,ref'.cell _ _ h₁,ref'.cell _ _ h₂,?_⟩
   · rw [logs]
+    rw [done.noTransient (fun _ h => h)] at done
     exact done.mono (permit (st := st))
   · intro k s t
     exact (done.mono (permit (st := st))).frame.1 k (fun h => Or.elim h s t)
@@ -257,21 +260,21 @@ private theorem outcome (ha : st (src cd) < wordMod) (hb : st (dst cd) < wordMod
 end
 
 private theorem assembled {a : Typed.Driver.Artifact target} (same : a.source = transfer)
-    (cd : CallData) (st : Storage) (apart : Apart cd)
+    (cd : CallData) (st : Storage) (apart : Apart cd) (present : cd.present = true)
     (ha : st (src cd) < wordMod) (hb : st (dst cd) < wordMod) :
     TransferSpec cd st a.code a.gas := by
   obtain ⟨p,_,asm,_,_,eg⟩ := a.assembled
   rw [← eg]
   generalize a.source = d at p same
   cases same
-  exact outcome p asm (entry apart ha hb) ha hb
+  exact outcome p asm (entry apart present ha hb) ha hb
 
 /-- For these emitted bytes, every admitted call has the indicated gas-bounded,
 confined execution. A log is committed even on a successful self-transfer. -/
-theorem transferCorrect (cd : CallData) (st : Storage) (apart : Apart cd)
+theorem transferCorrect (cd : CallData) (st : Storage) (apart : Apart cd) (present : cd.present = true)
     (fromWord : st (src cd) < wordMod) (toWord : st (dst cd) < wordMod) :
     TransferSpec cd st code gas :=
-  assembled program.property cd st apart fromWord toWord
+  assembled program.property cd st apart present fromWord toWord
 
 /-- A successful transfer cannot run under static permissions, including
 when a self-transfer would leave all balances unchanged. -/

@@ -43,18 +43,18 @@ private theorem read_padded (n : Nat) (xs : List UInt8) :
       apply congrArg (Nat.add _)
       simpa only [len] using ih xs
 
-theorem calldata_word (cd : CallData) (I : ExecutionEnv) (henv : EnvRel cd I) (off : Nat) :
+theorem calldata_word {suffix : Sonatina.Bytes} (cd : CallData) (I : ExecutionEnv) (henv : EnvRel cd I suffix) (off : Nat) :
     uInt256OfByteArray (I.calldata.readBytes off 32) = UInt256.ofNat (wrap256 (cd.word off)) := by
   rw [uInt256OfByteArray, fromBytes_readBE, readBytes_data, henv.2.2.1, ofNat_wrap256]
   exact congrArg UInt256.ofNat (read_padded 32 (cd.bytes.drop off))
 
-variable {cd : CallData} {code : List Opcode} {m : Machine} {s : State} {t : Sonatina.Step}
+variable {suffix : Sonatina.Bytes} {cd : CallData} {code : List Opcode} {m : Machine} {s : State} {t : Sonatina.Step}
 
 /-- Frame reads are stack-only transitions with a fixed charge. -/
-theorem call_sim {op : PlainOp} (a : AtStep cd code m s (.plain op) t)
-    (henv : EnvRel cd s.executionEnv)
+theorem call_sim {op : PlainOp} (a : AtStep (suffix := suffix) cd code m s (.plain op) t)
+    (henv : EnvRel cd s.executionEnv suffix)
     (h : op = .caller ∨ op = .callvalue ∨ op = .calldatasize ∨ op = .calldataload) :
-    Sim code s ((Opcode.plain op).gasBound m.world.activeWords m.stack) t := by
+    Sim (suffix := suffix) code s ((Opcode.plain op).gasBound m.world.activeWords m.stack) t := by
   have he := a.exec
   change (op.eval cd m.stack).map m.advance = some t at he
   obtain ⟨xs, hx, ht⟩ := Option.map_eq_some_iff.mp he
@@ -93,5 +93,43 @@ theorem call_sim {op : PlainOp} (a : AtStep cd code m s (.plain op) t)
         Nat.sub_zero, norm, calldata_word cd s.executionEnv henv]
       erw [if_neg (Nat.not_lt.mpr bound)]
       rfl
+
+/-- All non-core pure reads come directly from the single ambient frame. -/
+theorem ambient_sim {op : PlainOp} (a : AtStep (suffix := suffix) cd code m s (.plain op) t)
+    (henv : EnvRel cd s.executionEnv suffix) (external : ¬ B1 (.plain op)) :
+    Sim (suffix := suffix) code s ((Opcode.plain op).gasBound m.world.activeWords m.stack) t := by
+  by_cases b : op = .caller ∨ op = .callvalue ∨ op = .calldatasize ∨ op = .calldataload
+  · exact call_sim a henv b
+  have he := a.exec
+  change (op.eval cd m.stack).map m.advance = some t at he
+  obtain ⟨xs, hx, ht⟩ := Option.map_eq_some_iff.mp he
+  refine stackSim a rfl (by change 0 < op.gas; cases op <;> decide) ht.symm ?_
+  intro bound
+  obtain ⟨haddress, horigin, hgasprice, hcoinbase, htimestamp, hnumber, hprevrandao, hgaslimit, hchainid, hbasefee, _⟩ := henv.2.2.2.2
+  have rand : UInt256.ofNat s.executionEnv.header.prevRandao.toNat =
+      s.executionEnv.header.prevRandao :=
+    congrArg UInt256.mk (Fin.ext (wrap256_of_lt s.executionEnv.header.prevRandao.val.isLt))
+  cases op <;> try exact False.elim (external True.intro)
+  all_goals try solve | simp at b
+  all_goals
+    cases hx
+    dsimp only
+    have hd := a.decoded
+    first
+    | rw [step_address s hd, haddress]
+    | rw [step_origin s hd, horigin]
+    | rw [step_gasprice s hd, hgasprice]
+    | rw [step_coinbase s hd, hcoinbase]
+    | rw [step_timestamp s hd, htimestamp]
+    | rw [step_number s hd, hnumber]
+    | rw [step_prevrandao s hd, hprevrandao]
+    | rw [step_gaslimit s hd, hgaslimit]
+    | rw [step_chainid s hd, hchainid]
+    | rw [step_basefee s hd, hbasefee]
+    rw [a.rel.stack, List.length_map, Nat.sub_zero,
+      if_neg (Nat.not_lt.mpr (show m.stack.length + 1 ≤ 1024 from bound))]
+    unfold stackResult
+    simp only [List.map_cons, ofNat_wrap256]
+    first | rfl | rw [rand]; rfl
 
 end EvmBridge

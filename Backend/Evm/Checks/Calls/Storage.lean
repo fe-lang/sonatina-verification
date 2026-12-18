@@ -77,23 +77,23 @@ def code := (assemble shared.fragment).get (by decide +kernel)
 /-- A data-dependent second lookup preserves each unowned raw slot and
 neither call can access the caller's retained frame. -/
 theorem readTwice
-    (cd : CallData) (w : World) {sent frame whole : Mem} {y z : Nat}
+    (cd : CallData) (w : World) (present : cd.present = true) {sent frame whole : Mem} {y z : Nat}
     (first : sent (wrap256 (cd.word 0)) = some y)
     (second : sent (wrap256 y) = some z)
     (σ : PRSA.Sep sent frame whole) (ref : WordStorage.Refines whole w.storage) :
     ∃ g st whole', Within shared.gas g ∧
       Machine.EndsIn cd code (WordStorage.permits True (fun q => sent q ≠ none ∧ frame q = none))
-        ⟨0,[],w⟩ g (.returned (beBytes 32 (wrap256 z)) st w.logs) ∧
+        ⟨0,[],w⟩ g (.returned (beBytes 32 (wrap256 z)) st w.logs w.transient) ∧
       (∀ q, sent q = none → st q = w.storage q) ∧ WordStorage.Refines whole' st ∧
       Nonempty (PRSA.Sep sent frame whole') := by
   have proof := verify cd first second
   obtain ⟨out,run,⟨same⟩⟩ := proof.total caller.ev
   cases same
   obtain ⟨g,dst,whole',le,ends,_,big,kept,logs,_,sep⟩ :=
-    shared.framed frameLaw (code := code) (Option.some_get _).symm cd σ w ref proof run
-  rw [logs (fun bad => bad)] at ends
+    shared.framed frameLaw (code := code) (Option.some_get _).symm cd σ w ⟨ref,present⟩ proof run
+  rw [logs (fun bad => bad), ends.noTransient (fun _ h => h)] at ends
   exact ⟨g,dst.storage,whole',le,ends.mono (WordStorage.permitsFrame σ),
-    fun q free => kept q (fun h => h free),big,sep⟩
+    fun q free => kept q (fun h => h free),big.1,sep⟩
 
 /-- A graph admission cannot turn a missing cell into a successful read. -/
 theorem missing {s : Mem} {x : Nat} (absent : s (wrap256 x) = none) :
@@ -108,7 +108,7 @@ theorem missing {s : Mem} {x : Nat} (absent : s (wrap256 x) = none) :
 set_option backward.match.sparseCases false in
 private def sample (stream : List Opcode) : Option (Nat × Nat × Nat × Nat × Nat) := do
   let st : Sonatina.Storage := fun i => if i = 3 then 7 else if i = 7 then 42 else wordMod + 90
-  let some (g,.returned data dst []) :=
+  let some (g,.returned data dst [] _) :=
     Machine.run (.ofWords 0 0 [3]) stream 100 ⟨0,[], World.entry st⟩ | none
   let loads := stream.countP fun op => match op with | .sload => true | _ => false
   return (codeSize stream, loads, g, readBE 32 data, dst 99)

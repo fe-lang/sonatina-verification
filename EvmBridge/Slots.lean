@@ -1,4 +1,5 @@
-import EvmBridge.Full
+import EvmBridge.Values
+import Ethereum.Theory.OpcodeLemmas
 
 /-!
 # Lossless encoding of account storage

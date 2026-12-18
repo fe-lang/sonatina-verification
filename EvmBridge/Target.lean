@@ -18,15 +18,15 @@ noncomputable def cancunBridge : Backend.TargetBridge evmMachine where
   OracleOut := FrameResult
   SideCond cd code allowed w I f :=
     w = World.entry w.storage ∧ (encode code).length < wordMod ∧ I.code = codeBytes code ∧
-    EnvRel cd I ∧ StorageRel I.codeOwner w.storage f.1 ∧ PermRel allowed I
+    EnvRel cd I ∧ cd.present = true ∧ StorageRel I.codeOwner w.storage f.1 ∧ LegacyPerm allowed I
   Matches I f g out result :=
     let gas := f.2.2.1
     (gas.toNat < g ∧ result = .error .OutOfGass) ∨
     FullMatches I.codeOwner f.1 f.2.2.2.logSeries gas g out result
   oracle I f := Ξ f.1 f.2.1 f.2.2.1 f.2.2.2 I
   refine := by
-    rintro cd code allowed w I ⟨σ,σ₀,gas,A⟩ g out ⟨entry,len,bytes,env,storage,perm⟩ path
+    rintro cd code allowed w I ⟨σ,σ₀,gas,A⟩ g out ⟨entry,len,bytes,env,present,storage,perm⟩ path
     rw [entry] at path
-    exact endsIn_to_Ξ_full σ σ₀ gas A I len bytes env storage perm path
+    exact endsIn_to_Ξ_words σ σ₀ gas A I len bytes env present storage perm path
 
 end EvmBridge

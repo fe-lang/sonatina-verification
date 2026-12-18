@@ -9,7 +9,7 @@ namespace SteleBridge.Fixtures
 
 open Stele
 
-def truthLayout : Layout := ⟨fun _ => none, [0x9e9f51d2]⟩
+def truthLayout : Layout := ⟨fun _ => none, [0x9e9f51d2], fun _ => none⟩
 
 def checkedPow : ContractDecl :=
   { Pow.powContract with transitions := [
@@ -25,7 +25,7 @@ def checkedPow : ContractDecl :=
           (.binary .add (.var "i") (.intLit 1))) ],
       .return [.var "r"] ] } ] }
 
-def checkedPowLayout : Layout := ⟨fun _ => none, [0x442b7ffb]⟩
+def checkedPowLayout : Layout := ⟨fun _ => none, [0x442b7ffb], fun _ => none⟩
 
 private def total : StorageRef := { base := "total" }
 private def count : StorageRef := { base := "count" }
@@ -83,7 +83,7 @@ def vaultStorage : StorageLayout := fun ref =>
   else if ref.base == "count" then some (wordLoc ⟨⟨1,by decide⟩⟩)
   else none
 
-def vaultLayout : Layout := ⟨vaultStorage, [0xb6b55f25, 0x3a1cde75, 0x6d4ce63c]⟩
+def vaultLayout : Layout := ⟨vaultStorage, [0xb6b55f25, 0x3a1cde75, 0x6d4ce63c], fun _ => none⟩
 
 def spin : ContractDecl :=
   { name := "Spin"
@@ -92,22 +92,22 @@ def spin : ContractDecl :=
     transitions := [{ name := "spin", params := [], returnType := [],
                       body := [.while (.boolLit true) []] }] }
 
-def spinLayout : Layout := ⟨fun _ => none, [0xf0acd7d5]⟩
+def spinLayout : Layout := ⟨fun _ => none, [0xf0acd7d5], fun _ => none⟩
 
 theorem truthAgrees : truthLayout.Agrees truthLayout.cfg truthContract := by
-  refine ⟨?_,rfl,rfl,by intro row h; cases h⟩
+  refine ⟨?_,rfl,rfl,(by intro row h; cases h),fun h => (h rfl).elim,by intro row h; cases h⟩
   change [(Ethereum.KEC (String.toByteArray (Stele.transitionSigStr truthTransition))).extract 0 4] = _
   rw [truthSelector]
   rfl
 
 theorem checkedPowAgrees : checkedPowLayout.Agrees checkedPowLayout.cfg checkedPow := by
-  refine ⟨?_,rfl,rfl,by intro row h; cases h⟩
+  refine ⟨?_,rfl,rfl,(by intro row h; cases h),fun h => (h rfl).elim,by intro row h; cases h⟩
   change [(Ethereum.KEC (String.toByteArray (Stele.transitionSigStr Pow.powTransition))).extract 0 4] = _
   rw [powSelector]
   rfl
 
 theorem vaultAgrees : vaultLayout.Agrees vaultLayout.cfg vault := by
-  refine ⟨?_,rfl,rfl,?_⟩
+  refine ⟨?_,rfl,rfl,?_,fun h => (h rfl).elim,by intro row h; cases h⟩
   case refine_2 =>
     intro row h ks ne len
     change row ∈ [(_,0),(_,1)] at h
@@ -125,7 +125,7 @@ theorem vaultAgrees : vaultLayout.Agrees vaultLayout.cfg vault := by
   decide +kernel
 
 theorem spinAgrees : spinLayout.Agrees spinLayout.cfg spin := by
-  refine ⟨?_,rfl,rfl,by intro row h; cases h⟩
+  refine ⟨?_,rfl,rfl,(by intro row h; cases h),fun h => (h rfl).elim,by intro row h; cases h⟩
   decide +kernel
 
 private theorem extract {α : Type} (r : Except String α) (h : r.toOption.isSome) :

@@ -179,7 +179,7 @@ def affine (x : Eval) (a b : Nat) : Eval :=
 set_option backward.match.sparseCases false in
 def scalarLeaf : Expr → Bool
   | .intLit n => decide (n < Sonatina.wordMod)
-  | .var _ | .env _ | .storage _ | .mapped .. | .inRange _ _ => true
+  | .var _ | .env _ | .storage _ | .mapped .. | .inRange _ _ | .extra .. => true
   | _ => false
 
 set_option backward.match.sparseCases false in
@@ -193,6 +193,37 @@ def checkable : Expr → Bool
   | _ => true
 
 abbrev KeyCont (Γ D : Ctx) := ∀ {Δ : Ctx}, Thin Γ Δ → P Δ → Checked (C D Δ)
+
+def castWord (t : Ty) (x : Eval) : Eval :=
+  fun s k => x s fun i v => asWord v fun j u p => do
+    if t = u then k (i.comp j) (.word t p)
+    else if t = .address && u = .uint256 then
+      k (i.comp j) (.word .address (prim .mod (pair p (lit (2^160)))))
+    else if t = .uint256 && u = .address then k (i.comp j) (.word .uint256 p)
+    else throw (.expected t u)
+
+set_option backward.match.sparseCases false in
+def math (op : Arithmetic) (x y : Eval) : Eval :=
+  fun s k => x s fun i v => asWord v fun j t a => do
+    check .uint256 t
+    let ij := i.comp j
+    y (shift ij s) fun m w => asWord w fun n u b => do
+      check .uint256 u
+      let mn := m.comp n
+      let l := rename mn a
+      let arg := match op with
+        | .shl | .shr | .sar => pair b l
+        | _ => pair l b
+      let d ← k (.skip (ij.comp mn)) (.word .uint256 (var .here))
+      let r := call (L := L) (.inr (.inr (.extra (.binary op)))) arg d
+      return match op with
+      | .sdiv | .srem => branch (prim .iszero b) fail r
+      | _ => r
+
+set_option backward.match.sparseCases false in
+def addressField : Field → Ty
+  | .this | .origin | .coinbase => .address
+  | _ => .uint256
 
 set_option backward.match.sparseCases false in
 mutual
@@ -228,6 +259,27 @@ def expr (slots : Slots) : Expr → Bool → Eval
         check .uint256 t
         k (i.comp j) (.word t p)
   | .inRange _ _, _ => fun _ _ => .error (.unsupported "non-uint256 range check")
+
+  | .extra (.env f) .nil, _ => request (.inr (.inr (.extra (.env f)))) (addressField f)
+  | .extra (.immutable d) .nil, _ => request (.inr (.inr (.extra (.immutable d.name)))) d.ty
+  | .extra (.cast t) (.cons x .nil), _ => castWord t (expr slots x false)
+  | .extra .bitNot (.cons x .nil), _ => fun s k =>
+    expr slots x false s fun i v => asWord v fun j t p => do
+      check .uint256 t
+      return call (.inr (.inr (.extra .bitNot))) p
+        (← k (.skip (i.comp j)) (.word .uint256 (var .here)))
+  | .extra (.binary op) (.cons x (.cons y .nil)), _ =>
+    math op (expr slots x false) (expr slots y false)
+  | .extra (.wrapping op) (.cons x (.cons y .nil)), _ =>
+    match op with
+    | .add | .sub | .mul => strictOp op false (expr slots x false) (expr slots y false)
+    | _ => fun _ _ => .error (.unsupported "wrapping operator")
+  | .extra (.transient entry) keys, _ => fun s k => do
+    check .uint256 entry.ty
+    resolve slots keys entry.keys s (lit entry.slot) fun i key => do
+      return call (.inr (.inr (.extra .tload))) key
+        (← k (.skip i) (.word .uint256 (var .here)))
+  | .extra .., _ => fun _ _ => .error (.unsupported "invalid operand count")
 
 /-- A key expression may itself read storage or revert. Hash its word
 with the previous slot before proceeding to the next key. -/
@@ -349,6 +401,15 @@ def setMap (slots : Slots) (name : String) (keys : Keys) (value : Eval) : Block 
       return perform (.inr (.inl .store)) (pair a (rename m p))
         (drop (← k (shift (ij.comp m) s))),false⟩
 
+def setTransient (slots : Slots) (entry : StorageDecl) (keys : Keys) (value : Eval) : Block :=
+  ⟨[], fun s _ k => value s fun i v => asWord v fun j t p => do
+    check .uint256 entry.ty
+    check .uint256 t
+    let ij := i.comp j
+    resolve slots keys entry.keys (shift ij s) (lit entry.slot) fun m a => do
+      return perform (.inr (.inr (.extra .tstore))) (pair a (rename m p))
+        (drop (← k (shift (ij.comp m) s))),false⟩
+
 /-- Stele observes evaluation failures and static violations, but no log
 payload. Sequence the effects of every argument before the empty log. -/
 def emitArgs (slots : Slots) : List Expr → {Γ D : Ctx} → Locals Γ → Tail D → Checked (C D Γ)
@@ -380,6 +441,7 @@ mutual
     | .letDecl name ty x => setLocal name (expr slots x false) ty true
     | .assign .localVar name x => setLocal name (expr slots x false) none false
     | .assign .storage name x => setSlot slots name (expr slots x false)
+    | .tstore e keys x => setTransient slots e keys (expr slots x false)
     | .storeMap n keys x => setMap slots n keys (expr slots x false)
     | .emit _ args => emitBlock slots args
     | .require x => ⟨[],fun s _ k => asCond (expr slots x false) s fun i guard => do
@@ -438,8 +500,10 @@ def validate (c : ContractDecl) : Checked Unit := do
   validateTransitions c.transitions
 
 def dispatch {A : Sonatina.Sequent.Ty Unit}
-    (arm : TransitionDecl → Checked (C [A] [W,W])) : List TransitionDecl → Checked (C [A] [W,W])
-  | [] => .ok fail
+    (arm : TransitionDecl → Checked (C [A] [W,W])) (ts : List TransitionDecl)
+    (otherwise : C [A] [W,W] := fail) : Checked (C [A] [W,W]) :=
+  match ts with
+  | [] => .ok otherwise
   | t :: ts => do
     let size : P [W,W] := var (.there .here)
     let selector := prim (L := L) .div (pair (var .here) (lit (2^224)))
@@ -449,12 +513,13 @@ def dispatch {A : Sonatina.Sequent.Ty Unit}
     let yes := if t.params.isEmpty then dec else
       branch (prim .lt (pair size (lit (4 + 32 * t.params.length)))) fail
         (enforce (prim .lt (pair size (lit (2^255 + 4)))) dec)
-    return branch (prim .eq (pair selector (lit t.selector))) yes (← dispatch arm ts)
+    return branch (prim .eq (pair selector (lit t.selector))) yes (← dispatch arm ts otherwise)
 
 def runtime {A : Sonatina.Sequent.Ty Unit} (c : ContractDecl)
     (arm : TransitionDecl → Checked (C [A] [W,W])) :
     Except SteleError (Sonatina.Sequent.Command L [A] []) := do
   validate c
+  if c.transitions.isEmpty then return TCmd.closed fail
   let d ← dispatch arm c.transitions
   let loaded := call (L := L) (.inl .calldataload) (lit 0) d
   let guard := branch (L := L) (prim .lt (pair (var .here) (lit 4))) fail loaded
@@ -475,6 +540,37 @@ def elaborate (c : ContractDecl) : Except SteleError (Sonatina.Sequent.Command L
 def elaborateABI (c : ContractDecl) : Except SteleError (Sonatina.Sequent.Command L [Pair] []) :=
   runtime c fun t =>
     decodeParams c t.toFunctionDecl (.envelope t.returnType .here) t.params 4 []
+
+def noArgs (c : ContractDecl) (f : Option FunctionDecl) : Checked (C [Pair] Γ) := do
+  match f with
+  | none => return fail
+  | some t =>
+    unless t.params.isEmpty && t.returnType.isNone do
+      throw (.unsupported "expected no-argument void handler")
+    body c t (.envelope none .here) []
+
+/-- Only completely empty messages select receive. Short nonempty messages
+and unrecognized selectors select fallback. ABI failures after a selector
+match abort without consulting either handler. -/
+def elaborateExtended (c : ExtendedDecl) :
+    Checked (Sonatina.Sequent.Command L [Pair] []) := do
+  let r := c.toContractDecl
+  validate r
+  validateSlots c.transient
+  validateParams c.immutables
+  if c.transitions.isEmpty && c.fallback.isNone && c.receive.isNone then return TCmd.closed fail
+  let short ← noArgs (Γ := [W]) r c.fallback
+  let small ← match c.receive with
+    | some f => do
+      let yes ← noArgs (Γ := [W]) r (some f)
+      pure (branch (L := L) (prim .iszero (var .here)) yes short)
+    | none => pure short
+  let d ← dispatch (fun t =>
+    decodeParams r t.toFunctionDecl (.envelope t.returnType .here) t.params 4 [])
+    r.transitions (← noArgs r c.fallback)
+  let loaded := call (L := L) (.inl .calldataload) (lit 0) d
+  let guard := branch (L := L) (prim .lt (pair (var .here) (lit 4))) small loaded
+  return TCmd.closed (call (.inl .calldatasize) unit guard)
 
 /-- Stele resolves an internal function before a callable public transition. -/
 def lookupCallable (c : ContractDecl) (name : String) : Except SteleError FunctionDecl :=

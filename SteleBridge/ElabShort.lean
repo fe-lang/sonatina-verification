@@ -28,7 +28,7 @@ private abbrev flag {Γ : Internal.Ctx} (b : Bool × B Γ) : C (W :: D) Γ :=
   Internal.choose b (returnVal (lit 1)) (returnVal (lit 0))
 
 private theorem rhsRun (r : Sim w g a) {s : Locals Γ} {ρ : Env V Γ}
-    {fuel rhs out} (sync : Sync s ρ w.fr.locals)
+    {fuel rhs out} (sync : Sync s ρ (Data.ofFrame w.fr))
     (ok : asCond (D := W :: D) g s (fun _ b => .ok (flag b)) = .ok rhs)
     (run : cmd (machineFor w.p) rhs ρ w.st fuel = some out) :
     (Stele.evalExpr? w.cfg w.fr w.evm a = .revert ∧ out = .inl (revert w.p)) ∨

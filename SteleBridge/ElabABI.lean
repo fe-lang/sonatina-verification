@@ -74,17 +74,17 @@ private theorem clean {l : Stele.Store} {t n v}
     cases t <;> rw [Decode.unpack] at h <;> (try split at h) <;> cases h <;> simp
   simpa [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert,Ne.symm eq] using ok b r ty
 
-private theorem decodeSound {cd : CallData} (fields : σ.fields = Typed.Lower.callFields cd)
+private theorem decodeSound {imms : Stele.Store} {cd : CallData} (fields : σ.fields = Typed.Lower.callFields cd)
     {src : ContractDecl} {ft : TransitionDecl} (ret : Exit [Pair])
     (valid : Option Stele.Store → Result p → Prop)
     (bad : valid none (.inl (revert p)))
-    (done : ∀ {Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ} {l}, Sync s ρ l →
+    (done : ∀ {Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ} {l : Stele.Store}, Sync s ρ ⟨l,imms⟩ →
       Names s → (∀ a r ty, l.get? a ≠ some (.storageRef r ty)) →
       ∀ {d}, body src ft.toFunctionDecl ret s = .ok d →
         cmd (machineFor p) d ρ σ k = some out → valid (some l) out)
-    (ps : List Param) (off : Nat) (range : off + 32 * ps.length < wordMod)
+    (ps : List Param) (pub : ∀ a ∈ ps, secret a.name = false) (off : Nat) (range : off + 32 * ps.length < wordMod)
     {s : Locals Γ} {ρ : Env V Γ} {l : Stele.Store}
-    (sync : Sync s ρ l) (names : Names s)
+    (sync : Sync s ρ ⟨l,imms⟩) (names : Names s)
     (aliases : ∀ a r ty, l.get? a ≠ some (.storageRef r ty))
     {d} (el : decodeParams src ft.toFunctionDecl ret ps off s = .ok d)
     (run : cmd (machineFor p) d ρ σ k = some out) :
@@ -104,7 +104,8 @@ private theorem decodeSound {cd : CallData} (fields : σ.fields = Typed.Lower.ca
     cases val : Decode.unpack a.ty (cd.word off) with
     | some v =>
       rw [val] at run
-      exact ih (off+32) (by omega) (sync.pushVar a ⟨bound,val⟩)
+      exact ih (fun b h => pub b (List.mem_cons_of_mem _ h)) (off+32) (by omega)
+        (sync.pushVar a ⟨bound,val⟩ (pub _ (by simp)))
         (names.pushVar a) (clean aliases a.name val) eq run
     | none =>
       rw [val] at run
@@ -167,10 +168,10 @@ private theorem guarded_eq (p : Bool) (cd : CallData) (len : 4 ≤ cd.size)
     rw [if_neg huge, if_neg (fun h => h.2.elim nonempty huge),fail_eq]
 
 variable {cfg : Stele.Config} {layout : Layout} {c : Stele.ContractDecl} {x : Tx}
-  {src : ContractDecl} {st : Storage}
+  {src : ExtendedDecl} {imms : Stele.Store}
 
 private theorem hit_eq (abi : cfg.externalABI = Stele.defaultExternalCallABI) {t : Stele.TransitionDecl} {ft : TransitionDecl}
-    (ing : Ingest.transition t ft.selector = .ok ft) :
+    (ing : Ingest.transitionIn (bindings src) t ft.selector = .ok ft) :
     cfg.externalABI.decodeCalldata? (t.params.map Stele.Param.name)
         (Stele.transitionSignature t).paramTypes x.I.calldata =
       if 4 + 32 * ft.params.length ≤ (frameData x.I).size ∧
@@ -182,67 +183,65 @@ private theorem hit_eq (abi : cfg.externalABI = Stele.defaultExternalCallABI) {t
 
 private theorem hitSound (abi : cfg.externalABI = Stele.defaultExternalCallABI)
     {t : Stele.TransitionDecl} {ft : TransitionDecl}
-    (ing : Ingest.transition t ft.selector = .ok ft)
+    (ing : Ingest.transitionIn (bindings src) t ft.selector = .ok ft)
     (hit : Stele.selectorDispatchMsg c x.I.calldata = some t)
     (bound : 4 + 32 * ft.params.length < 2^255 + 4)
-    (sim : BodySound cfg c src t ft)
+    (pub : ∀ a ∈ ft.params, secret a.name = false)
+    (sim : BodySound cfg c src.toContractDecl t ft imms)
     (len : 4 ≤ (frameData x.I).size)
     (small : (frameData x.I).size < wordMod)
     (perm : p = x.I.perm)
-    (store : c.storage ≠ [] → ExactStorage x.I.codeOwner x.σ st x.σ)
-    {d} (el : arm src ft = .ok d)
+    {d} (el : arm src.toContractDecl ft = .ok d)
     (run : cmd (machineFor p) (guarded ft d) (scope (frameData x.I))
-      (initial x st (!c.storage.isEmpty) (!c.storage.isEmpty)) k = some out) :
-    Match x cfg c p out := by
+      (initial x imms) k = some out) :
+    Match x cfg c imms p out := by
   have dec := hit_eq (x := x) (cfg := cfg) abi ing
   have fail : cfg.externalABI.decodeCalldata? (t.params.map Stele.Param.name)
       (Stele.transitionSignature t).paramTypes x.I.calldata = none →
-      Match x cfg c p (.inl (revert p)) := by
+      Match x cfg c imms p (.inl (revert p)) := by
     intro err
     cases p <;> exact ⟨_,_,.decodingFailed hit err,.malformed⟩
   rw [guarded_eq p _ len small ft _ bound] at run
   split at run <;> rename_i cond
   · rw [if_pos cond] at dec
-    refine decodeSound (cd := frameData x.I) (ft := ft) (src := src) rfl
+    refine decodeSound (imms := imms) (cd := frameData x.I) (ft := ft) (src := src.toContractDecl) rfl
       (.envelope ft.returnType .here)
       (fun args r => cfg.externalABI.decodeCalldata? (t.params.map Stele.Param.name)
         (Stele.transitionSignature t).paramTypes x.I.calldata = args →
-        Match x cfg c p r)
-      fail ?_ ft.params 4 (Nat.lt_trans bound (by decide : 2^255 + 4 < wordMod))
+        Match x cfg c imms p r)
+      fail ?_ ft.params pub 4 (Nat.lt_trans bound (by decide : 2^255 + 4 < wordMod))
       Sync.empty (by simp [Names]) (by simp) el run dec
     intro Γ s ρ l h n a d bodyEq path args
-    exact sim x p st l perm store hit args s ρ h n a bodyEq k out path
+    exact sim x p l perm (fun exec => .intro hit rfl args rfl exec) s ρ h n a bodyEq k out path
   · rw [if_neg cond] at dec
     cases run
     exact fail dec
 
 private theorem tableSound (abi : cfg.externalABI = Stele.defaultExternalCallABI)
-    (sim : ∀ (t : Stele.TransitionDecl) (ft : TransitionDecl),
-      Ingest.transition t ft.selector = .ok ft → Admission.statements ft.body = .ok () →
-        BodySound cfg c src t ft)
-    (miss : Stele.selectorDispatchMsg c x.I.calldata = none → Match x cfg c p (.inl (revert p)))
+    (sim : Bodies cfg c src imms)
+    {otherwise : Arm}
+    (miss : Stele.selectorDispatchMsg c x.I.calldata = none →
+      cmd (machineFor p) otherwise (scope (frameData x.I)) (initial x imms) k = some out →
+      Match x cfg c imms p out)
     (len : 4 ≤ (frameData x.I).size)
     (small : (frameData x.I).size < wordMod)
     (perm : p = x.I.perm)
-    (store : c.storage ≠ [] → ExactStorage x.I.codeOwner x.σ st x.σ)
-    {ts ids fs} (rows : Ingest.Rows ts ids fs)
+    {ts ids fs} (rows : Ingest.Rows (bindings src) ts ids fs)
     (eq : Stele.selectorDispatchMsg c x.I.calldata = pick (frameData x.I) ts ids)
-    {d} (el : dispatch (arm src) fs = .ok d)
+    {d} (el : dispatch (arm src.toContractDecl) fs otherwise = .ok d)
     (run : cmd (machineFor p) d (scope (frameData x.I))
-      (initial x st (!c.storage.isEmpty) (!c.storage.isEmpty)) k = some out) :
-    Match x cfg c p out := by
+      (initial x imms) k = some out) :
+    Match x cfg c imms p out := by
   induction rows generalizing d with
   | nil =>
     rw [dispatch] at el
     cases el
-    rw [fail_eq] at run
-    cases run
-    exact miss eq
-  | @cons t ft ts ids fs ing sel bound ok _ ih =>
+    exact miss eq run
+  | @cons t ft ts ids fs ing sel bound pub ok _ ih =>
     rw [dispatch] at el
-    cases eh : arm src ft <;> rw [eh] at el <;> try contradiction
+    cases eh : arm src.toContractDecl ft <;> rw [eh] at el <;> try contradiction
     rename_i d₁
-    cases et : dispatch (arm src) fs <;> rw [et] at el <;> try contradiction
+    cases et : dispatch (arm src.toContractDecl) fs otherwise <;> rw [et] at el <;> try contradiction
     rename_i d₂
     change Except.ok (ε := SteleError) (select ft.selector (guarded ft d₁) d₂) = _ at el
     cases el
@@ -250,7 +249,7 @@ private theorem tableSound (abi : cfg.externalABI = Stele.defaultExternalCallABI
     rw [pick] at eq
     split at run <;> rename_i test
     · rw [if_pos ⟨len,test⟩] at eq
-      exact hitSound abi ing eq bound (sim _ _ ing ok) len small perm store eh run
+      exact hitSound abi ing eq bound pub (sim _ _ ing ok) len small perm eh run
     rw [if_neg (fun h => test h.2)] at eq
     exact ih eq et run
 
@@ -265,15 +264,110 @@ private theorem small_miss (cd : CallData) (short : cd.size < 4) (ts : List Stel
       rw [pick,if_neg (fun h => Nat.not_le.mpr short h.1)]
       exact ih _
 
-private def start (d : Arm) : C [Pair] [] :=
+private theorem missing (p : Bool) (miss : Stele.dispatchMsg c x.I.calldata = none) :
+    Match x cfg c imms p (.inl (revert p)) := by
+  cases p <;> exact ⟨_,_,.noMatch miss,.unmatched⟩
+
+private theorem handlerSound {t : Stele.TransitionDecl} {f : FunctionDecl}
+    (bodies : Bodies cfg c src imms)
+    (ing : Ingest.transitionIn (bindings src) t 0 = .ok ⟨f,0⟩)
+    (ps : f.params = []) (ret : f.returnType = none)
+    (ok : Admission.statementsIn (bindings src) f.body = .ok ())
+    (call : Invoke x cfg c imms ∅ t)
+    (perm : p = x.I.perm)
+    {d} (el : noArgs (Γ := Γ) src.toContractDecl (some f) = .ok d)
+    {ρ} (run : cmd (machineFor p) d ρ (initial x imms) k = some out) :
+    Match x cfg c imms p out := by
+  have bodyEq : body src.toContractDecl f (.envelope f.returnType .here) ([] : Locals Γ) = .ok d := by
+    rw [ret]
+    simp only [noArgs, ps, ret, List.isEmpty, Option.isNone, Bool.and_self, ↓reduceIte,
+      pure_bind] at el
+    exact el
+  exact bodies t ⟨f,0⟩ ing ok x p ∅ perm call [] ρ Sync.empty (by simp [Names])
+    (by simp) bodyEq k out run
+
+private theorem fallbackSound (bodies : Bodies cfg c src imms)
+    (miss : Stele.selectorDispatchMsg c x.I.calldata = none)
+    (rc : Stele.receiveDispatchMsg c x.I.calldata = none)
+    (fb : Ingest.Handler (bindings src) c.fallback src.fallback)
+    (perm : p = x.I.perm)
+    {d} (el : noArgs (Γ := Γ) src.toContractDecl src.fallback = .ok d)
+    {ρ} (run : cmd (machineFor p) d ρ (initial x imms) k = some out) :
+    Match x cfg c imms p out := by
+  generalize fallback : c.fallback = t at fb
+  generalize src.fallback = f at fb el
+  cases fb with
+  | none =>
+    cases el
+    rw [fail_eq] at run
+    cases run
+    exact missing _ (by simp [Stele.dispatchMsg, miss, rc, fallback])
+  | some ing ps ty fps fty ok =>
+    refine handlerSound bodies ing fps fty ok ?_ perm el run
+    intro r exec
+    exact .fallback miss rc fallback (by rw [ps]; rfl)
+      (by simp [Stele.fallbackReturnConvention, ps, ty]) rfl exec
+
+private abbrev Short := C [Pair] [W]
+
+private def chooseShort (c : ContractDecl) (f : Option FunctionDecl) (short : Short) :
+    Checked Short :=
+  match f with
+  | some t => do
+    let yes ← noArgs (Γ := [W]) c (some t)
+    pure (branch (L := L) (prim .iszero (var .here)) yes short)
+  | none => pure short
+
+private theorem receive_eq (p : Bool) (yes no : Short) (cd : CallData) (len : cd.size < wordMod) :
+    cmd (machineFor p) (branch (prim .iszero (var .here)) yes no) (cd.size,⟨⟩) =
+      if cd.size = 0 then cmd (machineFor p) yes (cd.size,⟨⟩)
+        else cmd (machineFor p) no (cd.size,⟨⟩) := by
+  rw [cmd_branch,prod_prim,prod_var]
+  change Sum.elim _ _ (if wrap256 cd.size = 0 then Sum.inr () else Sum.inl ()) = _
+  rw [wrap256_of_lt len]
+  split <;> rfl
+
+private theorem msgSize (x : Tx) : (frameData x.I).size = x.I.calldata.size := by
+  change x.I.calldata.data.toList.length = _
+  rw [Array.length_toList]
+  rfl
+
+private theorem shortSound (bodies : Bodies cfg c src imms)
+    (miss : Stele.selectorDispatchMsg c x.I.calldata = none)
+    (rc : Ingest.Handler (bindings src) c.receive src.receive)
+    (fb : Ingest.Handler (bindings src) c.fallback src.fallback)
+    (small : (frameData x.I).size < wordMod) (perm : p = x.I.perm)
+    {d s} (early : noArgs (Γ := [W]) src.toContractDecl src.fallback = .ok s)
+    (el : chooseShort src.toContractDecl src.receive s = .ok d)
+    (run : cmd (machineFor p) d ((frameData x.I).size,⟨⟩) (initial x imms) k = some out) :
+    Match x cfg c imms p out := by
+  generalize recv : c.receive = t at rc
+  generalize src.receive = f at rc el
+  cases rc with
+  | none =>
+    cases el
+    exact fallbackSound bodies miss (by simp [Stele.receiveDispatchMsg, recv]) fb perm early run
+  | @some t f ing ps ty fps fty ok =>
+    rw [chooseShort] at el
+    cases hf : noArgs (Γ := [W]) src.toContractDecl (some f) <;> rw [hf] at el <;> try contradiction
+    cases el
+    rw [receive_eq _ _ _ _ small] at run
+    split at run <;> rename_i cond <;> rw [msgSize] at cond
+    · refine handlerSound bodies ing fps fty ok ?_ perm hf run
+      intro r exec
+      rw [ty]
+      exact .receive (by simp [Stele.receiveDispatchMsg, cond, recv]) ps ty rfl exec
+    exact fallbackSound bodies miss (by simp [Stele.receiveDispatchMsg, cond]) fb perm early run
+
+private def start (early : Short) (d : Arm) : C [Pair] [] :=
   call (.inl .calldatasize) unit
-    (branch (prim .lt (pair (var .here) (lit 4))) fail
+    (branch (prim .lt (pair (var .here) (lit 4))) early
       (call (.inl .calldataload) (lit 0) d))
 
-private theorem start_eq (p : Bool) (d : Arm) (cd : CallData)
+private theorem start_eq (p : Bool) (early : Short) (d : Arm) (cd : CallData)
     (fields : σ.fields = Typed.Lower.callFields cd) (len : cd.size < wordMod) (k : Nat) :
-    cmd (machineFor p) (start d) ⟨⟩ σ k =
-      if cd.size < 4 then some (.inl (revert p)) else
+    cmd (machineFor p) (start early d) ⟨⟩ σ k =
+      if cd.size < 4 then cmd (machineFor p) early (cd.size,⟨⟩) σ k else
         cmd (machineFor p) d (scope cd) σ k := by
   have size : σ.fields.calldatasize = cd.size := by
     rw [fields]; exact wrap256_of_lt len
@@ -287,87 +381,84 @@ private theorem start_eq (p : Bool) (d : Arm) (cd : CallData)
   rw [show Prelude.All.lookup (P := Val V) (xs := [W]) (a := W)
     (cd.size,⟨⟩) .here = cd.size from rfl,wrap256_of_lt len]
   split
-  · exact fail_eq _ _ _ _
+  · rfl
   · exact load_eq fields 0 (by decide) _ _ _ _
 
-private theorem runtime_ok {d} (el : elaborateABI src = .ok d) :
-    ∃ a, dispatch (arm src) src.transitions = .ok a ∧ (start a).closed = d := by
-  unfold elaborateABI runtime at el
-  cases v : validate src <;> rw [v] at el <;> try contradiction
-  change (dispatch (arm src) src.transitions >>= fun a => Except.ok (start a).closed) = _ at el
-  cases eq : dispatch (arm src) src.transitions <;> rw [eq] at el <;> try contradiction
-  exact ⟨_,rfl,Except.ok.inj el⟩
+private theorem bindOK {α β : Type} {e : Checked α} {f : α → Checked β} {y}
+    (h : (e >>= f) = .ok y) : ∃ x, e = .ok x ∧ f x = .ok y := by
+  cases e with
+  | error => cases h
+  | ok x => exact ⟨_,rfl,h⟩
+
+private theorem handlerNone {b t f} (h : Ingest.Handler b t f) (none : f.isNone = true) :
+    t = Option.none := by cases h <;> first | rfl | cases none
+
+private theorem noRows {b ts ids fs} (rows : Ingest.Rows b ts ids fs)
+    (empty : fs.isEmpty = true) (cd : CallData) : pick cd ts ids = none := by
+  cases rows <;> first | rfl | cases empty
 
 private theorem runABI (agree : layout.Agrees cfg c)
-    (ing : Ingest.contract c layout.storage layout.selectors = .ok src)
-    (adm : admit src = .ok ()) {d} (el : elaborateABI src = .ok d)
-    (bodies : ∀ (t : Stele.TransitionDecl) (ft : TransitionDecl),
-      Ingest.transition t ft.selector = .ok ft → Admission.statements ft.body = .ok () →
-      BodySound cfg c src t ft)
+    (ing : Ingest.extended layout c = .ok src)
+    (adm : admitExtended src = .ok ()) {d} (el : elaborateExtended src = .ok d)
+    (bodies : Bodies cfg c src imms)
     (small : (frameData x.I).size < wordMod)
     (perm : p = x.I.perm)
-    (store : c.storage ≠ [] → ExactStorage x.I.codeOwner x.σ st x.σ)
     (run : d.eval (ElgotModel.fuel (machineFor p) ops) ⟨⟩
-      (initial x st (!c.storage.isEmpty) (!c.storage.isEmpty)) k = some out) :
-    Match x cfg c p out := by
-  obtain ⟨a,he,rfl⟩ := runtime_ok el
-  obtain ⟨fb,rc,_⟩ := Ingest.contract_ok ing
+      (initial x imms) k = some out) :
+    Match x cfg c imms p out := by
+  obtain ⟨rc,fb⟩ := Ingest.handlers ing adm
   have rows := Ingest.rows ing adm
   have eq := Layout.dispatch agree rows.bounds x.I
-  have miss : Stele.selectorDispatchMsg c x.I.calldata = none →
-      Match x cfg c p (.inl (revert p)) := by
-    intro none
-    cases p <;> exact ⟨_,_,.noMatch (noFallback fb rc none),.unmatched⟩
-  rw [cmd_closed,start_eq _ _ _ rfl small] at run
-  split at run <;> rename_i short
-  · cases run
-    exact miss (eq.trans (small_miss _ short _ _))
-  exact tableSound agree.2.2.1 bodies miss (Nat.le_of_not_lt short) small perm store rows eq he run
+  unfold elaborateExtended at el
+  obtain ⟨_,_,el⟩ := bindOK el
+  obtain ⟨_,_,el⟩ := bindOK el
+  obtain ⟨_,_,el⟩ := bindOK el
+  by_cases empty : (src.transitions.isEmpty && src.fallback.isNone && src.receive.isNone) = true
+  · rw [if_pos empty] at el
+    simp only [Bool.and_eq_true] at empty
+    cases el
+    rw [cmd_closed,fail_eq] at run
+    cases run
+    exact missing _ (noFallback (handlerNone fb empty.1.2) (handlerNone rc empty.2)
+      (eq.trans (noRows rows empty.1.1 _)))
+  · rw [if_neg empty] at el
+    simp only [pure_bind] at el
+    obtain ⟨short,hs,el⟩ := bindOK el
+    have pickShort : (do
+        let early ← chooseShort src.toContractDecl src.receive short
+        let fb ← noArgs (Γ := [W,W]) src.toContractDecl src.fallback
+        let a ← dispatch (arm src.toContractDecl) src.transitions fb
+        pure (start early a).closed) = .ok d := by
+      cases e : src.receive <;> rw [e] at el <;> simp only [chooseShort, pure_bind, bind_assoc] <;> exact el
+    obtain ⟨early,he,el⟩ := bindOK pickShort
+    obtain ⟨defaultArm,hf,el⟩ := bindOK el
+    obtain ⟨a,ha,el⟩ := bindOK el
+    change Except.ok (ε := SteleError) (start early a).closed = .ok d at el
+    cases el
+    rw [cmd_closed,start_eq _ _ _ _ rfl small] at run
+    split at run <;> rename_i shortLen
+    · exact shortSound bodies (eq.trans (small_miss _ shortLen _ _)) rc fb small perm hs he run
+    have len := Nat.le_of_not_lt shortLen
+    refine tableSound agree.2.2.1 bodies ?_ len small perm rows eq ha run
+    intro miss
+    rw [msgSize] at len
+    exact fallbackSound bodies miss (by rw [Stele.receiveDispatchMsg, if_neg (by omega)]) fb perm hf
 
-/-- Finite simulation of the entire ABI boundary. A body certificate is
-independent of the selector search, the number of preceding transitions,
-and the type and arity of arguments. -/
+/-- The ABI theorem covers all three entry paths. A matching selector
+commits to its decoder, even if decoding subsequently fails. -/
 theorem abi (agree : layout.Agrees cfg c)
-    (ing : Ingest.contract c layout.storage layout.selectors = .ok src)
-    (adm : admit src = .ok ()) {d} (el : elaborateABI src = .ok d)
-    (bodies : ∀ (t : Stele.TransitionDecl) (ft : TransitionDecl),
-      Ingest.transition t ft.selector = .ok ft → Admission.statements ft.body = .ok () →
-      BodySound cfg c src t ft) :
-    if c.storage.isEmpty then Passive cfg c d else Stored cfg c d := by
+    (ing : Ingest.extended layout c = .ok src)
+    (adm : admitExtended src = .ok ()) {d} (el : elaborateExtended src = .ok d)
+    (bodies : Bodies cfg c src imms) : Stored cfg c d imms := by
+  intro x small
   split
-  · rename_i empty
-    intro x small
-    split
-    · rename_i mutable
-      intro k out run
-      have pass := runABI (p := true) (st := fun _ => 0) (k := k) (out := out)
-        agree ing adm el bodies (x.size small) mutable.symm
-        (fun h => False.elim (h (List.isEmpty_iff.mp empty)))
-      simp only [empty,Bool.not_true,Match,↓reduceIte] at pass
-      exact pass run
-    · rename_i staticCall
-      intro k out run
-      have pass := runABI (p := false) (st := fun _ => 0) (k := k) (out := out)
-        agree ing adm el bodies (x.size small) (Bool.eq_false_iff.mpr staticCall).symm
-        (fun h => False.elim (h (List.isEmpty_iff.mp empty)))
-      simp only [empty,Bool.not_true,Match,↓reduceIte] at pass
-      exact pass run
-  rename_i nonempty
-  have used := Bool.eq_false_iff.mpr nonempty
-  intro x small st hst
-  split
-  · rename_i mutable
+  · rename_i enabled
     intro k out run
-    have pass := runABI (p := true) (st := st) (k := k) (out := out)
-      agree ing adm el bodies (x.size small) mutable.symm (fun _ => hst)
-    simp only [used,Bool.not_false,Match,Bool.false_eq_true,↓reduceIte] at pass
-    exact pass run
-  · rename_i staticCall
+    exact runABI (p := true) (k := k) (out := out) agree ing adm el bodies
+      (x.size small) enabled.symm run
+  · rename_i disabled
     intro k out run
-    have pass := runABI (p := false) (st := st) (k := k) (out := out)
-      agree ing adm el bodies (x.size small) (Bool.eq_false_iff.mpr staticCall).symm
-      (fun _ => hst)
-    simp only [used,Bool.not_false,Match,Bool.false_eq_true,↓reduceIte] at pass
-    exact pass run
+    exact runABI (p := false) (k := k) (out := out) agree ing adm el bodies
+      (x.size small) (Bool.eq_false_iff.mpr disabled).symm run
 
 end SteleBridge.Elab

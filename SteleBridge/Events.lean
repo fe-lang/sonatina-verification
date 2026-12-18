@@ -64,8 +64,8 @@ theorem emit_ok {args : List Stele.Expr} {ys : List Expr} (name : String)
       simp only [Stele.evalExprs?,eq,rev,Stele.EvalResult.bind,bind,pure]
 
 theorem map_ok {xs : List Stele.StorageRefStep} {ys : Keys} (name : String)
-    (read : Reads u f v pre) (keys : Ingest.keys xs = .ok ys)
-    (checked : Admission.checkedKeys ys = true) :
+    (read : Reads u f v pre) (keys : Ingest.keysIn u.b xs = .ok ys)
+    (checked : Admission.checkedKeysIn u.b ys = true) :
     Correct u (setMap u.slots name ys f) (S u (.assign .storage ⟨name,xs⟩ v)) pre := by
   rw [shapeKeys keys]
   intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run

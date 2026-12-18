@@ -24,13 +24,19 @@ private def storeOp : Opcode → Bool
   | .mstore => true
   | _ => false
 
+set_option backward.match.sparseCases false in
+private def dynamicWrite : Opcode → Bool
+  | .codecopy => true
+  | _ => false
+
 private def scanStores (endByte : Nat) : Bool → List Opcode → Bool
   | _, [] => true
   | ready, o :: os =>
-    if storeOp o && !ready then false else scanStores endByte (safeAddress endByte o) os
+    if dynamicWrite o || (storeOp o && !ready) then false else scanStores endByte (safeAddress endByte o) os
 
 /-- Every MSTORE has a preceding literal addressing a whole word below
-the exclusive limit, counting the encoded PUSH immediate at its actual width. -/
+the exclusive limit, counting the encoded PUSH immediate at its actual width.
+CODECOPY has a stack-supplied length, so this fixed-word policy rejects it. -/
 def writesBelow (endByte : Nat) (code : List Opcode) : Bool :=
   scanStores endByte false code
 
@@ -59,6 +65,19 @@ private theorem scanNext (ok : scanStores endByte ready code = true)
     cases pc with
     | zero => cases here; exact scanHead ok next
     | succ i => exact ih ok here next
+
+private theorem noCopy (ok : scanStores endByte ready code = true)
+    (here : nth? code pc = some .codecopy) : False := by
+  induction code generalizing pc ready with
+  | nil => cases here
+  | cons o os ih =>
+    cases pc with
+    | zero => cases here; cases ok
+    | succ i =>
+      rw [scanStores] at ok
+      split at ok
+      · cases ok
+      exact ih ok here
 
 private def Ready (endByte : Nat) (code : List Opcode) (m : Machine) : Prop :=
   nth? code m.pc = some .mstore →
@@ -92,10 +111,12 @@ private theorem stepBelow (ok : writesBelow endByte code = true)
     rcases e with ⟨_,e⟩ | ⟨_,_,hit,e⟩ <;> cases e
     · exact ⟨other rfl _ _, fun _ _ => rfl⟩
     · exact ⟨jumpReady hit _ _, fun _ _ => rfl⟩
+  | pushSymbol => cases exec; exact ⟨other rfl _ _, fun _ _ => rfl⟩
   | push0 | push =>
     cases exec
     exact ⟨fun h => ⟨_,_,rfl,of_decide_eq_true (next h)⟩,fun _ _ => rfl⟩
-  | jumpdest => cases exec; exact ⟨other rfl _ _,fun _ _ => rfl⟩
+  | codecopy => exact (noCopy ok here).elim
+  | jumpdest | codesize | selfbalance => cases exec; exact ⟨other rfl _ _,fun _ _ => rfl⟩
   | plain o =>
     rw [Machine.exec] at exec
     cases h : o.eval cd m.stack <;> rw [h] at exec <;> cases exec
@@ -108,7 +129,7 @@ private theorem stepBelow (ok : writesBelow endByte code = true)
     rw [Machine.exec] at exec
     cases h : nth? m.stack i.val <;> rw [h] at exec <;> cases exec
     exact ⟨other rfl _ _,fun _ _ => rfl⟩
-  | sload | mload | sstore | keccak256 =>
+  | sload | mload | sstore | keccak256 | exp | tload | tstore =>
     rw [Machine.exec] at exec
     split at exec <;> cases exec
     exact ⟨other rfl _ _,fun _ _ => rfl⟩

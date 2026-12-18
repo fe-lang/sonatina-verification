@@ -1,0 +1,81 @@
+import SteleBridge.Events
+
+/-! # Transient assignments evaluate the RHS before the mapping keys. -/
+set_option autoImplicit false
+set_option genInjectivity false
+namespace SteleBridge.Elab
+open Sonatina Sequent Binding Prelude Frontend.Stele Frontend.Stele.Internal
+open Builder (cmd prod)
+variable {u : Site} {pre : Assume} {f : Eval} {v : Stele.Expr}
+
+private theorem update {entry : Frontend.Stele.StorageDecl} {ys : Keys}
+    {l e t} (align : Aligned u l e t) (mem : entry ∈ u.b.transient)
+    {ks : List Stele.KeyValue} (len : ks.length = entry.keys.length)
+    (steps : Stele.evalStorageRefSteps u.cfg (u.fr l) e entry.name [] (sourceKeys ys) =
+      .ok (ks.map Stele.EvaledStorageRefStep.mindex)) (n : Nat) : ∃ e',
+    Stele.assignStorageRef? u.cfg (u.fr l) e .transient ⟨entry.name,sourceKeys ys⟩ (.int n) =
+      .ok (u.fr l,e') ∧ Aligned u l e' (t.putTransient (ks.foldl Cells.dig (.ofNat entry.slot)).toNat n) := by
+  obtain ⟨_,layout,cfg,shape⟩ := u.temporary entry mem
+  obtain ⟨ref,atKey⟩ := shape ks len
+  let a := ks.foldl Cells.dig (.ofNat entry.slot)
+  refine ⟨Stele.EVM.transientStore e e.executionEnv.codeOwner a (Ethereum.UInt256.ofNat n),?_,?_⟩
+  · have write := Stele.solidityTransientStorageBackend_write_elem layout _ (.int Reuse.uint256Int)
+      _ _ _ _ atKey (Cells.writeTransient e a n)
+    simp only [Stele.assignStorageRef?,Stele.resolveTransientStorageRef?,Stele.evalTransientStorageRef,
+      keySteps,steps,ref,cfg,Site.fr,Stele.EvalResult.ofOption,Stele.EvalResult.bind,bind,pure,
+      write]
+  · refine ⟨align.clean,?_,align.fields,align.hash,?_,align.immutable,align.readImm,align.input⟩
+    · unfold Stele.EVM.transientStore
+      cases e.lookupAccount e.executionEnv.codeOwner <;> exact align.env
+    · rw [Site.memory, ← align.env]
+      exact Cells.writeTransient_exact e a n align.exact
+
+theorem temp_ok {xs : List Stele.StorageRefStep} {ys : Keys}
+    {entry : Frontend.Stele.StorageDecl} (mem : entry ∈ u.b.transient)
+    (read : Reads u f v pre) (keys : Ingest.keysIn u.b xs = .ok ys)
+    (checked : Admission.checkedKeysIn u.b ys = true) :
+    Correct u (setTransient u.slots entry ys f) (S u (.assign .transient ⟨entry.name,xs⟩ v)) pre := by
+  rw [shapeKeys keys]
+  intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
+  rcases word_ok read align valid sync (D := D) (fun j b a => do
+    Internal.check .uint256 entry.ty
+    Internal.check .uint256 b
+    resolve u.slots ys entry.keys (Internal.shift j s) (lit entry.slot) fun m p => do
+      return Sonatina.Frontend.perform (.inr (.inr (.extra .tstore))) (Sonatina.Frontend.pair p (Sonatina.Frontend.rename m a))
+        (Sonatina.Frontend.drop (← k (Internal.shift (j.comp m) s)))) hc run with
+    ⟨eq,rfl⟩ | ⟨Δ,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩
+  · exact ⟨_,.assignExprRevert eq,.reverted⟩
+  rw [(u.temporary entry mem).1] at ok
+  dsimp only [Except.bind,bind] at ok
+  cases ch : Internal.check .uint256 b <;> rw [ch] at ok
+  · cases ok
+  rw [← goodCheck ch] at rep
+  rw [rep.nat] at eq
+  rcases resolve_ok (keySim align.ctx ys checked) entry.keys entry.name [] _ ρ' (sync.shift j sel)
+    (lit entry.slot) (.ofNat entry.slot) (by rw [Builder.prod_lit]; rfl) _ d' fuel out ok path with
+    ⟨rev,rfl⟩ | ⟨ks,Θ,m,ρ'',p,_,len,steps,back,pos,kb,done⟩
+  · refine ⟨_,.assignStoreRevert eq ?_,.reverted⟩
+    dsimp only [Aligned.ctx] at rev
+    simp only [Stele.assignStorageRef?,Stele.resolveTransientStorageRef?,Stele.evalTransientStorageRef,
+      keySteps,rev,Stele.EvalResult.bind,bind]
+  obtain ⟨_,asgn,alg⟩ := update align mem len steps (prod a ρ')
+  have perm := align.permission
+  cases tail : k (Internal.shift (j.comp m) s) <;> rw [tail] at kb <;> cases kb
+  rw [Builder.cmd_perform,Builder.prod_pair,Builder.prod_rename,back,pos] at done
+  have sel' : (j.comp m).select ρ'' = ρ := by rw [Thin.selectComp,back,sel]
+  dsimp only [Aligned.ctx] at done
+  clear run path
+  cases mode : u.p <;> rw [mode] at perm
+  · have stop : out = .inl (violation u.p) := by
+      revert out
+      rw [mode]
+      intro out h; exact (Option.some.inj h).symm
+    rw [stop]
+    exact ⟨_,.assignTransientStatic eq asgn perm.symm,.forbidden mode⟩
+  · refine ⟨_,.assign (.inr perm.symm) eq asgn,.normal alg (fun _ _ => rfl)
+      (sync.shift (j.comp m) sel') (names.shift (j.comp m)) tail ?_⟩
+    revert out
+    rw [mode]
+    intro _ h; exact h
+
+end SteleBridge.Elab

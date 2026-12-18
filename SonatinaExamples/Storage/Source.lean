@@ -59,6 +59,7 @@ structure Input where
   frame : Mem
   whole : Mem
   split : PRSA.Sep sent frame whole
+  present : cd.present = true
 
 structure Admission (x : Input) where
   same : i x.cd = k x.cd

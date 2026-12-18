@@ -20,7 +20,7 @@ abbrev S (u : Site) (x : Stele.Stmt) : Runs := fun fr e => Stele.ExecStmt u.cfg 
 abbrev Seq (u : Site) (xs : List Stele.Stmt) : Runs := fun fr e => Stele.ExecBlock u.cfg fr e xs
 abbrev RTy := Frontend.Stele.Ty
 noncomputable abbrev Obs (u : Site) (D : Internal.Ctx) := Relational.Out State (Stop u.p) (ExitVal V D)
-def Rest (writes : List String) (l l' : Stele.Store) := ∀ n, n ∉ writes → l'.get? n = l.get? n
+def Rest (writes : List String) (l l' : Data) := ∀ n, n ∉ writes → l'.get? n = l.get? n
 
 inductive Return : Option RTy → List Stele.Value → Nat × Nat → Prop
   | void : Return none [] (0,0)
@@ -28,7 +28,7 @@ inductive Return : Option RTy → List Stele.Value → Nat × Nat → Prop
 
 variable {D Γ : Internal.Ctx}
 
-inductive Post (u : Site) (l : Stele.Store) (writes : List String)
+inductive Post (u : Site) (l : Data) (writes : List String)
     (ty : Option RTy) (i : Elem Pair D) (k : Tail D) (fuel : Nat) :
     Stele.ExecResult → Obs u D → Prop
   | normal {Δ : Internal.Ctx} {l' e' t' out} {s : Locals Δ} {ρ : Env V Δ} {d}
@@ -43,7 +43,7 @@ inductive Post (u : Site) (l : Stele.Store) (writes : List String)
   | forbidden (hp : u.p = false) :
       Post u l writes ty i k fuel .staticViolation (.inl (violation u.p))
 
-noncomputable abbrev Assume := Stele.Store → EVM.State → Prop
+noncomputable abbrev Assume := Data → EVM.State → Prop
 
 def Correct (u : Site) (b : Block) (src : Runs)
     (pre : Assume := fun _ _ => True) : Prop :=

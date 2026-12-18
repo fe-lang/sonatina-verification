@@ -3,7 +3,7 @@ import SonatinaExamples.Erc20
 /-! # ABI, arithmetic, event ordering and static-mode regressions
 
 The deterministic test hash projects the leading address word. The theorem
-for the compiled program quantifies over all call environments with
+for the compiled program quantifies over all present-account call environments with
 collision freedom on the participating accounts.
 -/
 set_option autoImplicit false
@@ -12,7 +12,7 @@ set_option genInjectivity false
 namespace Sonatina.Examples.Erc20.Checks
 
 def call (recipient quantity : Nat) (sig : Nat := selector) : CallData :=
-  ⟨10,0,beBytes 4 sig ++ beBytes 32 recipient ++ beBytes 32 quantity,readBE 32⟩
+  CallData.basic 10 0 (beBytes 4 sig ++ beBytes 32 recipient ++ beBytes 32 quantity) (readBE 32)
 
 def initial (b : Nat) : Storage :=
   fun k => if k = 10 then 100 else if k = 20 then b else 77
@@ -25,7 +25,7 @@ inductive Observation where
 def run (cd : CallData) (b : Nat := 5) : Option Observation := do
   let (g,out) ← Machine.run cd code code.length ⟨0,[],World.entry (initial b)⟩
   match out with
-  | .returned data st logs => return .success g data (st 10) (st 20) (st 77) logs
+  | .returned data st logs _ => return .success g data (st 10) (st 20) (st 77) logs
   | .reverted data => return .revert g data
 
 theorem layout :
@@ -54,14 +54,14 @@ theorem truncated :
 
 def readOnly : Access → Prop
   | .sload _ => True
-  | .sstore _ | .log => False
+  | .sstore _ | .log | .tload _ | .tstore _ | .selfbalance => False
 
 theorem apart : Apart (call 20 30) := by
   intro _
   exact (show src (call 20 30) ≠ dst (call 20 30) by decide +kernel)
 
 theorem live : Success (call 20 30) (initial 5) 70 35 code gas :=
-  transferCorrect (call 20 30) (initial 5) apart
+  transferCorrect (call 20 30) (initial 5) apart rfl
     (by decide +kernel) (by decide +kernel)
 
 theorem noStatic {g : Nat} {out : Outcome} :

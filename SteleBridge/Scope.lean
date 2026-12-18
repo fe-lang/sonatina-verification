@@ -11,7 +11,9 @@ open EvmBridge Sonatina Frontend.Stele Frontend.Stele.Internal
 
 structure BindingSite (Input Config : Type) (permission : Input → Bool → Prop)
     (agrees : Layout → Config → Stele.ContractDecl → Prop)
+    (Temp : Config → Stele.ContractDecl → Frontend.Stele.StorageDecl → Prop)
     (covers : Layout → Stele.ContractDecl → Slots → Prop) where
+  b : Ingest.Bindings
   cfg : Config
   layout : Layout
   c : Stele.ContractDecl
@@ -21,6 +23,9 @@ structure BindingSite (Input Config : Type) (permission : Input → Bool → Pro
   mode : permission x p
   agree : agrees layout cfg c
   cells : covers layout c slots
+  nodup : (c.immutables.map Stele.ImmutableDecl.name).Nodup
+  temporary : ∀ v ∈ b.transient, Temp cfg c v
+  declaration : ∀ d ∈ b.immutables, ∃ t, Stele.immutableType? c d.name = some t ∧ Ingest.scalar t = .ok d.ty
 
 def AtSlot (layout : Layout) (c : Stele.ContractDecl) (name : String) (v : Frontend.Stele.StorageDecl) :=
   c.storage ≠ [] ∧ v.ty = .uint256 ∧ v.slot < wordMod ∧
@@ -30,30 +35,45 @@ def AtSlot (layout : Layout) (c : Stele.ContractDecl) (name : String) (v : Front
     layout.storage ref = some (.leaf (Cells.loc (ks.foldl Cells.dig (.ofNat v.slot))))
 
 noncomputable abbrev Site := BindingSite Tx Stele.Config
-  (fun x p => p = x.I.perm) Layout.Agrees
+  (fun x p => p = x.I.perm) Layout.Agrees AtTransient
   (fun layout c slots => ∀ {name v}, slot slots name = .ok v → AtSlot layout c name v)
 
-noncomputable abbrev Site.fr (u : Site) (l : Stele.Store) : Stele.Frame :=
-  {contract := u.c, locals := l}
+theorem Site.immTy (u : Site) (d : Param) (h : d ∈ u.b.immutables) :
+    ∃ t, Stele.immutableType? u.c d.name = some t ∧ Ingest.scalar t = .ok d.ty :=
+  u.declaration d h
 
-def Site.memory (u : Site) (s : Storage) (σ : Ethereum.AccountMap) : Prop :=
-  if u.c.storage.isEmpty then u.x.σ = σ else ExactStorage u.x.I.codeOwner u.x.σ s σ
+noncomputable abbrev Site.fr (u : Site) (l : Data) : Stele.Frame :=
+  {contract := u.c, locals := l.locals, immutables := l.imms}
 
-def Aligned (u : Site) (l : Stele.Store) (e : EVM.State) (t : State) : Prop :=
-  (∀ n er ty, l.get? n ≠ some (.storageRef er ty)) ∧
+def Site.memory (u : Site) (s : State) (σ : Ethereum.AccountMap) : Prop :=
+  ExactAccount u.x.I.codeOwner u.x.σ s.aux.present s.store s.aux.transient σ
+
+def Aligned (u : Site) (l : Data) (e : EVM.State) (t : State) : Prop :=
+  (∀ n er ty, l.locals.get? n ≠ some (.storageRef er ty)) ∧
   e.executionEnv = u.x.I ∧
   t.fields = Typed.Lower.callFields (frameData u.x.I) ∧
   t.hash = SonatinaExamples.Stele.hashPair (frameData u.x.I) ∧
-  u.memory t.store e.accountMap
+  u.memory t e.accountMap ∧
+  (u.b.ctor = true → Stele.immutablesFit u.c l.imms) ∧
+  ImmutableReads u.b l.imms t.aux.imm ∧ t.aux.read = SonatinaExamples.Stele.envData (TxData u.x)
 
-variable {u : Site} {l : Stele.Store} {e : EVM.State} {t : State}
+variable {u : Site} {l : Data} {e : EVM.State} {t : State}
 
-theorem Aligned.clean (h : Aligned u l e t) : ∀ n er ty, l.get? n ≠ some (.storageRef er ty) := h.1
+theorem Aligned.clean (h : Aligned u l e t) : ∀ n er ty, l.locals.get? n ≠ some (.storageRef er ty) := h.1
 theorem Aligned.env (h : Aligned u l e t) : e.executionEnv = u.x.I := h.2.1
 theorem Aligned.fields (h : Aligned u l e t) : t.fields = Typed.Lower.callFields (frameData u.x.I) := h.2.2.1
 theorem Aligned.hash (h : Aligned u l e t) :
     t.hash = SonatinaExamples.Stele.hashPair (frameData u.x.I) := h.2.2.2.1
-theorem Aligned.store (h : Aligned u l e t) : u.memory t.store e.accountMap := h.2.2.2.2
+theorem Aligned.store (h : Aligned u l e t) : u.memory t e.accountMap := h.2.2.2.2.1
+theorem Aligned.immutable (h : Aligned u l e t) (ctor : u.b.ctor = true) :
+    Stele.immutablesFit u.c l.imms := h.2.2.2.2.2.1 ctor
+theorem Aligned.readImm (h : Aligned u l e t) : ImmutableReads u.b l.imms t.aux.imm :=
+  h.2.2.2.2.2.2.1
+theorem Aligned.input (h : Aligned u l e t) :
+    t.aux.read = SonatinaExamples.Stele.envData (TxData u.x) := h.2.2.2.2.2.2.2
+theorem Aligned.set (h : Aligned u l e t) (_ctor : u.b.ctor = true) (imms : Stele.Store)
+    (fit : Stele.immutablesFit u.c imms) : Aligned u {l with imms := imms} e t :=
+  ⟨h.clean,h.env,h.fields,h.hash,h.store,(fun _ => fit),(fun no => by simp [_ctor] at no),h.input⟩
 theorem Aligned.permission (h : Aligned u l e t) : u.p = e.executionEnv.perm := by rw [h.env,u.mode]
 
 theorem Aligned.resolve (h : Aligned u l e t) {name v keys steps} (atSlot : slot u.slots name = .ok v)
@@ -85,12 +105,54 @@ private theorem Aligned.failed (h : Aligned u l e t) {name steps}
   | some x =>
     cases x <;> first | exact (clean _ _ opt).elim | rw [a]
 
-theorem Aligned.exact (h : Aligned u l e t) (ne : u.c.storage ≠ []) :
-    ExactStorage e.executionEnv.codeOwner u.x.σ t.store e.accountMap := by
-  rw [h.env]
-  simpa [Site.memory, ne] using h.store
+theorem Aligned.exact (h : Aligned u l e t) :
+    ExactAccount e.executionEnv.codeOwner u.x.σ t.aux.present t.store t.aux.transient e.accountMap := by
+  rw [h.env]; exact h.store
+
+private theorem addrRep (a : Ethereum.AccountAddress) :
+    Represents .address (wrap256 a.val) (.address a) := by
+  have lt : a.val < 2^160 := a.isLt
+  have fit := lt.trans (by decide : 2^160 < wordMod)
+  rw [wrap256_of_lt fit]
+  refine ⟨fit,?_⟩
+  rw [Decode.unpack,if_pos lt]
+  exact congrArg (fun b => some (Stele.Value.address b)) (Fin.ext (Nat.mod_eq_of_lt lt))
+
+private theorem uintRep (n : Nat) :
+    Represents .uint256 (wrap256 n) (.int (Ethereum.UInt256.ofNat n).toNat) :=
+  ⟨Nat.mod_lt _ (by decide),rfl⟩
+
+private theorem aux_ok (h : Aligned u l e t) : ExtraReads u.b u.cfg (u.fr l) e t := by
+  refine ⟨h.readImm,u.temporary,?_,?_⟩
+  · intro k
+    have r := h.exact.readTransient k.toNat k.val.isLt
+    rw [show Ethereum.UInt256.ofNat k.toNat = k from
+      congrArg Ethereum.UInt256.mk (Fin.ext (wrap256_of_lt k.val.isLt))] at r
+    exact r
+  · intro f
+    rw [h.input]
+    cases f <;> simp only [fieldName,Stele.envValue,h.env,SonatinaExamples.Stele.envData,TxData]
+    case this => exact addrRep _
+    case origin => exact addrRep _
+    case coinbase => exact addrRep _
+    case prevrandao =>
+      rw [wrap256_of_lt (show (frameData u.x.I).prevrandao < wordMod from u.x.I.header.prevRandao.val.isLt)]
+      exact ⟨u.x.I.header.prevRandao.val.isLt,rfl⟩
+    case selfbalance =>
+      have bal := h.exact.balance
+      rw [h.env] at bal
+      rw [← bal]
+      cases eq : e.accountMap.get? u.x.I.codeOwner <;>
+        simp only [Ethereum.State.lookupAccount,eq,Option.elim,Option.option]
+      · exact ⟨by decide,rfl⟩
+      · rename_i a
+        rw [wrap256_of_lt (show a.balance.toNat < wordMod from a.balance.val.isLt)]
+        exact ⟨a.balance.val.isLt,rfl⟩
+    case chainid => exact ⟨Nat.mod_lt _ (by decide),rfl⟩
+    all_goals exact uintRep _
 
 noncomputable def Aligned.ctx (h : Aligned u l e t) : Context where
+  b := u.b
   p := u.p
   slots := u.slots
   st := t
@@ -111,6 +173,7 @@ noncomputable def Aligned.ctx (h : Aligned u l e t) : Context where
     rw [Decode.unpack, if_pos lt]
     congr 2
     exact Fin.ext (Nat.mod_eq_of_lt lt)
+  extra := aux_ok h
   storageRead := by
     refine ⟨?_,?_,?_,?_⟩
     · intro key slot
@@ -127,7 +190,7 @@ noncomputable def Aligned.ctx (h : Aligned u l e t) : Context where
           ⟨n,keys.map Stele.EvaledStorageRefStep.mindex⟩ e = some (Cells.loc key) := by
         rw [Stele.solidityLeafLoc?,atKey]
       simp only [Stele.evalExpr?, h.resolve atSlot len ev, u.agree.2.1, Stele.solidityStorageBackend,
-        Stele.solidityReadStorage?, loc, Cells.read e key (h.exact ne),
+        Stele.solidityReadStorage?, loc, Cells.read e key (h.exact),
         Stele.EvalResult.ofOption, Stele.EvalResult.bind, bind, pure]
       rfl
     · intro n steps ev
@@ -135,8 +198,9 @@ noncomputable def Aligned.ctx (h : Aligned u l e t) : Context where
 
 theorem Aligned.insert (h : Aligned u l e t) {ty n v} (rep : Represents ty n v) (name : String) :
     Aligned u (l.insert name v) e t := by
-  refine ⟨?_,h.env,h.fields,h.hash,h.store⟩
+  refine ⟨?_,h.env,h.fields,h.hash,h.store,h.immutable,h.readImm,h.input⟩
   intro a er b
+  simp only [Data.insert]
   rw [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert]
   split
   · have H := rep.2
@@ -166,11 +230,11 @@ theorem Aligned.writeMap (h : Aligned u l e t) {name v keys steps} (atSlot : slo
       rw [Stele.solidityLeafLoc?,atKey]
     simp only [Stele.assignStorageRef?,h.resolve atSlot len ev, u.agree.2.1, Stele.solidityStorageBackend,
       Stele.solidityWriteStorage?, loc, Cells.write, Stele.EvalResult.ofOption, Stele.EvalResult.bind, bind, pure]
-  · refine ⟨h.clean,?_,h.fields,h.hash,?_⟩
+  · refine ⟨h.clean,?_,h.fields,h.hash,?_,h.immutable,h.readImm,h.input⟩
     · unfold Stele.EVM.storageStore
       cases e.lookupAccount e.executionEnv.codeOwner <;> exact h.env
-    · rw [Site.memory, if_neg (by simp [ne]), ← h.env]
-      exact Cells.write_exact e key n (h.exact ne)
+    · rw [Site.memory, ← h.env]
+      exact Cells.write_exact e key n (h.exact)
 
 theorem Aligned.write (h : Aligned u l e t) {name v} (atSlot : slot u.slots name = .ok v)
     (noKeys : v.keys = []) (n : Nat) :

@@ -106,6 +106,17 @@ theorem fixedTags :
       0x36, 0x50, 0x51, 0x52, 0x54, 0x55, 0x56, 0x57, 0x5b, 0x5f, 0xf3, 0xfd] := by
   decide +kernel
 
+theorem scalarTags :
+    ([.plain .sdiv,.plain .smod,.exp,.plain .signextend,.plain .slt,.plain .sgt,
+      .plain .and,.plain .or,.plain .xor,.plain .not,.plain .byteAt,
+      .plain .shl,.plain .shr,.plain .sar,.plain .address,.plain .origin,
+      .codesize,.codecopy,.plain .gasprice,.plain .coinbase,.plain .timestamp,
+      .plain .number,.plain .prevrandao,.plain .gaslimit,.plain .chainid,.selfbalance,
+      .plain .basefee,.tload,.tstore] : List Opcode).map Opcode.byte =
+    [0x05,0x07,0x0a,0x0b,0x12,0x13,0x16,0x17,0x18,0x19,0x1a,0x1b,0x1c,0x1d,
+     0x30,0x32,0x38,0x39,0x3a,0x41,0x42,0x43,0x44,0x45,0x46,0x47,0x48,0x5c,0x5d] := by
+  decide +kernel
+
 theorem indexedTags :
     (∀ w : Fin 32, (Opcode.push w 0).byte.toNat = 0x60 + w.val) ∧
     (∀ n : Fin 16, (Opcode.dup n).byte.toNat = 0x80 + n.val) ∧
@@ -154,7 +165,7 @@ def machineRun (code : List Opcode) (fuel : Nat) (cd : CallData) (slots : List N
     Option (Nat × Option (Bytes × List Nat)) := do
   let (g, out) ← Machine.run cd code fuel ⟨0, [], World.entry (fun k => nthD slots k 0)⟩
   match out with
-  | .returned data st [] => some (g, some (data, (List.range slots.length).map st))
+  | .returned data st [] _ => some (g, some (data, (List.range slots.length).map st))
   | .reverted [] => some (g, none)
   | _ => none
 
@@ -209,7 +220,7 @@ theorem sstoreWrappedOperands :
     let start : Machine := ⟨0, [wordMod + 1, wordMod + 7], World.entry st⟩
     let result := Machine.run (call 0 []) [.sstore, .stop] 2 start
     (result.bind fun
-      | (g, .returned [] dst []) => some (g, dst 1, dst 2, dst (wordMod+1))
+      | (g, .returned [] dst [] _) => some (g, dst 1, dst 2, dst (wordMod+1))
       | _ => none) = some (22100, 7, wordMod + 2, st (wordMod + 1)) := rfl
 
 /-- A discarded load touches slot 1 even when its raw operand exceeds
@@ -235,7 +246,7 @@ theorem check_sub_oversized (st : Nat → Nat) :
 
 theorem check_ret_zero_unaligned (st : Nat → Nat) (mem : Memory) :
     Machine.exec (call 0 []) []
-      { pc := 0, stack := [1, 0], world := ⟨mem, 1, st, []⟩ } .ret =
+      { pc := 0, stack := [1, 0], world := .basic mem 1 st [] } .ret =
       some (.halt (.returned [] st [])) := rfl
 
 theorem check_ret_zero_gasBound :
@@ -329,8 +340,8 @@ theorem step_push0_full_stack (cd : CallData) (st : Nat → Nat) :
 
 /-! ### Byte addressing, execution environment and permissions -/
 
-private def env : CallData := ⟨wordMod + 13, 0, [0xde,0xad,0xbe,0xef],
-  fun bs => if bs = [0xaa,0xbb,0] then wordMod + 19 else 0⟩
+private def env : CallData := .basic (wordMod + 13) 0 [0xde,0xad,0xbe,0xef]
+  (fun bs => if bs = [0xaa,0xbb,0] then wordMod + 19 else 0)
 
 theorem environment :
     env.word 1 = 0xadbeef * 256 ^ 29 ∧ env.word 4 = 0 ∧
@@ -344,7 +355,7 @@ theorem wordABI (n : Nat) :
 
 /-- A store at 2 crosses the first word boundary. Reloading at 3 shifts both low bytes. -/
 private def twoBytes : World :=
-  ⟨memWriteWord (fun _ => 0) 2 0xaabb, 2, id, []⟩
+  .basic (memWriteWord (fun _ => 0) 2 0xaabb) 2 id []
 
 theorem overlappingWord :
     Machine.step env [.mstore] ⟨0, [2,0xaabb], World.entry id⟩ = some (.next ⟨1,[],twoBytes⟩) ∧
@@ -379,8 +390,8 @@ theorem logCosts :
   decide +kernel
 
 private def readOnly : Access → Prop
-  | .sload _ => True
-  | .sstore _ | .log => False
+  | .sload _ | .tload _ | .selfbalance => True
+  | .sstore _ | .tstore _ | .log => False
 
 /-- The same storage key may be read but cannot be written, even when the
 write would leave the stored value unchanged. LOG0 still requires permission. -/
@@ -389,6 +400,41 @@ theorem staticMode :
     ¬ Machine.Confined env [.sstore,.stop] readOnly 2 ⟨0,[7,7],twoBytes⟩ ∧
     ¬ Machine.Confined env [.log ⟨0,by decide⟩,.stop] readOnly 2 ⟨0,[0,0],twoBytes⟩ :=
   ⟨⟨trivial,trivial⟩,fun h => h.1,fun h => h.1⟩
+
+theorem transientStatic :
+    Machine.Confined env [.tload,.stop] readOnly 2 ⟨0,[5],twoBytes⟩ ∧
+    ¬ Machine.Confined env [.tstore,.stop] readOnly 2 ⟨0,[5,0],twoBytes⟩ :=
+  ⟨⟨trivial,trivial⟩,fun h => h.1⟩
+
+theorem transientRoundTrip :
+    Machine.run env [.tstore,.tload,.push0,.mstore,.push p1 32,.push0,.ret] 7
+      ⟨0,[5,wordMod+7,5],World.entry id⟩ =
+      some (213,.returned (beBytes 32 7) id [] (Machine.store (fun _ => 0) 5 (wordMod+7))) := rfl
+
+/-- The two tail bytes are visible to the copy, followed by a padded zero. -/
+theorem tailReturn :
+    Machine.run {env with codeTail := [0x5b,0xab]}
+      [.codecopy,.ret] 2 ⟨0,[64,2,3,64,3],World.entry id⟩ =
+      some (15,.returned [0x5b,0xab,0] id []) ∧
+    Machine.step {env with codeTail := [0x5b,0xab]} [.codesize,.stop]
+      ⟨0,[],twoBytes⟩ = some (.next ⟨1,[4],twoBytes⟩) := ⟨rfl,rfl⟩
+
+theorem signedEdges :
+    PlainOp.sdiv.eval env [wordMod-7,3] = some [wordMod-2] ∧
+    PlainOp.smod.eval env [wordMod-7,3] = some [wordMod-1] ∧
+    PlainOp.sdiv.eval env [2^255,wordMod-1] = some [2^255] ∧
+    PlainOp.signextend.eval env [0,0x80] = some [wordMod-128] ∧
+    PlainOp.sar.eval env [256,wordMod-1] = some [wordMod-1] ∧
+    PlainOp.shl.eval env [256,1] = some [0] ∧
+    PlainOp.byteAt.eval env [30,0xabcd] = some [0xab] := by decide +kernel
+
+theorem expEdges :
+    Opcode.gasBound 0 [2,0] .exp = 10 ∧
+    Opcode.gasBound 0 [2,255] .exp = 60 ∧
+    Opcode.gasBound 0 [2,256] .exp = 110 ∧
+    Opcode.gasBound 0 [2,wordMod-1] .exp = 1610 ∧
+    Machine.step env [.exp] ⟨0,[2,256],twoBytes⟩ = some (.next ⟨1,[0],twoBytes⟩) :=
+  ⟨rfl,rfl,rfl,rfl,rfl⟩
 
 theorem staticFrame {cd : CallData} {code : List Opcode} {m n : Machine} {g : Nat}
     (run : Machine.ReachesIn cd code readOnly m g n) :

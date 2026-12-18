@@ -7,7 +7,7 @@ import Ethereum.Theory.OpcodeLemmas
 namespace EvmBridge
 open Sonatina Ethereum Ethereum.EVM
 
-variable {cd : CallData} {code : List Opcode} {m : Machine} {s : State} {t : Sonatina.Step}
+variable {suffix : Sonatina.Bytes} {cd : CallData} {code : List Opcode} {m : Machine} {s : State} {t : Sonatina.Step}
 
 theorem highWater (aw : UInt256) {off len : Nat} (ho : off < wordMod)
     (hl : len < wordMod) :
@@ -33,8 +33,8 @@ theorem expansion_eq (aw : UInt256) {off len : Nat} (ho : off < wordMod)
   simp only [highWater _ ho hl]
   rfl
 
-theorem stop_sim (a : AtStep cd code m s .stop t) :
-    Sim code s (Opcode.stop.gasBound m.world.activeWords m.stack) t := by
+theorem stop_sim (a : AtStep (suffix := suffix) cd code m s .stop t) :
+    Sim (suffix := suffix) code s (Opcode.stop.gasBound m.world.activeWords m.stack) t := by
   have he := a.exec
   rw [Machine.exec] at he
   cases he
@@ -46,8 +46,8 @@ theorem stop_sim (a : AtStep cd code m s .stop t) :
   rw [if_neg bound] at hop
   exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.zero_le _), rfl, rfl, rfl, rfl⟩
 
-theorem ret_sim (a : AtStep cd code m s .ret t) :
-    Sim code s (Opcode.ret.gasBound m.world.activeWords m.stack) t := by
+theorem ret_sim (a : AtStep (suffix := suffix) cd code m s .ret t) :
+    Sim (suffix := suffix) code s (Opcode.ret.gasBound m.world.activeWords m.stack) t := by
   have he := a.exec
   rw [Machine.exec] at he
   split at he <;> try contradiction
@@ -77,8 +77,8 @@ theorem ret_sim (a : AtStep cd code m s .ret t) :
     simp only [GasConstants.Gzero, Sat256.subNat_zero, Sat256.subNat_toNat]
     exact Nat.sub_add_cancel (Nat.le_of_not_lt hg)
 
-theorem revert_sim (a : AtStep cd code m s .revert t) :
-    Sim code s (Opcode.revert.gasBound m.world.activeWords m.stack) t := by
+theorem revert_sim (a : AtStep (suffix := suffix) cd code m s .revert t) :
+    Sim (suffix := suffix) code s (Opcode.revert.gasBound m.world.activeWords m.stack) t := by
   have he := a.exec
   rw [Machine.exec] at he
   split at he <;> try contradiction
@@ -108,8 +108,8 @@ theorem revert_sim (a : AtStep cd code m s .revert t) :
     simp only [GasConstants.Gzero, Sat256.subNat_zero, Sat256.subNat_toNat]
     exact Nat.sub_add_cancel (Nat.le_of_not_lt hg)
 
-theorem mload_sim (a : AtStep cd code m s .mload t) :
-    Sim code s (Opcode.mload.gasBound m.world.activeWords m.stack) t := by
+theorem mload_sim (a : AtStep (suffix := suffix) cd code m s .mload t) :
+    Sim (suffix := suffix) code s (Opcode.mload.gasBound m.world.activeWords m.stack) t := by
   have he := a.exec
   rw [Machine.exec] at he
   split at he <;> try contradiction
@@ -142,8 +142,8 @@ theorem mload_sim (a : AtStep cd code m s .mload t) :
         omega
       · exact (highWater _ wr.head hl).trans (congrArg (fun n => maxNat n _) a.rel.active)
 
-theorem mstore_sim (a : AtStep cd code m s .mstore t) :
-    Sim code s (Opcode.mstore.gasBound m.world.activeWords m.stack) t := by
+theorem mstore_sim (a : AtStep (suffix := suffix) cd code m s .mstore t) :
+    Sim (suffix := suffix) code s (Opcode.mstore.gasBound m.world.activeWords m.stack) t := by
   have he := a.exec
   rw [Machine.exec] at he
   split at he <;> try contradiction

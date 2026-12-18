@@ -38,14 +38,14 @@ interpretation of the mapping function. The byte sweep uses Keccak vectors. -/
 private def transfer : IO Unit := do
   let st : Storage := fun i => if i == 10 then 100 else 5
   for (dest,amount,gas) in [(20,30,50606),(10,30,4179),(20,101,2342)] do
-    let cd : CallData := ⟨10,0,beBytes 4 0xa9059cbb ++ beBytes 32 dest ++ beBytes 32 amount,
-      readBE 32⟩
+    let cd : CallData := CallData.basic 10 0
+      (beBytes 4 0xa9059cbb ++ beBytes 32 dest ++ beBytes 32 amount) (readBE 32)
     let code := Examples.Erc20.code
     let some (g,out) := Machine.run cd code code.length ⟨0,[],World.entry st⟩
       | throw (IO.userError "transfer execution failed")
     unless g == gas do throw (IO.userError s!"Unexpected transfer gas {g}")
     match out with
-    | .returned data dst [event] =>
+    | .returned data dst [event] _ =>
       unless amount ≤ 100 && data == beBytes 32 1 &&
           event.topics == [Examples.Erc20.topic,10,dest] && event.data == beBytes 32 amount &&
           dst 10 == (if dest == 10 then 100 else 70) &&
@@ -140,13 +140,13 @@ private def guards : IO Unit := do
   for (j,k,expected) in [(1,0,24298),(0,0,46403),(1,1,46411),(0,1,46411)] do
     let cd := CallData.ofWords 0 0 [0,j,k]
     let run := fun code => Machine.run cd code code.length (Storage.entry st)
-    let some (g,.returned x s []) := run base.code | throw (IO.userError "source failed")
-    let some (h,.returned y t []) := run alt.code | throw (IO.userError "guard failed")
+    let some (g,.returned x s [] _) := run base.code | throw (IO.userError "source failed")
+    let some (h,.returned y t [] _) := run alt.code | throw (IO.userError "guard failed")
     unless x == y && s 0 == t 0 && s 1 == t 1 && h == expected && g == 46344 do
       throw (IO.userError "wrong guarded outcome or gas")
     let admitted := Storage.compileFor others gas cd
     if j == 1 && k == 0 then
-      let some (24233,.returned z u []) := admitted.bind run | throw (IO.userError "host deletion failed")
+      let some (24233,.returned z u [] _) := admitted.bind run | throw (IO.userError "host deletion failed")
       unless x == z && s 0 == u 0 && s 1 == u 1 do throw (IO.userError "wrong deletion")
     else unless admitted.isNone do throw (IO.userError "unsafe deletion admitted")
     IO.println s!"keys 0,{j},{k} host={admitted.isSome} gas={g} guarded={h}"
@@ -161,7 +161,7 @@ private def collapse : IO Unit := do
         let some (g,result) := Machine.run (.ofWords 0 0 [n,flag]) a.code (a.code.length * (n+2))
             (StorageLoop.entry (fun _ => 9)) | throw (IO.userError "loop execution failed")
         match result with
-        | .returned data s [] =>
+        | .returned data s [] _ =>
           unless flag == 0 && data == beBytes 32 0 && s 0 == StorageLoop.finalWord 9 n && s 1 == 9 do
             throw (IO.userError "wrong count result or frame")
         | .reverted [] => unless flag == 1 do throw (IO.userError "unexpected rollback")
@@ -209,10 +209,10 @@ private def pressure (a b : Nat) (limits : List Nat) : IO Unit := do
   let all := base.val :: pool.map (·.term)
   let budget := all.length - 1
   IO.println s!"{moves.length} sites, {all.length} artifacts including baseline, {budget} new compilations allowed"
-  let some (_, .returned ref _ []) := executed base.val | throw (IO.userError "invalid baseline")
+  let some (_, .returned ref _ [] _) := executed base.val | throw (IO.userError "invalid baseline")
   unless all.length == 2 ^ moves.length do throw (IO.userError "incomplete pressure pool")
   for y in all do
-    let some (g,.returned out _ []) := executed y | throw (IO.userError "invalid placement")
+    let some (g,.returned out _ [] _) := executed y | throw (IO.userError "invalid placement")
     unless out == ref && g ≤ y.gas.1 do throw (IO.userError "wrong result or charge")
     IO.println s!"chains={a},{b} limit={y.source.1} {y.bytes}B peak={y.peak} slots={y.gas.2} gas={g}/{y.gas.1}"
   let costs : List (String × (Artifact n → Nat)) :=

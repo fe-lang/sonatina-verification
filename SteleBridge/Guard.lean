@@ -21,7 +21,7 @@ def Holds (u : Site) (fs : Facts) : Assume :=
     Stele.evalExpr? u.cfg (u.fr l) e (source x) = .ok (.int a) →
     Stele.evalExpr? u.cfg (u.fr l) e (source y) = .ok (.int b) → b ≤ a
 
-variable {u : Site} {fs : Facts} {l l' : Stele.Store} {e e' : EVM.State}
+variable {u : Site} {fs : Facts} {l l' : Data} {e e' : EVM.State}
 
 theorem noFacts : Holds u [] l e := by
   intro x y h
@@ -38,7 +38,7 @@ private theorem remembered {g : Expr}
     intro a b mem i j hi hj
     rcases List.mem_cons.mp mem with p | p
     · cases p
-      rw [source,bin,Stele.evalExpr?.eq_23 _ _ _ _ _ _ (by decide) (by decide),hi,hj] at ok
+      rw [srcBin,bin,Stele.evalExpr?.eq_23 _ _ _ _ _ _ (by decide) (by decide),hi,hj] at ok
       change Stele.EvalResult.ok (Stele.Value.bool (decide ((j : Int) ≤ (i : Int)))) =
         Stele.EvalResult.ok (Stele.Value.bool true) at ok
       exact Int.ofNat_le.mp (of_decide_eq_true (Stele.Value.bool.inj (Stele.EvalResult.ok.inj ok)))
@@ -51,26 +51,31 @@ private theorem stable_eval {writes : List String}
     Stele.evalExpr? u.cfg (u.fr l') e' (source a) =
     Stele.evalExpr? u.cfg (u.fr l) e (source a) := by
   cases a with
-  | intLit | boolLit => simp only [source,Stele.evalExpr?.eq_1,Stele.evalExpr?.eq_2]
+  | intLit | boolLit => simp only [srcInt,srcBool,Stele.evalExpr?.eq_1,Stele.evalExpr?.eq_2]
   | var n =>
     have ne : n ∉ writes := by
       intro mem
       have hm : writes.any (fun x => x == n) = true := List.any_eq_true.mpr ⟨n,mem,by simp⟩
       simp [stable, hm] at ok
-    simp only [source, Stele.evalExpr?.eq_10, Site.fr, same n ne]
+    have eq := same n ne
+    have pub : secret n = false := by
+      have := (Bool.and_eq_true_iff.mp ok).1
+      simpa using this
+    simp only [Data.get?,pub,Bool.false_eq_true,↓reduceIte] at eq
+    simp only [srcVar, Stele.evalExpr?.eq_10, Site.fr, eq]
   | env f =>
-    cases f <;> simp only [source, Stele.evalExpr?.eq_11, Stele.envValue, env]
-  | storage | mapped => contradiction
+    cases f <;> simp only [srcSender,srcValue, Stele.evalExpr?.eq_11, Stele.envValue, env]
+  | storage | mapped | extra => contradiction
   | unary op x =>
     cases op
-    simp only [source,Stele.evalExpr?.eq_20,stable_eval env same x ok]
+    simp only [srcNot,Stele.evalExpr?.eq_20,stable_eval env same x ok]
   | inRange ty x =>
-    rw [source,Stele.evalExpr?.eq_26,Stele.evalExpr?.eq_26, stable_eval env same x ok]
+    rw [srcRange,Stele.evalExpr?.eq_26,Stele.evalExpr?.eq_26, stable_eval env same x ok]
   | binary o x y =>
     obtain ⟨cx,cy⟩ := Bool.and_eq_true_iff.mp ok
     have hx := stable_eval env same x cx
     have hy := stable_eval env same y cy
-    rw [source]
+    rw [srcBin]
     by_cases ha : bin o = .and
     · rw [ha,Stele.evalExpr?.eq_21,Stele.evalExpr?.eq_21,hx,hy]
     by_cases ho : bin o = .or
@@ -88,16 +93,16 @@ theorem retain_ok {writes : List String} {t t' : State}
   rw [stable_eval (u := u) env same x hx, stable_eval (u := u) env same y hy]
   exact h _ _ m a b
 
-theorem requireFacts {x : Stele.Expr} {y : Expr} {b : Block} (h : Ingest.expr x = .ok y) :
+theorem requireFacts {x : Stele.Expr} {y : Expr} {b : Block} (h : Ingest.exprIn u.b x = .ok y) :
     NextFacts u b (.require x) (Holds u fs) (Holds u (remember fs y)) := by
   rw [shape h]
-  intro _ _ _ _ _ _ _ valid ex _ _
+  rintro ⟨_,_⟩ _ _ ⟨_,_⟩ _ _ _ valid ex _ _
   cases ex with
   | requireTrue ok => exact remembered ok valid
 
 theorem emitFacts {name args} {b : Block} :
     NextFacts u b (.emit name args) (Holds u fs) (Holds u fs) := by
-  intro _ _ _ _ _ _ _ valid ex _ _
+  rintro ⟨_,_⟩ _ _ ⟨_,_⟩ _ _ _ valid ex _ _
   cases ex
   exact valid
 

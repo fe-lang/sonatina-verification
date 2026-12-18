@@ -9,7 +9,7 @@ namespace SteleBridge.Elab
 open Sonatina Sequent Binding Prelude Frontend.Stele Frontend.Stele.Internal
 open Builder (cmd prod)
 
-variable {u : Site} {pre : Assume} {D Γ : Internal.Ctx} {f : Eval} {ex : Stele.Expr} {l : Stele.Store}
+variable {u : Site} {pre : Assume} {D Γ : Internal.Ctx} {f : Eval} {ex : Stele.Expr} {l : Data}
   {e : EVM.State} {t : State} {s : Locals Γ} {ρ : Env V Γ}
   {d : C D Γ} {fuel : Nat} {out : Obs u D}
 
@@ -109,14 +109,14 @@ theorem slot_ok (read : Reads u f ex pre) (n : String) :
       unfold Obs; rw [mode]
       intro _ h; exact h
 
-private theorem local_frame (l : Stele.Store) (n : String) (x : Stele.Value) :
+private theorem local_frame (l : Data) (n : String) (x : Stele.Value) :
     Rest [n] l (l.insert n x) := by
   intro j h
   have ne : j ≠ n := by simpa using h
-  simp [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert,Ne.symm ne]
+  simp [Data.get?,Data.insert,Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert,Ne.symm ne]
 
 set_option backward.match.sparseCases false in
-theorem let_ok (read : Reads u f ex pre) (n : String) (a : Option RTy) (ty' : Option ABI.ABIType) :
+theorem let_ok (read : Reads u f ex pre) (n : String) (a : Option RTy) (ty' : Option ABI.ABIType) (pub : secret n = false) :
     Correct u (setLocal n f a true) (S u (.letDecl n ty' ex)) pre := by
   intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
   let cont : WordCont Γ D := fun j b p => do
@@ -143,9 +143,9 @@ theorem let_ok (read : Reads u f ex pre) (n : String) (a : Option RTy) (ty' : Op
   obtain ⟨_,tail,rfl⟩ := tail
   rw [Builder.cmd_letBind] at path
   exact ⟨_,.letDecl eq,.normal (align.insert rep n) (local_frame l n x)
-    ((sync.shift j sel).pushVar ⟨n,b⟩ rep) ((names.shift j).pushVar _) tail path⟩
+    ((sync.shift j sel).pushVar ⟨n,b⟩ rep pub) ((names.shift j).pushVar _) tail path⟩
 
-theorem assign_ok (read : Reads u f ex pre) (n : String) :
+theorem assign_ok (read : Reads u f ex pre) (n : String) (pub : secret n = false) :
     Correct u (setLocal n f none false) (S u (.assign .localVar {base := n} ex)) pre := by
   intro l e t align valid Γ D s ρ sync names ty i k d fuel out hc run
   rcases word_ok read align valid sync (D := D) (fun j b p => do
@@ -157,13 +157,14 @@ theorem assign_ok (read : Reads u f ex pre) (n : String) :
   · cases ok
   rename_i v
   obtain ⟨_,get,_⟩ := sync.find c
+  simp only [Data.get?,pub,Bool.false_eq_true,↓reduceIte] at get
   simp only [Except.bind,bind,pure] at ok
   cases ch : Internal.check v.1.ty b <;> rw [ch] at ok
   · cases ok
   cases tail : k (pushVar ⟨n,b⟩ (Internal.shift j s)) <;> rw [tail] at ok <;> cases ok
   rw [Builder.cmd_letBind] at path
   refine ⟨_,.assign (.inl rfl) eq ?_,.normal (align.insert rep n) (local_frame l n x)
-    ((sync.shift j sel).pushVar ⟨n,b⟩ rep) ((names.shift j).pushVar _) tail path⟩
-  simp only [Stele.assignStorageRef?,Site.fr,get,Stele.updateLocalPath?,Stele.EvalResult.bind,bind,pure]
+    ((sync.shift j sel).pushVar ⟨n,b⟩ rep pub) ((names.shift j).pushVar _) tail path⟩
+  simp only [Stele.assignStorageRef?,Site.fr,Data.insert,get,Stele.updateLocalPath?,Stele.EvalResult.bind,bind,pure]
 
 end SteleBridge.Elab

@@ -14,12 +14,12 @@ namespace SteleBridge.Elab
 open Sonatina Sonatina.Sequent Sonatina.Binding Sonatina.Frontend Prelude
 open Frontend.Stele Frontend.Stele.Internal Builder
 
-variable {Γ D Δ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ} {l l' : Stele.Store}
+variable {Γ D Δ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ} {l l' : Data}
 
-def Field (p : Param) (l : Stele.Store) (v : Nat) : Prop :=
+def Field (p : Param) (l : Data) (v : Nat) : Prop :=
   ∃ x, l.get? p.name = some x ∧ Represents p.ty v x
 
-def Packed : (vs : List Param) → Stele.Store → Val V (frame vs) → Prop
+def Packed : (vs : List Param) → Data → Val V (frame vs) → Prop
   | [] => fun _ _ => True
   | [p] => fun l x => Field p l x
   | p :: b :: vs => fun l x => Field p l x.1 ∧ Packed (b :: vs) l x.2
@@ -57,7 +57,7 @@ theorem pack_ok {vs : List Param} {a : TProd L (frame vs) Γ}
       apply (congrArg (Packed (p :: b :: vs) l) (prod_pair x y ρ)).mpr
       exact ⟨field_ok sync hp,ih hb⟩
 
-private def Pending (s : Locals Γ) (ρ : Env V Γ) (l : Stele.Store) (vs : List Param) : Prop :=
+private def Pending (s : Locals Γ) (ρ : Env V Γ) (l : Data) (vs : List Param) : Prop :=
   ∀ a ∈ s, a.1.name ∉ vs.map Param.name → Field a.1 l (All.lookup ρ a.2)
 
 private theorem Pending.push {p vs n} (h : Pending s ρ l (p :: vs)) (hx : Field p l n) :

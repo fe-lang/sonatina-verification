@@ -9,7 +9,26 @@ namespace SteleBridge.Elab
 open Sonatina Sonatina.Sequent Sonatina.Binding Sonatina.Frontend Prelude
 open Frontend.Stele Frontend.Stele.Internal Builder
 
-private theorem readSim (w : Context) (op : L.Eff .one W) (ty : Frontend.Stele.Ty)
+/- These equations expose exactly the source constructor used by each
+simulation case without generating dependent splitters for unrelated cases. -/
+theorem srcInt (n) : source (.intLit n) = .intLit n := rfl
+theorem srcBool (b) : source (.boolLit b) = .boolLit b := rfl
+theorem srcVar (v) : source (.var v) = .var v := rfl
+theorem srcSender : source (.env .caller) = .env .caller := rfl
+theorem srcValue : source (.env .callvalue) = .env .callvalue := rfl
+theorem srcNot (x) : source (.unary .not x) = .unary .not (source x) := rfl
+theorem srcBin (o x y) : source (.binary o x y) = .binary (bin o) (source x) (source y) := rfl
+theorem srcRange (t e) : source (.inRange t e) = .inRange Reuse.uint256Int (source e) := rfl
+theorem srcTemp (d ks) : source (.extra (.transient d) ks) =
+    .transient ⟨d.name,sourceKeys ks⟩ := rfl
+theorem srcEnv (f) : source (.extra (.env f) .nil) = .env (fieldName f) := rfl
+theorem srcImm (d) : source (.extra (.immutable d) .nil) = .immutable d.name := rfl
+theorem srcBitNot (a) : source (.extra .bitNot (.cons a .nil)) =
+    .unary (.bitNot Reuse.uint256Int) (source a) := rfl
+theorem srcCast (t a) : source (.extra (.cast t) (.cons a .nil)) =
+    .cast (source a) (.elem (scalarName t)) := rfl
+
+theorem readSim (w : Context) (op : L.Eff .one W) (ty : Frontend.Stele.Ty)
     (e : Stele.Expr) {n x} (rep : Represents ty n x)
     (step : machineFor w.p (⟨op,⟨⟩⟩,w.st) = .inr (n,w.st))
     (eval : Stele.evalExpr? w.cfg w.fr w.evm e = .ok x) : Sim w (request op ty) e := by
@@ -41,10 +60,11 @@ private theorem readSim (w : Context) (op : L.Eff .one W) (ty : Frontend.Stele.T
         exact run
       next => cases rep
 
-theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checked e = true)
+theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checkedIn w.b e = true)
     (leaf : scalarLeaf e = true ∨ (∃ b, e = .boolLit b))
-    (notRange : ∀ t x, e ≠ .inRange t x) (plain : ∀ n ks, e ≠ .mapped n ks) : Sim w (expr w.slots e checked) (source e) := by
+    (notRange : ∀ t x, e ≠ .inRange t x) (plain : ∀ n ks, e ≠ .mapped n ks) (basic : ∀ o ks, e ≠ .extra o ks) : Sim w (expr w.slots e checked) (source e) := by
   cases e with
+  | extra => exact (basic _ _ rfl).elim
   | intLit n =>
     intro Γ D s ρ sync k d fuel out el run
     have lt : n < wordMod := of_decide_eq_true ok
@@ -53,14 +73,14 @@ theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checke
     simp only [show decide (n ≥ wordMod) = false from decide_eq_false (Nat.not_le_of_lt lt),
       Bool.and_false,Bool.false_eq_true,↓reduceIte] at el
     refine .inr ⟨Γ,.id _,.word .uint256 (lit n),d,ρ,.int n,el,Thin.selectId _,?_,?_,run⟩
-    · rw [source,Stele.evalExpr?]; rfl
+    · rw [srcInt,Stele.evalExpr?]; rfl
     · rw [Rep,prod_lit,wrap256_of_lt lt]
       exact ⟨lt,rfl⟩
   | boolLit b =>
     intro Γ D s ρ sync k d fuel out el run
     refine .inr ⟨Γ,.id _,.word .bool (lit (if b then 1 else 0)),d,ρ,.bool b,el,
       Thin.selectId _,?_,?_,run⟩
-    · rw [source,Stele.evalExpr?]; rfl
+    · rw [srcBool,Stele.evalExpr?]; rfl
     · rw [Rep,prod_lit]
       cases b <;> exact ⟨by decide,rfl⟩
   | var name =>
@@ -70,17 +90,19 @@ theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checke
     · cases el
     next a =>
       obtain ⟨x,found,rep⟩ := sync.find h
+      have hn : secret name = false := by simpa using (show (!secret name) = true from ok)
+      simp only [Data.ofFrame,Data.get?,hn,Bool.false_eq_true,↓reduceIte] at found
       refine .inr ⟨Γ,.id _,.word a.1.ty (var a.2),d,ρ,x,el,Thin.selectId _,?_,?_,run⟩
-      · rw [source,Stele.evalExpr?,found]; rfl
+      · rw [srcVar,Stele.evalExpr?,found]; rfl
       · rw [Rep,prod_var]; exact rep
   | env a =>
     cases a with
     | caller =>
       exact readSim w (.inl .caller) .address _ w.sender
-        (by cases hp : w.p <;> rfl) (by rw [source,Stele.evalExpr?]; rfl)
+        (by cases hp : w.p <;> rfl) (by rw [srcSender,Stele.evalExpr?]; rfl)
     | callvalue =>
       exact readSim w (.inl .callvalue) .uint256 _ w.value
-        (by cases hp : w.p <;> rfl) (by rw [source,Stele.evalExpr?]; rfl)
+        (by cases hp : w.p <;> rfl) (by rw [srcValue,Stele.evalExpr?]; rfl)
   | storage name =>
     intro Γ D s ρ sync k d fuel out el run
     change (scalarSlot w.slots name >>= fun v =>

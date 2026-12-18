@@ -18,7 +18,7 @@ abbrev evmMachine : Backend.TargetMachine where
   Ret := Bytes
   Abort := Bytes
   Outcome := Outcome
-  returned data w := .returned data w.storage w.logs
+  returned data w := .returned data w.storage w.logs w.transient
   aborted := .reverted
   EndsIn cd code allowed w := Machine.EndsIn cd code allowed ⟨0, [], w⟩
   endsIn_mono incl run := run.mono incl
@@ -142,7 +142,7 @@ structure ReturnCode {S : Type u} (A : Ty S) where
   gas : Nat
   sound : ∀ {prog pc stop}, Placed code prog pc stop ⟨⟩ →
     ∀ cd w x, ∃ g, g ≤ gas ∧ Machine.EndsIn cd prog (fun _ => False)
-      ⟨pc,enc A x,w⟩ g (.returned (encode x) w.storage w.logs)
+      ⟨pc,enc A x,w⟩ g (.returned (encode x) w.storage w.logs w.transient)
 
 def ReturnCode.word {S : Type u} {a : S} : ReturnCode (.base a) :=
   ⟨beBytes 32,returnWord,13,fun p cd w x => runReturn p cd w x⟩

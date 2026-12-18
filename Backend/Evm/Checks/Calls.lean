@@ -86,7 +86,7 @@ set_option backward.match.sparseCases false in
 private def measure (code : List Opcode) (x : Nat) :=
   let cd := CallData.ofWords 0 0 [x]
   match Machine.run cd code 200 ⟨0,[],World.entry (fun _ => 0)⟩ with
-  | some (g,.returned bytes _ _) => some (g, bytes)
+  | some (g,.returned bytes _ _ _) => some (g, bytes)
   | _ => none
 
 def answer (cd : CallData) := rounds 4 (wrap256 (cd.word 0))
@@ -118,7 +118,7 @@ private theorem sound (p : Shared) {code : List Opcode} (asm : assemble p.fragme
   cases post.down
   obtain ⟨g,dst,_,ends,_,same⟩ :=
     p.sound asm cd (w := World.entry st) (verify cd) path True.intro
-  rw [same.1, same.2] at ends
+  rw [same.1, same.2,ends.noTransient (fun _ h => h)] at ends
   exact ⟨g,ends⟩
 
 private def compiled : Shared :=
@@ -259,7 +259,7 @@ def code : List Opcode := (assemble compiled.fragment).get (by decide +kernel)
 
 /-- Both stores update owned slots. The executing code can never touch the
 caller frame, including at intermediate PCs in either invocation. -/
-theorem framed (cd : CallData) {sent held whole : Mem}
+theorem framed (cd : CallData) (present : cd.present = true) {sent held whole : Mem}
     (σ : PRSA.Sep sent held whole) (st : Storage) (ref : Refines whole st)
     (distinct : wrap256 (next cd) ≠ wrap256 (key cd))
     (first : sent (wrap256 (key cd)) ≠ none) (second : sent (wrap256 (next cd)) ≠ none) :
@@ -272,15 +272,15 @@ theorem framed (cd : CallData) {sent held whole : Mem}
   cases post.down
   have asm : assemble compiled.fragment = some code := (Option.some_get _).symm
   obtain ⟨g,dst,t,_,ends,_,valid,kept,logs,_,sep⟩ :=
-    compiled.framed frame asm cd σ (World.entry st) ref v path
-  rw [logs (fun h => h)] at ends
-  exact ⟨g,dst.storage,t,ends.mono (permitsFrame σ),valid,sep,
+    compiled.framed frame asm cd σ (World.entry st) ⟨ref,present⟩ v path
+  rw [logs (fun h => h),ends.noTransient (fun _ h => h)] at ends
+  exact ⟨g,dst.storage,t,ends.mono (permitsFrame σ),valid.1,sep,
     fun j free => kept j (fun own => own free)⟩
 
 set_option backward.match.sparseCases false in
 private def observed :=
   match Machine.run (CallData.ofWords 0 0 [7]) code 80 ⟨0,[],World.entry (fun _ => 77)⟩ with
-  | some (g,.returned bytes st []) => some (g,bytes,st 7,st 6,st 5)
+  | some (g,.returned bytes st [] _) => some (g,bytes,st 7,st 6,st 5)
   | _ => none
 
 theorem metrics :

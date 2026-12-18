@@ -15,7 +15,7 @@ open Sonatina.Frontend (TCmd TCons)
 open Builder (cmd cons prod)
 
 variable {u : Site} {b : Block} {f : Eval} {x : Stele.Expr} {xs : List Stele.Stmt}
-  {D Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ} {l : Stele.Store}
+  {D Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ} {l : Data}
 
 private theorem resumed {vs : List Param} {i : Elem (frame vs) D} {d : C D Γ}
     {t fuel} {out : Obs u D} (sync : Sync s ρ l)

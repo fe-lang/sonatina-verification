@@ -12,6 +12,19 @@ namespace Sonatina.Typed.Driver
 
 universe u v w z
 
+/-- Check EIP-170 on deployed runtime bytes, independently of initcode size. -/
+def admitRuntime (code : List Opcode) : Checked (List Opcode) :=
+  if runtimeFits code then .ok code else .error ⟨[], .runtimeSize⟩
+
+theorem admitRuntime_iff {code out : List Opcode} :
+    admitRuntime code = .ok out ↔ (encode code).length ≤ runtimeLimit ∧ code = out := by
+  rw [admitRuntime]
+  split
+  · rename_i fits
+    exact ⟨fun h => ⟨(runtimeFits_iff code).mp fits,by cases h; rfl⟩,fun h => congrArg Except.ok h.2⟩
+  · rename_i large
+    exact ⟨(fun h => nomatch h),fun h => (large ((runtimeFits_iff code).mpr h.1)).elim⟩
+
 structure Target (S : Type u) (G : Type v) where
   Lowered : S → Type w
   lower : (d : S) → Checked (Lowered d)

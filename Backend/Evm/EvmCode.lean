@@ -1,4 +1,4 @@
-import Backend.Evm.Word
+import Backend.Evm.Scalar
 
 /-!
 # EVM opcodes and their bytes
@@ -14,7 +14,7 @@ of the `JUMPDEST` opcodes are its valid targets.
 `decode_encode` recovers the tag and truncated immediate at every instruction
 boundary. `jumpTarget_iff_scan` relates opcode targets to a scan over the bytes.
 
-The emitted subset requires Shanghai for `PUSH0`. See Wood, *Ethereum Yellow Paper*,
+The emitted subset requires Shanghai for `PUSH0` and Cancun for transient storage. See Wood, *Ethereum Yellow Paper*,
 Shanghai edition `efc5f9a` (2025-02-04), §9.4.3 and Appendix H.2. The refinement
 target is the Cancun semantics of EVMLean pinned in CITATIONS.md.
 -/
@@ -70,8 +70,26 @@ structure CallData where
   callvalue : Nat
   bytes : Bytes
   hash : Bytes → Nat
+  /-- Trailing data visible to CODESIZE and CODECOPY, for instance ABI arguments. -/
+  codeTail : Bytes := []
+  address : Nat := 0
+  origin : Nat := 0
+  gasprice : Nat := 0
+  coinbase : Nat := 0
+  timestamp : Nat := 0
+  number : Nat := 0
+  prevrandao : Nat := 0
+  gaslimit : Nat := 0
+  chainid : Nat := 1
+  selfbalance : Nat := 0
+  basefee : Nat := 0
+  present : Bool := true
+  imm : String → Nat := fun _ => 0
 
 namespace CallData
+
+def basic (caller callvalue : Nat) (bytes : Bytes) (hash : Bytes → Nat) : CallData :=
+  { caller, callvalue, bytes, hash }
 
 def size (cd : CallData) : Nat := cd.bytes.length
 
@@ -80,14 +98,18 @@ def word (cd : CallData) (off : Nat) : Nat := readBE 32 (cd.bytes.drop off)
 
 def ofWords (caller callvalue : Nat) (words : List Nat) (hash : Bytes → Nat := fun _ => 0) :
     CallData :=
-  ⟨caller, callvalue, words.flatMap (beBytes 32), hash⟩
+  basic caller callvalue (words.flatMap (beBytes 32)) hash
 
 end CallData
 
 /-- Fixed-cost stack and call-environment instructions. -/
 inductive PlainOp where
   | add | mul | sub | div | mod | lt | gt | eq | iszero
+  | sdiv | smod | signextend | slt | sgt
+  | and | or | xor | not | byteAt | shl | shr | sar
   | caller | callvalue | calldataload | calldatasize | pop
+  | address | origin | gasprice | coinbase | timestamp | number | prevrandao
+  | gaslimit | chainid | basefee
   deriving DecidableEq
 
 namespace PlainOp
@@ -104,6 +126,9 @@ structure Entry where
   gas : Nat
   action : Action
 
+def binaryWord (f : Scalar.W → Scalar.W → Scalar.W) : Action :=
+  .binary fun a b => (f (Scalar.ofNat a) (Scalar.ofNat b)).val
+
 def table : PlainOp → Entry
   | .add => ⟨0x01, 3, .binary fun a b => wrap256 (a + b)⟩
   | .mul => ⟨0x02, 5, .binary fun a b => wrap256 (a * b)⟩
@@ -114,6 +139,29 @@ def table : PlainOp → Entry
   | .gt => ⟨0x11, 3, .binary fun a b => if wrap256 b < wrap256 a then 1 else 0⟩
   | .eq => ⟨0x14, 3, .binary fun a b => if wrap256 a = wrap256 b then 1 else 0⟩
   | .iszero => ⟨0x15, 3, .unary fun _ a => if wrap256 a = 0 then 1 else 0⟩
+  | .sdiv => ⟨0x05, 5, binaryWord Scalar.sdiv⟩
+  | .smod => ⟨0x07, 5, binaryWord Scalar.smod⟩
+  | .signextend => ⟨0x0b, 5, binaryWord Scalar.signextend⟩
+  | .slt => ⟨0x12, 3, binaryWord Scalar.slt⟩
+  | .sgt => ⟨0x13, 3, binaryWord Scalar.sgt⟩
+  | .and => ⟨0x16, 3, binaryWord Scalar.land⟩
+  | .or => ⟨0x17, 3, binaryWord Scalar.lor⟩
+  | .xor => ⟨0x18, 3, binaryWord Scalar.xor⟩
+  | .not => ⟨0x19, 3, .unary fun _ a => (Scalar.lnot (Scalar.ofNat a)).val⟩
+  | .byteAt => ⟨0x1a, 3, binaryWord Scalar.byteAt⟩
+  | .shl => ⟨0x1b, 3, binaryWord Scalar.shl⟩
+  | .shr => ⟨0x1c, 3, binaryWord Scalar.shr⟩
+  | .sar => ⟨0x1d, 3, binaryWord Scalar.sar⟩
+  | .address => ⟨0x30, 2, .source fun cd => wrap256 cd.address⟩
+  | .origin => ⟨0x32, 2, .source fun cd => wrap256 cd.origin⟩
+  | .gasprice => ⟨0x3a, 2, .source fun cd => wrap256 cd.gasprice⟩
+  | .coinbase => ⟨0x41, 2, .source fun cd => wrap256 cd.coinbase⟩
+  | .timestamp => ⟨0x42, 2, .source fun cd => wrap256 cd.timestamp⟩
+  | .number => ⟨0x43, 2, .source fun cd => wrap256 cd.number⟩
+  | .prevrandao => ⟨0x44, 2, .source fun cd => wrap256 cd.prevrandao⟩
+  | .gaslimit => ⟨0x45, 2, .source fun cd => wrap256 cd.gaslimit⟩
+  | .chainid => ⟨0x46, 2, .source fun cd => wrap256 cd.chainid⟩
+  | .basefee => ⟨0x48, 2, .source fun cd => wrap256 cd.basefee⟩
   | .caller => ⟨0x33, 2, .source fun cd => wrap256 cd.caller⟩
   | .callvalue => ⟨0x34, 2, .source fun cd => wrap256 cd.callvalue⟩
   | .calldataload => ⟨0x35, 3, .unary fun cd a => wrap256 (cd.word a)⟩
@@ -153,6 +201,7 @@ end PlainOp
 inductive Opcode where
   | stop
   | plain (op : PlainOp)
+  | exp | codesize | codecopy | selfbalance | tload | tstore
   | keccak256
   | log (topics : Fin 5)
   | mload
@@ -163,6 +212,7 @@ inductive Opcode where
   | jumpi
   | jumpdest
   | push0
+  | pushSymbol (name : String)
   | push (width : Fin 32) (value : Nat)
   | dup (n : Fin 16)
   | swap (n : Fin 16)
@@ -190,6 +240,12 @@ abbrev pop : Opcode := .plain .pop
 def byte : Opcode → UInt8
   | .stop => 0x00
   | .plain op => op.byte
+  | .exp => 0x0a
+  | .codesize => 0x38
+  | .codecopy => 0x39
+  | .selfbalance => 0x47
+  | .tload => 0x5c
+  | .tstore => 0x5d
   | .keccak256 => 0x20
   | .log n => UInt8.ofNat (0xa0 + n.val)
   | .mload => 0x51
@@ -200,6 +256,7 @@ def byte : Opcode → UInt8
   | .jumpi => 0x57
   | .jumpdest => 0x5b
   | .push0 => 0x5f
+  | .pushSymbol _ => 0x7f
   | .push w _ => UInt8.ofNat (0x60 + w.val)
   | .dup n => UInt8.ofNat (0x80 + n.val)
   | .swap n => UInt8.ofNat (0x90 + n.val)
@@ -209,6 +266,7 @@ def byte : Opcode → UInt8
 set_option backward.match.sparseCases false in
 /-- The number of the bytes of the value of an opcode after its byte. -/
 def width : Opcode → Nat
+  | .pushSymbol _ => 32
   | .push w _ => w.val + 1
   | _ => 0
 
@@ -254,6 +312,55 @@ theorem encode_cons (o : Opcode) (code : List Opcode) :
     encode (o :: code) = o.bytes ++ encode code :=
   (encodeAux code [o]).trans
     (congrArg (List.cons o.byte) (beBytesAux_append o.width o.value [] (encode code)))
+
+set_option backward.match.sparseCases false in
+/-- A symbolic PUSH32 has the byte layout of a zero-filled template.
+Instantiation replaces only the immediate with the value of the named word. -/
+def Opcode.resolve (cd : CallData) : Opcode → Opcode
+  | .pushSymbol name => .push ⟨31,by decide⟩ (wrap256 (cd.imm name))
+  | o => o
+
+theorem Opcode.size_resolve (cd : CallData) (o : Opcode) : (o.resolve cd).size = o.size := by
+  cases o <;> rfl
+
+def resolveCode (cd : CallData) (code : List Opcode) : List Opcode :=
+  code.map (Opcode.resolve cd)
+
+theorem resolveCode_idem (d cd : CallData) (code : List Opcode) :
+    resolveCode d (resolveCode cd code) = resolveCode cd code := by
+  induction code with
+  | nil => rfl
+  | cons o os ih =>
+    change (o.resolve cd).resolve d :: resolveCode d (resolveCode cd os) = o.resolve cd :: resolveCode cd os
+    rw [ih]
+    cases o <;> rfl
+
+theorem encode_resolveCode_zero {cd : CallData} (imm : cd.imm = fun _ => 0) (code : List Opcode) :
+    encode (resolveCode cd code) = encode code := by
+  induction code with
+  | nil => rfl
+  | cons o os ih =>
+    change encode (o.resolve cd :: resolveCode cd os) = _
+    rw [encode_cons,encode_cons,ih]
+    apply congrArg (· ++ encode os)
+    cases o with
+    | pushSymbol name => rw [Opcode.resolve, imm]; rfl
+    | _ => rfl
+
+set_option backward.match.sparseCases false in
+/-- Byte addresses of PUSH32 immediates in the template, in emission order. -/
+def relocations : List Opcode → Nat → List (Nat × String)
+  | [], _ => []
+  | .pushSymbol name :: os, pc => (pc+1, name) :: relocations os (pc+33)
+  | o :: os, pc => relocations os (pc+o.size)
+
+theorem nth?_resolveCode (cd : CallData) (code : List Opcode) (k : Nat) :
+    nth? (resolveCode cd code) k = (nth? code k).map (Opcode.resolve cd) := by
+  induction code generalizing k with
+  | nil => rfl
+  | cons o os ih => cases k with
+    | zero => rfl
+    | succ k => exact ih k
 
 /-- The bytes of a program as a byte array: the code of an account of the EVM. -/
 def codeBytes (code : List Opcode) : ByteArray := ⟨(encode code).toArray⟩
@@ -353,6 +460,58 @@ theorem length_encode : ∀ code : List Opcode, (encode code).length = codeSize 
         | nil => exact (Nat.zero_add _).symm
         | cons x xs ih => rw [List.cons_append, List.length_cons, ih, List.length_cons, Nat.succ_add]
       rw [encode_cons, length, o.length_bytes, length_encode code, codeSize_cons]
+
+theorem length_resolveCode (cd : CallData) (code : List Opcode) :
+    (encode (resolveCode cd code)).length = (encode code).length := by
+  rw [length_encode,length_encode]
+  induction code with
+  | nil => rfl
+  | cons o os ih =>
+    change codeSize (o.resolve cd :: resolveCode cd os) = _
+    rw [codeSize_cons,codeSize_cons,Opcode.size_resolve,ih]
+
+theorem offset_resolveCode (cd : CallData) (code : List Opcode) (k : Nat) :
+    offset (resolveCode cd code) k = offset code k := by
+  induction code generalizing k with
+  | nil => rfl
+  | cons o os ih =>
+    cases k with
+    | zero => rfl
+    | succ k =>
+      change offset (o.resolve cd :: resolveCode cd os) _ = _
+      rw [offset_cons_succ,offset_cons_succ,Opcode.size_resolve,ih]
+
+theorem jumpTarget_resolveCode (cd : CallData) (code : List Opcode) (a : Nat) :
+    jumpTarget (resolveCode cd code) a = jumpTarget code a := by
+  have same : indexAt (resolveCode cd code) a = indexAt code a := by
+    induction code generalizing a with
+    | nil => rfl
+    | cons o os ih =>
+      cases a with
+      | zero => rfl
+      | succ a =>
+        change indexAt (o.resolve cd :: resolveCode cd os) _ = _
+        rw [indexAt_cons_succ,indexAt_cons_succ,Opcode.size_resolve,ih]
+  rw [jumpTarget,jumpTarget,same]
+  cases indexAt code a with
+  | none => rfl
+  | some k =>
+    change (if nth? _ k = _ then _ else _) = (if nth? code k = some .jumpdest then some k else none)
+    rw [nth?_resolveCode]
+    cases nth? code k with
+    | none => rfl
+    | some o => cases o <;> rfl
+
+/-- EIP-170 counts the deployed runtime only. Initcode and arguments
+are subject to different admission rules. -/
+def runtimeLimit : Nat := 24576
+
+def runtimeFits (code : List Opcode) : Bool := decide (codeSize code ≤ runtimeLimit)
+
+theorem runtimeFits_iff (code : List Opcode) :
+    runtimeFits code = true ↔ (encode code).length ≤ runtimeLimit := by
+  rw [length_encode]
+  exact ⟨of_decide_eq_true, decide_eq_true⟩
 
 /-- The bytes of a program from the position of opcode `k` are the bytes of this opcode and the
 bytes of the opcodes after it. -/
@@ -680,6 +839,7 @@ private theorem byte_jumpdest (o : Opcode) : o.byte = 0x5b ↔ o = .jumpdest := 
   | swap n =>
     exact ⟨fun h => absurd h ((show ∀ i : Fin 16, UInt8.ofNat (0x90 + i.val) ≠ 0x5b
       by decide +kernel) n), fun h => by cases h⟩
+  | pushSymbol => exact ⟨fun h => absurd h (by decide : (0x7f : UInt8) ≠ 0x5b), fun h => by cases h⟩
   | jumpdest => exact ⟨fun _ => rfl, fun _ => rfl⟩
   | _ => exact ⟨fun h => absurd h (by decide), fun h => by cases h⟩
 

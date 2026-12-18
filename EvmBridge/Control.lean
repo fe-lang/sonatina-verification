@@ -7,14 +7,14 @@ namespace EvmBridge
 
 open Sonatina Ethereum Ethereum.EVM
 
-variable {cd : CallData} {code : List Opcode} {m : Machine} {s : State} {t : Sonatina.Step}
+variable {suffix : Sonatina.Bytes} {cd : CallData} {code : List Opcode} {m : Machine} {s : State} {t : Sonatina.Step}
 
 private theorem push_nonzero (w : Fin 32) : pushOp w ≠ .PUSH0 := by
   revert w
   decide
 
-theorem push_sim {w : Fin 32} {v : Nat} (a : AtStep cd code m s (.push w v) t) :
-    Sim code s 3 t := by
+theorem push_sim {w : Fin 32} {v : Nat} (a : AtStep (suffix := suffix) cd code m s (.push w v) t) :
+    Sim (suffix := suffix) code s 3 t := by
   have he := a.exec
   rw [Machine.exec] at he
   cases he
@@ -38,7 +38,7 @@ theorem push_sim {w : Fin 32} {v : Nat} (a : AtStep cd code m s (.push w v) t) :
       exact word_add _ _
     · exact congrArg (List.cons _) a.rel.stack
 
-theorem push0_sim (a : AtStep cd code m s .push0 t) : Sim code s 2 t := by
+theorem push0_sim (a : AtStep (suffix := suffix) cd code m s .push0 t) : Sim (suffix := suffix) code s 2 t := by
   have he := a.exec
   rw [Machine.exec] at he
   cases he
@@ -55,7 +55,7 @@ theorem push0_sim (a : AtStep cd code m s .push0 t) : Sim code s 2 t := by
       a.ranged, a.rel.code_eq, a.advance rfl, congrArg (List.cons _) a.rel.stack,
       a.rel.memory, a.rel.active⟩
 
-theorem jumpdest_sim (a : AtStep cd code m s .jumpdest t) : Sim code s 1 t := by
+theorem jumpdest_sim (a : AtStep (suffix := suffix) cd code m s .jumpdest t) : Sim (suffix := suffix) code s 1 t := by
   have he := a.exec
   rw [Machine.exec] at he
   cases he
@@ -71,12 +71,31 @@ theorem jumpdest_sim (a : AtStep cd code m s .jumpdest t) : Sim code s 1 t := by
     exact .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt h), rfl, rfl, rfl, rfl, by decide,
       a.ranged, a.rel.code_eq, a.advance rfl, a.rel.stack, a.rel.memory, a.rel.active⟩
 
-/-- Only the taken edge requires a valid destination. -/
-def Destinations (code : List Opcode) : Prop :=
-  ∀ {a k}, jumpTarget code a = some k → UInt256.ofNat a ∈ D_J (codeBytes code) 0
+theorem symbol_sim {name : String} (a : AtStep (suffix := suffix) cd code m s (.pushSymbol name) t)
+    (imm : cd.imm = fun _ => 0) : Sim (suffix := suffix) code s 3 t := by
+  have he := a.exec
+  rw [Machine.exec, imm] at he
+  cases he
+  have bound : ¬ s.machineState.stack.length - 0 + 1 > 1024 := by
+    rw [a.rel.stack, List.length_map, Nat.sub_zero]
+    exact Nat.not_lt.mpr a.ranged.stack_len
+  have hop := step_push s .PUSH32 (UInt256.ofNat 0) 32 (by decide) a.decoded
+  dsimp only at hop
+  rw [if_neg bound] at hop
+  split at hop
+  · exact .inl ⟨by assumption, hop⟩
+  · rename_i h
+    refine .inr ⟨_, _, hop, Nat.sub_add_cancel (Nat.le_of_not_lt h), rfl, rfl, rfl, rfl, by decide,
+      a.ranged, a.rel.code_eq, ?_, congrArg (List.cons _) a.rel.stack, a.rel.memory, a.rel.active⟩
+    rw [a.rel.pc, offset_succ _ _ _ a.atPC]
+    exact word_add _ 33
 
-theorem jump_sim (valid : Destinations code) (a : AtStep cd code m s .jump t) :
-    Sim code s 8 t := by
+/-- Only the taken edge requires a valid destination. -/
+def Destinations (code : List Opcode) (suffix : Sonatina.Bytes) : Prop :=
+  ∀ {a k}, jumpTarget code a = some k → UInt256.ofNat a ∈ D_J (image code suffix) 0
+
+theorem jump_sim (valid : Destinations code suffix) (a : AtStep (suffix := suffix) cd code m s .jump t) :
+    Sim (suffix := suffix) code s 8 t := by
   obtain ⟨dest, tail, k, h, hj, rfl⟩ := Machine.jump_eq_some a.exec
   have good : (D_J s.executionEnv.code 0).contains (UInt256.ofNat dest) := by
     rw [a.rel.code_eq]; exact Array.contains_iff_mem.mpr (valid hj)
@@ -93,8 +112,8 @@ theorem jump_sim (valid : Destinations code) (a : AtStep cd code m s .jump t) :
       a.ranged, a.rel.code_eq, congrArg UInt256.ofNat (jumpTarget_spec hj).1.symm, rfl,
       a.rel.memory, a.rel.active⟩
 
-theorem jumpi_sim (valid : Destinations code) (a : AtStep cd code m s .jumpi t) :
-    Sim code s 10 t := by
+theorem jumpi_sim (valid : Destinations code suffix) (a : AtStep (suffix := suffix) cd code m s .jumpi t) :
+    Sim (suffix := suffix) code s 10 t := by
   obtain ⟨dest, flag, tail, h, branch⟩ := Machine.jumpi_eq_some a.exec
   have bound := a.rel.ranged.stack_len
   rw [h, List.length_cons, List.length_cons] at bound

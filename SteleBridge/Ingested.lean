@@ -50,13 +50,13 @@ private theorem params_ok {ps : List Stele.Param} {qs : List Param}
     obtain ⟨h₁,h₂⟩ := ih rest
     simp [h₁,h₂,abi_ok ht]
 
-theorem transition_ok {t : Stele.TransitionDecl} {ft : TransitionDecl} {sel}
-    (ing : transition t sel = .ok ft) :
+theorem transition_ok {b : Bindings} {t : Stele.TransitionDecl} {ft : TransitionDecl} {sel}
+    (ing : transitionIn b t sel = .ok ft) :
     sel = ft.selector ∧
     t.params.map Stele.Param.name = ft.params.map Param.name ∧
     t.params.map Stele.Param.ty = ft.params.map (Decode.scalar ∘ Param.ty) ∧
-    resultType abi t.returnType = .ok ft.returnType ∧ block t.body = .ok ft.body := by
-  unfold transition at ing
+    resultType abi t.returnType = .ok ft.returnType ∧ blockIn b t.body = .ok ft.body := by
+  unfold transitionIn at ing
   obtain ⟨ps,eq,rest⟩ := bind_ok ing
   obtain ⟨ty,ret,rest⟩ := bind_ok rest
   obtain ⟨xs,b,done⟩ := bind_ok rest
@@ -67,50 +67,105 @@ theorem transition_ok {t : Stele.TransitionDecl} {ft : TransitionDecl} {sel}
 private theorem throw_bind {α β : Type} (e : String) (k : α → Except String β) :
     ((throw e) >>= k) = .error e := rfl
 
-theorem contract_ok {layout : Layout} {c : Stele.ContractDecl} {src : ContractDecl}
-    (ing : contract c layout.storage layout.selectors = .ok src) :
-    c.fallback = none ∧ c.receive = none ∧
-    layout.selectors.length = c.transitions.length ∧
-    c.storage.zipIdx.mapM (storage layout.storage) = .ok src.storage ∧
-    (c.transitions.zip layout.selectors).mapM (fun (t,s) => transition t s) = .ok src.transitions := by
-  simp only [contract,pure_bind,throw_bind] at ing
-  iterate 6 (split at ing <;> try contradiction)
-  rename_i nofallback len
-  simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at nofallback
-  obtain ⟨st,es,rest⟩ := bind_ok ing
-  obtain ⟨fs,_,rest⟩ := bind_ok rest
-  obtain ⟨ts,et,done⟩ := bind_ok rest
-  change Except.ok (ε := String) (⟨c.name,st,fs,ts⟩ : ContractDecl) = _ at done
-  cases done
-  exact ⟨nofallback.1,nofallback.2,len,es,et⟩
+structure Parsed (layout : Layout) (c : Stele.ContractDecl) (src : ExtendedDecl) : Prop where
+  len : layout.selectors.length = c.transitions.length
+  unique : distinct (c.immutables.map Stele.ImmutableDecl.name) = true
+  imms : c.immutables.mapM (fun d => do return (⟨d.name, ← scalar d.ty⟩ : Param)) = .ok src.immutables
+  temporary : c.transient.zipIdx.mapM (storage layout.transient) = .ok src.transient
+  slots : c.storage.zipIdx.mapM (storage layout.storage) = .ok src.storage
+  rc : c.receive.mapM (handler (bindings src)) = .ok src.receive
+  fb : c.fallback.mapM (handler (bindings src)) = .ok src.fallback
+  table : (c.transitions.zip layout.selectors).mapM (fun (t,s) => transitionIn (bindings src) t s) =
+    .ok src.transitions
 
-end SteleBridge.Ingest
+variable {layout : Layout} {c : Stele.ContractDecl} {src : ExtendedDecl}
 
-namespace SteleBridge.Ingest
-open Frontend.Stele
+theorem parsed (ing : extended layout c = .ok src) : Parsed layout c src := by
+  simp only [extended,pure_bind,throw_bind] at ing
+  iterate 3 (split at ing <;> try contradiction)
+  rename_i _ len unique
+  obtain ⟨_,imms,ing⟩ := bind_ok ing
+  obtain ⟨_,ts,ing⟩ := bind_ok ing
+  obtain ⟨_,slots,ing⟩ := bind_ok ing
+  obtain ⟨_,rc,ing⟩ := bind_ok ing
+  obtain ⟨_,fb,ing⟩ := bind_ok ing
+  obtain ⟨_,table,ing⟩ := bind_ok ing
+  cases ing
+  exact ⟨len,unique,imms,ts,slots,rc,fb,table⟩
 
-inductive Rows : List Stele.TransitionDecl → List Nat → List TransitionDecl → Prop
-  | nil : Rows [] [] []
+theorem imms_ok (ing : extended layout c = .ok src) :
+    c.immutables.mapM (fun d => do return (⟨d.name, ← scalar d.ty⟩ : Param)) = .ok src.immutables :=
+  (parsed ing).imms
+
+structure Admitted (src : ExtendedDecl) : Prop where
+  words : ∀ v ∈ src.storage, v.ty = .uint256
+  temp : ∀ v ∈ src.transient, v.ty = .uint256 ∧ named src.transient v = true
+  rc : admitHandler (bindings src) src.receive = .ok ()
+  fb : admitHandler (bindings src) src.fallback = .ok ()
+  table : Admission.transitionsIn (bindings src) src.transitions = .ok ()
+
+theorem admitted (adm : admitExtended src = .ok ()) : Admitted src := by
+  simp only [admitExtended,pure_bind,throw_bind] at adm
+  iterate 2 (split at adm <;> try contradiction)
+  rename_i a b
+  obtain ⟨_,rc,adm⟩ := bind_ok adm
+  obtain ⟨_,fb,table⟩ := bind_ok adm
+  exact ⟨by simpa [List.all_eq_true] using a,by simpa [List.all_eq_true] using b,rc,fb,table⟩
+
+inductive Handler (b : Bindings) : Option Stele.TransitionDecl → Option FunctionDecl → Prop
+  | none : Handler b none none
+  | some {t f} (ing : transitionIn b t 0 = .ok ⟨f,0⟩) (ps : t.params = []) (ty : t.returnType = [])
+      (fps : f.params = []) (fty : f.returnType = none)
+      (ok : Admission.statementsIn b f.body = .ok ()) : Handler b (some t) (some f)
+
+private theorem handler_ok {b : Bindings} {t : Option Stele.TransitionDecl} {f}
+    (ing : t.mapM (handler b) = .ok f) (adm : admitHandler b f = .ok ()) : Handler b t f := by
+  cases t with
+  | none => cases ing; exact .none
+  | some t =>
+    change (do return some (← handler b t)) = Except.ok f at ing
+    obtain ⟨_,ok,h⟩ := bind_ok ing
+    cases h
+    simp only [handler,pure_bind,throw_bind] at ok
+    split at ok
+    · rename_i good
+      simp only [Bool.and_eq_true,List.isEmpty_iff] at good
+      obtain ⟨⟨f,n⟩,imported,h⟩ := bind_ok ok
+      cases h
+      obtain ⟨hsel,params,_,ret,_⟩ := transition_ok imported
+      change 0 = n at hsel; subst n
+      rw [good.1,List.map_nil] at params
+      rw [good.2] at ret
+      exact .some imported good.1 good.2 (List.map_eq_nil_iff.mp params.symm) (Except.ok.inj ret.symm) adm
+    · contradiction
+
+theorem handlers (ing : extended layout c = .ok src) (adm : admitExtended src = .ok ()) :
+    Handler (bindings src) c.receive src.receive ∧ Handler (bindings src) c.fallback src.fallback :=
+  ⟨handler_ok (parsed ing).rc (admitted adm).rc,handler_ok (parsed ing).fb (admitted adm).fb⟩
+
+inductive Rows (b : Bindings) : List Stele.TransitionDecl → List Nat → List TransitionDecl → Prop
+  | nil : Rows b [] [] []
   | cons {t ft ts ids fs}
-      (ing : transition t ft.selector = .ok (ft : TransitionDecl))
+      (ing : transitionIn b t ft.selector = .ok (ft : TransitionDecl))
       (sel : ft.selector < 2^32)
       (len : 4 + 32 * ft.params.length < 2^255 + 4)
-      (ok : Admission.statements ft.body = .ok ())
-      (tail : Rows ts ids fs) : Rows (t :: ts) (ft.selector :: ids) (ft :: fs)
+      (pub : ∀ p ∈ ft.params, secret p.name = false)
+      (ok : Admission.statementsIn b ft.body = .ok ())
+      (tail : Rows b ts ids fs) : Rows b (t :: ts) (ft.selector :: ids) (ft :: fs)
 
-theorem Rows.bounds {ts ids fs} (h : Rows ts ids fs) : ∀ i ∈ ids, i < 2^32 := by
+theorem Rows.bounds {b} {ts ids fs} (h : Rows b ts ids fs) : ∀ i ∈ ids, i < 2^32 := by
   induction h with
   | nil => simp
-  | cons _ sel _ _ _ ih =>
+  | cons _ sel _ _ _ _ ih =>
     intro i m
     rcases List.mem_cons.mp m with rfl|mi
     · exact sel
     · exact ih _ mi
 
-private theorem rowsAux {ts : List Stele.TransitionDecl} {ids : List Nat} {fs}
+private theorem rowsAux {b} {ts : List Stele.TransitionDecl} {ids : List Nat} {fs}
     (len : ids.length = ts.length)
-    (ing : (ts.zip ids).mapM (fun (t,s) => transition t s) = .ok fs)
-    (adm : Admission.transitions fs = .ok ()) : Rows ts ids fs := by
+    (ing : (ts.zip ids).mapM (fun (t,s) => transitionIn b t s) = .ok fs)
+    (adm : Admission.transitionsIn b fs = .ok ()) : Rows b ts ids fs := by
   induction ts generalizing ids fs with
   | nil =>
     cases ids <;> try contradiction
@@ -125,18 +180,14 @@ private theorem rowsAux {ts : List Stele.TransitionDecl} {ids : List Nat} {fs}
       change Except.ok (ε := String) (ft :: fs) = _ at done; cases done
       have eq := (transition_ok ht).1
       subst sel
-      simp only [Admission.transitions,pure_bind,throw_bind] at adm
-      iterate 3 (split at adm <;> try contradiction)
-      rename_i hi _ lo
+      simp only [Admission.transitionsIn,pure_bind,throw_bind] at adm
+      iterate 4 (split at adm <;> try contradiction)
+      rename_i hi _ lo pub
       obtain ⟨_,ok,tail⟩ := bind_ok adm
-      exact .cons ht hi lo ok (ih (Nat.succ.inj len) hs tail)
+      exact .cons ht hi lo (by simpa [List.all_eq_true] using pub) ok (ih (Nat.succ.inj len) hs tail)
 
-theorem rows {layout : Layout} {c : Stele.ContractDecl} {src : ContractDecl}
-    (ing : contract c layout.storage layout.selectors = .ok src)
-    (adm : admit src = .ok ()) : Rows c.transitions layout.selectors src.transitions := by
-  obtain ⟨_,_,len,_,table⟩ := contract_ok ing
-  simp only [admit,pure_bind,throw_bind] at adm
-  iterate 3 (split at adm <;> try contradiction)
-  exact rowsAux len table adm
+theorem rows (ing : extended layout c = .ok src) (adm : admitExtended src = .ok ()) :
+    Rows (bindings src) c.transitions layout.selectors src.transitions :=
+  rowsAux (parsed ing).len (parsed ing).table (admitted adm).table
 
 end SteleBridge.Ingest

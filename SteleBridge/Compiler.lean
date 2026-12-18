@@ -1,12 +1,13 @@
 import SteleBridge.Stateful
 import SteleBridge.Apply
+import SteleBridge.ElabABI
 import SteleBridge.Statements
-import SteleBridge.ElabExpr
 
-/-! # Generating a runtime refinement certificate
+/-! # Runtime certificates for parameterized code
 
-Compilation checks the scalar syntax and the physical layout. Layout agreement
-connects ABI selectors and physical mapping addresses to the source configuration. No termination witness or gas budget is required.
+Layout agreement relates selectors and both storage namespaces to the
+configured Solidity layout. A single proof covers every valuation of the
+immutable declarations. No termination witness or gas budget is required.
 -/
 
 set_option autoImplicit false
@@ -16,43 +17,45 @@ namespace SteleBridge
 open Frontend.Stele Sonatina EvmBridge
 
 variable {cfg : Stele.Config} {layout : Layout} {c : Stele.ContractDecl} {code : List Opcode}
+  {imms : Stele.Store}
 
-/-- Every finite observation of the elaborated ABI dispatcher has a
-corresponding EquiVM execution. The static interpretation stops at the
-first forbidden write or log, even when its continuation would diverge. -/
-theorem elaborateABI_sound {src : ContractDecl} {d : Scalar}
+/-- Every finite observation of the dispatcher has a corresponding
+EquiVM execution. Static evaluation stops at the first forbidden effect. -/
+theorem elaborateABI_sound {src : ExtendedDecl} {d : Scalar}
     (agree : layout.Agrees cfg c)
-    (ing : Ingest.contract c layout.storage layout.selectors = .ok src)
-    (adm : admit src = .ok ()) (el : elaborateABI src = .ok d) :
-    if c.storage.isEmpty then Passive cfg c d else Stored cfg c d := by
+    (ing : Ingest.extended layout c = .ok src)
+    (adm : admitExtended src = .ok ()) (el : elaborateExtended src = .ok d)
+    (fit : Stele.immutablesFit c imms) : Stored cfg c d imms := by
   apply Elab.abi agree ing adm el
   intro t ft i a
-  apply Elab.applyBody agree ing adm i
-  intro u _ _ _
-  refine Elab.statements_ok (u := u) ?_ t.body (Ingest.transition_ok i).2.2.2.2 a
-  intro _ checked _ _ _ h _
-  exact Elab.exprSourceSim h.ctx checked
+  apply Elab.applyBody agree ing adm fit i
+  intro u h
+  refine Elab.statements_ok (u := u) ?_ t.body ?_ ?_
+  · intro _ checked _ _ _ align _
+    exact Elab.exprSourceSim align.ctx checked
+  · rw [h]; exact (Ingest.transition_ok i).2.2.2.2
+  · rw [h]; exact a
 
-/-- No executing account is required if the contract has no storage. -/
-theorem compile_refines_stateless (agree : layout.Agrees cfg c) (empty : c.storage = [])
+/-- All accounts, including an absent owner, and both permissions.
+Only fixed-width immutable immediates vary across deployments. -/
+theorem compile_refines (agree : layout.Agrees cfg c) (ok : compile layout c = .ok code)
+    (fit : Stele.immutablesFit c imms) :
+    Stele.runtimeRefinement cfg (runtimeCodeOf code imms) c imms := by
+  obtain ⟨src,a,hi,adm,he,rfl,small,hg,hc⟩ := compile_ok ok
+  exact storedRun (a := a) small hg hc (elaborateABI_sound agree hi adm he fit)
+
+theorem runtimeCodeOf_empty (code : List Opcode) :
+    runtimeCodeOf code ∅ = EvmBridge.codeBytes code := by
+  unfold runtimeCodeOf EvmBridge.codeBytes
+  rw [encode_resolveCode_zero]
+  funext n
+  simp [valOf,Reasoning.Immutables.wordsOf]
+
+/-- Without immutable declarations the encoded template is executable as is. -/
+theorem compile_refines_empty (agree : layout.Agrees cfg c) (empty : c.immutables = [])
     (ok : compile layout c = .ok code) :
     Stele.runtimeRefinement cfg (EvmBridge.codeBytes code) c := by
-  obtain ⟨src,a,hi,adm,he,_⟩ := compile_ok ok
-  have sim := elaborateABI_sound agree hi adm he
-  simp only [empty,List.isEmpty,↓reduceIte] at sim
-  exact compile_of_passive empty hi he sim ok
-
-/-- Full-word scalar storage requires an executing account. Its initial
-values, calldata, call value, available gas and permissions are arbitrary. -/
-theorem compile_refines (agree : layout.Agrees cfg c) (ok : compile layout c = .ok code) :
-    Stele.runtimeRefinementWithWF ownerPresent Stele.noGasBound cfg
-      (EvmBridge.codeBytes code) c := by
-  by_cases empty : c.storage = []
-  · obtain ⟨h⟩ := compile_refines_stateless agree empty ok
-    exact .intro fun σ σ₀ gas A I bytes size _ _ => h σ σ₀ gas A I bytes size
-  obtain ⟨src,a,hi,adm,he,_⟩ := compile_ok ok
-  have sim := elaborateABI_sound agree hi adm he
-  rw [if_neg (by simpa using empty)] at sim
-  exact compile_of_stored empty hi he sim ok
+  rw [← runtimeCodeOf_empty]
+  exact compile_refines agree ok (by intro d m; rw [empty] at m; cases m)
 
 end SteleBridge

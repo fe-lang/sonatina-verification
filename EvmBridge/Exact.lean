@@ -25,12 +25,14 @@ theorem passive_sim {t : Sonatina.Step} (len : (encode code).length < wordMod)
   by_cases b : B1 o
   · exact core_sim len b a
   cases o with
-  | plain op =>
-    apply call_sim a env
-    cases op <;> first | exact False.elim (b True.intro) | simp
-  | keccak256 => exact keccak_sim a env.2.2.2
+  | plain => exact ambient_sim a env b
+  | pushSymbol => exact symbol_sim a env.2.2.2.2.imm
+  | codesize => exact codesize_sim a env
+  | codecopy => exact codecopy_sim a env
+  | selfbalance => exact (ok .selfbalance rfl).elim
+  | keccak256 => exact keccak_sim a env.2.2.2.1
   | log => exact (ok .log rfl).elim
-  | sload | sstore =>
+  | sload | sstore | tload | tstore =>
     cases hs : m.stack with
     | nil =>
       have e := a.exec
@@ -38,17 +40,21 @@ theorem passive_sim {t : Sonatina.Step} (len : (encode code).length < wordMod)
       contradiction
     | cons k _ =>
       rw [hs] at ok
-      first | exact (ok (.sload (wrap256 k)) rfl).elim | exact (ok (.sstore (wrap256 k)) rfl).elim
+      first
+      | exact (ok (.sload (wrap256 k)) rfl).elim
+      | exact (ok (.sstore (wrap256 k)) rfl).elim
+      | exact (ok (.tload (wrap256 k)) rfl).elim
+      | exact (ok (.tstore (wrap256 k)) rfl).elim
   | _ => exact False.elim (b True.intro)
 
-theorem atLog {t : Sonatina.Step} (len : (encode code).length < wordMod)
-    (rel : StateRel code m s) (step : m.step cd code = some t)
-    (log : m.access code = some .log) : ∃ n, AtStep cd code m s (.log n) t := by
+theorem atLog {suffix : Sonatina.Bytes} {t : Sonatina.Step} (len : (encode code).length < wordMod)
+    (rel : StateRel code m s suffix) (step : m.step cd code = some t)
+    (log : m.access code = some .log) : ∃ n, AtStep cd code m s (.log n) t suffix := by
   obtain ⟨o, a⟩ := atStep len rel step
   delta Machine.access at log; rw [a.atPC] at log
   cases o with
   | log n => exact ⟨n, a⟩
-  | sload | sstore => cases h : m.stack <;> rw [h] at log <;> cases log
+  | sload | sstore | tload | tstore => cases h : m.stack <;> rw [h] at log <;> cases log
   | _ => cases log
 
 /-- With no storage access the target debit is exact and the account map
@@ -81,7 +87,7 @@ theorem account_sim {t : Sonatina.Step} (len : (encode code).length < wordMod)
     obtain ⟨_,_,rfl,hop,debit,pos,same,map,nr,_⟩ := success
     exact .inr ⟨_,_,hop,debit,same,map,rfl,pos,nr⟩
 
-private theorem account_end (len : (encode code).length < wordMod)
+theorem account_end (len : (encode code).length < wordMod)
     (rel : StateRel code m s) (env : EnvRel cd s.executionEnv)
     (policy : ∀ a, P a → a = .log ∧ s.executionEnv.perm = true)
     (path : Machine.EndsIn cd code P m g out)
@@ -90,7 +96,7 @@ private theorem account_end (len : (encode code).length < wordMod)
     ∃ last : State, last.machineState.gasAvailable.toNat + g = s.machineState.gasAvailable.toNat ∧
       last.accountMap = s.accountMap ∧
       runX code fuel s = .ok (match out with
-        | .returned data _ _ => .success last ⟨data.toArray⟩
+        | .returned data _ _ _ => .success last ⟨data.toArray⟩
         | .reverted data => .revert last.machineState.gasAvailable.toUInt256 ⟨data.toArray⟩) := by
   induction path generalizing s fuel with
   | @halt m out step ok =>
@@ -124,7 +130,7 @@ private theorem account_end (len : (encode code).length < wordMod)
 def ReadOnlyMatches (σ : AccountMap) (available : UInt256) (g : Nat)
     (out : Outcome) (result : FrameResult) : Prop :=
   match out with
-  | .returned data _ _ =>
+  | .returned data _ _ _ =>
     ∃ gas' A', result = .ok (.success (σ, gas', A') ⟨data.toArray⟩) ∧
       gas'.toNat + g = available.toNat
   | .reverted data =>
@@ -186,7 +192,7 @@ private theorem storeOp {a : Nat} (hit : m.access code = some (.sstore a)) :
     rw [h] at hit
     cases op with
     | sstore => rfl
-    | sload => cases hs : m.stack <;> rw [hs] at hit <;> cases hit
+    | sload | tload | tstore => cases hs : m.stack <;> rw [hs] at hit <;> cases hit
     | _ => cases hit
 
 private theorem storeCost {a : Nat} (hit : m.access code = some (.sstore a)) :
@@ -215,7 +221,7 @@ open Ethereum.UInt256 (ofNat)
 variable {acc : Account} {data : Sonatina.Bytes} {final : Sonatina.Storage}
   {logs : List Sonatina.Log}
 
-private theorem write_step (len : (encode code).length < wordMod)
+private theorem write_step (existsOwner : cd.present = true) (len : (encode code).length < wordMod)
     (rel : StateRel code m s)
     (owner : s.accountMap.get? s.executionEnv.codeOwner = some acc)
     (step : m.step cd code = some (.next n))
@@ -266,7 +272,7 @@ private theorem write_step (len : (encode code).length < wordMod)
           exact .inl ⟨Nat.lt_of_le_of_lt h (by decide : GasConstants.Gcallstipend < 22100), hop⟩
         rw [if_neg h, owner] at hop
         refine .inr ⟨_, _, hop, cost.2, cost.1, Nat.sub_add_cancel (Nat.le_of_not_lt paid),
-          rfl, ?_, ⟨a.ranged, a.rel.code_eq, a.advance rfl, rfl, a.rel.memory, a.rel.active⟩⟩
+          rfl, ?_, ⟨by simpa only [if_pos existsOwner] using a.ranged, a.rel.code_eq, a.advance rfl, rfl, a.rel.memory, a.rel.active⟩⟩
         have zero : wrap256 k = 0 := by
           unfold Machine.access at hit
           rw [a.atPC, hm] at hit
@@ -281,7 +287,7 @@ private theorem write_step (len : (encode code).length < wordMod)
 /-- A changed cell witnesses the first write, while the second-write price
 excludes further writes. No assumptions on the initial storage values are
 needed in the absence of reads. -/
-private theorem write_end (len : (encode code).length < wordMod)
+private theorem write_end (existsOwner : cd.present = true) (len : (encode code).length < wordMod)
     (rel : StateRel code m s) (env : EnvRel cd s.executionEnv)
     (owner : s.accountMap.get? s.executionEnv.codeOwner = some acc)
     (allowed : ∀ a, P a → a = .sstore 0)
@@ -317,7 +323,7 @@ private theorem write_end (len : (encode code).length < wordMod)
     · have price := storeCost hit
       have suffix := noStores allowed tail (by omega)
       have cell := suffix.frame.1 0 (fun h => h)
-      have w := write_step len rel owner step hit
+      have w := write_step existsOwner len rel owner step hit
       rw [rel.code_eq] at w
       rcases w with ⟨low, oog⟩ | w
       · exact .inl ⟨by omega, Xstep_X_X_except f _ _ _ oog⟩
@@ -373,14 +379,14 @@ storage sentinel used to witness a write need not match the real account. -/
 theorem endsIn_to_Ξ_writeOnly (σ σ₀ : AccountMap) (gasAvail : UInt256)
     (A : Substate) (I : ExecutionEnv)
     (len : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
-    (env : EnvRel cd I) (present : σ.get? I.codeOwner = some acc)
+    (env : EnvRel cd I) (existsOwner : cd.present = true) (present : σ.get? I.codeOwner = some acc)
     (allowed : ∀ a, P a → a = .sstore 0)
     (path : Machine.EndsIn cd code P ⟨0, [], World.entry st⟩ g (.returned data final logs))
     (changed : final 0 ≠ st 0) (cost : g < 44200) :
     (gasAvail.toNat < g ∧ Ξ σ σ₀ gasAvail A I = .error .OutOfGass) ∨
     WriteOnlyMatches I σ acc gasAvail g data (final 0) (Ξ σ σ₀ gasAvail A I) := by
   have rel := entry_rel (st := st) σ σ₀ gasAvail A I bytes
-  have run := write_end len rel env present allowed path changed cost
+  have run := write_end existsOwner len rel env present allowed path changed cost
     (fuel := gasAvail.toNat + 1) (Nat.lt_succ_self _)
   unfold runX at run
   rw [← bytes] at run
