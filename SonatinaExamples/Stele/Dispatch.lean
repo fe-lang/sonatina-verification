@@ -15,21 +15,21 @@ def sel (s : State) := wrap256 (wrap256 (s.fields.calldataload 0) / 2^224)
 abbrev fId := 0xb3de648b
 abbrev gId := 0xe420264a
 
-def resume (id : Nat) : Relational.Out State Unit Nat → Relational.Out State Unit (Nat × Nat)
+def resume (id : Nat) : Relational.Out State Unit Nat → Relational.Out State Unit (ExitVal V ABIExits)
   | .inl _ => .inl ()
-  | .inr (r,s) => if id = fId then .inr ((32,r),s) else .inr ((0,0),s.put 0 r)
+  | .inr (r,s) => if id = fId then .inr (.inr (.inl r),s) else .inr (.inl (),s.put 0 r)
 
-def valid (s : State) : Relational.Out State Unit (Nat × Nat) :=
+def valid (s : State) : Relational.Out State Unit (ExitVal V ABIExits) :=
   if 36 ≤ wrap256 s.fields.calldatasize ∧ wrap256 s.fields.calldatasize < 2^255+4 then resume (sel s) (invokeF (s.fields.calldataload 4) s)
   else .inl ()
 
-def expected (s : State) : Relational.Out State Unit (Nat × Nat) :=
+def expected (s : State) : Relational.Out State Unit (ExitVal V ABIExits) :=
   if wrap256 s.fields.calldatasize < 4 then .inl ()
   else if sel s = fId then valid s
   else if sel s = gId then valid s else .inl ()
 
-def Receipt (x : Relational.Out State Unit (Nat × Nat))
-    (y : Relational.Out State Unit (ExitVal V [Pair])) := PLift (x = CallTable.reply y)
+def Receipt (x : Relational.Out State Unit (ExitVal V ABIExits))
+    (y : Relational.Out State Unit (ExitVal V ABIExits)) := PLift (x = y)
 
 abbrev CV {Γ Δ} := Command.Verify (L := Lc) callOps (Table.spec table) true (Γ := Γ) (Δ := Δ)
 
@@ -74,7 +74,7 @@ def verify (s : State) (grant : sel s = gId → s.writes 0 = true) :
       (fun h => .drop (.cut (.covar ⟨Or.inl h,rfl⟩))) (fun nf => .drop ?_))
     refine .cut (branch (P := sel s = gId)
       (fun h => .drop (.cut (.covar ⟨Or.inr h,rfl⟩))) (fun ng => stop ⟨?_⟩))
-    rw [expected,if_neg hl,if_neg nf,if_neg ng]; rfl
+    rw [expected,if_neg hl,if_neg nf,if_neg ng]
   · rintro _ t ⟨hit,rfl⟩
     have eq : expected s = valid s := by
       rw [expected, if_neg hl]
@@ -94,7 +94,7 @@ def verify (s : State) (grant : sel s = gId → s.writes 0 = true) :
     · intro y t post
       have h : invokeF (s.fields.calldataload 4) s = .inr (y,t) := post.down
       have wr : s.writes = t.writes := (stable _ _ ⟨⟩ _ _ post).2.2.1
-      have ret : expected s = (if sel s = fId then .inr ((32,y),t) else .inr ((0,0),t.put 0 y)) :=
+      have ret : expected s = (if sel s = fId then .inr (.inr (.inl y),t) else .inr (.inl (),t.put 0 y)) :=
         decoded.trans (congrArg (resume (sel s)) h)
       refine .muTilde (.cut (branch (P := sel s = fId)
         (fun hf => .drop (.cut (.covar ⟨ret.trans (if_pos hf)⟩))) (fun nf => .drop ?_)))

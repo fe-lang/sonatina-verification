@@ -27,6 +27,9 @@ universe u
 /-- Entry height, possible fall-through height and open label occurrences.
 The index of PUSH, DUP and SWAP is zero-based, as in `Opcode`. -/
 inductive Fragment : Nat → Option Nat → LabelIntf Nat → Type where
+  /-- Import weakening for an unreachable transfer (e.g. an aborting
+  primitive whose empty reply continuation mentions a label). No bytes. -/
+  | reserve {h} (j : Nat) : Fragment h (some h) ⟨[], [j]⟩
   | skip {h} : Fragment h (some h) ⟨[], []⟩
   | push0 {h} : Fragment h (some (h + 1)) ⟨[], []⟩
   | pushSymbol {h} (name : String) : Fragment h (some (h + 1)) ⟨[], []⟩
@@ -93,7 +96,7 @@ abbrev Addresses := All (fun _ : Nat => Nat)
 /-- Composing emitters records the route without nesting host calls.
 The right subtree prepends its output to the tail before the left starts. -/
 private inductive Emitter : List Nat → Type where
-  | skip : Emitter []
+  | skip {I} : Emitter I
   | plain (o : Opcode) : Emitter []
   | address {h} (w : Fin 32) : Emitter [h]
   | branch {h} (w : Fin 32) (o : Opcode) : Emitter [h]
@@ -175,6 +178,7 @@ private theorem emit_combine (x : Plan X) (w : Comp X Y K) (y : Plan Y) (i : Add
 resumption so skewed trees use heap frames instead of interpreter frames. -/
 private def planAt {α : Type} : {pre : Nat} → {post : Option Nat} → {K : LabelIntf Nat} →
     Fragment pre post K → Nat → (Plan K → Bounce α) → Bounce α
+  | h, _, _, .reserve _, _, k => k ⟨0, h, ⟨⟩, .skip⟩
   | h, _, _, .skip, _, k => k ⟨0, h, ⟨⟩, .skip⟩
   | h, _, _, .pushSymbol name, _, k => k (plain (h + 1) (.pushSymbol name))
   | h, _, _, .push0, _, k => k (plain (h + 1) .push0)
@@ -254,7 +258,7 @@ private inductive Metric where
 /-- Integer-only folds, independent of imports, routing and emission. -/
 private def metric (m : Metric) : {pre : Nat} → {post : Option Nat} → {K : LabelIntf Nat} →
     Fragment pre post K → (Nat → Bounce Nat) → Bounce Nat
-  | h, _, _, .skip, k => k (m.pick 0 h)
+  | h, _, _, .reserve _, k | h, _, _, .skip, k => k (m.pick 0 h)
   | h, _, _, .pushSymbol _, k => k (m.pick 33 (h+1))
   | h, _, _, .push w _, k | h, _, _, .pushLabel w _, k => k (m.pick (w.val + 1 + 1) (h+1))
   | h, _, _, .push0, k | h, _, _, .dup _ _, k => k (m.pick 1 (h+1))
@@ -649,7 +653,7 @@ private theorem combine_valid {pc : Nat} {x : Plan X} {y : Plan Y} (w : Comp X Y
 
 private theorem layout_valid (f : Fragment pre post K) (pc : Nat) : Valid pc (layout f pc) f.Direct := by
   induction f generalizing pc with
-  | skip =>
+  | reserve | skip =>
     intro i tail out e
     refine ⟨[], (Option.some.inj e).symm, rfl, True.intro, ?_⟩
     intro P _ _ j hj
@@ -891,6 +895,9 @@ private theorem Placed.localCode {x : Fragment pre post K} {i : Addresses K.imp}
 /-- Empty code preserves its position in every layout. -/
 theorem Placed.skip (p : Placed (.skip (h := h)) code pc stop ⟨⟩) : pc = stop :=
   (p.localCode [] (fun _ => rfl)).2.symm
+
+theorem Placed.reserve {j a : Nat} (p : Placed (.reserve (h := h) j) code pc stop (a,⟨⟩)) :
+    pc = stop := (p.localCode [] (fun _ => rfl)).2.symm
 
 theorem Placed.op {x : Fragment pre post ⟨[], []⟩} {o : Opcode} {peak : Nat}
     (p : Placed x code pc stop ⟨⟩) (h : Single x o peak) :

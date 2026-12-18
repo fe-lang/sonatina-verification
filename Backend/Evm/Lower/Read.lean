@@ -1,4 +1,4 @@
-import Backend.Evm.Lower.Locations
+import Backend.Evm.Lower.Placement
 
 /-!
 # Producer reads from immutable locations
@@ -24,17 +24,6 @@ structure MixedRead (ops : PureOp L V) (p : Producer L A Γ) (pl : Placement Γ)
     ∀ {n w} (ρ : Env V Γ), Located n w s ρ pl →
       ∃ w', RunsWith code cd allowed s w (enc A (p.evalVal V ops ρ) ++ s) w' gas ∧
         w'.memory = w.memory ∧ nonMemory w' = nonMemory w
-
-/-- The memory-only case is the same read with no resident stack operands. -/
-abbrev Read (ops : PureOp L V) (p : Producer L A Γ) (pl : Slots Γ) (h : Nat) :=
-  MixedRead ops p (Slots.place pl) h
-
-theorem MixedRead.sound {p : Producer L A Γ} {pl : Slots Γ} (x : Read ops p pl h)
-    (cd : CallData) (allowed : Access → Prop) {s : List Nat} (hs : s.length = h)
-    {n : Nat} {w : World} (ρ : Env V Γ) (hold : SlotsHold n w ρ pl) :
-    ∃ w', RunsWith x.code cd allowed s w (enc A (p.evalVal V ops ρ) ++ s) w' x.gas ∧
-      w'.memory = w.memory ∧ nonMemory w' = nonMemory w :=
-  x.run cd allowed hs ρ (hold.located s)
 
 private def MixedRead.var (ops : PureOp L V) (A : Ty L.Base) (h : Nat)
     (pl : Placement [A]) : Option (MixedRead ops .var pl h) := by
@@ -116,34 +105,90 @@ private def MixedRead.injection {pl : Placement Γ} {p : Producer L A Γ}
       (Runs.withWorld (runPadding payload n) v))
       (Runs.withWorld (runTag (pushed (zlen n) payload) tag) v)) e,mem,stable⟩⟩
 
+/-- How to obtain an operand. Compact code consumes its share of the
+stack and leaves the continuation's share. A pinned read preserves all
+locations below the operand, whether on the stack or in memory. -/
+inductive Operand {S : Type u} (Γ : Ctx S) where
+  | compact {Γ₁ Θ} (c : Cover Γ Γ₁ Θ) (h : Nat)
+  | pinned (pl : Placement Γ) (h : Nat)
+
+namespace Operand
+
+def after : Operand Γ → Nat
+  | .compact (Γ₁ := Γ₁) _ h => height h Γ₁
+  | .pinned _ h => h
+
+abbrev Read (ops : PureOp L V) (p : Producer L A Γ) : Operand Γ → Type
+  | .compact c h => Feed ops p c h
+  | .pinned pl h => MixedRead ops p pl h
+
+private def prim {p : Producer L A Γ} {op : L.Pure A B} (m : Operand Γ)
+    (x : Read ops p m) (f : PureCode ops op m.after) : Read ops (.prim op p) m := by
+  cases m with
+  | compact => exact Feed.prim x f
+  | pinned => exact MixedRead.prim x f
+
+private def injection {p : Producer L A Γ} (m : Operand Γ)
+    (x : Read ops p m) (q : Producer L B Γ) (tag : Bool) (n : Nat)
+    (size : width A + n + 1 = width B)
+    (encoded : ∀ ρ, enc B (q.evalVal V ops ρ) =
+      tag.toNat :: (zeros n ++ enc A (p.evalVal V ops ρ))) :
+    Read ops q m := by
+  cases m with
+  | compact => exact Feed.injection x q tag n size encoded
+  | pinned => exact MixedRead.injection x q tag n size encoded
+
+/-- The right component is evaluated first. Compact routing adds one
+retained occurrence for it. Pinned routing raises the suffix height. -/
+private def parts {S : Type u} {Γ Γ₁ Θ : Ctx S} (B : Ty S) (v : Cover Γ Γ₁ Θ) :
+    Operand Θ → Operand Γ × Operand Γ₁
+  | .compact c h =>
+    let u := v.flip.assoc c
+    (.compact (.right (x := B) u.2.2) h, .compact u.2.1 h)
+  | .pinned pl h =>
+    let u := v.split pl
+    (.pinned u.1 (h + width B), .pinned u.2 h)
+
+private def pair {p : Producer L A Γ} {q : Producer L B Γ₁}
+    (m : Operand Θ) (v : Cover Γ Γ₁ Θ)
+    (x : Read ops p (parts B v m).1) (y : Read ops q (parts B v m).2) :
+    Read ops (.pair p v q) m := by
+  cases m with
+  | compact => exact Feed.pair x y
+  | pinned => exact MixedRead.pair x y
+
+end Operand
+
 set_option backward.match.sparseCases false in
-def mixedProducer {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops) :
-    {A : Ty L.Base} → {Γ : Ctx L.Base} → (p : Producer L A Γ) → (pl : Placement Γ) →
-    (h : Nat) → (MixedRead ops p pl h → Search α) → Search α
-  | A, _, .var, pl, h, done =>
+/-- Descents and resumptions both yield to the trampoline. -/
+def producer {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops) :
+    {A : Ty L.Base} → {Γ : Ctx L.Base} → (p : Producer L A Γ) → (m : Operand Γ) →
+    (Operand.Read ops p m → Search α) → Search α
+  | _, _, .var, .compact c h, done =>
+    match divide c h with
+    | some x => .more fun _ => done (Feed.var x)
+    | none => reject path .stackReach
+  | A, _, .var, .pinned pl h, done =>
     match MixedRead.var ops A h pl with
     | none => reject path .spillLimit
     | some x => .more fun _ => done x
-  | _, _, .unit, pl, h, done => .more fun _ => done (MixedRead.unit ops pl h)
-  | _, _, .prim op p, pl, h, done =>
-    match compiler op h with
+  | _, _, .unit, .compact c h, done => .more fun _ => done (Feed.unit ops c h)
+  | _, _, .unit, .pinned pl h, done => .more fun _ => done (MixedRead.unit ops pl h)
+  | _, _, .prim op p, m, done =>
+    match compiler op m.after with
     | none => reject path .unsupportedPureOp
     | some f => .more fun _ =>
-      mixedProducer path compiler p pl h fun x => .more fun _ => done (x.prim f)
-  | .tensor _ B, _, .pair p v q, pl, h, done =>
-    let parts := v.split pl
-    .more fun _ => mixedProducer path compiler p parts.1 (h + width B) fun x =>
-      .more fun _ => mixedProducer path compiler q parts.2 h fun y =>
-        .more fun _ => done (MixedRead.pair (v := v) (pl := pl) x y)
-  | .sum _ B, _, .inl p, pl, h, done =>
-    .more fun _ => mixedProducer path compiler p pl h fun x => .more fun _ =>
-      done (x.injection (.inl p) false _ (tagSize (maxL _ (width B))) (fun _ => rfl))
-  | .sum A _, _, .inr p, pl, h, done =>
-    .more fun _ => mixedProducer path compiler p pl h fun x => .more fun _ =>
-      done (x.injection (.inr p) true _ (tagSize (maxR (width A) _)) (fun _ => rfl))
-
-def readProducer {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops) {A : Ty L.Base} {Γ : Ctx L.Base}
-    (p : Producer L A Γ) (pl : Slots Γ) (h : Nat) (done : Read ops p pl h → Search α) : Search α :=
-  mixedProducer path compiler p (Slots.place pl) h done
+      producer path compiler p m fun x => .more fun _ => done (m.prim x f)
+  | .tensor _ B, _, .pair p v q, m, done =>
+    let u := Operand.parts B v m
+    .more fun _ => producer path compiler p u.1 fun x =>
+      .more fun _ => producer path compiler q u.2 fun y =>
+        .more fun _ => done (m.pair v x y)
+  | .sum _ B, _, .inl p, m, done =>
+    .more fun _ => producer path compiler p m fun x => .more fun _ =>
+      done (m.injection x (.inl p) false _ (tagSize (maxL _ (width B))) (fun _ => rfl))
+  | .sum A _, _, .inr p, m, done =>
+    .more fun _ => producer path compiler p m fun x => .more fun _ =>
+      done (m.injection x (.inr p) true _ (tagSize (maxR (width A) _)) (fun _ => rfl))
 
 end Sonatina.Typed.Lower

@@ -72,26 +72,24 @@ def retag {P : Ty L.Base → Ty L.Base → Type p'} {f : Id}
 def finishRoutine (rt : Runtime L R E) (T : CallTable.{u,p,e,0,r,err,i,_,_,q,_} (L := L) sig (@ops) rt.spec) (run : T.Provider rt.machine) (f : Id) (n : Nat)
     (l : TakenIn.{u,p,e,r,err,q} rt ops (.subroutine n) (T.body f).thinΔ
       (CallTable.bindArg (T.body f).thinΓ (T.body f).term)) :
-    Checked (Routine (runtime rt T run) (.call f) n) := by
-  rcases l with ⟨⟨live,fall,body,gas⟩,sound⟩
-  cases live with
-  | cons => exact .error ⟨[],.danglingImport⟩
-  | nil =>
-    cases fall with
-    | some => exact .error ⟨[],.exitHeightMismatch⟩
-    | none =>
-      refine .ok ⟨body,?_⟩
-      intro code pc stop p ret suffix len x cd sent w data out pre eq ref clean
-      have path := CallTable.enterPath (L := L) (m := rt.machine) (ops := @ops) (x := x)
-        (T.body f).thinΓ (run.path f x sent)
-      change run.machine (⟨.call f,x⟩,sent) = out at eq
-      rw [eq] at path
-      have sim := @sound (ret :: suffix) (congrArg Nat.succ len) ⟨⟩ x sent _ true
-        (CallTable.enter (L := L) (ops := @ops) (r := rt.spec) (x := x) (T.body f).thinΓ (T.verify f x sent pre))
-      obtain ⟨dst,change,done⟩ := sim.run (data := data) path ref (by cases out <;> exact clean)
-      refine ⟨dst,by cases out <;> exact change,?_⟩
-      have res := done (fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl))
-      cases out <;> exact res.weaken (fun _ => True.intro)
+    Routine (runtime rt T run) (.call f) n := by
+  refine ⟨l.block.close rfl,?_⟩
+  intro code pc stop placed ret suffix len x cd sent w data out pre eq ref clean
+  obtain ⟨a,p,hits,adj⟩ := Block.closed placed
+  have path := CallTable.enterPath (L := L) (m := rt.machine) (ops := @ops) (x := x)
+    (T.body f).thinΓ (run.path f x sent)
+  change run.machine (⟨.call f,x⟩,sent) = out at eq
+  rw [eq] at path
+  have sim := @l.sound (ret :: suffix) (congrArg Nat.succ len) ⟨⟩ x sent _ true
+    (CallTable.enter (L := L) (ops := @ops) (r := rt.spec) (x := x) (T.body f).thinΓ (T.verify f x sent pre))
+  obtain ⟨dst,change,_,res⟩ := sim.run (data := data) path ref (by cases out <;> exact clean)
+    True.intro True.intro (a := a) p hits adj
+  refine ⟨dst,by cases out <;> exact change,?_⟩
+  rcases out with e | ⟨y,t⟩
+  · exact res.weaken (fun _ => True.intro)
+  · dsimp only [result,Exits.exit,Exits.subroutine,ExitDesc.exit,Sum.elim] at res
+    rw [Nat.sub_self,List.drop_zero] at res
+    exact res.weaken (fun _ => True.intro)
 
 /-- Compile with the return address and the caller's suffix pinned. -/
 def compile (rt : Runtime L R E) (T : CallTable.{u,p,e,0,r,err,i,_,_,q,_} (L := L) sig (@ops) rt.spec) (run : T.Provider rt.machine)
@@ -100,7 +98,7 @@ def compile (rt : Runtime L R E) (T : CallTable.{u,p,e,0,r,err,i,_,_,q,_} (L := 
     Checked (Routine (runtime rt T run) (.call f) n) :=
   (consumerWatching [] compiler (EffectCompiler.unwatched effects) w (.subroutine n)
     (T.body f).thinΔ (CallTable.bindArg (T.body f).thinΓ (T.body f).term) false
-    (fun x => .done (finishRoutine rt T run f n x))).run
+    (fun x => .done (.ok (finishRoutine rt T run f n x)))).run
 
 /-- A caller may reuse a body at another ambient height only if the two
 emissions coincide at every byte offset and the relative peak covers it. -/
@@ -171,7 +169,7 @@ theorem runSite {op : L.Eff A B} {h : Nat} {w : Fin 32} {base : Routine rt op 0}
     exact ⟨g+1,True.intro,(run k target).trans
       (runDest here (Nat.le_trans (Nat.le_of_eq (pushed (encLength _ _) hn)) after.entry) cd dst)⟩
 
-variable {Γ Γ₁ Θ : Ctx L.Base} {I J : List Nat} {Z : Ty L.Base} {rc : ReturnCode Z}
+variable {Γ Γ₁ Θ : Ctx L.Base} {I J : List Nat} {Δ : Ctx L.Base} {rc : All ReturnCode Δ}
 
 /-- Open code carries the semantic obligations for its label environment.
 Two same-height labels can require different implementations. -/
@@ -181,36 +179,41 @@ structure Object (n : Nat) (I : List Nat)
   needs : List Opcode → Addresses I → Prop
   sound : ∀ {code pc stop i}, Placed body code pc stop i → needs code i → spec code pc
 
-structure Executes (rt : Runtime L R E) (rc : ReturnCode Z) (code : List Opcode) (pc : Nat)
-    (s : List Nat) (sent : R) (f : Relational.Comp R E (ExitVal V [Z]))
-    (fuel : Fuel.Run R E (ExitVal V [Z])) (depth : Nat) : Prop where
+def termination {S : Type u} {Δ : Ctx S} (rc : All ReturnCode Δ) (data : Bytes) :
+    Relational.Out R E (ExitVal V Δ) → Result
+  | .inl _ => .abort data
+  | .inr (z,_) => .ret (encodeReturns rc z)
+
+structure Executes (rt : Runtime L R E) (rc : All ReturnCode Δ) (code : List Opcode) (pc : Nat)
+    (s : List Nat) (sent : R) (f : Relational.Comp R E (ExitVal V Δ))
+    (fuel : Fuel.Run R E (ExitVal V Δ)) (depth : Nat) : Prop where
   run : ∀ {cd out st data}, f sent out → rt.Refines sent cd st → good rt data out →
     ∃ dst, changes rt cd sent st dst out ∧
       Finishes cd code (rt.Allowed sent) ⟨pc,s,st⟩ none
-        (result (.last rc) [] (fun _ => (0,0)) data out) dst
+        (termination rc data out) dst
 
   progress : ∀ {cd st k}, fuel sent (k + depth) = none → rt.Refines sent cd st →
     Spends cd code (rt.Allowed sent) ⟨pc,s,st⟩ k
 
-abbrev Main (rt : Runtime L R E) (ops : PureOp L V) (rc : ReturnCode Z)
-    (d : Command L Γ [Z]) (I : List Nat) :=
+abbrev Main (rt : Runtime L R E) (ops : PureOp L V) (rc : All ReturnCode Δ)
+    (d : Command L Γ Δ) (I : List Nat) :=
   Object (ctxWidth Γ) I fun code pc =>
-    ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V [Z]) → Type q} {tot : Bool},
+    ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V Δ) → Type q} {tot : Bool},
       Command.Verify ops rt.spec tot Q d ρ sent →
       Executes rt rc code pc (stack ρ) sent (d.eval (ElgotModel.rel rt.machine ops) ρ)
         (d.eval (ElgotModel.fuel rt.machine ops) ρ) (loopDepth d)
 
-abbrev Tail (rt : Runtime L R E) (ops : PureOp L V) (rc : ReturnCode Z)
-    (k : Consumer L B Γ₁ [Z]) (I : List Nat) :=
+abbrev Tail (rt : Runtime L R E) (ops : PureOp L V) (rc : All ReturnCode Δ)
+    (k : Consumer L B Γ₁ Δ) (I : List Nat) :=
   Object (ctxWidth Γ₁ + width B) I fun code pc =>
-    ∀ (ρ : Env V Γ₁) (x : Val V B) {sent} {Q : Relational.Out R E (ExitVal V [Z]) → Type q} {tot : Bool},
+    ∀ (ρ : Env V Γ₁) (x : Val V B) {sent} {Q : Relational.Out R E (ExitVal V Δ) → Type q} {tot : Bool},
       Consumer.Verify ops rt.spec tot Q k ρ x sent →
       Executes rt rc code pc (enc B x ++ stack ρ) sent (k.eval (ElgotModel.rel rt.machine ops) ρ x)
         (k.eval (ElgotModel.fuel rt.machine ops) ρ x) (bodyDepth k)
 
 
 
-def bind {src : Command L (B :: Γ₁) [Z]} (main : Main rt ops rc src I) : Tail rt ops rc (.muTilde (Γ := Γ₁) (A := B) src) I where
+def bind {src : Command L (B :: Γ₁) Δ} (main : Main rt ops rc src I) : Tail rt ops rc (.muTilde (Γ := Γ₁) (A := B) src) I where
   body := main.body
   needs := main.needs
   sound := by
@@ -218,28 +221,25 @@ def bind {src : Command L (B :: Γ₁) [Z]} (main : Main rt ops rc src I) : Tail
     cases verify with
     | muTilde v => exact main.sound p need (x,ρ) v
 
-variable {d : Command L Γ [Z]} {k : Consumer L B Γ₁ [Z]} {op : L.Eff A B}
+variable {d : Command L Γ Δ} {k : Consumer L B Γ₁ Δ} {op : L.Eff A B}
 
 /-- A continuation without call imports comes directly from the ordinary
 lowerer, including all its local control transfers and effects. -/
-def tail (l : Taken rt ops (.last rc) k) : Checked {x : Tail rt ops rc k [] // ∀ code, x.needs code ⟨⟩} := by
-  rcases l with ⟨⟨live,fall,body,gas⟩,sound⟩
-  cases live with
-  | cons => exact .error ⟨[],.danglingImport⟩
-  | nil =>
-    cases fall with
-    | some => exact .error ⟨[],.exitHeightMismatch⟩
-    | none =>
-      refine .ok ⟨⟨body,fun _ _ => True,?_⟩,fun _ => True.intro⟩
-      intro code pc stop i p _ ρ x sent Q tot v
-      have sim := @sound [] rfl ρ x sent Q tot v
-      rw [nilR] at sim
-      refine ⟨?_,fun timeout ref => sim.progress timeout ref (a := fun _ => (0,0)) p
-        True.intro (fun h => False.elim (h rfl))⟩
-      intro cd out st data path ref clean
-      obtain ⟨dst,ch,done⟩ := sim.run path ref clean
-      exact ⟨dst,ch,(done (fun _ => (0,0)) p True.intro
-        (fun ne => False.elim (ne rfl))).weaken (fun _ => True.intro)⟩
+def tail (rc : All ReturnCode Δ) (l : Taken rt ops (.terminal rc) k) :
+    {x : Tail rt ops rc k [] // ∀ code, x.needs code ⟨⟩} := by
+  refine ⟨⟨l.block.close (Exits.terminal_ports rc),fun _ _ => True,?_⟩,fun _ => True.intro⟩
+  intro code pc stop i placed _ ρ x sent Q tot v
+  obtain ⟨a,p,hits,adj⟩ := Block.closed placed
+  have sim := @l.sound [] rfl ρ x sent Q tot v
+  rw [nilR] at sim
+  refine ⟨?_,fun timeout ref => sim.progress timeout ref True.intro True.intro (a := a) p hits adj⟩
+  intro cd out st data path ref clean
+  obtain ⟨dst,ch,_,run⟩ := sim.run path ref clean True.intro True.intro (a := a) p hits adj
+  refine ⟨dst,ch,?_⟩
+  rcases out with e | ⟨z,t⟩
+  · exact run.weaken (fun _ => True.intro)
+  · rw [result,Exits.terminal_exit] at run
+    exact run.weaken (fun _ => True.intro)
 
 def Offers (base : Routine rt op 0) (code : List Opcode) (addr : Nat) :=
   ∃ entry stop, jumpTarget code addr = some entry ∧ nth? code entry = some .jumpdest ∧
@@ -317,7 +317,7 @@ def attach (base : Routine rt op 0) (caller : Main rt ops rc d ((1+width A) :: I
 /-- A closed table and a loader yield the ordinary verified program. -/
 def link (main : Main.{u,p,e,r,err,q} rt ops rc d [])
     (closed : ∀ code, main.needs code ⟨⟩) (input : Input Γ) :
-    StateProgram.{u,p,e,r,err,q} rt ops input d rc.encode where
+    StateProgram.{u,p,e,r,err,q} rt ops input d (encodeReturns rc) where
   fragment := input.code.before main.body
   gas := none
   spillSlots := 0
@@ -347,7 +347,7 @@ def perform {base : Routine rt op 0} {body : Routine rt op (ctxWidth Γ₁)}
     Checked {x : Main rt ops rc (.perform op p c k) J //
       ∀ code i, Offers base code (wiring.split i).1.1 →
         next.needs code (wiring.split i).2 → x.needs code i} :=
-  (producer path compiler p (.right (x := .base pcSort) c) 0
+  (producer path compiler p (.compact (.right (x := .base pcSort) c) 0)
     (fun arg => .done (.ok ⟨invoke w fits arg next wiring,fun _ _ h t => ⟨h,t⟩⟩))).run
 
 /-- The two sites contract their imports. Only the first compilation of
@@ -360,9 +360,10 @@ def program (rt : Runtime L R E) (T : CallTable (L := L) (types Id a) (@ops) rt.
   let base ← compile rt T run compiler effects w f 0
   let ops : PureOp (CallOp.sig (types Id a)) V := pureOps _
   let plain : PureCompiler (L := CallOp.sig (types Id a)) (@ops) := fun op => nomatch op
+  let rc : All ReturnCode [Ty.base a] := (.word,⟨⟩)
   let final ← (consumer [.perform,.muTilde,.perform] plain
-    (rt := runtime rt T run) (fun _ _ => none) w (.last (.word (a := a))) .covar false
-    (fun x => .done (tail x))).run
+    (rt := runtime rt T run) (fun _ _ => none) w (.terminal (Δ := [Ty.base a]) rc) .covar false
+    (fun x => .done (.ok (tail (rt := runtime rt T run) rc x)))).run
   let second ← perform plain w a (.zero base) .var (.left .nil) final.val (.left .nil) [.muTilde,.perform]
   let first ← perform plain w a (.zero base) .var (.left .nil) (bind second.val) (.both .nil)
   return link (attach base first.val) (by

@@ -135,55 +135,52 @@ mutual
       return bind (c := c) (ns := ns) u a b
 end
 
-def finishIn (input : Input enc Γ) {ι : Thin X [A]} {d : Command L Γ X}
+def finishIn (input : Input enc Γ) {ι : Thin X Δ} {d : Command L Γ X}
     (x : CmdIn.{s,p,e,v,r,err,q} enc rt ops lib Γ.length (indices Γ) ι d) :
-    Backend.ProgramIn.{s,p,e,v,r,err,q} regMachine rt ops input.read (enc.val A) ι d where
+    Backend.Program.{s,p,e,v,r,err,q} regMachine rt ops input.read (encodeExit enc Δ) d ι where
   code := ⟨fun cd => loadRegs enc (input.read cd),x.block,lib⟩
   bound := none
   sound := by
     intro cd sent z sent' w Q tot ver path ref
     obtain ⟨g,dst,ch,run⟩ := x.sound (loadLive _) ver (data := 0) path ref True.intro
-    refine ⟨g,dst,True.intro,?_,ch⟩
-    cases z with
-    | inl => exact run
-    | inr z => exact PEmpty.elim z
+    exact ⟨g,dst,True.intro,run,ch⟩
   abort := by
     intro cd sent e data w Q tot ver path ok ref
     obtain ⟨g,_,_,run⟩ := x.sound (loadLive _) ver (data := data) path ref ok
     exact ⟨g,True.intro,run⟩
 
 def lowerIn (enc : Encoding V) (pureC : PureCompiler (L := L) enc ops)
-    (effectC : EffectCompiler enc rt lib) (ι : Thin X [A]) (d : Command L Γ X) (maxRegs : Option Nat) :
+    (effectC : EffectCompiler enc rt lib) (ι : Thin X Δ) (d : Command L Γ X) (maxRegs : Option Nat) :
     Checked (CmdIn.{s,p,e,v,r,err,q} enc rt ops lib Γ.length (indices Γ) ι d) := do
   checkRegs maxRegs Γ.length []
   command pureC effectC maxRegs [] Γ.length ι (indices Γ) d
 
 def compileIn (enc : Encoding V) (pureC : PureCompiler (L := L) enc ops)
-    (effectC : EffectCompiler enc rt lib) (input : Input enc Γ) (ι : Thin X [A]) (d : Command L Γ X)
+    (effectC : EffectCompiler enc rt lib) (input : Input enc Γ) (ι : Thin X Δ) (d : Command L Γ X)
     (maxRegs : Option Nat := none) :
-    Checked (Backend.ProgramIn.{s,p,e,v,r,err,q} regMachine rt ops input.read (enc.val A) ι d) := do
+    Checked (Backend.Program.{s,p,e,v,r,err,q} regMachine rt ops input.read (encodeExit enc Δ) d ι) := do
   let x ← lowerIn enc pureC effectC ι d maxRegs
   return finishIn input x
 
-def finish (input : Input enc Γ) {d : Command L Γ [A]}
+def finish (input : Input enc Γ) {d : Command L Γ Δ}
     (x : Cmd.{s,p,e,v,r,err,q} enc rt ops lib Γ.length (indices Γ) d) :
-    Backend.Program.{s,p,e,v,r,err,q} regMachine rt ops input.read (enc.val A) d :=
+    Backend.Program.{s,p,e,v,r,err,q} regMachine rt ops input.read (encodeExit enc Δ) d :=
   finishIn input x
 
 def lower (enc : Encoding V) (pureC : PureCompiler (L := L) enc ops)
-    (effectC : EffectCompiler enc rt lib) (d : Command L Γ [A]) (maxRegs : Option Nat) :
+    (effectC : EffectCompiler enc rt lib) (d : Command L Γ Δ) (maxRegs : Option Nat) :
     Checked (Cmd.{s,p,e,v,r,err,q} enc rt ops lib Γ.length (indices Γ) d) :=
   lowerIn enc pureC effectC (.id _) d maxRegs
 
 def compile (enc : Encoding V) (pureC : PureCompiler (L := L) enc ops)
-    (effectC : EffectCompiler enc rt lib) (input : Input enc Γ) (d : Command L Γ [A])
+    (effectC : EffectCompiler enc rt lib) (input : Input enc Γ) (d : Command L Γ Δ)
     (maxRegs : Option Nat := none) :
-    Checked (Backend.Program.{s,p,e,v,r,err,q} regMachine rt ops input.read (enc.val A) d) :=
+    Checked (Backend.Program.{s,p,e,v,r,err,q} regMachine rt ops input.read (encodeExit enc Δ) d) :=
   compileIn enc pureC effectC input (.id _) d maxRegs
 
 def compiler (enc : Encoding V) (pureC : PureCompiler (L := L) enc ops)
     (effectC : EffectCompiler enc rt lib) (input : Input enc Γ) (maxRegs : Option Nat := none) :
-    Backend.Compiler.{s,p,e,v,r,err,q,0,_,0} regMachine rt ops input.read (enc.val A) Metrics where
+    Backend.Compiler.{s,p,e,v,r,err,q,0,_,0} regMachine rt ops input.read (encodeExit enc Δ) Metrics where
   target := {
     Err := Driver.Reject RegReject
     Lowered := fun d => Cmd.{s,p,e,v,r,err,q} enc rt ops lib Γ.length (indices Γ) d

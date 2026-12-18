@@ -14,8 +14,13 @@ open Sonatina.Typed.Lower (callFields)
 def routine : Sonatina.Frontend.TCmd L [W] [W] :=
   (elaborateRoutine reuse "f").toOption.get (by decide +kernel)
 
-def main : Command Lc [] [Pair] :=
-  ((elaborateShared reuse "f").toOption.bind returning).get (by decide +kernel)
+set_option backward.match.sparseCases false in
+private def both : ScopedCmd Lc [] ABIExits → Option (Command Lc [] ABIExits)
+  | ⟨_,.keep (.keep .nil),d⟩ => some d
+  | _ => none
+
+def main : Command Lc [] ABIExits :=
+  ((elaborateShared reuse "f").toOption.bind both).get (by decide +kernel)
 
 theorem affineFits (v : Nat) : 2 * v + 1 < wordMod ↔ v < 2^255 := by
   constructor

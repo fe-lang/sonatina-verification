@@ -148,6 +148,11 @@ def ReturnCode.word {S : Type u} {a : S} : ReturnCode (.base a) :=
 def ReturnCode.unit {S : Type u} : ReturnCode (.one : Ty S) :=
   ⟨fun _ => [],.stop,0,fun p cd w _ => ⟨0, Nat.le_refl _, runStop p cd w⟩⟩
 
+/-- Dispatch to the statically selected ABI of the source exit. -/
+def encodeReturns {S : Type u} : {Δ : Ctx S} → All ReturnCode Δ → ExitVal V Δ → Bytes
+  | [], _ => PEmpty.elim
+  | _ :: Δ, rc => Sum.elim rc.1.encode (encodeReturns (Δ := Δ) rc.2)
+
 end Sonatina.Typed.Lower
 
 namespace Sonatina.Typed.Lower

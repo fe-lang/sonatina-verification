@@ -11,7 +11,7 @@ import SteleBridge.Encode
 set_option autoImplicit false
 namespace SteleBridge.Elab
 open EvmBridge Sonatina Sonatina.Sequent Frontend.Stele Frontend.Stele.Internal
-open SonatinaExamples.Stele (encodePair)
+open SonatinaExamples.Stele (encodeABI)
 open Builder (cmd)
 
 variable {cfg : Stele.Config} {layout : Layout} {c : Stele.ContractDecl} {src : ExtendedDecl}
@@ -229,24 +229,24 @@ noncomputable def site (agree : layout.Agrees cfg c) (ing : Ingest.extended layo
     unique,locateTemp agree h a,(fun _ => h.procs),immutable_ok unique h.imms⟩
 
 private theorem matched {imms} {u : Site} {fr : Stele.Frame} {e : EVM.State} {s : State}
-    {values conv} {result : Nat × Nat}
+    {values conv} {result : ExitVal V ABIExits}
     (h : Stele.steleExec u.cfg u.c imms u.x.σ u.x.σ₀ u.x.gas u.x.A u.x.I
       (.returned fr e values) conv)
     (resultOk : u.memory s e.accountMap ∧
-      Stele.returnDataEquiv ⟨(encodePair result).toArray⟩ values conv) :
-    Match u.x u.cfg u.c imms u.p (.inr (.inl result, s)) := by
+      Stele.returnDataEquiv ⟨(encodeABI result).toArray⟩ values conv) :
+    Match u.x u.cfg u.c imms u.p (.inr (result, s)) := by
   cases u.p <;> exact ⟨fr,e,values,conv,h,resultOk⟩
 
 private theorem done_eq {Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ}
     {p k d ty} {σ : State} {out : Result p}
-    (el : done (.envelope ty .here) s = .ok (d : C Γ [Pair]))
+    (el : done (.envelope ty) s = .ok (d : C Γ ABIExits))
     (run : cmd (machineFor p) d ρ σ k = some out) :
-    ty = none ∧ out = .inr (.inl ((0 : Nat),(0 : Nat)),σ) := by
+    ty = none ∧ out = .inr (.inl (),σ) := by
   cases ty with
   | some => cases el
   | none =>
     cases el
-    rw [returnABI, Builder.cmd_cut, Builder.cons_covar, Builder.prod_pair] at run
+    rw [Builder.cmd_cut, Builder.cons_covar] at run
     exact ⟨rfl, (Option.some.inj run).symm⟩
 
 private theorem finish {u : Site} {t : Stele.TransitionDecl} {locals writes ty k r out}
@@ -254,18 +254,23 @@ private theorem finish {u : Site} {t : Stele.TransitionDecl} {locals writes ty k
     (call : Invoke u.x u.cfg u.c imms locals t)
     (types : Ingest.resultType Ingest.abi t.returnType = .ok ty)
     (exec : Seq u t.body (u.fr ⟨locals,imms⟩) u.x.state r)
-    (post : Post (Δ := [Pair]) u ⟨locals,imms⟩ writes (.envelope ty .here)
-      (done (.envelope ty .here)) k .outside r out) :
+    (post : Post (Δ := ABIExits) u ⟨locals,imms⟩ writes (.envelope ty)
+      (done (.envelope ty)) k .outside r out) :
     Match u.x u.cfg u.c imms u.p out := by
   cases post with
   | normal align _ _ el run =>
     obtain ⟨rfl,rfl⟩ := done_eq el run
     exact matched (call (.execBlockOK exec)) ⟨align.store,fallthroughABI types⟩
   | returned align rep =>
-    change Return ty _ _ at rep
-    cases rep with
-    | void => exact matched (call (.execBlockRet exec)) ⟨align.store,emptyABI types⟩
-    | scalar v => exact matched (call (.execBlockRet exec)) ⟨align.store,returnedABI types v⟩
+    cases ty with
+    | none =>
+      change _ = [] at rep
+      cases rep
+      exact matched (result := .inl ()) (call (.execBlockRet exec)) ⟨align.store,emptyABI types⟩
+    | some ty =>
+      simp only [Exit.envelope, DeliveredTo, Delivered] at rep
+      obtain ⟨x,rfl,v⟩ := rep
+      exact matched (result := .inr (.inl _)) (call (.execBlockRet exec)) ⟨align.store,returnedABI types v⟩
   | reverted =>
     cases u.p <;> exact ⟨_,_,call (.execBlockRevert exec),.guard⟩
   | forbidden hp =>
@@ -287,8 +292,8 @@ theorem applyBody (agree : layout.Agrees cfg c) (ing : Ingest.extended layout c 
   have env : Aligned u ⟨args,imms⟩ x.state (initial x imms) :=
     ⟨clean,rfl,rfl,rfl,by unfold Site.memory; rw [show (initial x imms).aux.token = encodeToken x.σ from rfl, decode_encodeToken]; exact inputs_entry x imms,fun _ => fit,
       immutableReads (b := u.b) fit u.declaration,⟨rfl,rfl,by rw [show (initial x imms).aux.token = encodeToken x.σ from rfl, decode_encodeToken]; rfl⟩⟩
-  obtain ⟨r,exec,post⟩ := correct u rfl env True.intro sync (.envelope ft.returnType .here) .outside
-    (done (.envelope ft.returnType .here)) el run
+  obtain ⟨r,exec,post⟩ := correct u rfl env True.intro sync (.envelope ft.returnType) .outside
+    (done (.envelope ft.returnType)) el run
   exact finish (u := u) call (Ingest.transition_ok i).2.2.2.1 exec post
 
 end SteleBridge.Elab

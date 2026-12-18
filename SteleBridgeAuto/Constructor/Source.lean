@@ -68,7 +68,7 @@ private theorem execution {x : Tx} (agree : layout.Agrees cfg c)
       exact exprSourceSim h.ctx ok
     have corr : Correct u (stmts u.slots body) (Elab.Seq u c.ctor.body) := statements_ok (u := u) sound c.ctor.body parsed safe
     obtain ⟨r,exec,post⟩ := corr alg True.intro sync.1 (.result (.publish (outputs src.immutables code)) .here)
-      (Δ := [frame (outputs src.immutables code), Pair]) .outside (Internal.resume (outputs src.immutables code) .here) (d := d) el (fuel := k) (out := out) path'
+      (Δ := [frame (outputs src.immutables code)]) .outside (Internal.resume (outputs src.immutables code) .here) (d := d) el (fuel := k) (out := out) path'
     have ctor : ∀ {r}, Stele.ExecFuncBody cfg (u.fr (entry c args)) x.state c.ctor.body r →
         Stele.steleCtorExec cfg c args x.σ x.σ₀ x.gas x.A x.I r :=
       fun h => .intro (evmState := x.state) (argsStore := (entry c args).locals) rfl ar rfl h
@@ -87,7 +87,7 @@ private theorem execution {x : Tx} (agree : layout.Agrees cfg c)
       rw [present,token,show (initial x ∅).aux.token = EvmBridge.encodeToken x.σ from rfl,
         EvmBridge.decode_encodeToken] at store
       exact Ctor.success allowed bytes small ⟨_,term,ctor result⟩ (align.immutable rfl) store done
-    change Obs u [frame (outputs src.immutables code),Pair] at out
+    change Obs u [frame (outputs src.immutables code)] at out
     cases post with
     | @normal _ _ _ _ _ _ s _ _ align _ sync' compiled run =>
       unfold Internal.resume at compiled

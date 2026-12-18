@@ -60,7 +60,7 @@ open Typed.Lower
 
 def input := Input.words () 1
 
-def backend := Typed.Driver.compiler.{0,0,0,0,0,0} (L := L) (A := W) (silent L) ops input (beBytes 32)
+def backend := Typed.Driver.compiler.{0,0,0,0,0,0} (L := L) (Δ := [W]) (silent L) ops input outputs
   (fun d => compileRelExcept (compileWord ()) (fun _ _ => none) ⟨0,by decide⟩ input d)
 
 def base := (backend.target.prepare source).toOption.get (by decide +kernel)
@@ -107,7 +107,7 @@ namespace File
 abbrev rt := Reg.silent L values
 def input : Reg.Input Reg.numbers [W] := .one Reg.numbers (fun s => (s 0).num)
 
-def backend := Reg.compiler.{0,0,0,0,0,0,0} (rt := rt) (lib := Reg.empty) (ops := ops) (A := W)
+def backend := Reg.compiler.{0,0,0,0,0,0,0} (rt := rt) (lib := Reg.empty) (ops := ops) (Δ := [W])
   Reg.numbers (Reg.compileWord ()) (fun _ => none) input
 
 def base := (backend.target.prepare source).toOption.get (by decide +kernel)
@@ -118,7 +118,7 @@ theorem executes (xs : List (backend.Eligible base.val)) (cost : Driver.Artifact
     (cd : Reg.Regs) (st : Reg.World) :
     let a := (Candidate.choose cost xs).winner.term
     ∃ g, Reg.EndsIn cd a.code (fun _ => False) st g
-      (.returned (.nat (answer (input.read cd).1)) st) := by
+      (.ret 0 (.nat (answer (input.read cd).1)) st) := by
   have h : Command.Verify ops rt.spec true (post (input.read cd).1)
       base.val.source (input.read cd) () := base.property.symm ▸ verify (input.read cd)
   let a := (Candidate.choose cost xs).winner.term
@@ -153,7 +153,7 @@ theorem sameAnswer (cd : CallData) (st : Storage) :
       Machine.EndsIn cd e.code (fun _ => False) ⟨0,[],World.entry st⟩ g
         (.returned (beBytes 32 (answer x)) st [])) ∧
     (∃ g, Reg.EndsIn (Reg.argument (.nat x)) r.code (fun _ => False) st g
-      (.returned (.nat (answer x)) st)) :=
+      (.ret 0 (.nat (answer x)) st)) :=
   ⟨Stack.executes Stack.pool Stack.size cd st,
     File.executes File.pool File.size (Reg.argument (.nat (Stack.input.read cd).1)) st⟩
 

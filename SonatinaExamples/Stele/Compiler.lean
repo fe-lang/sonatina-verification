@@ -418,13 +418,13 @@ def effects : EffectCompiler rt
 abbrev Term := Command L [] [W]
 
 /-- Choose the ABI result layout independently of scalar elaboration. -/
-def compilerFor {A : Sonatina.Sequent.Ty Unit} (ret : ReturnCode A) :
-    Backend.Compiler.{0,0,0,0,0,0,0,0,0,0} (L := L) (A := A) (Γ := []) evmMachine rt ops
-      Input.empty.read ret.encode (Typed.Driver.Metrics (Option Nat)) :=
-  Typed.Driver.compiler (L := L) (A := A) rt ops .empty ret.encode
+def compilerFor {Δ : Sonatina.Sequent.Ctx Unit} (ret : Prelude.All ReturnCode Δ) :
+    Backend.Compiler.{0,0,0,0,0,0,0,0,0,0} (L := L) (Δ := Δ) (Γ := []) evmMachine rt ops
+      Input.empty.read (encodeReturns ret) (Typed.Driver.Metrics (Option Nat)) :=
+  Typed.Driver.compiler (L := L) (Δ := Δ) rt ops .empty (encodeReturns ret)
     (fun d => compileToExcept pureCode effects ⟨1,by decide⟩ .empty d ret)
 
-def compiler := compilerFor (ReturnCode.word (a := ()))
+def compiler := compilerFor (Δ := [W]) (.word,⟨⟩)
 
 abbrev Artifact (d : Term) := {a : Sonatina.Driver.Artifact compiler.target // a.source = d}
 
@@ -458,6 +458,8 @@ theorem execute {d : Term} (a : Artifact d) (cd : CallData) (w : World) (expecte
     change Machine.EndsIn _ _ _ _ _ (.returned _ dst.storage dst.logs dst.transient dst.snapshot) at ends
     rw [← ref.2.1,ends.frame.2 (empty .log),ends.noTransient (fun _ h => h) (fun i => empty (.tstore i)),ends.noSnapshot (fun i => empty (.external i))] at ends
     rw [value]
-    exact ⟨g,le,ends.mono empty⟩
+    cases z with
+    | inl => exact ⟨g,le,ends.mono empty⟩
+    | inr z => exact z.elim
 
 end SonatinaExamples.Stele

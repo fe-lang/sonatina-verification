@@ -163,34 +163,34 @@ private theorem callerIngest :
     Ingest.extended callerLayout Caller.callerContract = Ingest.extended callerInput Caller.callerContract := rfl
 
 private theorem callerCompiled :
-    (Template.Summary.check ⟨327,[]⟩ (compile callerInput Caller.callerContract)).isSome := by decide +kernel
+    (Template.Summary.check ⟨313,[]⟩ (compile callerInput Caller.callerContract)).isSome := by decide +kernel
 
 private theorem callerReady :
     (Creation.buildWith callerInput Caller.callerContract
-      (checked callerInput Caller.callerContract 327 callerCompiled)).toOption.isSome := by decide +kernel
+      (checked callerInput Caller.callerContract 313 callerCompiled)).toOption.isSome := by decide +kernel
 
 def callerImage : Creation.Output :=
   (Creation.buildWith callerInput Caller.callerContract
-    (checked callerInput Caller.callerContract 327 callerCompiled)).toOption.get callerReady
+    (checked callerInput Caller.callerContract 313 callerCompiled)).toOption.get callerReady
 
 theorem caller : Stele.contractRefinement callerConfig callerImage.initcode Caller.callerContract :=
-  certificate callerAgrees rfl callerIngest 327 callerCompiled callerReady
+  certificate callerAgrees rfl callerIngest 313 callerCompiled callerReady
 
 private theorem auctionIngest :
     Ingest.extended auctionLayout simpleAuctionContract = Ingest.extended auctionInput simpleAuctionContract := rfl
 
 private theorem auctionCompiled :
-    (Template.Summary.check ⟨1597,[]⟩ (compile auctionInput simpleAuctionContract)).isSome := by decide +kernel
+    (Template.Summary.check ⟨1515,[]⟩ (compile auctionInput simpleAuctionContract)).isSome := by decide +kernel
 
 private theorem auctionReady :
     (Creation.buildWith auctionInput simpleAuctionContract
-      (checked auctionInput simpleAuctionContract 1597 auctionCompiled)).toOption.isSome := by decide +kernel
+      (checked auctionInput simpleAuctionContract 1515 auctionCompiled)).toOption.isSome := by decide +kernel
 
 def auctionImage : Creation.Output :=
   (Creation.buildWith auctionInput simpleAuctionContract
-    (checked auctionInput simpleAuctionContract 1597 auctionCompiled)).toOption.get auctionReady
+    (checked auctionInput simpleAuctionContract 1515 auctionCompiled)).toOption.get auctionReady
 
 theorem simpleAuction : Stele.contractRefinement simpleAuctionConfig auctionImage.initcode simpleAuctionContract :=
-  certificate auctionAgrees rfl auctionIngest 1597 auctionCompiled auctionReady
+  certificate auctionAgrees rfl auctionIngest 1515 auctionCompiled auctionReady
 
 end SteleBridge.Auto

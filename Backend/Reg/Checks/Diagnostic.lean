@@ -18,7 +18,7 @@ private def direct : Command L [W] [W] := .cut .var (.left .nil) .covar
 private def nested : Command L [W] [W] := .cut .var (.left .nil) (.muTilde direct)
 private def equivalent : Candidate tests direct := ⟨nested, fun _ _ _ => Iff.rfl⟩
 private def input : Input numbers [W] := .one numbers (fun s => (s 0).num)
-private abbrev limited := compiler.{0,0,0,0,0,0,0} (rt := rt) (lib := empty) (ops := ops) (A := W)
+private abbrev limited := compiler.{0,0,0,0,0,0,0} (rt := rt) (lib := empty) (ops := ops) (Δ := [W])
   numbers (compileWord ()) (fun _ => none) input (maxRegs := some 2)
 private def ready := (limited.target.prepare direct).toOption.get (by decide +kernel)
 

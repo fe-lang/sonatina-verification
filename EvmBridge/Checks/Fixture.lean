@@ -57,7 +57,7 @@ private def input (flag : Bool) : Input [W] where
 
 private def lower (flag : Bool) :=
   compilePlaced.{0,0,0,0,0,0} (rt := rt) (ops := ops) compiler effects safe
-    0 ⟨0, by decide⟩ (input flag) guard .word
+    0 ⟨0, by decide⟩ (input flag) guard ⟨.word, ⟨⟩⟩
 
 /-- The only difference between the programs is the input byte at offset one. -/
 def code (flag : Bool) : List Opcode :=

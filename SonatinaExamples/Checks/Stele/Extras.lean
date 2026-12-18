@@ -64,8 +64,8 @@ private def run (code : List Opcode) (bytes : Bytes) : Option (Option Bytes) := 
 
 set_option backward.match.sparseCases false in
 private def code (x : Expr) : Option (List Opcode) := do
-  let ⟨_, .keep .nil, d⟩ ← (elaborateExtended (sample x)).toOption | none
-  ((compilerFor mixedReturn).target.emit d).toOption
+  let ⟨_, .keep (.keep .nil), d⟩ ← (elaborateExtended (sample x)).toOption | none
+  ((compilerFor (Δ := _root_.Frontend.Stele.ABIExits) abiReturns).target.emit d).toOption
 
 def sweep : Bool :=
   match code (.intLit 5) with

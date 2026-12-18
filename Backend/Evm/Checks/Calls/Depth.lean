@@ -55,9 +55,10 @@ def caller : Command L [W,W] [W] :=
 
 private def lowerCaller :
     Checked (StateProgram.{0,0,0,0,0,0} rt ops (Input.words () 2) caller) := do
+  let rc : All ReturnCode [Ty.base ()] := (.word,⟨⟩)
   let final ← (consumer [.perform,.muTilde,.perform] compiler
-    (rt := rt) (fun _ _ => none) byte (.last (.word (a := ()))) .covar false
-    (fun x => .done (tail x))).run
+    (rt := rt) (fun _ _ => none) byte (.terminal (Δ := [Ty.base ()]) rc) .covar false
+    (fun x => .done (.ok (tail (rt := rt) rc x)))).run
   let second ← perform compiler byte () (.zero shared) sum (.left (.left .nil)) final.val
     (.left .nil) [.muTilde,.perform]
   let first ← perform compiler byte () compatible .var (.left (.right .nil)) (bind second.val)

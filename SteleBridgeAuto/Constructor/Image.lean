@@ -342,25 +342,24 @@ theorem simulation (img : Image d runtime.size sites)
     rw [fresh.present,fresh.balance,← idle.present cd,← idle.balance cd]
     exact ⟨ref.1,ref.2.1.trans st.symm,ref.2.2.1,ref.2.2.2.1,
       fun h => ⟨(ref.2.2.2.2 h).1,(ref.2.2.2.2 h).2.1.trans tr.symm,(ref.2.2.2.2 h).2.2⟩⟩
-  let a : Targets := fun _ => (0,0)
-  obtain ⟨b,_,p,hits,adj,_,jump⟩ := img.object.links (a := a) placed True.intro
-    (fun bad => False.elim (bad rfl))
+  obtain ⟨a,body,targets,endAt⟩ := Block.closed placed
+  obtain ⟨b,_,p,hits,adj,_,jump⟩ := img.object.links (a := a) body targets endAt
   refine ⟨?_, ?_, ?_⟩
   · intro timeout k
-    exact Spends.before start (sim.progress (timeout _) agree p hits adj)
+    exact Spends.before start (sim.progress (timeout _) agree True.intro True.intro (a := pushTarget b a) p hits adj)
   · intro path
-    obtain ⟨_,_,run⟩ := sim.run (data := []) path agree rfl
-    obtain ⟨_,_,done⟩ := run (pushTarget b a) p hits adj
+    obtain ⟨_,_,_,_,_,done⟩ := sim.run (data := []) path agree rfl
+      True.intro True.intro (a := pushTarget b a) p hits adj
     exact ⟨_,start.ends done⟩
   · intro x t path words loc data
-    obtain ⟨mid,ch,done⟩ := sim.run (data := []) path agree True.intro
-    obtain ⟨_,_,go⟩ := done (pushTarget b a) p hits adj
+    obtain ⟨mid,ch,_,_,_,go⟩ := sim.run (data := []) path agree True.intro
+      True.intro True.intro (a := pushTarget b a) p hits adj
     change Machine.ReachesIn _ _ _ _ _ ⟨b.2, enc (Internal.frame outs) x ++ [], mid⟩ at go
     rw [data,List.append_nil] at go
     obtain ⟨_,handler,_,_,enter,_⟩ := jump
     obtain ⟨_,toHandler⟩ := enter (s := words.map (fun q => q.2.toNat))
-      (by rw [loc]; simp) cd mid (permits s)
-    change Placed (publish img.head runtime.size sites) _ _ _ ⟨⟩ at handler
+      (by rw [height,← img.object.size,loc]; simp) cd mid (permits s)
+    have handler := placedPublisher (a := a) handler
     have bounds : ∀ p ∈ words, p.1 + 32 ≤ runtime.size := by
       intro q member
       have safe := img.bounded

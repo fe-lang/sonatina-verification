@@ -82,7 +82,7 @@ theorem erc20Agrees : erc20Layout.Agrees erc20Config erc20Contract := by
   rfl
 
 def erc20Runtime : Template.Ready :=
-  ⟨⟨1843,[]⟩,compile inputs erc20Contract,by decide +kernel⟩
+  ⟨⟨1789,[]⟩,compile inputs erc20Contract,by decide +kernel⟩
 
 def erc20Code : List Sonatina.Opcode := erc20Runtime.code
 

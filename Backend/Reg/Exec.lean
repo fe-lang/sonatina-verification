@@ -103,14 +103,7 @@ private def execute : (fuel : Nat) → ∀ b s w, Answer (Run lib P b s w)
 /-- Every successful interpretation carries its own confined execution proof. -/
 def exec (cd : Regs) (code : Code) (P : Access → Prop) [DecidablePred P]
     (w : World) (fuel : Nat) :
-    Option ((g : Nat) × {o : Outcome // EndsIn cd code P w g o}) := by
-  refine (execute code.lib P fuel code.main (code.init cd) w).bind ?_
-  rintro ⟨g,y,h⟩
-  cases y with
-  | abort e => exact some ⟨g,.aborted e,h⟩
-  | ret i x t =>
-    cases i with
-    | succ => exact none
-    | zero => exact some ⟨g,.returned x t,h⟩
+    Option ((g : Nat) × {o : Result // EndsIn cd code P w g o}) :=
+  execute code.lib P fuel code.main (code.init cd) w
 
 end Sonatina.Reg

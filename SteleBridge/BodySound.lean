@@ -6,7 +6,7 @@ set_option autoImplicit false
 namespace SteleBridge.Elab
 open EvmBridge Sonatina Sonatina.Sequent Frontend.Stele Frontend.Stele.Internal
 
-abbrev Result (p : Bool) := Relational.Out State (Stop p) (ExitVal V [Pair])
+abbrev Result (p : Bool) := Relational.Out State (Stop p) (ExitVal V ABIExits)
 
 def Match (x : Tx) (cfg : Stele.Config) (c : Stele.ContractDecl) (imms : Stele.Store) :
     (p : Bool) → Result p → Prop
@@ -28,7 +28,7 @@ def BodySound (cfg : Stele.Config) (c : Stele.ContractDecl) (src : ContractDecl)
   ∀ (x : Tx) (p : Bool) (args : Stele.Store),
     (p = x.I.perm) → Invoke x cfg c imms args t →
     ∀ {Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ}, Decoded s ρ args imms →
-    ∀ {d}, body src ft.toFunctionDecl (.envelope ft.returnType .here) s = .ok (d : C Γ [Pair]) →
+    ∀ {d}, body src ft.toFunctionDecl (.envelope ft.returnType) s = .ok (d : C Γ ABIExits) →
     ∀ k out, Builder.cmd (machineFor p) d ρ (initial x imms) k = some out →
     Match x cfg c imms p out
 

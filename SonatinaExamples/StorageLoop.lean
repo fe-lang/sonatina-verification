@@ -58,8 +58,8 @@ private abbrev Verified (tot : Bool) (Q : Result → Type) (d : Term Γ) :=
   Command.VerifyIn ops spec tot d.thin Q d.term
 
 def target (input : Lower.Input Γ) : Typed.Driver.Target (Term Γ) (Option Nat) where
-  Lowered d := Lower.StateProgramIn.{_,_,_,_,_,0} runtime ops input d.thin d.term
-  lower d := Lower.compileToExceptIn.{_,_,_,_,_,0} compilePure compileEffect ⟨0,by decide⟩ input d.thin d.term .word
+  Lowered d := Lower.StateProgram.{_,_,_,_,_,0} runtime ops input d.term Lower.outputs d.thin
+  lower d := Lower.compileToExceptIn.{_,_,_,_,_,0} compilePure compileEffect ⟨0,by decide⟩ input d.thin d.term (.word,⟨⟩)
   fragment p := p.fragment
   gas p := p.gas
 
@@ -363,7 +363,7 @@ def deadCode := compile rollbackPool (fun a => a.bytes)
 /-- This raw assembly is deliberately outside the candidate carrier.
 A clean stop cannot certify a preceding access to the retained slot. -/
 def unsafeCode : List Opcode :=
-  ((Lower.compileToExceptIn.{_,_,_,_,_,0} compilePure compileEffect ⟨0,by decide⟩ .empty abortIn (writeAbort .one) .word).bind
+  ((Lower.compileToExcept.{_,_,_,_,_,0} compilePure compileEffect ⟨0,by decide⟩ .empty (writeAbort .one) ⟨⟩).bind
     fun p => assembleExcept p.fragment).toOption.get (by decide +kernel)
 
 end Sonatina.Examples.StorageLoop

@@ -20,14 +20,10 @@ abbrev Seq (u : Site) (xs : List Stele.Stmt) : Runs := fun fr e => Stele.ExecBlo
 abbrev RTy := Frontend.Stele.Ty
 noncomputable abbrev Obs (u : Site) (Δ : Internal.Ctx) := Relational.Out State (Stop u.p) (ExitVal V Δ)
 
-inductive Return : Option RTy → List Stele.Value → Nat × Nat → Prop
-  | void : Return none [] (0,0)
-  | scalar {ty n x} : Represents ty n x → Return (some ty) [x] (32,n)
-
 /-- A bare return at deployment carries the current immutable frame.
-Runtime returns carry the encoded ABI pair. -/
+The runtime selects an empty or one-word result by exit. -/
 def Delivered : (kind : ResultKind) → Data → List Stele.Value → Val V kind.shape → Prop
-  | .abi ty => fun _ vs p => Return ty vs p
+  | .void => fun _ vs _ => vs = []
   | .publish outs => fun l vs p => vs = [] ∧ Packed outs l p
   | .word ty => fun _ vs n => ∃ x, vs = [x] ∧ Represents ty n x
 

@@ -71,6 +71,19 @@ theorem AtForbidden.mono (run : AtForbidden cd code allowed m)
   obtain ⟨a,x,y,path,hit⟩ := run
   exact ⟨a,x,y,path.mono incl,hit⟩
 
+/-- A placed SSTORE is a forbidden next step for a static observer, even
+when the stored word is unchanged. -/
+theorem AtForbidden.store {l : List Nat} {x pc stop : Nat} {w : World}
+    (p : Placed (.sstore (h := l.length)) code pc stop ⟨⟩) :
+    AtForbidden cd code allowed ⟨pc,k :: x :: l,w⟩ := by
+  obtain ⟨atPc,_,limit⟩ := p.op .sstore
+  refine ⟨0,_,⟨pc+1,l,{w with storage := if w.present cd then Machine.store w.storage k x else w.storage}⟩,.refl _,?_,.inl ⟨wrap256 k,?_⟩⟩
+  · change Machine.step cd code ⟨pc,k :: x :: l,w⟩ = _
+    simp only [Machine.step,List.length_cons,if_pos limit,atPc]
+    exact if_pos (Nat.le_trans (Nat.le_add_right _ 2) limit)
+  · change Machine.access code ⟨pc,k :: x :: l,w⟩ = _
+    simp only [Machine.access, atPc]; rfl
+
 theorem timeout_mono {X : Type} {f : Fuel.Run R E X} {s : R}
     (le : i ≤ j) (timeout : f s (k + j) = none) : f s (k + i) = none := by
   cases e : f s (k + i) with

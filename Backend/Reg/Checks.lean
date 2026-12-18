@@ -23,7 +23,7 @@ def incremented {sent frame whole : Mem} {old : Nat} (n : Nat) (own : Heap.Point
 
 theorem aborts {sent frame whole : Mem} {old : Nat} (n : Nat) (own : Heap.PointsTo 0 old sent)
     (σ : PRSA.Sep sent frame whole) (w : World) (ref : Refines whole w) :
-    ∃ g, EndsIn (args n false) program.code (Allows sent) w g (.aborted 1) :=
+    ∃ g, EndsIn (args n false) program.code (Allows sent) w g (.abort 1) :=
   rolledBack program n own σ w ref
 
 theorem dead : counter = countdown := rfl
@@ -32,8 +32,25 @@ theorem dead : counter = countdown := rfl
 theorem abortOnly :
     let d : Command Lang [] [] := .perform (.inr .revert) .unit .nil .absurd
     let src : Input tags [] := .load tags fun _ => ⟨⟩
-    (compileIn.{0,0,0,0,0,0,0} (rt := provider) (ops := Cells.ops) (lib := empty)
-      tags compilePure compileEffects src (A := N) (.skip .nil) d).isOk = true := by decide +kernel
+    (compile.{0,0,0,0,0,0,0} (rt := provider) (ops := Cells.ops) (lib := empty)
+      tags compilePure compileEffects src d).isOk = true := by decide +kernel
+
+/-- Distinct top-level exits remain distinguishable even for identical payload types. -/
+private def branch : Command Lang [.sum .one .one] [.one,.one] :=
+  .cut .var (.left .nil) (.caseSum .covar .nil (.left (.right .nil)) .covar)
+
+private def branchAt (right : Bool) : Option (Nat × RegVal) := do
+  let src : Input tags [.sum .one .one] :=
+    .load tags fun _ => (if right then .inr ⟨⟩ else .inl ⟨⟩,⟨⟩)
+  let p ← (compile.{0,0,0,0,0,0,0} (rt := provider) (ops := Cells.ops) (lib := empty)
+    tags compilePure compileEffects src branch).toOption
+  let hit ← exec (argument .unit) p.code (fun _ => False) (fun _ => 0) 8
+  match hit.2.val with
+  | .ret i x _ => some (i,x)
+  | .abort _ => none
+
+theorem exits : branchAt false = some (0,.unit) ∧ branchAt true = some (1,.unit) :=
+  by decide +kernel
 
 private def caller : Mem := PMap.single 1 77
 
@@ -68,8 +85,8 @@ private def key : Access → Nat
 def sample (n : Nat) (b : Bool) : Option (List Nat) :=
   (exec (args n b) program.code (fun a => key a = 0) (world wordMod) 64).map fun r =>
     match r.2.val with
-    | .returned x t => [r.1,x.num,t 0,t 1]
-    | .aborted code => [r.1,code]
+    | .ret _ x t => [r.1,x.num,t 0,t 1]
+    | .abort code => [r.1,code]
 
 /-- The same proof-relevant result computes on a nonempty caller frame. -/
 theorem receipt : (witness 44 5).val = 49 := by decide +kernel
@@ -108,7 +125,7 @@ theorem twoWrites (x : Nat) {sent held whole : Mem}
     (σ : PRSA.Sep sent held whole) (w : World) (ref : Refines whole w)
     (first : sent x ≠ none) (second : sent (x+1) ≠ none) :
     ∃ g t u, EndsIn (argument (.nat x)) program.code (Allows sent) w g
-      (.returned (.pair (.nat (x+2)) (.nat x)) t) ∧
+      (.ret 0 (.pair (.nat (x+2)) (.nat x)) t) ∧
       t x = x+1 ∧ t (x+1) = x+2 ∧
       Refines u t ∧ Nonempty (PRSA.Sep (update x sent) held u) ∧
       ∀ i, sent i = none → t i = w i :=
@@ -121,7 +138,7 @@ set_option backward.match.sparseCases false in
 def sample (hi : Nat) : Option (List Nat) :=
   (exec (argument (.nat 7)) program.code (fun a => 7 ≤ key a ∧ key a ≤ hi) (fun _ => 77) 24).bind
     fun r => match r.2.val with
-      | .returned (.pair (.nat y) (.nat x)) w => some [r.1,y,x,w 7,w 8,w 9]
+      | .ret 0 (.pair (.nat y) (.nat x)) w => some [r.1,y,x,w 7,w 8,w 9]
       | _ => none
 
 /-- The second write needs its own permission. The saved caller argument

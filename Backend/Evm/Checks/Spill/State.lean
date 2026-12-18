@@ -154,9 +154,9 @@ def verifyStore {s : Mem} {old : Nat} (own : Heap.PointsTo 0 old s) (ρ : Env V 
 
 def target {n : Nat} (d : Term n) : Typed.Driver.Target Nat (Nat × Option Nat) where
   Lowered _ := (slots : Nat) ×
-    StateProgram.{0,0,0,0,0,0} (rt.protect (addr slots)) ops (inputs n) d
+    StateProgram.{0,0,0,0,0,0} (rt.protect (addr slots)) ops (inputs n) d outputs (.id _)
   lower limit := compilePlacedExcept (rt := rt) (ops := ops) words effects WordStorage.spillSafe
-    limit ⟨1, by decide⟩ (inputs n) d .word
+    limit ⟨1, by decide⟩ (inputs n) d (.word,⟨⟩)
   fragment p := p.2.fragment
   gas p := (p.1, p.2.gas)
   memoryEnd cost := some (addr cost.1)
@@ -274,11 +274,11 @@ def storeMetrics := measure store (List.range' 1 18)
 
 /-- Two traversals of 1,…,18 add 171 on each trip, with slot 1 untouched. -/
 theorem twoRounds :
-    loopMetrics = some ⟨282,20,21,none,826,342,5,wordMod + 77⟩ := by decide +kernel
+    loopMetrics = some ⟨227,20,10,none,711,342,5,wordMod + 77⟩ := by decide +kernel
 
 /-- The store and return agree. Even the high bits of the retained
 cell survive, and the cost of memory expansion lies below the static bound. -/
 theorem stored :
-    storeMetrics = some ⟨316,19,18,some 24522,22716,171,171,wordMod + 77⟩ := by decide +kernel
+    storeMetrics = some ⟨220,19,6,some 22872,22596,171,171,wordMod + 77⟩ := by decide +kernel
 
 end Sonatina.Checks.Spill.State

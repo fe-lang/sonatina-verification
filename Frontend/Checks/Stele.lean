@@ -67,8 +67,19 @@ private def run (c : ContractDecl) (arg : Nat) : Option (Option (Option Nat)) :=
 same clean abort, even at zero fuel. -/
 theorem emptyDispatcher :
     let d := (elaborateABI { truth with transitions := [] }).toOption.get (by decide +kernel)
-    d.thin = .skip .nil ∧ d.eval (ElgotModel.fuel machine ops) ⟨⟩ (state 0) 0 = some (.inl ()) :=
+    d.thin = .skip (.skip .nil) ∧ d.eval (ElgotModel.fuel machine ops) ⟨⟩ (state 0) 0 = some (.inl ()) :=
   ⟨rfl,rfl⟩
+
+/-- Returning a zero word and returning no bytes choose different exits.
+A constructor publishes exactly one frame, even with no immutables. -/
+theorem staticExits :
+    let scalar := (elaborateABI (test (.intLit 0))).toOption.get (by decide +kernel)
+    let void := (elaborateABI {name := "Simple", transitions := [
+      { name := "done", selector := 1, params := [], returnType := none, body := [] }]}).toOption.get
+        (by decide +kernel)
+    let init := (Constructor.elaborate ⟨[],[],[],[]⟩ []).toOption.get (by decide +kernel)
+    scalar.thin = .skip (.keep .nil) ∧ void.thin = .keep (.skip .nil) ∧
+      init.thinΔ = .keep .nil := ⟨rfl,rfl,rfl⟩
 
 private def locals : ContractDecl := fixture .bool [
   .letDecl "z" none (.intLit 2),

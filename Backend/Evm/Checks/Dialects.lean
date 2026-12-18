@@ -131,9 +131,9 @@ private def rt : Runtime L Unit Unit where
   trans h k := h.trans k
 
 private def code : Option (List Opcode) := do
-  let p ← (compileToExceptIn.{0,0,0,0,0,0} (ops := ops) (fun op => nomatch op)
-    (compileAbort rt (fun _ _ h => h)) ⟨0,by decide⟩ .empty (.skip .nil)
-      (.perform .revert .unit .nil .absurd) .unit).toOption
+  let p ← (compileToExcept.{0,0,0,0,0,0} (ops := ops) (fun op => nomatch op)
+    (compileAbort rt (fun _ _ h => h)) ⟨0,by decide⟩ .empty
+      (.perform .revert .unit .nil .absurd) ⟨⟩).toOption
   assemble p.fragment
 
 theorem rollback :
@@ -169,7 +169,7 @@ theorem noGas (cd : CallData) (P : Access → Prop) (w : World) {g t}
 private def spin : Command L [] [] := .cut .unit .nil (.loop .covar)
 
 private theorem timeout (i : Nat) :
-    spin.evalIn (ElgotModel.fuel (silent L).machine ops) (.skip (.nil) : Binding.Thin [] [.one]) ⟨⟩ () i = none := by
+    spin.eval (ElgotModel.fuel (silent L).machine ops) ⟨⟩ () i = none := by
   induction i with
   | zero => rfl
   | succ i ih => exact ih
@@ -178,9 +178,9 @@ private theorem timeout (i : Nat) :
 theorem prefixes (cd : CallData) (w : World) (k : Nat) :
     ∃ g t, k ≤ g ∧ Machine.ReachesIn cd [.jumpdest, .push ⟨0,by decide⟩ 0, .jump]
       (fun _ => False) ⟨0,[],w⟩ g t :=
-  ((compileToExceptIn.{0,0,0,0,0,0} (rt := silent L)
-    (compileWord ()) (fun _ _ => none) ⟨0,by decide⟩ .empty (.skip .nil) spin .unit).toOption.get (by decide +kernel)).diverges (by decide +kernel) cd
-    (Command.VerifyIn.trivial ops (.skip .nil) spin ⟨⟩ ()) (w := w) True.intro timeout k
+  ((compileToExcept.{0,0,0,0,0,0} (rt := silent L)
+    (compileWord ()) (fun _ _ => none) ⟨0,by decide⟩ .empty spin ⟨⟩).toOption.get (by decide +kernel)).diverges (by decide +kernel) cd
+    (Command.Verify.trivial ops spin ⟨⟩ ()) (w := w) True.intro timeout k
 
 end Progress
 end Sonatina.Checks.Dialects

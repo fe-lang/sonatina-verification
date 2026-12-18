@@ -130,7 +130,7 @@ theorem runGuarded (cd : CallData) (present : cd.present = true) (st : Nat → N
       p.1.soundFree asm cd (w := World.entry st) proof c.term.term.property path ⟨ref,present⟩
     have bound : p.1.gas = some guardArtifact.gas := p.2.property.trans (congrArg some gas)
     rw [bound] at le
-    rw [ends.frame.2 (fun bad => bad),ends.noTransient (fun _ h => h) (fun _ h => h), ends.noSnapshot (fun _ h => h)] at ends
+    rw [Lower.outputs_single, ends.frame.2 (fun bad => bad),ends.noTransient (fun _ h => h) (fun _ h => h), ends.noSnapshot (fun _ h => h)] at ends
     refine ⟨g,dst.storage,r.1.get,le,ends.mono ?_,?_⟩
     · intro access own
       cases access with
@@ -187,7 +187,7 @@ theorem execute (c : Candidate tests baseline) (x : Input) (a : Admission x)
   obtain ⟨path⟩ := (bridge x.sent (.inr r)).mpr (success c x a).property
   obtain ⟨g, dst, after, le, ends, part, full, kept, logs, big, _⟩ :=
     p.framed framing asm x.cd x.split (World.entry st) ⟨ref,x.present⟩ (certificate c x a) path
-  rw [logs (fun bad => bad),ends.noTransient (fun _ h => h) (fun _ h => h), ends.noSnapshot (fun _ h => h)] at ends
+  rw [Lower.outputs_single, logs (fun bad => bad),ends.noTransient (fun _ h => h) (fun _ h => h), ends.noSnapshot (fun _ h => h)] at ends
   refine ⟨g, dst.storage, after, le, ends.mono (WordStorage.permitsFrame x.split),
     part.1, full.1, fun q free => kept (fun _ h => h) q (fun own => own free), (bridge _ _).mp big, ?_⟩
   obtain ⟨lifted⟩ := big

@@ -5,7 +5,7 @@ import SonatinaExamples.Stele.Link
 
 The argument loader and the deployment exit depend on the enclosing
 image, unlike a calldata-only input and a scalar return. The sequent
-compiler sees the constructor as an ordinary open block. Its first exit
+compiler sees the constructor as an ordinary open block. Its sole exit
 is linked to code which copies the template, patches the returned words,
 and publishes the result. Only the loader and publisher need relocation.
 -/
@@ -40,38 +40,50 @@ def publish (head len : Nat) (sites : List Nat) : Fragment sites.length none ⟨
   .before (copy _ 64 head len) (.before (stores sites)
     (.before (.push short len) (.before (.push byte 64) .ret)))
 
-def exitBlock (head len : Nat) (sites : List Nat) : Lower.Block sites.length :=
-  ⟨[], none, publish head len sites, none⟩
+/-- Every patch consumes one word from the exit frame. -/
+theorem frameWidth : ∀ (xs : List Param), width (Internal.frame xs) = xs.length
+  | [] => rfl
+  | [_] => rfl
+  | _ :: y :: ys => by
+    change 1 + width (Internal.frame (y::ys)) = (y::ys).length + 1
+    rw [frameWidth (y::ys),Nat.add_comm]
+
+def exitBlock {n : Nat} (head len : Nat) (sites : List Nat) (size : sites.length = n) :
+    Lower.Block n [] false :=
+  .halt (size ▸ publish head len sites) none
+
+theorem placedPublisher {head len n : Nat} {sites : List Nat} {size : sites.length = n}
+    {code pc stop} {a : Labels []}
+    (p : Placed (exitBlock head len sites size).body code pc stop
+      (project (exitBlock head len sites size).live a)) :
+    Placed (publish head len sites) code pc stop ⟨⟩ := by
+  cases size
+  exact p
 
 variable {decl : Decl} {outs : List Param}
 
 abbrev Body (d : Constructor.Term decl outs) :=
-  LoweredIn.{0,0,0,0,0,0} rt ops (.push [] (.last mixedReturn)) d.thinΔ d.term
+  LoweredIn.{0,0,0,0,0,0} rt ops (.push [] .empty) d.thinΔ d.term (fun _ => False) true
 
 def body (d : Constructor.Term decl outs) : Checked (Body d) :=
-  (commandIn [] pureCode effects short (.push [] (.last mixedReturn)) d.thinΔ d.term true
+  (commandIn [] pureCode effects short (.push [] .empty) d.thinΔ d.term true
     fun x => .done (.ok x)).run
 
 structure Object (d : Constructor.Term decl outs) (b : Body d) (head len : Nat)
     (sites : List Nat) where
-  code : Fragment (ctxWidth d.supp) none ⟨[],[]⟩
-  gas : Option Nat
-  links : Links b.block (exitBlock head len sites) ⟨[],none,code,gas⟩
+  size : sites.length = 0 + width (Internal.frame outs)
+  block : Lower.Block (ctxWidth d.supp) [] false
+  links : Links b.block (exitBlock head len sites size) block
 
-def attach {d : Constructor.Term decl outs} (b : Body d) (head len : Nat) (sites : List Nat) :
-    Option (Object d b head len sites) := by
-  refine (connect b.block (exitBlock head len sites)).bind ?_
-  rintro ⟨⟨live,fall,k,gas⟩,link⟩
-  cases live with
-  | cons => exact none
-  | nil =>
-    cases fall with
-    | some => exact none
-    | none => exact some ⟨k,gas,link⟩
+def attach {d : Constructor.Term decl outs} (b : Body d) (head len : Nat) (sites : List Nat)
+    (fits : sites.length = outs.length) : Object d b head len sites :=
+  let size := fits.trans ((Nat.zero_add _).trans (frameWidth outs)).symm
+  let linked := connect b.block (exitBlock head len sites size)
+  ⟨size,linked.val,linked.property⟩
 
 def Object.link {d : Constructor.Term decl outs} {b : Body d} {head len : Nat} {sites : List Nat}
     (o : Object d b head len sites) : Fragment 0 none ⟨[],[]⟩ :=
-  .before (loader (head + len) decl.inputs d.thin) o.code
+  .before (loader (head + len) decl.inputs d.thin) (o.block.close rfl)
 
 structure Image (d : Constructor.Term decl outs) (len : Nat) (sites : List Nat) where
   lowered : Body d
@@ -87,15 +99,15 @@ structure Image (d : Constructor.Term decl outs) (len : Nat) (sites : List Nat) 
 /-- One sequent lowering. PUSH2 fixes the layout before the absolute
 source offsets are known. The resolved image is assembled once and the
 size check discharges the relocation equation. -/
-def assembleImage (d : Constructor.Term decl outs) (len : Nat) (sites : List Nat) :
-    Checked (Image d len sites) := do
+def assembleImage (d : Constructor.Term decl outs) (len : Nat) (sites : List Nat)
+    (widthOK : sites.length = outs.length) : Checked (Image d len sites) := do
   let b ← body d
-  let draft ← checked [] .exitHeightMismatch (attach b 0 len sites)
+  let draft := attach b 0 len sites widthOK
   let head := draft.link.byteSize
   if fit : head + len + 32 * decl.params.length ≤ 49152 then
     if limit : len ≤ 24576 then
       if safe : sites.all (fun p => decide (p+32 ≤ len)) then
-        let obj ← checked [] .exitHeightMismatch (attach b head len sites)
+        let obj := attach b head len sites widthOK
         if size : obj.link.byteSize = head then
           match asm : assembleExcept obj.link with
           | .error err => throw err

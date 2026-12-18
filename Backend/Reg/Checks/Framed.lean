@@ -1,5 +1,5 @@
 import Backend.Reg.Checks.Counter
-import Backend.Reg.Layout
+import Backend.Reg.Simulation
 import Backend.Reg.Dialects
 import Sonatina.Backend.Program
 
@@ -15,7 +15,7 @@ def args (n : Nat) (commit : Bool) : Regs :=
   setReg (argument (.nat n)) 1 (.bool commit)
 
 abbrev Compiled := Backend.Program.{0,0,0,0,0,0,0} regMachine provider ops
-  input.read (tags.val N) counter
+  input.read (encodeExit tags [N]) counter
 
 variable {sent frame whole : Mem} {old : Nat}
 
@@ -35,7 +35,7 @@ and the final contents of cell zero. Every untouched cell is unchanged. -/
 def delivered (p : Compiled) (n : Nat) (own : Heap.PointsTo 0 old sent)
     (σ : PRSA.Sep sent frame whole) (w : World) (ref : Refines whole w) :
     {last : Nat // last = old + n ∧ ∃ g t,
-      EndsIn (args n true) p.code (Allows sent) w g (.returned (.nat last) t) ∧
+      EndsIn (args n true) p.code (Allows sent) w g (.ret 0 (.nat last) t) ∧
       t 0 = last ∧ ∀ i, sent i = none → t i = w i} := by
   obtain ⟨out,_,receipt,h⟩ := checked p n true own σ w ref
   rcases out with (e | e) | ⟨z,s⟩
@@ -44,12 +44,16 @@ def delivered (p : Compiled) (n : Nat) (own : Heap.PointsTo 0 old sent)
   obtain ⟨last,⟨_,sum,eq⟩,cell⟩ := receipt
   refine ⟨last,sum,?_⟩
   obtain ⟨g,t,_,_,run,fresh,_,keep,_,_⟩ := h
-  rw [eq] at run
-  exact ⟨g,t,run,fresh 0 _ cell.cell,fun i free => keep i (fun own' => own' free)⟩
+  cases z with
+  | inr z => exact PEmpty.elim z
+  | inl z =>
+    change z = last at eq
+    subst z
+    exact ⟨g,t,run,fresh 0 _ cell.cell,fun i free => keep i (fun own' => own' free)⟩
 
 theorem rolledBack (p : Compiled) (n : Nat) (own : Heap.PointsTo 0 old sent)
     (σ : PRSA.Sep sent frame whole) (w : World) (ref : Refines whole w) :
-    ∃ g, EndsIn (args n false) p.code (Allows sent) w g (.aborted 1) := by
+    ∃ g, EndsIn (args n false) p.code (Allows sent) w g (.abort 1) := by
   obtain ⟨out,_,receipt,h⟩ := checked p n false own σ w ref
   rcases out with (e | e) | ⟨z,s⟩
   · exact Empty.elim receipt

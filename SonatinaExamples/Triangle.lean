@@ -273,7 +273,7 @@ theorem runSelected (pool : List Eligible) (cost : Artifact → Nat) (cd : CallD
   | inr xs =>
     obtain ⟨g, dst, _, ends, _, change⟩ := p.sound asm cd (w := World.entry st) proof run trivial
     have eq : dst = World.entry st := change
-    rw [eq] at ends
+    rw [Lower.outputs_single, eq] at ends
     rw [if_pos checked.1, ← checked.2]
     exact ⟨g, ends⟩
 

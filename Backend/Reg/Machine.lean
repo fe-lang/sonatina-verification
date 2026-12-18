@@ -31,10 +31,7 @@ inductive Access where
   | load (k : Nat)
   | store (k : Nat)
 
-inductive Outcome where
-  | returned (x : RegVal) (w : World)
-  | aborted (n : Nat)
-
+/-- A normal top-level outcome retains the public exit index alongside its payload. -/
 inductive Result where
   | ret (label : Nat) (x : RegVal) (w : World)
   | abort (n : Nat)
@@ -192,15 +189,11 @@ private theorem runSafe (h : Run lib P b s w g y) : Safe P w y := by
     exact if_neg (fun eq : k = key => no (eq.symm ▸ h))
   | abort => trivial
 
-def Outcome.result : Outcome → Result
-  | .returned x t => .ret 0 x t
-  | .aborted n => .abort n
-
 def EndsIn (cd : Regs) (code : Code) (P : Access → Prop) (w : World)
-    (g : Nat) (out : Outcome) : Prop :=
-  Run code.lib P code.main (code.init cd) w g out.result
+    (g : Nat) (out : Result) : Prop :=
+  Run code.lib P code.main (code.init cd) w g out
 
-theorem EndsIn.frame {cd code x t} (h : EndsIn cd code P w g (.returned x t)) :
+theorem EndsIn.frame {cd code i x t} (h : EndsIn cd code P w g (.ret i x t)) :
     Preserved P w t := runSafe h
 
 abbrev regMachine : Backend.TargetMachine where
@@ -208,11 +201,11 @@ abbrev regMachine : Backend.TargetMachine where
   Env := Regs
   World := World
   Access := Access
-  Ret := RegVal
+  Ret := Nat × RegVal
   Abort := Nat
-  Outcome := Outcome
-  returned := Outcome.returned
-  aborted := Outcome.aborted
+  Outcome := Result
+  returned x := Result.ret x.1 x.2
+  aborted := Result.abort
   EndsIn := EndsIn
   endsIn_mono inc h := runMono inc h
   Preserved := Preserved

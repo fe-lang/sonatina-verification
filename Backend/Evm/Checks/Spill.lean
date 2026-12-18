@@ -1,4 +1,5 @@
 import Sonatina.Frontend
+import Backend.Evm.Checks.Spill.Monitor
 import Backend.Evm.Checks.Spill.Inputs
 import Backend.Evm.Dialects.WordArith
 import Backend.Evm.Dialects.CallEnv
@@ -55,7 +56,7 @@ def tensor : Term 20 :=
 The entire transfer is PUSH2 plus JUMP, independent of the capture. -/
 theorem wideBypass :
     let ex : Exits 0 [W, tuple 18, W] :=
-      .pin (Γ := [tuple 19]) (0,⟨⟩) (.push [] (.last .word))
+      .push [] (.push [] (Exits.terminal (Δ := [W]) (.word,⟨⟩)))
     (transfer ⟨1, by decide⟩ ex (.there .here) false).map
       (fun t => (t.block.body.byteSize, t.block.gas)) = some (4,some 11) := by decide +kernel
 
@@ -141,7 +142,7 @@ theorem executes (hd : d.isAcyclic) (a : Typed.Driver.Artifact (target d))
     obtain ⟨g,dst,le,ends,_,same⟩ :=
       StateProgram.soundFree p asm cd (w := World.entry st) proof hd path rfl
     rw [← cost]
-    rw [same.1, same.2,ends.noTransient (fun _ h => h) (fun _ h => h), ends.noSnapshot (fun _ h => h)] at ends
+    rw [outputs_single, same.1, same.2,ends.noTransient (fun _ h => h) (fun _ h => h), ends.noSnapshot (fun _ h => h)] at ends
     exact ⟨g, le, ends⟩
 
 set_option backward.match.sparseCases false in
@@ -168,24 +169,24 @@ section
 local instance : DecidableEq (Nat × Option Nat × Nat × Nat) := inferInstance
 
 private theorem capturedCosts :
-    measure captured 14 (batch 1) = some (278,21,20,some 1976,537,210) ∧
-    measure captured 14 (batch 0) = some (278,21,20,some 1976,341,0) := by decide +kernel
+    measure captured 14 (batch 1) = some (245,21,9,some 865,460,210) ∧
+    measure captured 14 (batch 0) = some (245,21,9,some 865,297,0) := by decide +kernel
 
 theorem resumeCosts :
-    measure captured 14 (batch 1) = some (278,21,20,some 1976,537,210) := capturedCosts.1
+    measure captured 14 (batch 1) = some (245,21,9,some 865,460,210) := capturedCosts.1
 
 theorem bypassCosts :
-    measure captured 14 (batch 0) = some (278,21,20,some 1976,341,0) := capturedCosts.2
+    measure captured 14 (batch 0) = some (245,21,9,some 865,297,0) := capturedCosts.2
 
 private theorem policyCosts :
     measure medium 14 (.ofWords 12 0 []) = some (153,13,0,some 419,419,78) ∧
-    measure medium 6 (.ofWords 12 0 []) = some (157,6,8,some 805,364,78) := by decide +kernel
+    measure medium 6 (.ofWords 12 0 []) = some (154,6,8,some 772,361,78) := by decide +kernel
 
 theorem stackPolicy :
     measure medium 14 (.ofWords 12 0 []) = some (153,13,0,some 419,419,78) := policyCosts.1
 
 theorem memoryPolicy :
-    measure medium 6 (.ofWords 12 0 []) = some (157,6,8,some 805,364,78) := policyCosts.2
+    measure medium 6 (.ofWords 12 0 []) = some (154,6,8,some 772,361,78) := policyCosts.2
 
 end
 
@@ -275,5 +276,38 @@ theorem liveUnsupported : restricted (wideJoin true) =
 
 theorem spilledDeadHandler :
     (restricted (wideJoin false)).isOk = true := by decide +kernel
+
+/-- The counter and part of its captured suffix live in memory. The loop
+finishes at a join whose handler reads the caller and selects a terminal
+exit. Both exits have their own ABI, with no dispatch on a result tag. -/
+def branchLoop : Command L (env 12) [.one,W] :=
+  let countdown : Term 12 :=
+    .cut .var (.left (.allRight _)) (.loop (.muTilde
+      (.cut (.prim (.inl .iszero) .var) (.both (.allRight _))
+        (.caseSum
+          (.drop (.cut (.prim (.inl .pred) .var) (.left .nil) .covar))
+          (.left (.allRight _)) (.left (.right .nil))
+          (.drop (.cut (aggregate 11) (Cover.allRight _).flip .covar))))))
+  .join countdown (Cover.allRight _).flip (.allRight _)
+    (.muTilde (.perform (.inr .caller) .unit (.right .nil) (.muTilde
+       (.cut (.prim (.inl .iszero) .var) (.left (.right .nil))
+         (.caseSum (.drop (.cut .var (.left .nil) .covar))
+             (.left .nil) (.right (.left .nil)) .covar)))))
+
+set_option backward.match.sparseCases false in
+private def terminals : Option (Nat × Nat × Nat × Nat × Bytes × Bytes) := do
+  let p ← (compilePlacedExcept.{0,0,0,0,0,0} (rt := rt) (ops := ops)
+    compiler effects safe 10 ⟨1,by decide⟩ (inputs 12) branchLoop (.unit,.word,⟨⟩)).toOption
+  let code ← assemble p.2.fragment
+  let run := fun caller => Machine.run (.ofWords caller 0 (2 :: List.range' 1 11))
+    code (code.length * 4) ⟨0, [], World.entry (fun _ => 0)⟩
+  let some (_, .returned a ..) := run 0 | none
+  let some (_, .returned b ..) := run 1 | none
+  return (p.1, code.count .stop, code.count .ret, code.count .jumpi, a, b)
+
+local instance : DecidableEq (Nat × Nat × Bytes × Bytes) := inferInstance
+
+theorem mixedTerminals :
+    terminals = some (6,1,1,2,[],beBytes 32 66) := by decide +kernel
 
 end Sonatina.Checks.Spill

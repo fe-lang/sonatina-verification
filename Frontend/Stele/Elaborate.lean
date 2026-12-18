@@ -375,12 +375,12 @@ def resume (vs : List Param) (i : Elem (frame vs) Δ) : Tail Δ :=
 /-- An external return either encodes an ABI result or publishes the
 current immutable frame, even from inside a loop or branch. -/
 inductive ResultKind where
-  | abi (t : Option Ty)
+  | void
   | publish (outs : List Param)
   | word (ty : Ty)
 
 def ResultKind.shape : ResultKind → Sonatina.Sequent.Ty Unit
-  | .abi _ => Pair
+  | .void => .one
   | .word _ => W
   | .publish outs => frame outs
 
@@ -388,25 +388,22 @@ inductive Exit (Δ : Ctx) where
   | none
   | result (t : ResultKind) (i : Elem t.shape Δ)
 
-abbrev Exit.envelope (ty : Option Ty) (i : Elem Pair Δ) : Exit Δ := .result (.abi ty) i
+def Exit.envelope : Option Ty → Exit ABIExits
+  | Option.none => .result .void .here
+  | some ty => .result (.word ty) (.there .here)
 
 def Exit.ty : Exit Δ → Option Ty
-  | .result (.abi ty) _ => ty
   | .result (.word ty) _ => some ty
-  | .result (.publish _) _ | .none => Option.none
+  | .result .void _ | .result (.publish _) _ | .none => Option.none
 
 def Exit.lift {a} : Exit Δ → Exit (a :: Δ)
   | .none => .none
   | .result t i => .result t (.there i)
 
-def returnABI (t : Option Ty) (i : Elem Pair Δ) (p : P Γ) : C Γ Δ :=
-  cut (pair (lit (if t.isSome then 32 else 0)) p) (covar i)
-
 def Exit.send (ret : Exit Δ) (p : P Γ) : Checked (C Γ Δ) :=
   match ret with
   | .result (.word _) i => .ok (cut p (covar i))
-  | .result (.abi t) i => .ok (returnABI t i p)
-  | .result (.publish _) _ | .none => .error .invalidReturn
+  | .result .void _ | .result (.publish _) _ | .none => .error .invalidReturn
 
 /-- A loop exit transports the names needed at its destination. The
 post block of a for-loop can have a different frame from the loop tail. -/
@@ -634,9 +631,8 @@ set_option backward.match.sparseCases false in
 def done (ret : Exit Δ) : Tail Δ :=
   match ret with
   | .result (.publish outs) i => resume outs i
-  | _ => fun _ => match ret.ty with
-    | none => ret.send (lit 0)
-    | some _ => .error .invalidReturn
+  | .result .void i => fun _ => .ok (cut unit (covar i))
+  | .result (.word _) _ | .none => fun _ => .error .invalidReturn
 
 /-- The result is bound only after a successful return. -/
 def invoke (entry : Entry) (arg : Eval) (dest : String) : Block :=
@@ -744,9 +740,9 @@ def validate (c : ContractDecl) : Checked Unit := do
   validateFunctions c.functions
   validateTransitions c.transitions
 
-def dispatch {A : Sonatina.Sequent.Ty Unit}
-    (arm : TransitionDecl → Checked (C [W,W] [A])) (ts : List TransitionDecl)
-    (otherwise : C [W,W] [A] := fail) : Checked (C [W,W] [A]) :=
+def dispatch
+    (arm : TransitionDecl → Checked (C [W,W] Δ)) (ts : List TransitionDecl)
+    (otherwise : C [W,W] Δ := fail) : Checked (C [W,W] Δ) :=
   match ts with
   | [] => .ok otherwise
   | t :: ts => do
@@ -760,9 +756,9 @@ def dispatch {A : Sonatina.Sequent.Ty Unit}
         (enforce (prim .lt (pair size (lit (2^255 + 4)))) dec)
     return branch (prim .eq (pair selector (lit t.selector))) yes (← dispatch arm ts otherwise)
 
-def runtime {A : Sonatina.Sequent.Ty Unit} (c : ContractDecl)
-    (arm : TransitionDecl → Checked (C [W,W] [A])) :
-    Except SteleError (Sonatina.Sequent.ScopedCmd L [] [A]) := do
+def runtime (c : ContractDecl)
+    (arm : TransitionDecl → Checked (C [W,W] Δ)) :
+    Except SteleError (Sonatina.Sequent.ScopedCmd L [] Δ) := do
   validate c
   if c.transitions.isEmpty then return TCmd.closed fail
   let d ← dispatch arm c.transitions
@@ -776,30 +772,30 @@ variable {Γ Δ Γ₁ : Ctx}
 
 set_option backward.match.sparseCases false in
 /-- The dispatcher for contracts with a single scalar result per entry.
-Use the length-tagged dispatcher for a mixture of scalar and void returns. -/
+Use the two-exit ABI dispatcher for a mixture of scalar and void returns. -/
 def elaborate (c : ContractDecl) : Except SteleError (Sonatina.Sequent.ScopedCmd L [] [W]) :=
   runtime c fun t => do
     let some ty := t.returnType | throw .invalidReturn
     decodeParams c t.toFunctionDecl (.result (.word ty) .here) t.params 4 []
 
-/-- Uniform ABI envelope. A void transition yields (0,0), a scalar one (32,x). -/
-def elaborateABI (c : ContractDecl) : Except SteleError (Sonatina.Sequent.ScopedCmd L [] [Pair]) :=
+/-- ABI returns use the first exit for void and the second for one word. -/
+def elaborateABI (c : ContractDecl) : Except SteleError (Sonatina.Sequent.ScopedCmd L [] ABIExits) :=
   runtime c fun t =>
-    decodeParams c t.toFunctionDecl (.envelope t.returnType .here) t.params 4 []
+    decodeParams c t.toFunctionDecl (.envelope t.returnType) t.params 4 []
 
-def noArgs (c : ContractDecl) (f : Option FunctionDecl) : Checked (C Γ [Pair]) := do
+def noArgs (c : ContractDecl) (f : Option FunctionDecl) : Checked (C Γ ABIExits) := do
   match f with
   | none => return fail
   | some t =>
     unless t.params.isEmpty && t.returnType.isNone do
       throw (.unsupported "expected no-argument void handler")
-    body c t (.envelope none .here) []
+    body c t (.envelope none) []
 
 /-- Only completely empty messages select receive. Short nonempty messages
 and unrecognized selectors select fallback. ABI failures after a selector
 match abort without consulting either handler. -/
 def elaborateExtended (c : ExtendedDecl) :
-    Checked (Sonatina.Sequent.ScopedCmd L [] [Pair]) := do
+    Checked (Sonatina.Sequent.ScopedCmd L [] ABIExits) := do
   let r := c.toContractDecl
   validate r
   validateSlots c.transient
@@ -812,7 +808,7 @@ def elaborateExtended (c : ExtendedDecl) :
       pure (branch (L := L) (prim .iszero (var .here)) yes short)
     | none => pure short
   let d ← dispatch (fun t =>
-    decodeParams r t.toFunctionDecl (.envelope t.returnType .here) t.params 4 [])
+    decodeParams r t.toFunctionDecl (.envelope t.returnType) t.params 4 [])
     r.transitions (← noArgs r c.fallback)
   let loaded := call (L := L) (.inl .calldataload) (lit 0) d
   let guard := branch (L := L) (prim .lt (pair (var .here) (lit 4))) small loaded
@@ -849,7 +845,7 @@ def elaborateRoutine (c : ContractDecl) (name : String) :
 
 private structure Forward where
   selector : Nat
-  resume : C [W,W] [Pair]
+  resume : C [W,W] ABIExits
 
 set_option backward.match.sparseCases false in
 /-- Sharing a guard is safe here because both call entries execute the
@@ -863,7 +859,7 @@ private def forwarded (c : ContractDecl) (f : FunctionDecl) (x : Param) (ret : T
     (t : TransitionDecl) : Checked Forward := do
   let arg ← unary t.toFunctionDecl
   check x.ty arg.ty
-  let endAt : Exit [Pair] := .envelope t.returnType .here
+  let endAt : Exit ABIExits := .envelope t.returnType
   if t.name == f.name && !(c.functions.any (fun g => g.name == t.name)) then
     return ⟨t.selector,← endAt.send (var .here)⟩
   let tail := if nonpayableHead t.body && nonpayableHead f.body then t.body.drop 1 else t.body
@@ -875,12 +871,12 @@ private def forwarded (c : ContractDecl) (f : FunctionDecl) (x : Param) (ret : T
     return ⟨t.selector,post⟩
   | _ => throw (.unsupported "transition must forward its unary argument to the shared routine")
 
-private def known : List Forward → C [W,W] [.one, Pair]
+private def known : List Forward → C [W,W] (.one :: ABIExits)
   | [] => fail
   | arm :: arms =>
     branch (prim .eq (pair (var .here) (lit arm.selector))) (returnVal unit) (known arms)
 
-private def resumeCall : List Forward → C [W,W] [Pair]
+private def resumeCall : List Forward → C [W,W] ABIExits
   | [] => fail
   | [arm] => arm.resume
   | arm :: b :: arms =>
@@ -896,11 +892,11 @@ private def liftP (x : P Γ) : TProd Lc W Γ :=
   ⟨_,x.thin,x.term.mapSig withCalls⟩
 
 private def sharedDispatcher (x : Param) (arms : List Forward) :
-    Sonatina.Sequent.ScopedCmd Lc [] [Pair] :=
+    Sonatina.Sequent.ScopedCmd Lc [] ABIExits :=
   let ret := liftC (resumeCall arms)
-  let invoke : TCmd Lc [W,W,W] [Pair] := call (.inr (.call ())) (var .here)
+  let invoke : TCmd Lc [W,W,W] ABIExits := call (.inr (.call ())) (var .here)
     (Sonatina.Frontend.renameInputs (.keep (.skip (.keep (.skip .nil)))) ret)
-  let arg : TCmd Lc [W,W,W] [Pair] :=
+  let arg : TCmd Lc [W,W,W] ABIExits :=
     match x.ty with
     | .uint256 => invoke
     | .bool => require (.inl (.inr (.inr .revert)))
@@ -908,13 +904,13 @@ private def sharedDispatcher (x : Param) (arms : List Forward) :
     | .address => require (.inl (.inr (.inr .revert)))
         (prim .lt (pair (var .here) (liftP (lit (2^160))))) invoke
   let size : TProd Lc W [W,W] := var (.there .here)
-  let decode : TCmd Lc [W,W] [Pair] :=
+  let decode : TCmd Lc [W,W] ABIExits :=
     branch (prim .lt (pair size (liftP (lit 36)))) (liftC fail)
       (require (.inl (.inr (.inr .revert)))
         (prim .lt (pair size (liftP (lit (2^255 + 4)))))
         (call (.inl (.inl .calldataload)) (liftP (lit 4)) arg))
   let dispatch := join (liftC (known arms)) (drop decode)
-  let sel : TCmd Lc [W,W] [Pair] :=
+  let sel : TCmd Lc [W,W] ABIExits :=
     letBind (prim .div (pair (var .here) (liftP (lit (2^224)))))
       (Sonatina.Frontend.renameInputs (.keep (.skip (.keep .nil))) dispatch)
   let loaded := call (L := Lc) (.inl (.inl .calldataload)) (liftP (lit 0)) sel
@@ -925,7 +921,7 @@ private def sharedDispatcher (x : Param) (arms : List Forward) :
 forwarder can have a distinct continuation. The selector is the only live
 caller word across the call when multiple arms remain. -/
 def elaborateShared (c : ContractDecl) (name : String) :
-    Except SteleError (Sonatina.Sequent.ScopedCmd Lc [] [Pair]) := do
+    Except SteleError (Sonatina.Sequent.ScopedCmd Lc [] ABIExits) := do
   validate c
   let f ← lookupCallable c name
   let x ← unary f

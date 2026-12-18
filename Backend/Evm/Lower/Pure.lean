@@ -73,7 +73,7 @@ private def pureProgram (input : Input Γ) {a : L.Base} (d : Command L Γ [.base
       Command.Verify.trivial ops d (input.read cd) ()
     obtain ⟨g, dst, le, ends, _, same⟩ :=
       p.soundFree asm cd (w := World.entry st) proof (d.acyclicOfStraight hd) run True.intro
-    rw [same.1, same.2, ends.noTransient (fun _ h => h) (fun _ => id), ends.noSnapshot (fun _ => id)] at ends
+    rw [outputs_single, same.1, same.2, ends.noTransient (fun _ h => h) (fun _ => id), ends.noSnapshot (fun _ => id)] at ends
     rw [eq] at le
     exact ⟨g, le, ends⟩⟩
 

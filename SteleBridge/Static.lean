@@ -118,13 +118,7 @@ permissions, before modifying the frame. -/
 private theorem first {h : Nat} :
     Detects runtime (· = true) (.inr (.inl .store)) h (.sstore (h := h)) := by
   rintro cd ⟨k,x⟩ s e w pre eq mark ref l rfl code pc stop p
-  obtain ⟨atPc,_,limit⟩ := p.op .sstore
-  refine ⟨0,_,⟨pc+1,l,{w with storage := if w.present cd then Machine.store w.storage k x else w.storage}⟩,.refl _,?_,.inl ⟨wrap256 k,?_⟩⟩
-  · change Machine.step cd code ⟨pc,k :: x :: l,w⟩ = _
-    simp only [Machine.step,List.length_cons,if_pos limit,atPc]
-    exact if_pos (Nat.le_trans (Nat.le_add_right _ 2) limit)
-  · change Machine.access code ⟨pc,k :: x :: l,w⟩ = _
-    simp only [Machine.access, atPc]; rfl
+  exact AtForbidden.store p
 
 private theorem firstTransient {h : Nat} :
     Detects runtime (· = true) (.inr (.inr (.extra .tstore))) h (.tstore (h := h)) := by
@@ -455,18 +449,18 @@ private def observers : Observers runtime (· = true) := by
           cases clean.1
         · exact firstLog (h := h)
 
-abbrev Term := ScopedCmd L [] [Pair]
+abbrev Term := ScopedCmd L [] ABIExits
 abbrev Program (d : Term) :=
-  MonitoredIn.{0,0,0,0,0,0} runtime ops .empty d.thin d.term encodePair (· = true)
+  Monitored.{0,0,0,0,0,0} runtime ops .empty d.term encodeABI (· = true) d.thin
 
 /-- Each effect reply certifies ordinary execution and detection of the
 first forbidden access, so assembly produces a single two-mode artifact. -/
 def target : Typed.Driver.Target Term (Option Nat) where
   Lowered := Program
-  lower d := compileWatchingIn pureCode observers widthPC .empty d.thin d.term mixedReturn
+  lower d := compileWatchingIn pureCode observers widthPC .empty d.thin d.term abiReturns
   fragment p := p.fragment
   gas p := p.gas
 
-abbrev Out := Relational.Out State Bool (ExitVal Lower.V [Pair])
+abbrev Out := Relational.Out State Bool (ExitVal Lower.V ABIExits)
 
 end SteleBridge.Static

@@ -35,7 +35,7 @@ private def metrics {Γ} {i : Typed.Lower.Input Γ} (a : Artifact i) := ((encode
 private def withoutBackEdge (k : Sonatina.Frontend.TCons L T [] [T,T]) := do
   let d := (Sonatina.Frontend.loop (Sonatina.Frontend.const (L := L) (A := T) (.inl .one)) k).closed
   let p ← (Typed.Lower.compileToExceptIn.{_,_,_,_,_,0} compilePure compileEffect ⟨0, by decide⟩
-    .empty d.thin d.term .word).toOption
+    .empty d.thin d.term (.word,⟨⟩)).toOption
   Typed.assemble p.fragment
 
 theorem noBackEdge :

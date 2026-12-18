@@ -421,9 +421,9 @@ private def checkedBytes (count : Nat) : Option Nat := do
 
 def main : IO Unit := do
   let sizes := [1,2,3,4].map checkedBytes
-  unless sizes == [some 241, some 402, some 563, some 724] do
+  unless sizes == [some 232, some 393, some 554, some 715] do
     throw (IO.userError s!"Sequential try/catch size mismatch: {repr sizes}")
-  IO.println "Sequential try/catch: 241 / 402 / 563 / 724 B (+161 B per continuation)"
+  IO.println "Sequential try/catch: 232 / 393 / 554 / 715 B (+161 B per continuation)"
   Deployment.checkAll
   SteleBridge.Extended.check
   for c in cases, n in [:cases.length] do

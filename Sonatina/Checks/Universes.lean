@@ -625,12 +625,12 @@ open Sequent Backend
 value, resource, stop and receipt levels are all independent. -/
 theorem selectedReceipt {L : Sig.{u,a,b}} {V : L.Base → Type v}
     {R : Type r} {E : Type w} {M : TargetMachine}
-    {A : Ty L.Base} {Γ : Ctx L.Base} {rt : Runtime M L V R E}
-    {ops : PureOp L V} {read : M.Env → Env V Γ} {encode : Val V A → M.Ret}
+    {Γ Δ : Ctx L.Base} {rt : Runtime M L V R E}
+    {ops : PureOp L V} {read : M.Env → Env V Γ} {encode : ExitVal V Δ → M.Ret}
     {Metrics : Type c} (C : Compiler.{u,a,b,v,r,w,y} M rt ops read encode Metrics)
     {base : Driver.Artifact C.target} (pool : List (C.Eligible base))
     (cost : Driver.Artifact C.target → Nat)
-    {Q P : Relational.Out R E (ExitVal V [A]) → Type y} {cd : M.Env} {sent world}
+    {Q P : Relational.Out R E (ExitVal V Δ) → Type y} {cd : M.Env} {sent world}
     (ref : rt.Refines sent cd world)
     (source : Command.Verify ops rt.spec true Q base.source (read cd) sent)
     (clean : Clean rt Q)

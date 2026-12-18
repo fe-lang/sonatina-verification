@@ -1,12 +1,12 @@
 # Audit remediation tracker (baseline `1394653`)
 
-Living register tracking all 59 merged register entries (across 262 verified findings) from the commit `1394653` adversarial audit of Sonatina v2. The scoreboard includes checked work on the named base and the M7-3.6 working tree. Partial entries state the remaining work.
+Living register tracking all 59 merged register entries (across 262 verified findings) from the commit `1394653` adversarial audit of Sonatina v2. The scoreboard includes checked work on the named base and the M7-3.7a working tree. Partial entries state the remaining work.
 
 See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-audit.md](prototype-audit.md) for earlier semantic audit cases.
 
 ## Scoreboard
 
-**Base** M7-3.5 (`e641059`). M6-7c (`c5b3cde`) closes 0.0.x. The [0.1.0 release](../../ROADMAP.md#planned-compiler-milestones) requires M7-1 through M7-5, followed by Fe region scheduling in 0.1.x and the Fe frontend and production code generation benchmarks in 0.2.0.
+**Base** M7-3.6 (`600b472`). M6-7c (`c5b3cde`) closes 0.0.x. The [0.1.0 release](../../ROADMAP.md#planned-compiler-milestones) requires M7-1 through M7-5, followed by Fe region scheduling in 0.1.x and the Fe frontend and production code generation benchmarks in 0.2.0.
 
 | Severity | Total | Closed | Partial | Open / Planned / Deferred |
 |---|---:|---:|---:|---:|
@@ -145,4 +145,5 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | 2026-12-17 | `cfad514` | M7-2.5 | P1-12 and P2-25 closed. [Static and mutable execution](../architecture/verification.md) share one lowering. [Replay profiling](kernel-replay.md) covers every partition. |
 | 2026-12-17 | `51447ae` | M7-3 | [Message calls and control flow](../../ROADMAP.md#external-messages-and-control-flow-m7-3) cover Caller, SimpleAuction and the control fixture. Dynamic memory remains in M7-4. |
 | 2026-12-17 | `e641059` | M7-3.5 | [Doubly co-de Bruijn exits](../../ROADMAP.md#doubly-co-de-bruijn-exits-m7-35) close P2-19. Both backends receive only the handlers retained by the scoped builders. |
-| 2026-12-17 | Uncommitted on `e641059` | M7-3.6 | [Gentzen judgments and callee contracts](../../ROADMAP.md#gentzen-order-and-callee-contracts-m7-36) support exact exchange, shrinking root rewrites, unused arguments and empty return supports. |
+| 2026-12-17 | `600b472` | M7-3.6 | [Gentzen judgments and callee contracts](../../ROADMAP.md#gentzen-order-and-callee-contracts-m7-36) support exact exchange, shrinking root rewrites, unused arguments and empty return supports. |
+| 2026-12-17 | Uncommitted on `600b472` | M7-3.7a | [Static returns and unified placement](../../ROADMAP.md#static-returns-and-unified-placement-m7-37a) separate the physical stack height from exit descriptors. Mixed and fully spilled programs retain static monitoring. |

@@ -3,8 +3,8 @@ import Sonatina.Dialects.Scalar
 import Frontend.Stele.Syntax
 
 /-! Scalar contracts use one normalized register per ABI scalar. Boolean tests
-produce a structural sum. The ABI carries an explicit byte count when a
-dispatcher has both word and void returns. -/
+produce a structural sum. Void and word returns select distinct ABI exits at
+elaboration time, even in a mixed dispatcher. -/
 
 set_option autoImplicit false
 namespace Frontend.Stele
@@ -12,6 +12,7 @@ open Sonatina Sonatina.Sequent Prelude
 
 abbrev Bit : Sequent.Ty Unit := WordArith.Bit
 abbrev Pair := Sequent.Ty.tensor W W
+abbrev ABIExits : Sequent.Ctx Unit := [.one, W]
 
 def Args : Nat → Sequent.Ty Unit
   | 0 => .one

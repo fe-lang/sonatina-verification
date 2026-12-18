@@ -1,5 +1,5 @@
 import Backend.Reg.Dialects
-import Backend.Reg.Layout
+import Backend.Reg.Simulation
 import Sonatina.Backend.Program
 
 /-! # Two calls to one store routine
@@ -73,13 +73,13 @@ private def verify (x : Nat) (s : Mem) (first : s x ≠ none) (second : s (x+1) 
     fun j => (secondOut.2 j).trans (KVStorage.setCongr same _ _ _)⟩))
 
 abbrev Compiled := Backend.Program.{0,0,0,0,0,0,0} regMachine service ops
-  input.read (tags.val Pair) caller
+  input.read (encodeExit tags [Pair]) caller
 
 theorem framed (p : Compiled) (x : Nat) {sent held whole : Mem}
     (σ : PRSA.Sep sent held whole) (w : World) (ref : Refines whole w)
     (first : sent x ≠ none) (second : sent (x+1) ≠ none) :
     ∃ g t u, EndsIn (argument (.nat x)) p.code (Allows sent) w g
-      (.returned (.pair (.nat (x+2)) (.nat x)) t) ∧
+      (.ret 0 (.pair (.nat (x+2)) (.nat x)) t) ∧
       t x = x+1 ∧ t (x+1) = x+2 ∧
       Refines u t ∧ Nonempty (PRSA.Sep (update x sent) held u) ∧
       ∀ i, sent i = none → t i = w i := by

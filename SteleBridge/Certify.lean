@@ -17,8 +17,8 @@ namespace SteleBridge
 open Sonatina Sonatina.Sequent Sonatina.Typed Sonatina.Typed.Lower
 open Frontend.Stele SonatinaExamples.Stele EvmBridge
 
-abbrev Scalar := ScopedCmd L [] [Pair]
-abbrev Reply := Relational.Out State Unit (ExitVal Frontend.Stele.V [Pair])
+abbrev Scalar := ScopedCmd L [] ABIExits
+abbrev Reply := Relational.Out State Unit (ExitVal Frontend.Stele.V ABIExits)
 
 /-- The only source observations matched by a local empty revert. -/
 inductive Failure : Stele.ExecResult → Prop
@@ -72,7 +72,7 @@ def Observes (x : Tx) (cfg : Stele.Config) (c : Stele.ContractDecl)
   | .inr (z,t) => ∃ f s v abi,
     Stele.steleExec cfg c imms x.σ x.σ₀ x.gas x.A x.I (.returned f s v) abi ∧
     ExactAccount x.I.codeOwner (decodeToken t.aux.token) t.aux.present t.store t.aux.transient s.accountMap ∧
-    Stele.returnDataEquiv ⟨(encodePair (ExitVal.get z)).toArray⟩ v abi
+    Stele.returnDataEquiv ⟨(encodeABI z).toArray⟩ v abi
 
 def Watched (x : Tx) (cfg : Stele.Config) (c : Stele.ContractDecl)
     (imms : Stele.Store) : Static.Out → Prop
@@ -92,7 +92,7 @@ def Stored (cfg : Stele.Config) (c : Stele.ContractDecl) (d : Scalar) (imms : St
 /-- The monitor exposes one additional kind of stop, reachable only in a
 static frame. Successful mutable runs and static observations otherwise agree. -/
 def Observation (x : Tx) (cfg : Stele.Config) (c : Stele.ContractDecl) (imms : Stele.Store) :
-    Relational.Out Static.Frame Bool (ExitVal Frontend.Stele.V [Pair]) → Prop
+    Relational.Out Static.Frame Bool (ExitVal Frontend.Stele.V ABIExits) → Prop
   | .inl true => x.I.perm = false ∧ Watched x cfg c imms (.inl true)
   | .inl false => Observes x cfg c imms (.inl ())
   | .inr (z,_,t) => Observes x cfg c imms (.inr (z,t))

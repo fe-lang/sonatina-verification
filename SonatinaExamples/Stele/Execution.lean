@@ -21,9 +21,9 @@ theorem permission (cd : CallData) (w : World) :
     sel (state cd w) = gId → (state cd w).writes 0 = true :=
   fun h => decide_eq_true ⟨(ABI.pick cd).symm.trans h,rfl⟩
 
-def observe (w : World) : Relational.Out State Unit (Nat × Nat) → Outcome
+def observe (w : World) : Relational.Out State Unit (ExitVal V ABIExits) → Outcome
   | .inl _ => .reverted []
-  | .inr (z,t) => .returned (encodePair z) t.store w.logs w.transient w.snapshot
+  | .inr (z,t) => .returned (encodeABI z) t.store w.logs w.transient w.snapshot
 
 private theorem execute (a : Driver.Artifact compiler.target) (src : a.source = main)
     (cd : CallData) (w : World) :

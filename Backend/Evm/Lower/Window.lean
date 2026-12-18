@@ -1,4 +1,4 @@
-import Backend.Evm.Lower.Locations
+import Backend.Evm.Lower.Placement
 
 /-! # Retaining a stack window at entry
 
@@ -13,15 +13,6 @@ open Prelude Sequent
 
 universe u
 variable {S : Type u} {Γ : Ctx S}
-
-theorem Located.slots {pl : Slots Γ} {ρ : Env V Γ} {n w s}
-    (h : Located n w s ρ (Slots.place pl)) : SlotsHold n w ρ pl := by
-  induction Γ with
-  | nil => exact True.intro
-  | cons A Γ ih =>
-    have size := h.1.2
-    rw [encLength] at size
-    exact ⟨h.1.1,size,ih h.2⟩
 
 structure Window (Γ : Ctx S) where
   slots : Nat
@@ -102,18 +93,6 @@ private def emit (cut : Cut 0 Γ) (p : Save 0 cut.count cut.depth) : Window Γ :
       have valid := ok w' stored
       rw [Nat.zero_add] at valid pr
       exact ⟨w',s,hs,reindex cut.size run,valid,pr,stable⟩⟩
-
-/-- With no stack suffix, even zero-width values receive slot offsets.
-This gives branches and loops one uniform representation of captures. -/
-def evacuate (Γ : Ctx S) :
-    Option {x : Window Γ // x.height = 0 ∧ x.pl = Slots.place (Slots.fresh 0 Γ) ∧
-      x.slots = ctxWidth Γ} :=
-  let cut : Cut 0 Γ := ⟨ctxWidth Γ,0,Slots.place (Slots.fresh 0 Γ),Nat.zero_add _,by
-    intro ρ
-    refine ⟨stack ρ,[],(nilR _).symm,stack_length _,rfl,?_⟩
-    intro w saved
-    exact (SlotsHold.fresh saved (Nat.le_refl _)).located []⟩
-  (save 0 cut.count cut.depth).map fun p => ⟨emit cut p,rfl,rfl,rfl⟩
 
 end Window
 

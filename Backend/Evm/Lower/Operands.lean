@@ -209,7 +209,7 @@ structure Feed (ops : PureOp L V) (p : Producer L A Γ) (w : Cover Γ Γ₁ Θ) 
     Runs code cd (stack ρ ++ F)
       (enc A (p.evalVal V ops (w.split ρ).1) ++ (stack (w.split ρ).2 ++ F)) gas
 
-private def Feed.var {w : Cover [A] Γ₁ Θ} (x : Divide w h) : Feed ops .var w h :=
+def Feed.var {w : Cover [A] Γ₁ Θ} (x : Divide w h) : Feed ops .var w h :=
   ⟨x.code, x.gas, by
     intro cd F hf ρ _ _ _ world p
     have run : Runs _ _ _ _ _ := x.sound cd hf ρ
@@ -217,7 +217,7 @@ private def Feed.var {w : Cover [A] Γ₁ Θ} (x : Divide w h) : Feed ops .var w
     rw [nilR] at run
     exact run world p⟩
 
-private def Feed.unit (ops : PureOp L V) (w : Cover [] Γ₁ Θ) (h : Nat) :
+def Feed.unit (ops : PureOp L V) (w : Cover [] Γ₁ Θ) (h : Nat) :
     Feed ops .unit w h := by
   cases w.emptyLeftInv
   refine ⟨.skip, 0, ?_⟩
@@ -228,7 +228,7 @@ private def Feed.unit (ops : PureOp L V) (w : Cover [] Γ₁ Θ) (h : Nat) :
   cases p.skip
   exact .refl _
 
-private def Feed.prim {w : Cover Γ Γ₁ Θ} {p : Producer L A Γ} {op : L.Pure A B}
+def Feed.prim {w : Cover Γ Γ₁ Θ} {p : Producer L A Γ} {op : L.Pure A B}
     (x : Feed ops p w h) (f : PureCode ops op (height h Γ₁)) : Feed ops (.prim op p) w h :=
   ⟨x.code.before f.code, x.gas + f.gas, by
     intro cd F hf ρ _ _ _ world placed
@@ -237,7 +237,7 @@ private def Feed.prim {w : Cover Γ Γ₁ Θ} {p : Producer L A Γ} {op : L.Pure
 
 /-- Evaluate the right component first. Its payload becomes one additional
 retained occurrence for the left component, even when both read a common input. -/
-private def Feed.pair {p : Producer L A Γ} {v : Cover Γ Ξ Θ} {q : Producer L B Ξ}
+def Feed.pair {p : Producer L A Γ} {v : Cover Γ Ξ Θ} {q : Producer L B Ξ}
     {w : Cover Θ Γ₁ Γ₂}
     (x : Feed ops p (.right (x := B) (v.flip.assoc w).2.2) h)
     (y : Feed ops q (v.flip.assoc w).2.1 h) : Feed ops (.pair p v q) w h :=
@@ -292,7 +292,7 @@ theorem runTag {cd : CallData} {s : List Nat} (hs : s.length = h) (b : Bool) :
   · exact Runs.push ⟨0, by decide⟩ 1 hs
 
 /-- Pad a sum precisely to the larger alternative, immediately below the tag. -/
-private def Feed.injection {w : Cover Γ Γ₁ Θ} {p : Producer L A Γ}
+def Feed.injection {w : Cover Γ Γ₁ Θ} {p : Producer L A Γ}
     (x : Feed ops p w h) (q : Producer L B Γ) (tag : Bool) (n : Nat)
     (size : width A + n + 1 = width B)
     (encoded : ∀ ρ, enc B (q.evalVal V ops ρ) =
@@ -312,33 +312,5 @@ private def Feed.injection {w : Cover Γ Γ₁ Θ} {p : Producer L A Γ}
 
 theorem tagSize {a b : Nat} (le : a ≤ b) : a + (b-a) + 1 = b + 1 :=
   congrArg Nat.succ ((Nat.add_comm _ _).trans (diffAdd le))
-
-set_option backward.match.sparseCases false in
-/-- Descents and resumptions both yield to the trampoline. A producer compiles
-once for a given continuation support and frame height. -/
-def producer {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops) :
-    {A : Ty L.Base} → {Γ Γ₁ Θ : Ctx L.Base} → (p : Producer L A Γ) → (w : Cover Γ Γ₁ Θ) →
-    (h : Nat) → (Feed ops p w h → Search α) → Search α
-  | _, _, _, _, .var, w, h, done =>
-    match divide w h with
-    | some x => .more fun _ => done (Feed.var x)
-    | none => reject path .stackReach
-  | _, _, _, _, .unit, w, h, done => .more fun _ => done (Feed.unit ops w h)
-  | _, _, Γ₁, _, .prim op p, w, h, done =>
-    match compiler op (height h Γ₁) with
-    | none => reject path .unsupportedPureOp
-    | some f => .more fun _ =>
-      producer path compiler p w h fun x => .more fun _ => done (x.prim f)
-  | .tensor _ B, _, _, _, .pair p v q, w, h, done =>
-    let u := v.flip.assoc w
-    .more fun _ => producer path compiler p (.right (x := B) u.2.2) h fun x =>
-      .more fun _ => producer path compiler q u.2.1 h fun y =>
-        .more fun _ => done (Feed.pair (v := v) (w := w) x y)
-  | .sum _ B, _, _, _, .inl p, w, h, done =>
-    .more fun _ => producer path compiler p w h fun x => .more fun _ =>
-      done (x.injection (.inl p) false _ (tagSize (maxL _ (width B))) (fun _ => rfl))
-  | .sum A _, _, _, _, .inr p, w, h, done =>
-    .more fun _ => producer path compiler p w h fun x => .more fun _ =>
-      done (x.injection (.inr p) true _ (tagSize (maxR (width A) _)) (fun _ => rfl))
 
 end Sonatina.Typed.Lower

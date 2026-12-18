@@ -24,6 +24,12 @@ def outputs (imms : List Param) (code : List Opcode) : List Param :=
 
 def offsets (code : List Opcode) := (Template.sites 0 code).map Prod.fst
 
+private theorem patchCount (imms : List Param) (sites : List (Nat × Nat × String)) :
+    (sites.map Prod.fst).length = (sites.map (resultParam imms)).length := by
+  induction sites with
+  | nil => rfl
+  | cons _ _ ih => exact congrArg Nat.succ ih
+
 private theorem wordValue {ty n v} (r : Represents ty n v) :
     Stele.valueToWord v = some (Ethereum.UInt256.ofNat n) := by
   obtain ⟨lt,dec⟩ := r
@@ -127,7 +133,7 @@ private def finish (src : ExtendedDecl) (ps : List Param) (body : List Stmt) (co
   match elaborate (decl src ps body) (info.patches.map (resultParam src.immutables)) with
   | .error _ => .error "constructor scope or type error"
   | .ok d =>
-    match assembleImage d info.size (info.patches.map Prod.fst) with
+    match assembleImage d info.size (info.patches.map Prod.fst) (patchCount src.immutables info.patches) with
     | .error _ => .error "constructor layout, assembly or size limit"
     | .ok img => .ok ⟨img.ops,code,img.object.link.maxStack⟩
 

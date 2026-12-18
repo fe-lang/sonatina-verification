@@ -342,8 +342,8 @@ def check_stele(truth: bytes, power: bytes, reuse: bytes) -> None:
     for v in [0, 1, 7, MOD // 2 - 1, MOD // 2, MOD - 1] + [rng.randrange(MOD) for _ in range(512)]:
         y = 2 * v + 1
         if y < MOD:
-            run(reuse, f + word(v), 276, word(y))
-            run(reuse, g + word(v), 22397, b"", y)
+            run(reuse, f + word(v), 259, word(y))
+            run(reuse, g + word(v), 22378, b"", y)
         else:
             run(reuse, f + word(v), 193)
             run(reuse, g + word(v), 224)
@@ -359,8 +359,8 @@ def check_stele(truth: bytes, power: bytes, reuse: bytes) -> None:
     for tail in [bytes(1), bytes(range(65))]:
         run(truth, t + tail, 103, word(1))
         run(power, p + word(5) + tail, 679, word(32))
-        run(reuse, f + word(8) + tail, 276, word(17))
-        run(reuse, g + word(8) + tail, 22397, b"", 17)
+        run(reuse, f + word(8) + tail, 259, word(17))
+        run(reuse, g + word(8) + tail, 22378, b"", 17)
     print(f"Stele Truth/Pow/Reuse {len(truth)}/{len(power)}/{len(reuse)} bytes, {count} runs")
 
 

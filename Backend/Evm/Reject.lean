@@ -13,12 +13,9 @@ inductive EvmReject where
   | spillLimit
   | unsupportedPureOp
   | unsupportedEffectOp
-  | exitHeightMismatch
-  | danglingImport
   | footprintExceeded
   | invalidEntry
   | unsupportedLayout
-  | missingBackEdge
   | unboundedGas
   deriving DecidableEq
 

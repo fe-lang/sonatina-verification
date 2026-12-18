@@ -14,19 +14,19 @@ universe s p e v r err q b g lower fail
 namespace Sonatina.Backend
 open Prelude Sequent Relational
 
-variable {L : Sig.{s,p,e}} {V : L.Base → Type v} {A : Ty L.Base} {Γ : Ctx L.Base}
+variable {L : Sig.{s,p,e}} {V : L.Base → Type v} {Γ Δ : Ctx L.Base}
   {R : Type r} {E : Type err}
 
 structure Compiler (M : TargetMachine) (rt : Runtime M L V R E) (ops : PureOp L V)
-    (read : M.Env → Env V Γ) (encode : Val V A → M.Ret) (Metrics : Type g) where
-  target : Driver.Target.{_,_,_,lower,fail} (Command L Γ [A]) M.Code Metrics
+    (read : M.Env → Env V Γ) (encode : ExitVal V Δ → M.Ret) (Metrics : Type g) where
+  target : Driver.Target.{_,_,_,lower,fail} (Command L Γ Δ) M.Code Metrics
   bound : Metrics → Option Nat
   certify : ∀ a : Driver.Artifact target,
     Nonempty {p : Program.{s,p,e,v,r,err,q} M rt ops read encode a.source //
       p.code = a.code ∧ p.bound = bound a.metrics}
 
 variable {M : TargetMachine} {rt : Runtime M L V R E} {ops : PureOp L V}
-  {read : M.Env → Env V Γ} {encode : Val V A → M.Ret} {Metrics : Type g}
+  {read : M.Env → Env V Γ} {encode : ExitVal V Δ → M.Ret} {Metrics : Type g}
 
 namespace Compiler
 
@@ -36,7 +36,7 @@ variable (C : Compiler.{s,p,e,v,r,err,q,g} M rt ops read encode Metrics)
 abbrev Eligible (base : Driver.Artifact C.target) :=
   Driver.Eligible (.ofExactModel (LawfulElgotModel.rel rt.machine ops)) base
 
-variable {Q Q' : Out R E (ExitVal V [A]) → Type q} {tot : Bool}
+variable {Q Q' : Out R E (ExitVal V Δ) → Type q} {tot : Bool}
 
 /-- The source derivation supplies computational evidence. Only the proof
 of target execution inspects the candidate path and the erased certificate. -/
@@ -72,7 +72,7 @@ def runSelectedFramed [PRSA R] {Bad : E → Type b} (law : Framing rt Bad)
       (Candidate.choose cost pool).winner.term.source (read cd) sent) :
     let a := (Candidate.choose cost pool).winner.term
     Result (base.source.eval (ElgotModel.rel rt.machine ops) (read cd) sent) Q
-      (FramedExecution rt ops read encode a.source cd sent frame whole w a.code (C.bound a.metrics)) :=
+      (FramedExecution rt ops read encode a.source (.id _) cd sent frame whole w a.code (C.bound a.metrics)) :=
   let run := source.total rt.ev
   ⟨run.1,run.2.1,run.2.2,by
     let winner := (Candidate.choose cost pool).winner

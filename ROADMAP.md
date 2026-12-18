@@ -15,7 +15,7 @@ The [core design brief](CHARTER.md#core-design-brief) and [formation rules](docs
 
 **[M7-3 — External calls](#external-messages-and-control-flow-m7-3).** Caller, SimpleAuction and mixed control flow are checked through `CALL`, `STATICCALL` and `DELEGATECALL` against the oracle’s message-call function `Θ`.
 
-**Before M7-4.** The IR checkpoints cover [exact exits (M7-3.5)](#doubly-co-de-bruijn-exits-m7-35) and [Gentzen ordering (M7-3.6)](#gentzen-order-and-callee-contracts-m7-36), followed by M7-3.7 and M7-3.8.
+**Before M7-4.** The IR checkpoints cover [exact exits (M7-3.5)](#doubly-co-de-bruijn-exits-m7-35), [Gentzen ordering (M7-3.6)](#gentzen-order-and-callee-contracts-m7-36) and [static returns (M7-3.7a)](#static-returns-and-unified-placement-m7-37a). M7-3.7b and M7-3.8 precede the memory arena.
 
 **M7-4 — Monotone memory arena and dynamic ABI.** Extend store typings by `Σ′ ⊇ Σ`, weaken existing handles under extension and record allocation and access obligations in [`DepPoly`](Prelude/Container/Section.lean) with PRSA framing. Combine [Rouvoet, *Correct by Construction Language Implementations*, TU Delft, 2021, §§3.3–3.5](CITATIONS.md#sources-for-the-proposal) with [Aberlé, *Compositional Program Verification with Polynomial Functors in Dependent Type Theory*, 2026, §§5.1 and 6.2](CITATIONS.md#sources-for-the-proposal). On EVM, move [compiler spills](docs/architecture/verification.md#where-do-live-values-go-beyond-dup16) above the free-pointer word at `0x40` and bump-allocate in `[spillEnd, freePtr)`. The first clients are Stele `newBytes`, `newArray`, `structLit` and `arrayLit`, followed by Fe structs and arrays, callee spill-frame relocation and indirect `sret` results wider than 16 words.
 
@@ -45,12 +45,12 @@ The table gives encoded bytes, physical peak including input loading, reserved s
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [`Spill.flatCosts`](Backend/Evm/Checks/Spill.lean) | 202 | 21 | 9 | 775 | 427 | 229 |
 | [`Spill.tensorCosts`](Backend/Evm/Checks/Spill.lean) | 318 | 21 | 40 | 4,109 | 625 | 19 |
-| [`Spill.resumeCosts`](Backend/Evm/Checks/Spill.lean) | 278 | 21 | 20 | 1,976 | 537 | 210 |
-| [`Spill.bypassCosts`](Backend/Evm/Checks/Spill.lean) | 278 | 21 | 20 | 1,976 | 341 | 0 |
-| [`State.twoRounds`](Backend/Evm/Checks/Spill/State.lean) | 282 | 20 | 21 | Unbounded | 826 | 342 |
-| [`State.stored`](Backend/Evm/Checks/Spill/State.lean) | 316 | 19 | 18 | 24,522 | 22,716 | 171 |
+| [`Spill.resumeCosts`](Backend/Evm/Checks/Spill.lean) | 245 | 21 | 9 | 865 | 460 | 210 |
+| [`Spill.bypassCosts`](Backend/Evm/Checks/Spill.lean) | 245 | 21 | 9 | 865 | 297 | 0 |
+| [`State.twoRounds`](Backend/Evm/Checks/Spill/State.lean) | 227 | 20 | 10 | Unbounded | 711 | 342 |
+| [`State.stored`](Backend/Evm/Checks/Spill/State.lean) | 220 | 19 | 6 | 22,872 | 22,596 | 171 |
 | [`Spill.stackPolicy`](Backend/Evm/Checks/Spill.lean), limit 14 | 153 | 13 | 0 | 419 | 419 | 78 |
-| [`Spill.memoryPolicy`](Backend/Evm/Checks/Spill.lean), limit 6 | 157 | 6 | 8 | 805 | 364 | 78 |
+| [`Spill.memoryPolicy`](Backend/Evm/Checks/Spill.lean), limit 6 | 154 | 6 | 8 | 772 | 361 | 78 |
 
 [`Spill.flatExecution`](Backend/Evm/Checks/Spill.lean) quantifies over calldata and storage. [`State.loopRuns`](Backend/Evm/Checks/Spill/State.lean) uses a decreasing counter and 18 captures. [`State.storeRuns`](Backend/Evm/Checks/Spill/State.lean) rejoins an arbitrary disjoint caller frame. [`Spill.wideBypass`](Backend/Evm/Checks/Spill.lean) transfers a 19-word payload past a 20-word capture with a single PUSH2 and JUMP.
 
@@ -101,8 +101,8 @@ The [runtime sweep](SonatinaExamples/Checks/Stele.lean) measures local machine g
 |---|---:|---:|---|---|
 | [`Truth.runABI`](SonatinaExamples/Stele/Truth.lean) | 85 | 3 | Zero value, 103 | Nonzero value, 90 |
 | [`Pow.runABI`](SonatinaExamples/Stele/Pow.lean) | 206 | 5 | Exponents 0, 5, 255 cost 254, 679, 21,929 | Exponent 256, 166 |
-| [`Reuse.readOnly`](SonatinaExamples/Stele/Execution.lean) | 269 | 5 | `f(7)`, 276 | `f(2^255)`, 193 |
-| [`Reuse.store`](SonatinaExamples/Stele/Execution.lean) | 269 | 5 | `g(7)`, 22,397 | `g(2^255)`, 224 |
+| [`Reuse.readOnly`](SonatinaExamples/Stele/Execution.lean) | 246 | 5 | `f(7)`, 259 | `f(2^255)`, 193 |
+| [`Reuse.store`](SonatinaExamples/Stele/Execution.lean) | 246 | 5 | `g(7)`, 22,378 | `g(2^255)`, 224 |
 
 ### Pinned runtime refinement (M6-7b)
 
@@ -114,10 +114,10 @@ The [runtime sweep](SonatinaExamples/Checks/Stele.lean) measures local machine g
 
 | Compiled certificate | Bytes | Peak stack words | Behavior exercised |
 |---|---:|---:|---|
-| [`Auto.truth`](SteleBridge/Auto.lean) | 94 | 3 | Boolean result through the scalar-or-void return convention |
-| [`Auto.power`](SteleBridge/Auto.lean) | 265 | 7 | Checked product and increment in a loop |
-| [`Auto.counter`](SteleBridge/Auto.lean) | 505 | 5 | Vault deposit, branching loop and getter over two independent slots |
-| [`Auto.spin`](SteleBridge/Auto.lean) | 98 | 3 | A selected infinite loop exhausts every finite gas budget |
+| [`Auto.truth`](SteleBridge/Auto.lean) | 85 | 3 | Boolean result through a direct word return |
+| [`Auto.power`](SteleBridge/Auto.lean) | 256 | 7 | Checked product and increment in a loop |
+| [`Auto.counter`](SteleBridge/Auto.lean) | 473 | 5 | Vault deposit, branching loop and getter over two independent slots |
+| [`Auto.spin`](SteleBridge/Auto.lean) | 84 | 3 | A selected infinite loop exhausts every finite gas budget |
 
 The [differential suite](scripts/stele_diff.lean) compares concrete executions independently of proof construction.
 
@@ -125,21 +125,21 @@ The [differential suite](scripts/stele_diff.lean) compares concrete executions i
 
 [`Auto.erc20`](SteleBridge/Auto.lean) applies the generic runtime theorem to EquiVM’s unmodified six-transition contract and configuration. [Layout agreement](SteleBridge/ERC20.lean) checks selectors and the slot formula for every key. The proof covers both permission modes and absent owners. It checks [argument evaluation and the first forbidden store or log](docs/architecture/verification.md#automatic-scalar-certificates). The [deployment certificate](#deployment-and-immutable-runtimes-m7-2) also covers the initial mint.
 
-Run `lake env lean --run scripts/erc20_bench.lean` after `lake build SteleBridge`. The [benchmark](scripts/erc20_bench.lean) reads EquiVM’s decimal runtime bytes as data. Sonatina emits **1,843 bytes** (peak 8 stack words), compared with **2,708 bytes** (observed peak 23) for `solc --bin-runtime --evm-version shanghai`, optimizer **off**. Each row starts a fresh cold Cancun frame with 100,000 gas. Supply and balance of account 1 are 100, account 2 has zero and spender 3 has allowance 40 from account 1. Successful writes use 7. Caller 1 invokes all methods except transferFrom, which uses caller 3. Gas is the frame debit in Ξ before refunds. Peak is the maximum stack height observed in Xstep on that path.
+Run `lake env lean --run scripts/erc20_bench.lean` after `lake build SteleBridge`. The [benchmark](scripts/erc20_bench.lean) reads EquiVM’s decimal runtime bytes as data. Sonatina emits **1,789 bytes** (peak 8 stack words), compared with **2,708 bytes** (observed peak 23) for `solc --bin-runtime --evm-version shanghai`, optimizer **off**. Each row starts a fresh cold Cancun frame with 100,000 gas. Supply and balance of account 1 are 100, account 2 has zero and spender 3 has allowance 40 from account 1. Successful writes use 7. Caller 1 invokes all methods except transferFrom, which uses caller 3. Gas is the frame debit in Ξ before refunds. Peak is the maximum stack height observed in Xstep on that path.
 
 | Call | Sonatina gas | Peak | solc gas | Peak |
 |---|---:|---:|---:|---:|
-| totalSupply | 2,375 | 5 | 2,425 | 13 |
+| totalSupply | 2,358 | 5 | 2,425 | 13 |
 | totalSupply, payment 1 | 245 | 5 | 43 | 3 |
-| balanceOf | 2,446 | 5 | 2,845 | 21 |
+| balanceOf | 2,429 | 5 | 2,845 | 21 |
 | balanceOf, payment 1 | 255 | 5 | 43 | 3 |
-| allowance | 2,570 | 5 | 3,169 | 22 |
+| allowance | 2,553 | 5 | 3,169 | 22 |
 | allowance, payment 1 | 316 | 5 | 43 | 3 |
-| approve | 5,795 | 5 | 7,933 | 22 |
+| approve | 5,778 | 5 | 7,933 | 22 |
 | approve, payment 1 | 203 | 5 | 43 | 3 |
-| transfer | 28,285 | 6 | 30,739 | 22 |
+| transfer | 28,268 | 6 | 30,739 | 22 |
 | transfer 101, insufficient balance | 2,391 | 5 | 3,179 | 22 |
-| transferFrom | 33,648 | 8 | 36,500 | 23 |
+| transferFrom | 33,631 | 8 | 36,500 | 23 |
 | transferFrom 41, insufficient allowance | 2,549 | 7 | 3,447 | 23 |
 
 The benchmark checks returned words and owner storage, plus each compiler’s event shape and revert payload convention. Sonatina emits an empty `LOG0` and empty reverts. Solidity emits `LOG3` with indexed topics and amount data, and includes strings for insufficient balance and allowance. EquiVM’s observation permits those differences. They affect the gas comparison, so these figures cannot establish a general optimizer advantage. Solidity rejects nonzero payment before dispatch, saving gas in all four payment probes.
@@ -152,13 +152,13 @@ The [differential driver](scripts/stele_diff.lean) measures Cancun frame gas and
 
 | Certificate | Init + ABI bytes | Runtime bytes | Init peak / gas | Runtime path, peak / gas | Pinned init / runtime bytes |
 |---|---:|---:|---:|---|---:|
-| [`Auto.ctorTruth`](SteleBridgeAuto/Constructors.lean) | 109 + 0 | 94 | 3 / 42 | truth 3 / 120 | 138 / 123 |
+| [`Auto.ctorTruth`](SteleBridgeAuto/Constructors.lean) | 100 + 0 | 85 | 3 / 42 | truth 3 / 103 | 138 / 123 |
 | [`Auto.ctorStore`](SteleBridgeAuto/Constructors.lean) | 31 + 32 | 3 | 3 / 22,152 | no match 2 / 4 | 28 / 8 |
-| [`Auto.tinyImmutable`](SteleBridgeAuto/Constructors.lean) | 698 + 96 | 585 | 7 / 335 or 322 | owner 5 / 144, scale 5 / 185, quote 5 / 279 | 634 / 432 |
-| [`Auto.erc20Deployment`](SteleBridgeAuto/Constructors.lean) | 1,992 + 32 | 1,843 | 4 / 45,124 | supply 5 / 2,375, balance 5 / 2,446, transfer 6 / 28,285 | — |
-| [`Extended.refines`](SteleBridgeAuto/Transient.lean) | 461 + 32 | 340 | 4 / 166, 6 / 22,416 or 23,496 | test(5) 5 / 6,233, peek 5 / 230, receive 3 / 61 | — |
+| [`Auto.tinyImmutable`](SteleBridgeAuto/Constructors.lean) | 671 + 96 | 558 | 7 / 329 or 316 | owner 5 / 127, scale 5 / 168, quote 5 / 262 | 634 / 432 |
+| [`Auto.erc20Deployment`](SteleBridgeAuto/Constructors.lean) | 1,938 + 32 | 1,789 | 4 / 45,111 | supply 5 / 2,358, balance 5 / 2,429, transfer 6 / 28,268 | — |
+| [`Extended.refines`](SteleBridgeAuto/Transient.lean) | 396 + 32 | 275 | 4 / 154, 6 / 22,404 or 23,484 | test(5) 5 / 6,214, peek 5 / 213, receive 3 / 42 | — |
 
-TinyImmutable costs 335 gas with `useScale = true` and 322 with `false`. The runtime costs agree across both valuations. Sending one wei to the TinyImmutable or ERC20 constructor reverts in 100 or 52 gas respectively. The ERC20 constructor mints 100 units and the transfer moves 7. The [six-transition benchmark](#erc20-runtime-and-compiler-comparison-m7-1) also exercises the eight-word peak in `transferFrom`.
+TinyImmutable costs 329 gas with `useScale = true` and 316 with `false`. The runtime costs agree across both valuations. Sending one wei to the TinyImmutable or ERC20 constructor reverts in 100 or 52 gas respectively. The ERC20 constructor mints 100 units and the transfer moves 7. The [six-transition benchmark](#erc20-runtime-and-compiler-comparison-m7-1) also exercises the eight-word peak in `transferFrom`.
 
 The [extended contract](SteleBridgeAuto/Extended.lean) exercises a constructor loop and branch, storage and immutable initialization, and runtime interleavings of persistent and transient storage with environment reads, bit operations and modular exponentiation. The three deployment paths use 0, 1 and 4 rounds respectively. The runtime probe seeds persistent slot 0 with 91 and transient slot 0 with 77. Its receive handler accepts empty calldata. Short and unknown messages reach the reverting fallback in 64 and 120 gas respectively. The [static monitor](SteleBridge/Static.lean) allows reads and intercepts the first forbidden store or log.
 
@@ -170,10 +170,10 @@ The [differential driver](scripts/stele_diff.lean) deploys each image and compar
 
 | Contract | Init / runtime bytes | Reference init / runtime | Peak stack, init / runtime | Init gas | Selected runtime gas |
 |---|---:|---:|---:|---:|---|
-| Caller | 342 / 327 | 579 / 567 | 3 / 7 | 90 | Checked Pow(5) 26,297 · callee revert 3,075 · empty reply 2,931 |
-| SimpleAuction | 1,755 / 1,597 | 1,162 / 1,047 | 5 / 8 | 44,686 | bid 46,624 · outbid 35,070 · failed refund 15,019 · withdraw 39,808 · settle 63,219 |
+| Caller | 328 / 313 | 579 / 567 | 3 / 7 | 84 | Checked Pow(5) 26,261 · callee revert 3,075 · empty reply 2,931 |
+| SimpleAuction | 1,673 / 1,515 | 1,162 / 1,047 | 5 / 8 | 44,673 | bid 46,605 · outbid 35,051 · failed refund 15,002 · withdraw 39,791 · settle 63,200 |
 
-Gas is the observed frame debit, excluding transaction intrinsic and code deposit costs. The auction constructor takes 64 further bytes of arguments. The compiler saves 240 runtime bytes on Caller and uses 550 more on SimpleAuction. These fixture measurements do not establish a general size or gas advantage.
+Gas is the observed frame debit, excluding transaction intrinsic and code deposit costs. The auction constructor takes 64 further bytes of arguments. The compiler saves 254 runtime bytes on Caller and uses 468 more on SimpleAuction. These fixture measurements do not establish a general size or gas advantage.
 
 ### Doubly co-de Bruijn exits (M7-3.5)
 
@@ -181,7 +181,13 @@ Gas is the observed frame debit, excluding transaction intrinsic and code deposi
 
 ### Gentzen order and callee contracts (M7-3.6)
 
-[Sequent syntax](docs/architecture/sequents.md#judgments-and-rules) puts inputs before exits. Iteration binds the head exit of a consumer. Tensor projections [reduce independently](Sonatina/Checks/HSub.lean) of the discarded field. Discovery [composes both embeddings](Sonatina/Analysis/Discover.lean) so a root edit can release an input ([`Discover.losesInput`](Sonatina/Checks/Discover.lean)) or an exit ([`Discover.losesExit`](Sonatina/Checks/Discover.lean)). [Call contracts](docs/architecture/verification.md#how-do-internal-calls-return) separate small-footprint admission from execution. Stele shares the continuation of a checked call and its catch arm through one join. The [sequential try/catch probe](scripts/stele_diff.lean) assembles 241, 402, 563 and 724 bytes for one through four calls, adding 161 bytes per call.
+[Sequent syntax](docs/architecture/sequents.md#judgments-and-rules) puts inputs before exits. Iteration binds the head exit of a consumer. Tensor projections [reduce independently](Sonatina/Checks/HSub.lean) of the discarded field. Discovery [composes both embeddings](Sonatina/Analysis/Discover.lean) so a root edit can release an input ([`Discover.losesInput`](Sonatina/Checks/Discover.lean)) or an exit ([`Discover.losesExit`](Sonatina/Checks/Discover.lean)). [Call contracts](docs/architecture/verification.md#how-do-internal-calls-return) separate small-footprint admission from execution. Stele shares the continuation of a checked call and its catch arm through one join. The [sequential try/catch probe](scripts/stele_diff.lean) assembles 232, 393, 554 and 715 bytes for one through four calls, adding 161 bytes per call.
+
+### Static returns and unified placement (M7-3.7a)
+
+[`Backend.Program`](Sonatina/Backend/Program.lean) encodes a selected exit from any context, including the empty context for a computation that cannot return. The EVM [placement traversal](Backend/Evm/Lower/Compile.lean) uses [one simulation](Backend/Evm/Lower/Simulation.lean) for compact, mixed and spilled values. [`Spill.mixedTerminals`](Backend/Evm/Checks/Spill.lean) combines a loop, join, branch and effect with both terminal ABIs. The [static monitor](Backend/Evm/Checks/Spill/Monitor.lean) reaches the first forbidden store after either partial or full evacuation.
+
+Stele [selects STOP or RETURN](SonatinaExamples/Stele/Link.lean) at each source exit. Constructors [jump to their publisher](SonatinaExamples/Stele/Constructor.lean) with only the immutable frame. The [Cancun measurements](scripts/stele_diff.lean) above use the resulting images. Relative to M7-3.6, a successful scalar exit saves 17 gas and a void exit saves 19 gas on the measured paths. Caller benefits at both ends of its nested call. The control fixture costs 954 bytes at deployment and 910 bytes at runtime, with 256 gas for initialization and 35,520 gas for its value-transfer path.
 
 ## Checked in Lean
 
@@ -316,7 +322,7 @@ Hoisting h saves seven bytes and keeps the flag live during the calculation. Sha
 
 **Elaborator and kernel limits.** The interpreter’s stack behavior does not predict the cost of checking a closed term by reduction. In Lean 4.29 probes with sequential cuts, elaborator `rfl` hit the recursion limit at 11 cuts and a `decide +kernel` size check used 1,859 MB at 512 cuts. With the default thread stack, kernel reduction of assembly succeeded for a 1,801-opcode fragment and hit `deepRecursion` at 2,001. A separate `Machine.run` check on 801 straight-line PUSH0/POP opcodes used 2,152 MB. These are observations for particular terms and limits. The generic lowering proof composes fragment certificates without normalizing an entire compiled example.
 
-**[Compositional storage confinement](docs/architecture/verification.md#how-do-access-permissions-compose).** [`StateProgramIn.sound`](Backend/Evm/Lower/Program.lean) and [`StateProgramIn.abort`](Backend/Evm/Lower/Program.lean) prove [`Machine.EndsIn`](Backend/Evm/EvmMachine.lean) after successful lowering and assembly, given a [verified command](Sonatina/Sequent/Verify.lean), a finite source run that returns or stops cleanly, a compatible initial world and verified primitive compilers. [`Lower.Returns`](Backend/Evm/Lower/Interface.lean) makes each request’s admission available to the primitive compiler. [`Machine.EndsIn.frame`](Backend/Evm/EvmMachine.lean) preserves forbidden storage slots and, when logging is forbidden, the log on successful return. [`EndsIn.atReach`](Backend/Evm/EvmMachine.lean) covers every prefix without a step limit. The pure specialization forbids storage accesses ([`Modular.asymmetricNoStorage`](Backend/Evm/Checks/Typed.lean)). The storage client selects a third candidate with a branch and a local join ([`Storage.branchWins`](SonatinaExamples/Checks/Storage.lean)) and applies the same theorem ([`Storage.branchAccess`](SonatinaExamples/Checks/Storage.lean)).
+**[Compositional storage confinement](docs/architecture/verification.md#how-do-access-permissions-compose).** [`StateProgram.sound`](Backend/Evm/Lower/Program.lean) and [`StateProgram.abort`](Backend/Evm/Lower/Program.lean) prove [`Machine.EndsIn`](Backend/Evm/EvmMachine.lean) after successful lowering and assembly, given a [verified command](Sonatina/Sequent/Verify.lean), a finite source run that returns or stops cleanly, a compatible initial world and verified primitive compilers. [`Lower.Returns`](Backend/Evm/Lower/Interface.lean) makes each request’s admission available to the primitive compiler. [`Machine.EndsIn.frame`](Backend/Evm/EvmMachine.lean) preserves forbidden storage slots and, when logging is forbidden, the log on successful return. [`EndsIn.atReach`](Backend/Evm/EvmMachine.lean) covers every prefix without a step limit. The pure specialization forbids storage accesses ([`Modular.asymmetricNoStorage`](Backend/Evm/Checks/Typed.lean)). The storage client selects a third candidate with a branch and a local join ([`Storage.branchWins`](SonatinaExamples/Checks/Storage.lean)) and applies the same theorem ([`Storage.branchAccess`](SonatinaExamples/Checks/Storage.lean)).
 
 **Storage comparison.** The [word storage program](docs/architecture/verification.md#when-may-the-evm-compiler-delete-the-first-store) writes 1, reads an independent slot, writes 0 to the first address and returns the read. Both executions return 37, leave the caller’s slot at 19 and set the target to 0 ([`Storage.originalRun`](SonatinaExamples/Checks/Storage.lean), [`Storage.eliminatedExec`](SonatinaExamples/Checks/Storage.lean)). The tables sum [`Opcode.gasBound`](Backend/Evm/EvmMachine.lean) over each executed path. The local model estimates each storage access at its worst case, 2,100 for SLOAD and 22,100 for SSTORE. It omits warm-access discounts, value-dependent pricing and refunds in the [Ethereum storage schedule](CITATIONS.md#related-work-and-target-specifications).
 
@@ -329,7 +335,7 @@ Removing the store and its unused input saves six bytes and reduces the gas boun
 
 #### Loops and rollback
 
-[`Lower.iterate`](Backend/Evm/Lower/Requests.lean) compiles an open loop. For a live back-edge [`Lower.feedback`](Backend/Evm/Lower/Control.lean) uses [`Placed.backLink`](Backend/Evm/Typed.lean) to identify the exact target. The [loop proof](docs/architecture/verification.md#how-does-an-open-loop-lower) ([`Implements.iter`](Backend/Evm/Lower/Control.lean)) keeps captured inputs beneath the state during iteration and supplies a finite gas charge for each terminating run. The table gives sums of per-step gas bounds for specific inputs, using the storage assumptions above. The compiler supplies no static gas ceiling for loop-bearing programs.
+[`Lower.iterate`](Backend/Evm/Lower/Requests.lean) compiles an open loop. For a live back-edge [`Lower.loopPlacement`](Backend/Evm/Lower/Control.lean) uses [`Placed.backLink`](Backend/Evm/Typed.lean) to identify the exact target. The [loop proof](docs/architecture/verification.md#how-does-an-open-loop-lower) ([`Implements.iter`](Backend/Evm/Lower/Control.lean)) keeps captured inputs beneath the state during iteration and supplies a finite gas charge for each terminating run. The table gives sums of per-step gas bounds for specific inputs, using the storage assumptions above. The compiler supplies no static gas ceiling for loop-bearing programs.
 
 | Program | Bytes | Peak words | Gas at 0 | Gas at 5 | Gas at 10 | Revert gas at 0 / 5 / 10 |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |

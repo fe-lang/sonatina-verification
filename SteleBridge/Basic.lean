@@ -39,17 +39,9 @@ theorem returning_ok (read : Reads u f ex pre) : Correct u (returning f) (S u (.
     ⟨eq,rfl⟩ | ⟨Γ₁,j,b,a,d',ρ',x,ok,_,eq,rep,path⟩
   · refine ⟨_,.returnRevert ?_,.reverted⟩
     simp only [Stele.evalExprs?,eq,Stele.EvalResult.bind,bind]
-  rcases exit with _|⟨(_|r)|outs|r,i⟩
+  rcases exit with _|⟨_|outs|r,i⟩
   · cases ok
   · cases ok
-  · change (Internal.check r b >>= fun _ => pure (returnABI (some r) i a)) = Except.ok d' at ok
-    cases ch : Internal.check r b <;> rw [ch] at ok <;> cases ok
-    cases goodCheck ch
-    simp only [returnABI,Builder.cmd_cut,Builder.cons_covar,Builder.prod_pair,
-      Builder.prod_lit, Fuel.ret] at path
-    cases path
-    refine ⟨_,.return ?_,.returned align (Return.scalar rep)⟩
-    simp only [Stele.evalExprs?,eq,Stele.EvalResult.bind,bind,pure]
   · cases ok
   · change (Internal.check r b >>= fun _ => pure (Sonatina.Frontend.cut a
       (Sonatina.Frontend.covar i))) = Except.ok d' at ok
@@ -64,14 +56,12 @@ theorem void_ok : Correct u (stmt u.slots (.return [])) (S u (.return [])) pre :
   intro l e t align valid Γ Δ s ρ sync exit ctrl k d fuel out hc run
   have ret : Stele.ExecStmt u.cfg (u.fr l) e (.return []) (.returned (u.fr l) e (some [])) :=
     .return (by rw [Stele.evalExprs?]; rfl)
-  rcases exit with _|⟨(_|r)|outs|r,i⟩
+  rcases exit with _|⟨_|outs|r,i⟩
   · cases hc
   · cases hc
-    simp only [returnABI,Builder.cmd_cut,Builder.cons_covar,Builder.prod_pair,
-      Builder.prod_lit,Fuel.ret] at run
+    rw [Builder.cmd_cut,Builder.cons_covar] at run
     cases run
-    exact ⟨_,ret,.returned align Return.void⟩
-  · cases hc
+    exact ⟨_,ret,.returned align rfl⟩
   · change Internal.resume outs i s = .ok d at hc
     unfold Internal.resume at hc
     cases pk : pack s outs <;> rw [pk] at hc <;> cases hc

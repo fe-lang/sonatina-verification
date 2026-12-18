@@ -142,7 +142,7 @@ private theorem extract {α : Type} (r : Except String α) (h : r.toOption.isSom
 
 
 def truthRuntime : Template.Ready :=
-  ⟨⟨94,[]⟩,compile truthLayout truthContract,by decide +kernel⟩
+  ⟨⟨85,[]⟩,compile truthLayout truthContract,by decide +kernel⟩
 
 def truthCode : List Sonatina.Opcode := truthRuntime.code
 

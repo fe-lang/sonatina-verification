@@ -20,13 +20,13 @@ open Frontend.Stele Frontend.Stele.Internal Builder
 variable {Γ : Internal.Ctx} {p : Bool} {σ : State} {k : Nat} {out : Result p}
 
 private theorem fail_eq (p : Bool) (ρ : Env V Γ) (σ : State) (k : Nat) :
-    cmd (machineFor p) (Δ := [Pair]) fail ρ σ k = some (.inl (revert p)) := by
+    cmd (machineFor p) (Δ := ABIExits) fail ρ σ k = some (.inl (revert p)) := by
   rw [fail, cmd_perform]
   cases p <;> rfl
 
 private theorem load_eq {cd : CallData} (fields : σ.fields = Typed.Lower.callFields cd)
     (off : Nat) (bound : off < wordMod) (p : Bool) (ρ : Env V Γ)
-    (d : C (W :: Γ) [Pair]) (k : Nat) :
+    (d : C (W :: Γ) ABIExits) (k : Nat) :
     cmd (machineFor p) (call (.inl .calldataload) (lit off) d) ρ σ k =
       cmd (machineFor p) d (cd.word off,ρ) σ k := by
   have load : σ.fields.calldataload off = cd.word off := by
@@ -36,7 +36,7 @@ private theorem load_eq {cd : CallData} (fields : σ.fields = Typed.Lower.callFi
   cases p <;> rfl
 
 private theorem branch_lt (p : Bool) (ρ : Env V Γ) (a : P Γ)
-    (n : Nat) (bound : n < wordMod) (yes no : C Γ [Pair]) :
+    (n : Nat) (bound : n < wordMod) (yes no : C Γ ABIExits) :
     cmd (machineFor p) (branch (prim .lt (pair a (lit n))) yes no) ρ =
       if wrap256 (prod a ρ) < n then cmd (machineFor p) yes ρ else cmd (machineFor p) no ρ := by
   rw [cmd_branch,prod_prim,prod_pair,prod_lit,wrap256_of_lt bound]
@@ -46,7 +46,7 @@ private theorem branch_lt (p : Bool) (ρ : Env V Γ) (a : P Γ)
   split <;> rfl
 
 private theorem decoded_eq (p : Bool) (ρ : Env V Γ) (t : Frontend.Stele.Ty)
-    (n : Nat) (bound : n < wordMod) (d : C (W :: Γ) [Pair]) (σ : State) (k : Nat) :
+    (n : Nat) (bound : n < wordMod) (d : C (W :: Γ) ABIExits) (σ : State) (k : Nat) :
     cmd (machineFor p) (decoded t d) (n,ρ) σ k =
       match Decode.unpack t n with
       | some _ => cmd (machineFor p) d (n,ρ) σ k
@@ -87,7 +87,7 @@ private def DecodeSpec.Ready (spec : DecodeSpec Stele.Store p)
   spec.valid none (.inl (revert p)) ∧
   ∀ {Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ} {l : Stele.Store},
     Decoded s ρ l spec.imms →
-    ∀ {d}, body spec.src spec.ft.toFunctionDecl (.envelope spec.ft.returnType .here) s = .ok d →
+    ∀ {d}, body spec.src spec.ft.toFunctionDecl (.envelope spec.ft.returnType) s = .ok d →
       cmd (machineFor p) d ρ σ k = some out → spec.valid (some l) out
 
 private structure Parameters where
@@ -99,7 +99,7 @@ private structure Parameters where
 private theorem decodeSound (spec : DecodeSpec Stele.Store p) (ready : spec.Ready σ k out)
     (params : Parameters) {s : Locals Γ} {ρ : Env V Γ} {l : Stele.Store}
     (decoded : Decoded s ρ l spec.imms)
-    (path : ∃ d, decodeParams spec.src spec.ft.toFunctionDecl (.envelope spec.ft.returnType .here)
+    (path : ∃ d, decodeParams spec.src spec.ft.toFunctionDecl (.envelope spec.ft.returnType)
       params.remaining params.off s = .ok d ∧ cmd (machineFor p) d ρ σ k = some out) :
     spec.valid (Decode.locals spec.cd params.remaining params.off l) out := by
   obtain ⟨ps,off,pub,range⟩ := params
@@ -114,7 +114,7 @@ private theorem decodeSound (spec : DecodeSpec Stele.Store p) (ready : spec.Read
     obtain ⟨d,el,run⟩ := path
     obtain ⟨sync,aliases⟩ := decoded
     rw [decodeParams] at el
-    cases eq : decodeParams spec.src spec.ft.toFunctionDecl (.envelope spec.ft.returnType .here)
+    cases eq : decodeParams spec.src spec.ft.toFunctionDecl (.envelope spec.ft.returnType)
         ps (off+32) (pushVar a s) <;>
       rw [eq] at el <;> cases el
     rw [List.length_cons,Nat.mul_succ] at range
@@ -132,10 +132,10 @@ private theorem decodeSound (spec : DecodeSpec Stele.Store p) (ready : spec.Read
       cases run
       exact bad
 
-private abbrev Arm := C [W,W] [Pair]
+private abbrev Arm := C [W,W] ABIExits
 
 private def arm (src : ContractDecl) (t : TransitionDecl) : Checked Arm :=
-  decodeParams src t.toFunctionDecl (.envelope t.returnType .here) t.params 4 []
+  decodeParams src t.toFunctionDecl (.envelope t.returnType) t.params 4 []
 
 private def guarded (t : TransitionDecl) (d : Arm) : Arm :=
   if t.params.isEmpty then d else
@@ -306,7 +306,7 @@ private theorem handlerSound {t : Stele.TransitionDecl} {f : FunctionDecl}
     {ρ} (run : cmd (machineFor p) d ρ (initial x imms) k = some out) :
     Match x cfg c imms p out := by
   obtain ⟨ing,ps,ret,ok⟩ := handler
-  have bodyEq : body src.toContractDecl f (.envelope f.returnType .here) ([] : Locals Γ) = .ok d := by
+  have bodyEq : body src.toContractDecl f (.envelope f.returnType) ([] : Locals Γ) = .ok d := by
     rw [ret]
     simp only [noArgs, ps, ret, List.isEmpty, Option.isNone, Bool.and_self, ↓reduceIte,
       pure_bind] at el
@@ -335,7 +335,7 @@ private theorem fallbackSound (spec : DispatchSpec cfg c src imms x p)
     exact .fallback miss rc fallback (by rw [ps]; rfl)
       (by simp [Stele.fallbackReturnConvention, ps, ty]) rfl exec
 
-private abbrev Short := C [W] [Pair]
+private abbrev Short := C [W] ABIExits
 
 private def chooseShort (c : ContractDecl) (f : Option FunctionDecl) (short : Short) :
     Checked Short :=
@@ -385,7 +385,7 @@ private theorem shortSound (spec : DispatchSpec cfg c src imms x p)
       exact .receive (by simp [Stele.receiveDispatchMsg, cond, recv]) ps ty rfl exec
     exact fallbackSound spec miss (by simp [Stele.receiveDispatchMsg, cond]) fb early run
 
-private def start (early : Short) (d : Arm) : C [] [Pair] :=
+private def start (early : Short) (d : Arm) : C [] ABIExits :=
   call (.inl .calldatasize) unit
     (branch (prim .lt (pair (var .here) (lit 4))) early
       (call (.inl .calldataload) (lit 0) d))
@@ -397,7 +397,7 @@ private theorem start_eq (p : Bool) (early : Short) (d : Arm) (cd : CallData)
         cmd (machineFor p) d (scope cd) σ k := by
   have size : σ.fields.calldatasize = cd.size := by
     rw [fields]; exact wrap256_of_lt len
-  have sizeRun : ∀ g : C [W] [Pair],
+  have sizeRun : ∀ g : C [W] ABIExits,
       cmd (machineFor p) (call (.inl .calldatasize) unit g) ⟨⟩ σ k =
       cmd (machineFor p) g (cd.size,⟨⟩) σ k := by
     intro g

@@ -39,7 +39,7 @@ private theorem ready (small : (encode code).length < wordMod)
 private theorem storedReturn {g z t logs} (h : (frame x code imms).Ready)
     (obs : Observes x cfg c imms (.inr (z,t)))
     (run : Machine.EndsIn (inputs x imms) code (Static.allowed x.I.perm) ⟨0,[],entryWorld x⟩ g
-      (.returned (encodePair (ExitVal.get z)) t.store logs t.aux.transient (some t.aux.token))) :
+      (.returned (encodeABI z) t.store logs t.aux.transient (some t.aux.token))) :
     Stele.runtimeRefinementFor cfg c x.σ x.σ₀ x.gas x.A x.I imms := by
   rcases h.ends run.resolve with oog | ⟨_,_,_,_,_,res,eq,world⟩
   · exact .outOfGas oog

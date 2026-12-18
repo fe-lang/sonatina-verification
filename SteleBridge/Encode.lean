@@ -26,12 +26,12 @@ private theorem encodeEmpty : ABI.encodeReturnValues? [] [] = some ⟨#[]⟩ := 
   rfl
 
 theorem emptyABI {types} (ing : Ingest.resultType Ingest.abi types = .ok none) :
-    Stele.returnDataEquiv ⟨(encodePair (0,0)).toArray⟩ (some []) (.abi types) := by
+    Stele.returnDataEquiv ⟨(encodeABI (.inl ())).toArray⟩ (some []) (.abi types) := by
   rw [result_ok ing]
   exact .abi (.returned rfl encodeEmpty)
 
 theorem fallthroughABI {types} (ing : Ingest.resultType Ingest.abi types = .ok none) :
-    Stele.returnDataEquiv ⟨(encodePair (0,0)).toArray⟩ none (.abi types) := by
+    Stele.returnDataEquiv ⟨(encodeABI (.inl ())).toArray⟩ none (.abi types) := by
   rw [result_ok ing]
   exact .abi (.fallthrough rfl rfl encodeEmpty)
 
@@ -65,7 +65,7 @@ private theorem encodeScalar {ty n x} (r : Represents ty n x) :
 
 theorem returnedABI {types ty n x} (ing : Ingest.resultType Ingest.abi types = .ok (some ty))
     (r : Represents ty n x) :
-    Stele.returnDataEquiv ⟨(encodePair (32,n)).toArray⟩ (some [x]) (.abi types) := by
+    Stele.returnDataEquiv ⟨(encodeABI (.inr (.inl n))).toArray⟩ (some [x]) (.abi types) := by
   rw [result_ok ing]
   refine .abi (.returned rfl ?_)
   change ABI.encodeReturnValues? [Decode.scalar ty] [x] = some ⟨(beBytes 32 n).toArray⟩

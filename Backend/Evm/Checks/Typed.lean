@@ -406,15 +406,14 @@ theorem intendedEntry :
   exact (Entry.route (b := bind) (code := ops) (Inv := inv) (l := ⟨⟩)
     (r := (4, ⟨⟩)) (i := ⟨⟩) rfl True.intro ⟨target, True.intro⟩ True.intro).2.1.1
 
-/-- The two arms jump to physical frames {0, 6} and {2, 6}. Crossing
-unused frames changes the displacement but adds no import. The last
-destination must have the same entry height on both paths. -/
+/-- The two arm supports share the last label. Heights at common
+positions agree by typing. An unused label contributes no import. -/
 theorem compactImports :
-    let a : Lower.Imports := [⟨0,3⟩, ⟨5,2⟩]
-    let b : Lower.Imports := [⟨2,1⟩, ⟨3,2⟩]
-    (Lower.unite a b).map (·.live) = some [⟨0,3⟩, ⟨1,1⟩, ⟨3,2⟩] ∧
-    (Lower.unite b a).map (·.live) = some [⟨0,3⟩, ⟨1,1⟩, ⟨3,2⟩] ∧
-    (Lower.unite a [⟨6,3⟩]).isSome = false := ⟨rfl,rfl,rfl⟩
+    let a : Thin [3,2] [3,8,1,2] := .keep (.skip (.skip (.keep .nil)))
+    let b : Thin [1,2] [3,8,1,2] := .skip (.skip (.keep (.keep .nil)))
+    (a.coprod b).1 = [3,1,2] ∧ (b.coprod a).1 = [3,1,2] ∧
+    (a.coprod b).2.2.split (F := fun _ => Nat) (10,20,30,⟨⟩) =
+      ((10,30,⟨⟩),(20,30,⟨⟩)) := ⟨rfl,rfl,rfl⟩
 
 namespace Modular
 
@@ -674,7 +673,7 @@ private def effect : Lower.EffectCompiler diagnostic
         (len.trans zero).ends endRun⟩)⟩
 
 private def emit {Δ} (ι : Thin Δ [.one]) (d : Command L [] Δ) :=
-  (Lower.compileToExceptIn.{_,_,_,_,_,0} (ops := ops) (fun op => nomatch op) effect w .empty ι d .unit).toOption.bind
+  (Lower.compileToExceptIn.{_,_,_,_,_,0} (ops := ops) (fun op => nomatch op) effect w .empty ι d (.unit,⟨⟩)).toOption.bind
     fun p => assemble p.fragment
 
 theorem emptyResult : emit (.keep .nil) (.cut .unit .nil .covar) = some [.stop] := by decide +kernel

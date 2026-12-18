@@ -11,31 +11,11 @@ set_option autoImplicit false
 namespace SonatinaExamples.Stele
 open Sonatina Sonatina.Sequent Sonatina.Typed Sonatina.Typed.Lower _root_.Frontend.Stele
 
-/-- Byte count zero selects STOP. A nonzero tag selects one full ABI word. -/
-def encodePair (x : Nat × Nat) : Bytes := if x.1 = 0 then [] else beBytes 32 x.2
+/-- Each ABI exit carries its own terminator. Only the ports used by a given
+dispatcher survive the term's exit thinning. -/
+def abiReturns : Prelude.All ReturnCode ABIExits := (.unit,.word,⟨⟩)
 
-def mixedReturn : ReturnCode Pair where
-  encode := encodePair
-  code := .block (.seq (.jumpi ⟨1,by decide⟩) (.parallel .nil (.left .nil))
-    (.before .pop .stop)) .forward returnWord
-  gas := 27
-  sound := by
-    rintro code pc stop p cd w ⟨len,x⟩
-    obtain ⟨k,a,hit,mark,l,r⟩ := p.forward
-    obtain ⟨_,test,rest⟩ := l.parallel
-    obtain ⟨_,pop,halt⟩ := rest.before
-    change Nat at len x
-    change ∃ g, g ≤ 27 ∧ Machine.EndsIn cd code _ ⟨pc,[len,x],w⟩ g
-      (.returned (if len = 0 then [] else beBytes 32 x) w.storage w.logs w.transient w.snapshot)
-    by_cases e : len = 0
-    · subst len
-      exact ⟨15,by decide, (test.runJumpiZero (s := [x]) rfl cd w).ends
-        ((Runs.pop (s := []) (x := x) rfl w pop).ends (runStop halt cd w))⟩
-    · rw [if_neg e]
-      obtain ⟨g,le,done⟩ := runReturn (allowed := fun _ => False) r cd w x
-      exact ⟨14+g,Nat.add_le_add_left le 14,
-        ((test.runJumpiNonzero (s := [x]) rfl hit e cd w).trans
-          (runDest mark (s := [x]) (by decide : 1 ≤ 1024) cd w)).ends done⟩
+def encodeABI : ExitVal Lower.V ABIExits → Bytes := encodeReturns abiReturns
 
 def shared (T : Table) : Runtime Lc State Unit where
   machine := Table.machine T
@@ -94,10 +74,10 @@ def sharedPure : PureCompiler (L := Lc) callOps :=
   fun op h => (pureCode op h).map fun p => ⟨p.code,p.gas,p.sound⟩
 
 def sharedCompiler (T : Table) (stable : Stable T) :
-    Backend.Compiler.{0,0,0,0,0,0,0,0,0,0} (L := Lc) (A := Pair) (Γ := [])
-      evmMachine (shared T) callOps Input.empty.read mixedReturn.encode
+    Backend.Compiler.{0,0,0,0,0,0,0,0,0,0} (L := Lc) (Δ := ABIExits) (Γ := [])
+      evmMachine (shared T) callOps Input.empty.read encodeABI
       (Typed.Driver.Metrics (Option Nat)) :=
-  Typed.Driver.compiler (L := Lc) (A := Pair) (shared T) callOps .empty mixedReturn.encode
-    (fun d => compileToExcept sharedPure (sharedEffects T stable) widthPC .empty d mixedReturn)
+  Typed.Driver.compiler (L := Lc) (Δ := ABIExits) (shared T) callOps .empty encodeABI
+    (fun d => compileToExcept sharedPure (sharedEffects T stable) widthPC .empty d abiReturns)
 
 end SonatinaExamples.Stele
