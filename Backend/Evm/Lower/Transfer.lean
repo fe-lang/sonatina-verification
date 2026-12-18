@@ -54,30 +54,6 @@ def releaseTo (le : n ≤ h) {out : List Nat → Labels ps → Val V A → Resul
     rw [← he] at run
     exact @run⟩
 
-def ReturnCode.subroutine (n : Nat) : Option (ArrivalAt A (n+1) ps adj
-    (fun F _ v => .resume (F.headD 0) (enc A v ++ F.tail))) := do
-  let roll ← move (width A) 1 n false
-  have size : width A + 1 + n = n + 1 + width A := by
-    rw [Nat.add_comm (width A + 1), Nat.add_comm (width A), ← Nat.add_assoc]
-  let rotate := cast (congr (congrArg Closed size) (Eq.refl (width A + n + 1))) roll.code
-  let jump : Block (width A + n + 1) ps adj := .halt .jumpDyn (some 8)
-  return ⟨jump.before rotate roll.gas, by
-    intro F hf v cd a st allowed
-    cases F with
-    | nil => cases hf
-    | cons addr xs =>
-      apply Block.Valid.before (t := addr :: (enc A v ++ xs))
-      · intro code pc stop p _ _
-        refine ⟨8, Nat.le_refl _, ?_⟩
-        intro k hit
-        refine Placed.runJumpDyn p ?_ (a := addr) hit cd st
-        rw [len, encLength, Nat.succ.inj hf]
-        exact p.entry
-      · intro cd
-        refine Runs.reindex (roll.sound cd _ _ ?_ ?_) size rfl
-        · exact (pushed (encLength A v) hf).trans size.symm
-        · exact ⟨enc A v, [addr], xs, encLength A v, rfl, (cat _ [addr] xs).symm, rfl⟩⟩
-
 def ReturnCode.ret (rc : ReturnCode A) : ArrivalAt A 0 ps adj (fun _ _ v => .ret (rc.encode v)) :=
   ⟨Block.halt (cast (congrArg (fun n => Fragment n none ⟨[],[]⟩) (Nat.zero_add _).symm) rc.code)
     (some rc.gas), by
@@ -118,17 +94,12 @@ private def bypass {out : List Nat → Labels ps → Val V A → Result}
 moves are emitted when passing over a label. -/
 def transfer (w : Fin 32) :
     {Δ : Ctx S} → (ex : Exits h Δ) → (i : Elem A Δ) → (adj : Bool) → Option (Arrival ex i adj)
-  | _ :: _, ⟨(.terminal rc,_),_⟩, .here, _ => releaseTo (Nat.zero_le _) rc.ret
-  | _ :: _, ⟨(.subroutine n,_),ok⟩, .here, _ => do
-    let t ← ReturnCode.subroutine n
-    releaseTo (show n+1 ≤ h from ok.1) t
-  | _ :: _, ⟨(.label n,_),ok⟩, .here, adj => releaseTo (show n ≤ h from ok.1) (toLabel w adj)
-  | _ :: _, ⟨(.terminal _,ds),ok⟩, .there i, adj =>
-    transfer w ⟨ds,ok.2⟩ i adj
-  | _ :: _, ⟨(.subroutine _,ds),ok⟩, .there i, adj =>
-    transfer w ⟨ds,ok.2⟩ i adj
-  | _ :: _, ⟨(.label _,ds),ok⟩, .there i, adj =>
-    (transfer w ⟨ds,ok.2⟩ i false).map (fun x => bypass x adj)
+  | _ :: _, ⟨(.terminal rc,_),_,_⟩, .here, _ => releaseTo (Nat.zero_le _) rc.ret
+  | _ :: _, ⟨(.label n,_),ok,_⟩, .here, adj => releaseTo (show n ≤ h from ok.1) (toLabel w adj)
+  | _ :: _, ⟨(.terminal _,ds),ok,lib⟩, .there i, adj =>
+    transfer w ⟨ds,ok.2,lib⟩ i adj
+  | _ :: _, ⟨(.label _,ds),ok,lib⟩, .there i, adj =>
+    (transfer w ⟨ds,ok.2,lib⟩ i false).map (fun x => bypass x adj)
 end
 
 end Sonatina.Typed.Lower

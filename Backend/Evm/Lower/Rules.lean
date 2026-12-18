@@ -152,49 +152,49 @@ theorem Implements.left (sim : Implements rt ex F l s sent f u i watch child)
     (part : outer.Part child) (lenS : s.length = n) (w : Fin 32) :
     Implements rt ex F (Block.branch w l r) (0 :: s) sent f u (maxNat i j) watch outer := by
   refine ⟨?_,?_,?_⟩
-  · intro cd out st data path ref ok hold range t code pc stop placed hits _
+  · intro cd out st data path ref ok hold range t code pc stop placed hits supply _
     obtain ⟨_,_,_,_,_,test,left,_⟩ := Block.paths placed
     have jump := test.runJumpiZero lenS cd st (allowed := rt.Allowed sent)
     obtain ⟨dst,ch,kept,finish⟩ := sim.run path ref ok (part.holds hold)
-      (part.range (outer.step range jump)) left (Block.hits (w := w) (l := l) (r := r) hits).1
+      (part.range (outer.step range jump)) left (Block.hits (w := w) (l := l) (r := r) hits).1 supply
       (fun no => (no l.closedFall).elim)
     exact ⟨dst,ch,part.keeps kept,Finishes.prepend jump (finish.weaken worstLeft)⟩
-  · intro cd st k timeout ref hold range t code pc stop placed hits _
+  · intro cd st k timeout ref hold range t code pc stop placed hits supply _
     obtain ⟨_,_,_,_,_,test,left,_⟩ := Block.paths placed
     have jump := test.runJumpiZero lenS cd st (allowed := rt.Allowed sent)
     exact Spends.before jump
       (sim.progress (timeout_mono (maxL _ _) timeout) ref (part.holds hold) (part.range (outer.step range jump))
-        left (Block.hits (w := w) (l := l) (r := r) hits).1 (fun no => (no l.closedFall).elim))
-  · intro cd st e run mark ref hold range t code pc stop placed hits _
+        left (Block.hits (w := w) (l := l) (r := r) hits).1 supply (fun no => (no l.closedFall).elim))
+  · intro cd st e run mark ref hold range t code pc stop placed hits supply _
     obtain ⟨_,_,_,_,_,test,left,_⟩ := Block.paths placed
     have jump := test.runJumpiZero lenS cd st (allowed := rt.Allowed sent)
     exact AtForbidden.before jump
       (sim.trap run mark ref (part.holds hold) (part.range (outer.step range jump))
-        left (Block.hits (w := w) (l := l) (r := r) hits).1 (fun no => (no l.closedFall).elim))
+        left (Block.hits (w := w) (l := l) (r := r) hits).1 supply (fun no => (no l.closedFall).elim))
 
 theorem Implements.right (sim : Implements rt ex F r s sent f u j watch child)
     (part : outer.Part child) (lenS : s.length = n) (w : Fin 32) :
     Implements rt ex F (Block.branch w l r) (1 :: s) sent f u (maxNat i j) watch outer := by
   refine ⟨?_,?_,?_⟩
-  · intro cd out st data path ref ok hold range t code pc stop placed hits adj
+  · intro cd out st data path ref ok hold range t code pc stop placed hits supply adj
     obtain ⟨_,_,_,hit,mark,test,_,right⟩ := Block.paths placed
     have jump := test.runJumpiNonzero lenS hit (x := 1) (by decide) cd st (allowed := rt.Allowed sent)
     obtain ⟨dst,ch,kept,finish⟩ := sim.run path ref ok (part.holds hold)
-      (part.range (outer.step range jump)) right (Block.hits (w := w) (l := l) (r := r) hits).2 adj
+      (part.range (outer.step range jump)) right (Block.hits (w := w) (l := l) (r := r) hits).2 supply adj
     exact ⟨dst,ch,part.keeps kept, Finishes.prepend jump
       ((Finishes.prepend (runDest mark (lenS.symm ▸ right.entry) cd st) finish).weaken worstRight)⟩
-  · intro cd st k timeout ref hold range t code pc stop placed hits adj
+  · intro cd st k timeout ref hold range t code pc stop placed hits supply adj
     obtain ⟨_,_,_,hit,mark,test,_,right⟩ := Block.paths placed
     have jump := test.runJumpiNonzero lenS hit (x := 1) (by decide) cd st (allowed := rt.Allowed sent)
     exact Spends.before (jump.trans (runDest mark (lenS.symm ▸ right.entry) cd st))
       (sim.progress (timeout_mono (maxR _ _) timeout) ref (part.holds hold) (part.range (outer.step range jump))
-        right (Block.hits (w := w) (l := l) (r := r) hits).2 adj)
-  · intro cd st e run caught ref hold range t code pc stop placed hits adj
+        right (Block.hits (w := w) (l := l) (r := r) hits).2 supply adj)
+  · intro cd st e run caught ref hold range t code pc stop placed hits supply adj
     obtain ⟨_,_,_,hit,mark,test,_,right⟩ := Block.paths placed
     have jump := test.runJumpiNonzero lenS hit (x := 1) (by decide) cd st (allowed := rt.Allowed sent)
     exact AtForbidden.before (jump.trans (runDest mark (lenS.symm ▸ right.entry) cd st))
       (sim.trap run caught ref (part.holds hold) (part.range (outer.step range jump))
-        right (Block.hits (w := w) (l := l) (r := r) hits).2 adj)
+        right (Block.hits (w := w) (l := l) (r := r) hits).2 supply adj)
 end
 
 def choice (path : Trail) {l : Consumer L A Γ Y} {r : Consumer L B Γ₁ Z}

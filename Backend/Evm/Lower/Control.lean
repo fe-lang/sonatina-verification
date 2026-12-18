@@ -29,17 +29,17 @@ theorem Implements.bind {outer left right : FrameRule} {d : Relational.Comp R E 
   have lft := parts.1
   have rgt := parts.2
   refine ⟨?_,?_,?_⟩
-  · rintro cd out st data ⟨mid,path,rest⟩ ref ok held range a code pc stop p hits adj
+  · rintro cd out st data ⟨mid,path,rest⟩ ref ok held range a code pc stop p hits supply adj
     obtain ⟨b, _, l, hl, eq, le, live⟩ := glue p hits adj
     cases mid with
     | inl e =>
       cases rest.down.down
-      obtain ⟨dst,ch,keep,done⟩ := x.run path ref ok (lft.holds held) (lft.range range) l hl eq
+      obtain ⟨dst,ch,keep,done⟩ := x.run path ref ok (lft.holds held) (lft.range range) l hl supply eq
       exact ⟨dst,ch,lft.keeps keep,done.weaken le⟩
     | inr v =>
       obtain ⟨item,mid⟩ := v
       obtain ⟨m,ch,keep,first⟩ := x.run (data := data) path ref True.intro
-        (lft.holds held) (lft.range range) l hl eq
+        (lft.holds held) (lft.range range) l hl supply eq
       have kept := lft.keeps keep
       cases item with
       | inr z =>
@@ -54,7 +54,7 @@ theorem Implements.bind {outer left right : FrameRule} {d : Relational.Comp R E 
         change Machine.ReachesIn _ _ _ _ _ ⟨b.2, enc A v ++ (stack ρ ++ F), m⟩ at run
         obtain ⟨_,handlerAt,hr,ha,_,resume⟩ := live
         obtain ⟨dst,finish,high,done⟩ := (handler v mid path).run rest ch.1 ok
-          (rgt.holds (outer.carry held kept)) (rgt.range (outer.step range run)) handlerAt hr ha
+          (rgt.holds (outer.carry held kept)) (rgt.range (outer.step range run)) handlerAt hr supply ha
         refine ⟨dst,changes.trans ch.2 finish,outer.trans kept (rgt.keeps high),?_⟩
         obtain ⟨_,⟨g',limit,last⟩,lift⟩ := resume (pushed (encLength A v) (heightLen hf ρ)) bound
           (done.mono (rt.allowedMono ch.2))
@@ -65,18 +65,18 @@ theorem Implements.bind {outer left right : FrameRule} {d : Relational.Comp R E 
         · exact run.trans last
         · exact run.ends last
         · exact fun k hit => run.trans (last k hit)
-  · intro cd st n timeout ref held range a code pc stop p hits adj
+  · intro cd st n timeout ref held range a code pc stop p hits supply adj
     obtain ⟨b,_,l,hl,eq,_,live⟩ := glue p hits adj
     change (u sent (n + maxNat i j)).bind (fun z => Fuel.resume (Sum.elim v Fuel.ret) z _) = none at timeout
     cases e : u sent (n + maxNat i j) with
-    | none => exact x.progress (timeout_mono (maxL _ _) e) ref (lft.holds held) (lft.range range) l hl eq
+    | none => exact x.progress (timeout_mono (maxL _ _) e) ref (lft.holds held) (lft.range range) l hl supply eq
     | some z =>
       rw [e] at timeout
       rcases z with err | ⟨val | z,mid⟩
       · contradiction
       · obtain ⟨path⟩ := (sim sent _).mpr ⟨_,e⟩
         obtain ⟨m,ch,keep,_,_,run⟩ := x.run (data := []) path ref True.intro
-          (lft.holds held) (lft.range range) l hl eq
+          (lft.holds held) (lft.range range) l hl supply eq
         dsimp only [result] at run
         erw [Exits.exit_head] at run
         change Machine.ReachesIn _ _ _ _ _ ⟨b.2, enc A val ++ (stack ρ ++ F),m⟩ at run
@@ -85,15 +85,15 @@ theorem Implements.bind {outer left right : FrameRule} {d : Relational.Comp R E 
         exact Spends.before (run.trans enter)
           (((handler val mid path).progress (timeout_mono (maxR _ _) timeout) ch.1
             (rgt.holds (outer.carry held (lft.keeps keep))) (rgt.range (outer.step range run))
-            hp hr ha).mono (rt.allowedMono ch.2))
+            hp hr supply ha).mono (rt.allowedMono ch.2))
       · contradiction
-  · rintro cd st e ⟨mid,path,rest⟩ mark ref held range a code pc stop p hits adj
+  · rintro cd st e ⟨mid,path,rest⟩ mark ref held range a code pc stop p hits supply adj
     obtain ⟨b,_,l,hl,eq,_,live⟩ := glue p hits adj
     rcases mid with err | ⟨val | z,t⟩
     · cases rest.down.down
-      exact x.trap path mark ref (lft.holds held) (lft.range range) l hl eq
+      exact x.trap path mark ref (lft.holds held) (lft.range range) l hl supply eq
     · obtain ⟨m,ch,keep,_,_,run⟩ := x.run (data := []) path ref True.intro
-        (lft.holds held) (lft.range range) l hl eq
+        (lft.holds held) (lft.range range) l hl supply eq
       dsimp only [result] at run
       erw [Exits.exit_head] at run
       change Machine.ReachesIn _ _ _ _ _ ⟨b.2,enc A val ++ (stack ρ ++ F),m⟩ at run
@@ -102,7 +102,7 @@ theorem Implements.bind {outer left right : FrameRule} {d : Relational.Comp R E 
       exact AtForbidden.before (run.trans enter)
         (((handler val t path).trap rest mark ch.1
           (rgt.holds (outer.carry held (lft.keeps keep))) (rgt.range (outer.step range run))
-          hp hr ha).mono (rt.allowedMono ch.2))
+          hp hr supply ha).mono (rt.allowedMono ch.2))
     · cases rest.down.down
 
 section
@@ -162,7 +162,7 @@ theorem Implements.iter {frame : FrameRule}
     Implements rt ex F (loopBlock (adj := ad) body) (enc A x ++ (stack ρ ++ F)) sent
       (Relational.iter f x) (Fuel.iter u x) (depth+1) watch frame := by
   constructor
-  · intro cd out st data run ref ok hold range a code pc stop placed hits _
+  · intro cd out st data run ref ok hold range a code pc stop placed hits supply _
     obtain ⟨addr, dest, _, here, targets, enter⟩ := loopPlacement (x := body) (ad := ad) placed hits
     let inv := fun (v : Val V A × R) (z : Relational.Out R E (ExitVal V Δ)) =>
       PLift (Inv v.1 v.2 → ∀ w, rt.Refines v.2 cd w → good rt data z → frame.holds w →
@@ -176,7 +176,7 @@ theorem Implements.iter {frame : FrameRule}
       intro own w valid clean kept bounded
       have goodStep : good rt data (Relational.pack (A := Val V A) (.inl z)) := by
         cases z <;> exact clean
-      obtain ⟨dst,ch,pr,done⟩ := (step v s own).run path valid goodStep kept bounded here targets
+      obtain ⟨dst,ch,pr,done⟩ := (step v s own).run path valid goodStep kept bounded here targets supply
         (fun h => False.elim (h body.closedFall))
       obtain ⟨_,start,_⟩ := enter (pushed (encLength A v) (heightLen hf ρ)) cd w (rt.Allowed s)
       have last := (Finishes.prepend start done).weaken (a := none) (fun _ => True.intro)
@@ -191,7 +191,7 @@ theorem Implements.iter {frame : FrameRule}
       refine ⟨?_⟩
       intro own w valid clean kept bounded
       obtain ⟨u,ch,pr,g,_,back⟩ := (step v s own).run (data := data) path valid True.intro
-        kept bounded here targets (fun h => False.elim (h body.closedFall))
+        kept bounded here targets supply (fun h => False.elim (h body.closedFall))
       dsimp only [result,Relational.pack] at back
       erw [Exits.exit_head] at back
       obtain ⟨dst,last,saved,done⟩ := ih.down (advance v s own y mid path) u ch.1 clean
@@ -200,7 +200,7 @@ theorem Implements.iter {frame : FrameRule}
       exact ⟨dst,changes.trans ch.2 last,frame.trans pr saved,
         (Finishes.prepend (start.trans (by rw [check.1] at back; exact back)) (done.mono (rt.allowedMono ch.2))).weaken
           (fun _ => True.intro)⟩
-  · intro cd st k timeout ref held range a code pc stop placed hits _
+  · intro cd st k timeout ref held range a code pc stop placed hits supply _
     obtain ⟨addr,dest,_,here,targets,enter⟩ := loopPlacement (x := body) (ad := ad) placed hits
     refine progressIter (rt := rt) (f := u) (n := depth)
       (Inv := fun v s w => Nonempty (Inv v s) ∧ rt.Refines s cd w ∧ frame.holds w ∧
@@ -208,13 +208,13 @@ theorem Implements.iter {frame : FrameRule}
       (entry := fun v w => ⟨pc,enc A v ++ (stack ρ ++ F),w⟩) ⟨⟨entry⟩,ref,held,range⟩ ?_ ?_ timeout
     · rintro v s w ⟨⟨own⟩,valid,hold,bounds⟩ i more
       obtain ⟨_,start,_⟩ := enter (pushed (encLength A v) (heightLen hf ρ)) cd w (rt.Allowed s)
-      exact Spends.before start ((step v s own).progress more valid hold bounds here targets
+      exact Spends.before start ((step v s own).progress more valid hold bounds here targets supply
         (fun h => False.elim (h body.closedFall)))
     · rintro v s w ⟨⟨own⟩,valid,hold,bounds⟩ y mid i run
       obtain ⟨path⟩ := sim v s _ _ run
       obtain ⟨g,start,check⟩ := enter (pushed (encLength A v) (heightLen hf ρ)) cd w (rt.Allowed s)
       obtain ⟨next,ch,pr,r,_,back⟩ := (step v s own).run (data := []) path valid True.intro
-        hold bounds here targets (fun h => False.elim (h body.closedFall))
+        hold bounds here targets supply (fun h => False.elim (h body.closedFall))
       dsimp only [result,Relational.pack] at back
       erw [Exits.exit_head] at back
       obtain ⟨eq,pos⟩ := check
@@ -223,7 +223,7 @@ theorem Implements.iter {frame : FrameRule}
         frame.step bounds back⟩,Nat.lt_of_lt_of_le pos (Nat.le_add_right _ _),
         start.trans back,rt.allowedMono ch.2⟩
 
-  · intro cd st e path mark ref hold range a code pc stop placed hits _
+  · intro cd st e path mark ref hold range a code pc stop placed hits supply _
     obtain ⟨addr,dest,_,here,targets,enter⟩ := loopPlacement (x := body) (ad := ad) placed hits
     let inv := fun (v : Val V A × R) (z : Relational.Out R E (ExitVal V Δ)) =>
       PLift (z = .inl e → Inv v.1 v.2 → ∀ w, rt.Refines v.2 cd w →
@@ -235,12 +235,12 @@ theorem Implements.iter {frame : FrameRule}
       rintro rfl own w valid held bounded
       obtain ⟨_,start,_⟩ := enter (pushed (encLength A v) (heightLen hf ρ)) cd w (rt.Allowed s)
       exact AtForbidden.before start ((step v s own).trap last mark valid held bounded
-        here targets (fun h => False.elim (h body.closedFall)))
+        here targets supply (fun h => False.elim (h body.closedFall)))
     · rintro ⟨v,s⟩ ⟨y,mid⟩ z next ih
       refine ⟨?_⟩
       intro hz own w valid held bounded
       obtain ⟨store,ch,pr,_,_,back⟩ := (step v s own).run (data := []) next valid True.intro
-        held bounded here targets (fun h => False.elim (h body.closedFall))
+        held bounded here targets supply (fun h => False.elim (h body.closedFall))
       obtain ⟨_,start,check⟩ := enter (pushed (encLength A v) (heightLen hf ρ)) cd w (rt.Allowed s)
       dsimp only [result,Relational.pack] at back
       erw [Exits.exit_head,check.1] at back

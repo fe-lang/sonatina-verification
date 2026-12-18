@@ -93,7 +93,7 @@ def verify (s : State) (grant : sel s = gId → s.writes 0 = true) :
       exact ⟨decoded.trans (congrArg (resume (sel s)) h)⟩
     · intro y t post
       have h : invokeF (s.fields.calldataload 4) s = .inr (y,t) := post.down
-      have wr : s.writes = t.writes := (stable _ _ ⟨⟩ _ _ post).2.2.1
+      have wr : s.writes = t.writes := writesPreserved post
       have ret : expected s = (if sel s = fId then .inr (.inr (.inl y),t) else .inr (.inl (),t.put 0 y)) :=
         decoded.trans (congrArg (resume (sel s)) h)
       refine .muTilde (.cut (branch (P := sel s = fId)

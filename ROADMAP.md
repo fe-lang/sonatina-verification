@@ -15,7 +15,7 @@ The [core design brief](CHARTER.md#core-design-brief) and [formation rules](docs
 
 **[M7-3 — External calls](#external-messages-and-control-flow-m7-3).** Caller, SimpleAuction and mixed control flow are checked through `CALL`, `STATICCALL` and `DELEGATECALL` against the oracle’s message-call function `Θ`.
 
-**Before M7-4.** The IR checkpoints cover [exact exits (M7-3.5)](#doubly-co-de-bruijn-exits-m7-35), [Gentzen ordering (M7-3.6)](#gentzen-order-and-callee-contracts-m7-36) and [static returns (M7-3.7a)](#static-returns-and-unified-placement-m7-37a). M7-3.7b and M7-3.8 precede the memory arena.
+**Before M7-4.** The IR checkpoints cover [exact exits (M7-3.5)](#doubly-co-de-bruijn-exits-m7-35), [Gentzen ordering (M7-3.6)](#gentzen-order-and-callee-contracts-m7-36), [static returns (M7-3.7a)](#static-returns-and-unified-placement-m7-37a) and [shared entries (M7-3.7b)](#shared-entries-at-different-stack-depths-m7-37b). M7-3.8 precedes the memory arena.
 
 **M7-4 — Monotone memory arena and dynamic ABI.** Extend store typings by `Σ′ ⊇ Σ`, weaken existing handles under extension and record allocation and access obligations in [`DepPoly`](Prelude/Container/Section.lean) with PRSA framing. Combine [Rouvoet, *Correct by Construction Language Implementations*, TU Delft, 2021, §§3.3–3.5](CITATIONS.md#sources-for-the-proposal) with [Aberlé, *Compositional Program Verification with Polynomial Functors in Dependent Type Theory*, 2026, §§5.1 and 6.2](CITATIONS.md#sources-for-the-proposal). On EVM, move [compiler spills](docs/architecture/verification.md#where-do-live-values-go-beyond-dup16) above the free-pointer word at `0x40` and bump-allocate in `[spillEnd, freePtr)`. The first clients are Stele `newBytes`, `newArray`, `structLit` and `arrayLit`, followed by Fe structs and arrays, callee spill-frame relocation and indirect `sret` results wider than 16 words.
 
@@ -65,13 +65,14 @@ The [search experiment](#3-test-the-sequentialization-hypothesis) compares early
 | Check | Input | Bytes | Peak words | Gas | Result |
 |---|---|---:|---:|---:|---|
 | [Two inlined mixers](Backend/Evm/Checks/Calls.lean) | 1 | 134 | 4 | 347 | 137561 |
-| [One shared mixer](Backend/Evm/Checks/Calls.lean) | 1 | 87 | 5 | 395 | 137561 |
-| [Two caller depths](Backend/Evm/Checks/Calls/Depth.lean) | 7, 12 | 38 | 4 | 109 | 21 |
+| [One shared mixer](Backend/Evm/Checks/Calls.lean) | 1 | 91 | 5 | 419 | 137561 |
+| [Two caller depths](Backend/Evm/Checks/Calls/Depth.lean) | 7, 12 | 40 | 4 | 115 | 21 |
+| [Loop and join handler](Backend/Evm/Checks/Calls/Depth.lean) | 2, 7, 12 | 69 | 5 | 296 | 22 |
 | [Two owned reads](Backend/Evm/Checks/Calls/Storage.lean) | 3 | 28 | 3 | 4279 | 3 maps to 7, then 42 |
 | [Two owned writes](Backend/Evm/Checks/Calls.lean) | 7 | 34 | 4 | 44309 | Writes 7 and 6, returns 5 |
 | [Cancun increment pair](EvmBridge/Checks/Calls.lean) | First calldata word | 30 | 3 | 91 | Adds two modulo the word modulus |
 
-The mixer saves 47 bytes at a cost of 48 gas and one stack word. [`Depth.executes`](Backend/Evm/Checks/Calls/Depth.lean) covers arbitrary inputs. [`Writes.framed`](Backend/Evm/Checks/Calls.lean) preserves the caller's disjoint storage and excludes intermediate frame accesses. Code selection still needs a policy for which bodies to share. The source can compose tables in dependency order. Automatic discovery of a whole call graph, recursive tables and relocation of live spill slots across calls remain open.
+The mixer saves 43 bytes at a cost of 72 gas and one stack word. [`Depth.executes`](Backend/Evm/Checks/Calls/Depth.lean) covers arbitrary inputs. [`Writes.framed`](Backend/Evm/Checks/Calls.lean) preserves the caller's disjoint storage and excludes intermediate frame accesses. Code selection still needs a policy for which bodies to share. The source can compose tables in dependency order. Automatic discovery of a whole call graph, recursive tables and relocation of live spill slots across calls remain open.
 
 The driver reports [`Driver.Reject`](Sonatina/Driver.lean) with a source path and [`EvmReject`](Backend/Evm/Reject.lean) reason. [`Lower.unsupportedDeadHandler`](SonatinaExamples/Checks/Lower.lean) and [`Spill.spilledDeadHandler`](Backend/Evm/Checks/Spill.lean) accept an unused handler even if its operation has no target implementation.
 
@@ -188,6 +189,12 @@ Gas is the observed frame debit, excluding transaction intrinsic and code deposi
 [`Backend.Program`](Sonatina/Backend/Program.lean) encodes a selected exit from any context, including the empty context for a computation that cannot return. The EVM [placement traversal](Backend/Evm/Lower/Compile.lean) uses [one simulation](Backend/Evm/Lower/Simulation.lean) for compact, mixed and spilled values. [`Spill.mixedTerminals`](Backend/Evm/Checks/Spill.lean) combines a loop, join, branch and effect with both terminal ABIs. The [static monitor](Backend/Evm/Checks/Spill/Monitor.lean) reaches the first forbidden store after either partial or full evacuation.
 
 Stele [selects STOP or RETURN](SonatinaExamples/Stele/Link.lean) at each source exit. Constructors [jump to their publisher](SonatinaExamples/Stele/Constructor.lean) with only the immutable frame. The [Cancun measurements](scripts/stele_diff.lean) above use the resulting images. Relative to M7-3.6, a successful scalar exit saves 17 gas and a void exit saves 19 gas on the measured paths. Caller benefits at both ends of its nested call. The control fixture costs 954 bytes at deployment and 910 bytes at runtime, with 256 gas for initialization and 35,520 gas for its value-transfer path.
+
+### Shared entries at different stack depths (M7-3.7b)
+
+[One library entry](docs/architecture/verification.md#how-do-internal-calls-return) serves a call on a loop’s back edge and a second call in its join handler. [`Depth.executesControl`](Backend/Evm/Checks/Calls/Depth.lean) proves the result for arbitrary inputs. [`Depth.metrics`](Backend/Evm/Checks/Calls/Depth.lean) counts one increment body in the assembled code. [`Storage.Static.trapped`](Backend/Evm/Checks/Calls/Storage.lean) follows a monitored call into a shared writer up to its first forbidden store. Stele’s [Reuse compiler](SonatinaExamples/Stele/Link.lean) uses the same linker.
+
+For [Control](SteleBridgeAuto/Checks/Control.lean), a common return path shares the final rotation and dynamic jump. The checked increment takes an extra PUSH2, JUMP and JUMPDEST on success. This adds five bytes to the runtime (915 B) and initcode (959 B) and 12 gas per successful increment. Cancun execution on loop inputs 0, 2, 3 and 9 costs 206, 683, 962 and 1,343 gas respectively. Reuse stays at 246 B with unchanged gas despite the new entry address.
 
 ## Checked in Lean
 

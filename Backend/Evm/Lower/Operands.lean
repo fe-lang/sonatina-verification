@@ -70,7 +70,7 @@ structure Divide (w : Cover Γ Γ₁ Θ) (h : Nat) where
 
 /-- Gather all inputs of the left child above a prefix of n words.
 The prefix belongs to the right child and stays in order with its tail. -/
-private structure Gather (w : Cover Γ Γ₁ Θ) (h n : Nat) where
+structure Gather (w : Cover Γ Γ₁ Θ) (h n : Nat) where
   code : Closed (height h Θ + n) (ctxWidth Γ + n + height h Γ₁)
   gas : Nat
   sound : ∀ cd {F p : List Nat}, F.length = h → p.length = n → ∀ ρ : Env V Θ,
@@ -139,7 +139,7 @@ private def Gather.pull {w : Cover Γ Γ₁ Θ} (copy : Bool) (m : Gather w h (n
             enc A ρ.1 ++ (stack r.1 ++ (p ++ (enc A ρ.1 ++ (stack r.2 ++ F))))
           rw [cat, cat]⟩
 
-private def gather : {Γ Γ₁ Θ : Ctx S} → (w : Cover Γ Γ₁ Θ) → (h n : Nat) →
+def gather : {Γ Γ₁ Θ : Ctx S} → (w : Cover Γ Γ₁ Θ) → (h n : Nat) →
     Option (Gather w h n)
   | _, _, _, .nil, h, n =>
     have e : h+n = ctxWidth ([] : Ctx S) + n + h := (Nat.add_comm h n).trans

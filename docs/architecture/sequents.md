@@ -35,13 +35,17 @@ Gentzen order puts inputs first. With signature L, `Command L Γ Δ` reads Γ �
 
 [Schuster et al., §2.1, Figs. 1–2](#sources) supply the three judgments. Sonatina restricts producers to pure data and operations. It omits μ-abstraction as a value, general data and codata declarations, `cocase`, destructors and consumer arguments. Exits are static occurrences. A `join` binds one local destination. There are no first-class continuations, named labels with `jump`, top-level procedure calls or `new`/`invoke` instructions. Substitution operates on terms outside the grammar.
 
-The formation rules below omit L and write `∗` for proof-relevant separating conjunction over inputs. The same [cover](#how-a-split-routes-occurrences) implements Cartesian co-de Bruijn binding on both sides. Γ lists exactly the free inputs used by the syntax. Δ lists exactly the free exits it targets. A run may select one exit or never return.
+The same [cover](#how-a-split-routes-occurrences) implements Cartesian co-de Bruijn binding on both sides. [`Sequent.contexts`](../../Sonatina/Sequent.lean) gives the product `PRSA (Ctx L.Base × Ctx L.Base)`. Γ lists exactly the free inputs used by the syntax. Δ lists exactly the free exits it targets. A run may select one exit or never return. Omitting universe levels, the families are
 
 ```text
-Producer : Ty → Pred Ctx
-Consumer : Ty → Ctx → Pred Ctx
-Command  : Ctx → Pred Ctx
+Producer L : Ty L.Base → Ctx L.Base → Type
+Consumer L : Ty L.Base → Ctx L.Base → Ctx L.Base → Type
+Command L  : Ctx L.Base → Ctx L.Base → Type
+```
 
+The formation rules below omit L and write `∗` for proof-relevant separating conjunction over inputs.
+
+```text
 var      : Producer A [A]
 unit     : Producer 1 []
 inl      : Producer A Γ → Producer (A ⊕ B) Γ
@@ -130,7 +134,7 @@ Consumer L A Γ Δ   → Env V Γ → Val V A → M.Comp (ExitVal V Δ)
 Command L Γ Δ      → Env V Γ → M.Comp (ExitVal V Δ)
 ```
 
-[`ExitVal.inject`](../../Sonatina/Sequent.lean) maps `here` to a left injection and adds a right injection for each `there`. The path of tags identifies the exit without storing a type in the result. Dual to input projection, [`Thin.injectExit`](../../Sonatina/Sequent.lean) embeds the selected result into a larger exit sum. [`Consumer.evalIn`](../../Sonatina/Sequent.lean) and [`Command.evalIn`](../../Sonatina/Sequent.lean) compose this embedding with the left and right projections of each exit cover. A join keeps its local head, extending only the remaining exits of the body. For `V : L.Base → Type v`, the sum lives in `Type v` and `Comp` may return a type at an independent level c.
+[`Thin.injectExit`](../../Sonatina/Sequent.lean) embeds the selected result into a larger exit sum, dual to input projection. [`Consumer.evalIn`](../../Sonatina/Sequent.lean) and [`Command.evalIn`](../../Sonatina/Sequent.lean) compose this embedding with the left and right projections of each exit cover. A join keeps its local head, extending only the remaining exits of the body. For a single exit, [`ExitVal.inject`](../../Sonatina/Sequent.lean) maps `here` to a left injection and adds a right injection for each `there`. The path of tags identifies the exit without storing a type in the result. For `V : L.Base → Type v`, the sum lives in `Type v` and `Comp` may return a type at an independent level c.
 
 [`Producer.evalVal`](../../Sonatina/Sequent.lean) uses only V and the pure functions. Two models sharing these interpret producers identically by construction. [`LargeSharing.interpret`](../../Sonatina/Checks/Universes.lean) runs one term with two interpretations, one on natural numbers and one on a larger singleton type. At a cut, [`Command.eval`](../../Sonatina/Sequent.lean) uses [`Sep.split`](../../Sonatina/Binding.lean) to obtain \((\rho_p,\rho_k)\) and calls [`Consumer.eval`](../../Sonatina/Sequent.lean) on \(\rho_k\) and the producer’s value. At a join, [`resume`](../../Sonatina/Sequent.lean) binds the computation to a case on the sum. The left injection runs the handler and the right returns the remaining sum.
 

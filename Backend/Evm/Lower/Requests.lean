@@ -41,6 +41,106 @@ def FrameRule.protect (frame : FrameRule) (rt : Runtime L R E) : Runtime L R E :
     refl := ⟨rt.refl,frame.refl _⟩
     trans := fun h g => ⟨rt.trans h.1 g.1,frame.trans h.2 g.2⟩ }
 
+/-- A request starts in the caller's physical layout. The operand may
+still have to be evaluated above a return address. -/
+structure RequestState {S : Type u} (A : Ty S) where
+  input : List Nat
+  suffix : List Nat
+  value : Val V A
+
+/-- The request may be a closed primitive or a call with an entry port.
+Once linked, both have the same three observations at the boundary. -/
+structure Action (rt : Runtime L R E) (op : L.Eff A B) (watch : E → Prop)
+    (frame : FrameRule) (ex : Exits h Δ) {i j : Nat} (arg : RequestState A)
+    (tail : Block (i+width B) ex.ports ad) (block : Block j ex.ports ad)
+    (gas : Option Nat) where
+  atSite : List Opcode → Nat → Nat → Prop
+  bound : block.gas = plus gas tail.gas
+  split : ∀ {code pc stop} {a : Labels ex.ports},
+    Placed block.body code pc stop (project block.live a) →
+    Hits code block.live a → ex.supplied code a → (block.falls ≠ none → firstPC a = stop) →
+    ∃ mid, atSite code pc mid ∧ Placed tail.body code mid stop (project tail.live a) ∧
+      Hits code tail.live a ∧ (tail.falls ≠ none → firstPC a = stop)
+  success : ∀ cd {sent y mid w}, rt.spec.Pre (⟨op,arg.value⟩,sent) →
+    rt.machine (⟨op,arg.value⟩,sent) = .inr (y,mid) → rt.Refines sent cd w →
+    frame.holds w → ∀ {code pc stop}, atSite code pc stop →
+    ∃ dst, rt.Refines mid cd dst ∧ (frame.protect rt).Change sent mid w dst ∧
+      ∃ g, Within gas g ∧ Machine.ReachesIn cd code (rt.Allowed sent)
+        ⟨pc, arg.input, w⟩ g ⟨stop, enc B y ++ arg.suffix, dst⟩
+  abort : ∀ cd {sent e data w}, rt.spec.Pre (⟨op,arg.value⟩,sent) →
+    rt.machine (⟨op,arg.value⟩,sent) = .inl e → rt.Reverts e data → rt.Refines sent cd w →
+    frame.holds w → ∀ {code pc stop}, atSite code pc stop →
+      ∃ g, Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent)
+        ⟨pc, arg.input, w⟩ g (.reverted data)
+  detect : ∀ cd {sent e w}, rt.spec.Pre (⟨op,arg.value⟩,sent) →
+    rt.machine (⟨op,arg.value⟩,sent) = .inl e → watch e → rt.Refines sent cd w →
+    frame.holds w → ∀ {code pc stop}, atSite code pc stop →
+      AtForbidden cd code (rt.Allowed sent) ⟨pc, arg.input, w⟩
+
+theorem Implements.dispatch {frame : FrameRule} {i j : Nat} {arg : RequestState A} {sent : R}
+    {tail : Block (i+width B) ex.ports ad} {block : Block j ex.ports ad}
+    {gas : Option Nat} {k : Consumer L B Γ₁ X} {ρ : Env V Γ₁}
+    (pre : rt.spec.Pre (⟨op,arg.value⟩,sent))
+    (action : Action rt op watch frame ex arg tail block gas)
+    (next : ∀ y mid, rt.spec.Post (⟨op,arg.value⟩,sent) pre (.inr (y,mid)) →
+      Implements rt ex F tail (enc B y ++ arg.suffix) mid
+        (k.evalIn (ElgotModel.rel rt.machine ops) ι ρ y)
+        (k.evalIn (ElgotModel.fuel rt.machine ops) ι ρ y) (bodyDepth k) watch frame) :
+    Implements rt ex F block arg.input sent
+      (fun sent => Relational.resume (k.evalIn (ElgotModel.rel rt.machine ops) ι ρ)
+        (rt.machine (⟨op,arg.value⟩,sent)))
+      (Fuel.request (X := Val V B) (fun sent => rt.machine (⟨op,arg.value⟩,sent))
+        (k.evalIn (ElgotModel.fuel rt.machine ops) ι ρ)) (bodyDepth k) watch frame := by
+  refine ⟨?_,?_,?_⟩
+  · intro cd out st data run ref ok held range a code pc stop placed hits supply adj
+    have post := rt.ev (⟨op,arg.value⟩,sent) pre
+    cases step : rt.machine (⟨op,arg.value⟩,sent) with
+    | inl err =>
+      rw [step] at run
+      cases run.down.down
+      obtain ⟨_,requestAt,_,_,_⟩ := action.split placed hits supply adj
+      obtain ⟨g,le,run⟩ := action.abort cd pre step ok ref held requestAt
+      exact ⟨st,True.intro,frame.refl _,g,(action.bound.symm ▸ skipBound (y := tail.gas) le : Within block.gas g),run⟩
+    | inr pair =>
+      obtain ⟨y,mid⟩ := pair
+      rw [step] at run post
+      obtain ⟨_,requestAt,tailAt,hits,adj⟩ := action.split placed hits supply adj
+      obtain ⟨world,valid,⟨first,mem⟩,path⟩ := action.success cd pre step ref held requestAt
+      obtain ⟨g,le,exec⟩ := path
+      obtain ⟨dst,last,slots,done⟩ := (next y mid post).run
+        run valid ok (frame.carry held mem) (frame.step range exec) tailAt hits supply adj
+      exact ⟨dst,changes.trans first last,frame.trans mem slots,
+        action.bound.symm ▸ Finishes.step exec le (done.mono (rt.allowedMono first))⟩
+  · intro cd st k' timeout ref held range a code pc stop placed hits supply adj
+    change Fuel.resume _ (rt.machine (⟨op,arg.value⟩,sent)) _ = none at timeout
+    have post := rt.ev (⟨op,arg.value⟩,sent) pre
+    cases step : rt.machine (⟨op,arg.value⟩,sent) with
+    | inl err => rw [step] at timeout; contradiction
+    | inr pair =>
+      obtain ⟨y,mid⟩ := pair
+      rw [step] at timeout post
+      obtain ⟨_,requestAt,tailAt,hits,adj⟩ := action.split placed hits supply adj
+      obtain ⟨world,valid,⟨first,mem⟩,path⟩ := action.success cd pre step ref held requestAt
+      obtain ⟨_,_,exec⟩ := path
+      exact Spends.before exec (((next y mid post).progress timeout valid
+        (frame.carry held mem) (frame.step range exec) tailAt hits supply adj).mono (rt.allowedMono first))
+  · intro cd st e path mark ref held range a code pc stop placed hits supply adj
+    obtain ⟨_,requestAt,tailAt,hits,adj⟩ := action.split placed hits supply adj
+    cases step : rt.machine (⟨op,arg.value⟩,sent) with
+    | inl err =>
+      rw [step] at path
+      cases path.down.down
+      exact action.detect cd pre step mark ref held requestAt
+    | inr pair =>
+      obtain ⟨y,mid⟩ := pair
+      have post := rt.ev (⟨op,arg.value⟩,sent) pre
+      rw [step] at path post
+      obtain ⟨world,valid,⟨first,mem⟩,run⟩ := action.success cd pre step ref held requestAt
+      obtain ⟨_,_,go⟩ := run
+      exact AtForbidden.before go (((next y mid post).trap path mark valid
+        (frame.carry held mem)
+        (frame.step range go) tailAt hits supply adj).mono (rt.allowedMono first))
+
 theorem Implements.reply {frame : FrameRule} {i : Nat} {x : Val V A} {sent : R}
     {tail : Block (i+width B) ex.ports ad} {body : Closed (i+width A) (i+width B)}
     {gas : Option Nat} {k : Consumer L B Γ₁ X} {ρ : Env V Γ₁}
@@ -57,55 +157,18 @@ theorem Implements.reply {frame : FrameRule} {i : Nat} {x : Val V A} {sent : R}
         (rt.machine (⟨op,x⟩,sent)))
       (Fuel.request (X := Val V B) (fun sent => rt.machine (⟨op,x⟩,sent))
         (k.evalIn (ElgotModel.fuel rt.machine ops) ι ρ)) (bodyDepth k) watch frame := by
-  refine ⟨?_,?_,?_⟩
-  · intro cd out st data run ref ok held range a code pc stop placed hits adj
-    have post := rt.ev (⟨op,x⟩,sent) pre
-    cases step : rt.machine (⟨op,x⟩,sent) with
-    | inl err =>
-      rw [step] at run
-      cases run.down.down
-      obtain ⟨_,requestAt,_⟩ := Placed.before placed
-      obtain ⟨g,le,run⟩ := stops cd x pre step ok ref s hs requestAt
-      exact ⟨st,True.intro,frame.refl _,g,skipBound le,run⟩
-    | inr pair =>
-      obtain ⟨y,mid⟩ := pair
-      rw [step] at run post
-      obtain ⟨world,valid,⟨first,mem⟩,path⟩ := sound cd x pre step ref
-      obtain ⟨_,requestAt,tailAt⟩ := Placed.before placed
-      obtain ⟨g,le,exec⟩ := path s hs requestAt
-      obtain ⟨dst,last,slots,done⟩ := (next y mid post).run
-        run valid ok (frame.carry held mem) (frame.step range exec) tailAt hits adj
-      exact ⟨dst,changes.trans first last,frame.trans mem slots,
-        Finishes.step exec le (done.mono (rt.allowedMono first))⟩
-  · intro cd st k' timeout ref held range a code pc stop placed hits adj
-    change Fuel.resume _ (rt.machine (⟨op,x⟩,sent)) _ = none at timeout
-    have post := rt.ev (⟨op,x⟩,sent) pre
-    cases step : rt.machine (⟨op,x⟩,sent) with
-    | inl err => rw [step] at timeout; contradiction
-    | inr pair =>
-      obtain ⟨y,mid⟩ := pair
-      rw [step] at timeout post
-      obtain ⟨world,valid,⟨first,mem⟩,path⟩ := sound cd x pre step ref
-      obtain ⟨_,requestAt,tailAt⟩ := Placed.before placed
-      obtain ⟨_,_,exec⟩ := path s hs requestAt
-      exact Spends.before exec (((next y mid post).progress timeout valid
-        (frame.carry held mem) (frame.step range exec) tailAt hits adj).mono (rt.allowedMono first))
-  · intro cd st e path mark ref held range a code pc stop placed hits adj
-    obtain ⟨_,requestAt,tailAt⟩ := placed.before
-    cases step : rt.machine (⟨op,x⟩,sent) with
-    | inl err =>
-      rw [step] at path
-      cases path.down.down
-      exact detect cd x pre step mark ref s hs requestAt
-    | inr pair =>
-      obtain ⟨y,mid⟩ := pair
-      have post := rt.ev (⟨op,x⟩,sent) pre
-      rw [step] at path post
-      obtain ⟨world,valid,⟨first,mem⟩,run⟩ := sound cd x pre step ref
-      obtain ⟨_,_,go⟩ := run s hs requestAt
-      exact AtForbidden.before go (((next y mid post).trap path mark valid
-        (frame.carry held mem)
-        (frame.step range go) tailAt hits adj).mono (rt.allowedMono first))
+  refine Implements.dispatch (ops := ops) (ι := ι) (k := k) (ρ := ρ) (arg := ⟨enc A x ++ s,s,x⟩) pre
+    (gas := gas) ⟨fun code pc stop => Placed body code pc stop ⟨⟩,rfl,?_,?_,?_,?_⟩ next
+  · intro code pc stop a p hits _ adj
+    obtain ⟨mid,first,last⟩ := p.before
+    exact ⟨mid,first,last,hits,adj⟩
+  · intro cd sent y mid w pre step ref _ code pc stop p
+    obtain ⟨world,valid,ch,run⟩ := sound cd x pre step ref
+    exact ⟨world,valid,ch,run s hs p⟩
+  · intro cd sent e data w pre step clean ref _
+    exact stops cd x pre step clean ref s hs
+  · intro cd sent e w pre step mark ref _
+    exact detect cd x pre step mark ref s hs
 
 theorem Implements.abort {frame : FrameRule} {i : Nat} {x : Val V A} {sent : R}
     {op : L.Eff A .zero} {body : Fragment (i + width A) none ⟨[],[]⟩}
@@ -123,7 +186,7 @@ theorem Implements.abort {frame : FrameRule} {i : Nat} {x : Val V A} {sent : R}
       (Fuel.request (fun sent => rt.machine (⟨op,x⟩,sent))
         (k.evalIn (ElgotModel.fuel rt.machine ops) ι ρ)) (bodyDepth k) watch frame := by
   refine ⟨?_,?_,?_⟩
-  · intro cd out st data run ref ok _ _ _ code pc stop placed _ _
+  · intro cd out st data run ref ok _ _ _ code pc stop placed _ _ _
     cases step : rt.machine (⟨op,x⟩,sent) with
     | inr pair => exact PEmpty.elim pair.1
     | inl e =>
@@ -136,7 +199,7 @@ theorem Implements.abort {frame : FrameRule} {i : Nat} {x : Val V A} {sent : R}
     cases step : rt.machine (⟨op,x⟩,sent) with
     | inl err => rw [step] at timeout; contradiction
     | inr pair => exact PEmpty.elim pair.1
-  · intro cd st e path mark ref _ _ _ code pc stop placed _ _
+  · intro cd st e path mark ref _ _ _ code pc stop placed _ _ _
     cases step : rt.machine (⟨op,x⟩,sent) with
     | inl err =>
       rw [step] at path

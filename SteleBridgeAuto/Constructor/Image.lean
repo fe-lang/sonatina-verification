@@ -326,7 +326,7 @@ theorem simulation (img : Image d runtime.size sites)
     (idle : w.Idle) (enabled : s.aux.enabled = true)
     (verify : Command.VerifyIn ops spec false d.thinΔ (fun _ => Unit) d.term (env d args) s) :
     Simulation (runtime := runtime) img cd w args s := by
-  have sim := @img.lowered.sound [] rfl (env d args) s (fun _ => Unit) false verify
+  have sim := @img.lowered.main.sound [] rfl (env d args) s (fun _ => Unit) false verify
   rw [nilR] at sim
   obtain ⟨pc,load,placed⟩ := Placed.before (assemble_placed img.placement)
   rw [← img.size] at load
@@ -342,18 +342,18 @@ theorem simulation (img : Image d runtime.size sites)
     rw [fresh.present,fresh.balance,← idle.present cd,← idle.balance cd]
     exact ⟨ref.1,ref.2.1.trans st.symm,ref.2.2.1,ref.2.2.2.1,
       fun h => ⟨(ref.2.2.2.2 h).1,(ref.2.2.2.2 h).2.1.trans tr.symm,(ref.2.2.2.2 h).2.2⟩⟩
-  obtain ⟨a,body,targets,endAt⟩ := Block.closed placed
+  obtain ⟨_,a,body,targets,supply,endAt⟩ := Block.attached placed
   obtain ⟨b,_,p,hits,adj,_,jump⟩ := img.object.links (a := a) body targets endAt
   refine ⟨?_, ?_, ?_⟩
   · intro timeout k
-    exact Spends.before start (sim.progress (timeout _) agree True.intro True.intro (a := pushTarget b a) p hits adj)
+    exact Spends.before start (sim.progress (timeout _) agree True.intro True.intro (a := pushTarget b a) p hits supply adj)
   · intro path
     obtain ⟨_,_,_,_,_,done⟩ := sim.run (data := []) path agree rfl
-      True.intro True.intro (a := pushTarget b a) p hits adj
+      True.intro True.intro (a := pushTarget b a) p hits supply adj
     exact ⟨_,start.ends done⟩
   · intro x t path words loc data
     obtain ⟨mid,ch,_,_,_,go⟩ := sim.run (data := []) path agree True.intro
-      True.intro True.intro (a := pushTarget b a) p hits adj
+      True.intro True.intro (a := pushTarget b a) p hits supply adj
     change Machine.ReachesIn _ _ _ _ _ ⟨b.2, enc (Internal.frame outs) x ++ [], mid⟩ at go
     rw [data,List.append_nil] at go
     obtain ⟨_,handler,_,_,enter,_⟩ := jump

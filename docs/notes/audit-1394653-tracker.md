@@ -1,12 +1,12 @@
 # Audit remediation tracker (baseline `1394653`)
 
-Living register tracking all 59 merged register entries (across 262 verified findings) from the commit `1394653` adversarial audit of Sonatina v2. The scoreboard includes checked work on the named base and the M7-3.7a working tree. Partial entries state the remaining work.
+Living register tracking all 59 merged register entries (across 262 verified findings) from the commit `1394653` adversarial audit of Sonatina v2. The scoreboard includes checked work on the named base and the M7-3.7b working tree. Partial entries state the remaining work.
 
 See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-audit.md](prototype-audit.md) for earlier semantic audit cases.
 
 ## Scoreboard
 
-**Base** M7-3.6 (`600b472`). M6-7c (`c5b3cde`) closes 0.0.x. The [0.1.0 release](../../ROADMAP.md#planned-compiler-milestones) requires M7-1 through M7-5, followed by Fe region scheduling in 0.1.x and the Fe frontend and production code generation benchmarks in 0.2.0.
+**Base** M7-3.7a (`374693d`). M6-7c (`c5b3cde`) closes 0.0.x. The [0.1.0 release](../../ROADMAP.md#planned-compiler-milestones) requires M7-1 through M7-5, followed by Fe region scheduling in 0.1.x and the Fe frontend and production code generation benchmarks in 0.2.0.
 
 | Severity | Total | Closed | Partial | Open / Planned / Deferred |
 |---|---:|---:|---:|---:|
@@ -54,7 +54,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P1-07** | Θ(width²) simultaneous substitution (`Sub.divide`) | VI+ | **Closed** | `5dc5919` | `Sub.divide` deleted; McBride §9 `HSub` + `HSub.guard` + `hsub{P,K,C}_sound` in [Sequent.lean](../../Sonatina/Sequent.lean); 512-binder 181.35 s → 459 ns (159M → 3 allocs), 4k cuts 183 ms → 0.222 ms (824×). |
 | **P1-08** | Rewrite laws hold at root only (no one-hole frames) | VI+ | **Closed** | `c22111e` | [Context.lean](../../Sonatina/Sequent/Context.lean) defines `Judgment`, all 10 `Frame` positions, `Context.{comp,plug,plugThinned,plugThinnedCongr,plugCongr}`; [Checks/Context.lean](../../Sonatina/Checks/Context.lean) lifts 5 laws under nested frames + `rfl` support-tightening regressions. |
 | **P1-09** | Loop clients need hand-built total runs & total `observe` | VI+ | **Closed** | `c22111e` | Unified `Bool`-indexed `Command.Verify` (`.loopCount`, `.total`, `twiceCount`) in [Verify.lean](../../Sonatina/Sequent/Verify.lean); relational [Contextual.lean](../../Sonatina/Core/Contextual.lean) (`Rel`, `Tests.ofEq`, `Tests.ofModel`); deleted `Program`/`rounds`/`path` across `Triangle`, `StorageLoop`, `Erc20` (−111 net lines); divergent `spin` candidate checked. |
-| **P1-10** | Typed calls and shared return addresses | VI+ | **Closed** | M6-5 | [`CallTable`](../../Sonatina/Dialects/Calls.lean) interprets verified bodies. [`Calls.runSite`](../../Backend/Evm/Lower/Calls.lean) proves entry and resumption. [Unequal depths](../../Backend/Evm/Checks/Calls/Depth.lean), [framed writes](../../Backend/Evm/Checks/Calls.lean) and [Cancun execution](../../EvmBridge/Checks/Calls.lean) exercise shared code. |
+| **P1-10** | Typed calls and shared return addresses | VI+ | **Closed** | M6-5 | [`CallTable`](../../Sonatina/Dialects/Calls.lean) interprets verified bodies. [`Calls.enter`](../../Backend/Evm/Lower/Invoke.lean) proves entry over the saved caller stack. [`Block.attached`](../../Backend/Evm/Lower/Attach.lean) resolves every selected label. [Unequal depths](../../Backend/Evm/Checks/Calls/Depth.lean), [framed writes](../../Backend/Evm/Checks/Calls.lean) and [Cancun execution](../../EvmBridge/Checks/Calls.lean) exercise shared code. |
 | **P1-11** | `.get (by rfl)` & `admit` elaborator cliffs above current sizes | Before | **Closed** | `62b91a6`, `a008046` | Switched to `.get (by decide +kernel)` and generic [`Driver.Target.admit`](../../Sonatina/Driver.lean). |
 | **P1-12** | Expensive kernel evaluation on long closed programs (`Machine.run` O(N²)) | VI+ | **Closed** | M7-2.5 | [`Machine.run_succ`](../../Backend/Evm/EvmMachine.lean) recovers the PC-indexed equation from the suffix evaluator. Fall-through consumes one instruction without rescanning. Taken jumps still seek their destinations and P2-21 covers stack checks and recursion. |
 
@@ -146,4 +146,5 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | 2026-12-17 | `51447ae` | M7-3 | [Message calls and control flow](../../ROADMAP.md#external-messages-and-control-flow-m7-3) cover Caller, SimpleAuction and the control fixture. Dynamic memory remains in M7-4. |
 | 2026-12-17 | `e641059` | M7-3.5 | [Doubly co-de Bruijn exits](../../ROADMAP.md#doubly-co-de-bruijn-exits-m7-35) close P2-19. Both backends receive only the handlers retained by the scoped builders. |
 | 2026-12-17 | `600b472` | M7-3.6 | [Gentzen judgments and callee contracts](../../ROADMAP.md#gentzen-order-and-callee-contracts-m7-36) support exact exchange, shrinking root rewrites, unused arguments and empty return supports. |
-| 2026-12-17 | Uncommitted on `600b472` | M7-3.7a | [Static returns and unified placement](../../ROADMAP.md#static-returns-and-unified-placement-m7-37a) separate the physical stack height from exit descriptors. Mixed and fully spilled programs retain static monitoring. |
+| 2026-12-17 | `374693d` | M7-3.7a | [Static returns and unified placement](../../ROADMAP.md#static-returns-and-unified-placement-m7-37a) separate the physical stack height from exit descriptors. Mixed and fully spilled programs retain static monitoring. |
+| 2026-12-17 | Uncommitted on `374693d` | M7-3.7b | [Shared entries](../../ROADMAP.md#shared-entries-at-different-stack-depths-m7-37b) use one body across caller depths. Blocks track local exits and callee imports together, including under static monitoring. |

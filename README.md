@@ -26,14 +26,14 @@ Sonatina’s intermediate language is an **intrinsically typed sequent calculus 
 
 ```text
 Ctx B      = List (Ty B)
-Producer L : Ty L.Base → Pred (Ctx L.Base)
-Consumer L : Ty L.Base → Ctx L.Base → Pred (Ctx L.Base)
-Command L  : Ctx L.Base → Pred (Ctx L.Base)
+Producer L : Ty L.Base → Ctx L.Base → Type
+Consumer L : Ty L.Base → Ctx L.Base → Ctx L.Base → Type
+Command L  : Ctx L.Base → Ctx L.Base → Type
 
 cut : (Producer L A ∗ Consumer.onInputs L A Δ) Γ → Command L Γ Δ
 ```
 
-The [signature](docs/architecture/sequents.md#judgments-and-rules) L names base types and separates pure operations from effectful ones. A [`Model`](Sonatina/Sequent.lean) gives these symbols meaning. An [Elgot model](docs/architecture/sequents.md#which-loop-outcomes-count) also interprets loops. The same term can run under different interpretations ([`LargeSharing.interpret`](Sonatina/Checks/Universes.lean)). Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment records its exact input context Γ. In Gentzen order, `Command L Γ Δ` reads Γ ⊢ Δ. A producer is pure. A consumer or command can also name alternative exits Δ. For example, `var : Producer L A [A]` reads one input and `covar : Consumer L A [] [A]` forwards its argument to one exit. The enclosing covers identify those occurrences within the whole term.
+The [signature](docs/architecture/sequents.md#judgments-and-rules) L names base types and separates pure operations from effectful ones. A [`Model`](Sonatina/Sequent.lean) gives these symbols meaning. An [Elgot model](docs/architecture/sequents.md#which-loop-outcomes-count) also interprets loops. The same term can run under different interpretations ([`LargeSharing.interpret`](Sonatina/Checks/Universes.lean)). Following [Rouvoet](docs/architecture/sequents.md#judgments-and-rules), each judgment records its exact input context Γ. In Gentzen order, `Command L Γ Δ` reads Γ ⊢ Δ. A producer is pure. A consumer or command can also name alternative exits Δ. For example, `var : Producer L A [A]` reads one input and `covar : Consumer L A [] [A]` forwards its argument to one exit. The enclosing covers identify those occurrences within the whole term. [`Sequent.contexts`](Sonatina/Sequent.lean) combines the two covers as a `PRSA (Ctx L.Base × Ctx L.Base)`.
 
 At a cut, the separating conjunction `∗` routes each input to the producer, the consumer or both. In a [case](docs/architecture/sequents.md#when-do-two-subterms-use-the-same-inputs), each arm records its exact input and exit supports. Only the selected arm runs. The interpreter ([`Command.eval`](Sonatina/Sequent.lean)) and substitution algorithm ([`hsubC`](Sonatina/Sequent.lean)) use those same assignments. A `join` binds a local exit to a handler. The other exits bypass it. A [loop](docs/architecture/sequents.md#how-does-a-loop-bind-its-back-edge) uses its head exit for the next state and keeps captured inputs available across iterations.
 
@@ -55,7 +55,7 @@ Both commands are well typed. Whether the optimizer may exchange the fields depe
 
 [Aberlé’s dependent polynomial specifications](docs/architecture/sequents.md#execution-and-verification) let a postcondition depend on the evidence that admitted the input. The refill rule ([`Command.refill`](Sonatina/Sequent.lean)) transfers verification between two pure, acyclic commands if they give the same answer in every admitted environment. Other fillings of the same context may have effects.
 
-The compiler [derives proof obligations from the consumer](docs/architecture/verification.md#deriving-obligations-from-a-consumer). The [exchange pass](docs/architecture/verification.md#eliminating-a-nested-exchange) follows nested right arms and checks symmetry only on pairs that can reach the exchange. It retains the original command alongside a certified alternative for cost comparison. A [general traversal](Sonatina/Analysis/Discover.lean) checks edits under all ten frames. The [graphical interpretation](ARCHITECTURE.md#open-diagrams-and-their-interpretation) remains open.
+The compiler [derives proof obligations from the consumer](docs/architecture/verification.md#deriving-obligations-from-a-consumer). The [exchange pass](docs/architecture/verification.md#eliminating-a-nested-exchange) follows nested right arms and checks symmetry only on pairs that can reach the exchange. It retains the original command alongside a certified alternative for cost comparison. A [general traversal](Sonatina/Analysis/Discover.lean) checks edits under all twelve frames. The [graphical interpretation](ARCHITECTURE.md#open-diagrams-and-their-interpretation) remains open.
 
 ## Run the proof of concept
 

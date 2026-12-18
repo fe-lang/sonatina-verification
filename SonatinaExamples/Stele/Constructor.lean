@@ -48,13 +48,13 @@ theorem frameWidth : ∀ (xs : List Param), width (Internal.frame xs) = xs.lengt
     change 1 + width (Internal.frame (y::ys)) = (y::ys).length + 1
     rw [frameWidth (y::ys),Nat.add_comm]
 
-def exitBlock {n : Nat} (head len : Nat) (sites : List Nat) (size : sites.length = n) :
-    Lower.Block n [] false :=
+def exitBlock {n : Nat} {ps : List Nat} (head len : Nat) (sites : List Nat) (size : sites.length = n) :
+    Lower.Block n ps false :=
   .halt (size ▸ publish head len sites) none
 
 theorem placedPublisher {head len n : Nat} {sites : List Nat} {size : sites.length = n}
-    {code pc stop} {a : Labels []}
-    (p : Placed (exitBlock head len sites size).body code pc stop
+    {code pc stop} {ps : List Nat} {a : Labels ps}
+    (p : Placed (exitBlock (ps := ps) head len sites size).body code pc stop
       (project (exitBlock head len sites size).live a)) :
     Placed (publish head len sites) code pc stop ⟨⟩ := by
   cases size
@@ -62,28 +62,36 @@ theorem placedPublisher {head len n : Nat} {sites : List Nat} {size : sites.leng
 
 variable {decl : Decl} {outs : List Param}
 
-abbrev Body (d : Constructor.Term decl outs) :=
-  LoweredIn.{0,0,0,0,0,0} rt ops (.push [] .empty) d.thinΔ d.term (fun _ => False) true
+/-- The publisher is the constructor's sole local exit. Callee ports
+follow it, so both relocation passes share the very same relative bodies. -/
+private def exits (outs : List Param) (lib : List Lower.Entry) : Exits 0 [Internal.frame outs] :=
+  .push [] { Exits.empty with library := lib }
+
+structure Body (d : Constructor.Term decl outs) where
+  entries : List Lower.Entry
+  main : LoweredIn.{0,0,0,0,0,0} rt ops (exits outs entries) d.thinΔ d.term (fun _ => False) true
 
 def body (d : Constructor.Term decl outs) : Checked (Body d) :=
-  (commandIn [] pureCode effects short (.push [] .empty) d.thinΔ d.term true
-    fun x => .done (.ok x)).run
+  let lib := routines d.term
+  (placeCommand [] pureCode short (exits outs lib.entries)
+    d.thinΔ (.compact ⟨effects.unwatched,lib.resolve⟩) d.term true
+    fun x => .done (.ok ⟨lib.entries,x⟩)).run
 
 structure Object (d : Constructor.Term decl outs) (b : Body d) (head len : Nat)
     (sites : List Nat) where
   size : sites.length = 0 + width (Internal.frame outs)
-  block : Lower.Block (ctxWidth d.supp) [] false
-  links : Links b.block (exitBlock head len sites size) block
+  block : Lower.Block (ctxWidth d.supp) (b.entries.map Lower.Entry.height) false
+  links : Links b.main.block (exitBlock head len sites size) block
 
 def attach {d : Constructor.Term decl outs} (b : Body d) (head len : Nat) (sites : List Nat)
     (fits : sites.length = outs.length) : Object d b head len sites :=
   let size := fits.trans ((Nat.zero_add _).trans (frameWidth outs)).symm
-  let linked := connect b.block (exitBlock head len sites size)
+  let linked := connect b.main.block (exitBlock head len sites size)
   ⟨size,linked.val,linked.property⟩
 
 def Object.link {d : Constructor.Term decl outs} {b : Body d} {head len : Nat} {sites : List Nat}
     (o : Object d b head len sites) : Fragment 0 none ⟨[],[]⟩ :=
-  .before (loader (head + len) decl.inputs d.thin) (o.block.close rfl)
+  .before (loader (head + len) decl.inputs d.thin) (Block.attach (es := b.entries) (ls := []) o.block rfl)
 
 structure Image (d : Constructor.Term decl outs) (len : Nat) (sites : List Nat) where
   lowered : Body d

@@ -9,24 +9,20 @@ open Prelude Sonatina.Binding Sonatina.Sequent
 section
 variable {S : Type u} {Δ : Ctx S} {n h l : Nat}
 
-def ExitDesc.exit (h : Nat) (F : List Nat) : {Δ : Ctx S} → (xs : All ExitDesc Δ) →
-    Labels (ports xs) → ExitVal V Δ → Result
+def ExitDesc.exit (cs : List Nat) (h : Nat) (F : List Nat) : {Δ : Ctx S} → (xs : All ExitDesc Δ) →
+    Labels (ports xs ++ cs) → ExitVal V Δ → Result
   | [], _, _, z => z.elim
   | A :: _, (.label j,xs), t, z =>
-    Sum.elim (fun x => .jump t.1.2 (enc A x ++ F.drop (h-j))) (exit h F xs t.2) z
+    Sum.elim (fun x => .jump t.1.2 (enc A x ++ F.drop (h-j))) (exit cs h F xs t.2) z
   | _ :: _, (.terminal rc,xs), t, z =>
-    Sum.elim (fun x => .ret (rc.encode x)) (exit h F xs t) z
-  | A :: _, (.subroutine j,xs), t, z =>
-    Sum.elim (fun x =>
-      let frame := F.drop (h-(j+1))
-      .resume (frame.headD 0) (enc A x ++ frame.tail)) (exit h F xs t) z
+    Sum.elim (fun x => .ret (rc.encode x)) (exit cs h F xs t) z
 
 def Exits.exit (ex : Exits h Δ) (F : List Nat) (t : Labels ex.ports) (z : ExitVal V Δ) :=
-  ExitDesc.exit h F ex.descs t z
+  ExitDesc.exit (ex.library.map Entry.height) h F ex.descs t z
 
-theorem Exits.terminal_exit (rc : All ReturnCode Δ) (F : List Nat)
-    (a : Labels (Exits.terminal rc h).ports) (z : ExitVal V Δ) :
-    (Exits.terminal rc h).exit F a z = .ret (encodeReturns rc z) := by
+theorem Exits.terminal_exit (rc : All ReturnCode Δ) (lib : List Entry) (F : List Nat)
+    (a : Labels (Exits.terminal rc h lib).ports) (z : ExitVal V Δ) :
+    (Exits.terminal rc h lib).exit F a z = .ret (encodeReturns rc z) := by
   induction Δ with
   | nil => exact z.elim
   | cons _ _ ih =>
@@ -61,8 +57,8 @@ theorem Exits.exit_lift (ex : Exits h Δ) (xs F : List Nat) (a : Labels ex.ports
   induction Δ with
   | nil => exact z.elim
   | cons A Δ ih =>
-    rcases ex with ⟨⟨d,ds⟩,ok⟩
-    have e := ih (⟨ds,ok.2⟩ : Exits h Δ)
+    rcases ex with ⟨⟨d,ds⟩,ok,lib⟩
+    have e := ih (⟨ds,ok.2,lib⟩ : Exits h Δ)
     cases d <;> cases z with
     | inl =>
       dsimp only [exit,lift,ExitDesc.exit,Sum.elim]
@@ -157,25 +153,25 @@ structure Implements (rt : Runtime L R E) (ex : Exits h Δ) (F : List Nat) (x : 
   run : ∀ {cd out st data}, f sent out → rt.Refines sent cd st → good rt data out →
     frame.holds st → frame.range s →
     ∀ {a : Labels ex.ports} {code pc stop}, Placed x.body code pc stop (project x.live a) →
-      Hits code x.live a → (x.falls ≠ none → firstPC a = stop) →
+      Hits code x.live a → ex.supplied code a → (x.falls ≠ none → firstPC a = stop) →
       ∃ dst, changes rt cd sent st dst out ∧ frame.keeps st dst ∧
         Finishes cd code (rt.Allowed sent) ⟨pc,s,st⟩ x.gas (result ex F a data out) dst
   progress : ∀ {cd st k}, fuel sent (k + depth) = none → rt.Refines sent cd st →
     frame.holds st → frame.range s →
     ∀ {a : Labels ex.ports} {code pc stop}, Placed x.body code pc stop (project x.live a) →
-      Hits code x.live a → (x.falls ≠ none → firstPC a = stop) →
+      Hits code x.live a → ex.supplied code a → (x.falls ≠ none → firstPC a = stop) →
       Spends cd code (rt.Allowed sent) ⟨pc,s,st⟩ k
   trap : ∀ {cd st e}, f sent (.inl e) → watch e → rt.Refines sent cd st →
     frame.holds st → frame.range s →
     ∀ {a : Labels ex.ports} {code pc stop}, Placed x.body code pc stop (project x.live a) →
-      Hits code x.live a → (x.falls ≠ none → firstPC a = stop) →
+      Hits code x.live a → ex.supplied code a → (x.falls ≠ none → firstPC a = stop) →
       AtForbidden cd code (rt.Allowed sent) ⟨pc,s,st⟩
 
 theorem Implements.pure {frame : FrameRule} {x : Block n ex.ports ad} {z : ExitVal V Δ}
     (ok : ∀ cd a st allowed, x.Valid cd allowed s a (ex.exit F a z) st st) :
     Implements rt ex F x s sent (Relational.ret z) (Fuel.ret z) 0 watch frame := by
   refine ⟨?_,(fun timeout => by cases timeout),fun h => by cases h.down.down⟩
-  intro cd out st data run ref _ _ _ a code pc stop p hits adj
+  intro cd out st data run ref _ _ _ a code pc stop p hits _ adj
   cases run.down.down
   exact ⟨st, ⟨ref, rt.refl⟩, frame.refl _,ok cd a st (rt.Allowed sent) p hits adj⟩
 
@@ -184,21 +180,21 @@ theorem Implements.prepend {frame : FrameRule} {x : Block n ex.ports ad} {f : Re
     {p : Closed m n} (ok : Implements rt ex F x t sent f u i watch frame) (run : ∀ cd, Runs p cd s t g) :
     Implements rt ex F (x.before p g) s sent f u i watch frame := by
   constructor
-  · intro cd out st data h ref admit hold ranged a code pc stop p hits adj
+  · intro cd out st data h ref admit hold ranged a code pc stop p hits supply adj
     obtain ⟨_,first,last⟩ := p.before
     have step := run cd st first
-    obtain ⟨st',change,keep,done⟩ := ok.run h ref admit hold (frame.step ranged step) last hits adj
+    obtain ⟨st',change,keep,done⟩ := ok.run h ref admit hold (frame.step ranged step) last hits supply adj
     exact ⟨st',change,keep,Finishes.prepend (step.mono (fun _ no => no.elim)) done⟩
-  · intro cd st k timeout ref hold ranged a code pc stop p hits adj
+  · intro cd st k timeout ref hold ranged a code pc stop p hits supply adj
     obtain ⟨_,first,last⟩ := p.before
     have step := run cd st first
     exact Spends.before (step.mono (fun _ no => no.elim))
-      (ok.progress timeout ref hold (frame.step ranged step) last hits adj)
-  · intro cd st e path mark ref hold ranged a code pc stop p hits adj
+      (ok.progress timeout ref hold (frame.step ranged step) last hits supply adj)
+  · intro cd st e path mark ref hold ranged a code pc stop p hits supply adj
     obtain ⟨_,first,last⟩ := p.before
     have step := run cd st first
     exact AtForbidden.before (step.mono (fun _ no => no.elim))
-      (ok.trap path mark ref hold (frame.step ranged step) last hits adj)
+      (ok.trap path mark ref hold (frame.step ranged step) last hits supply adj)
 
 /-- Code with an erased proof at its enclosing exits. -/
 structure Chunk (n : Nat) (ps : List Nat) (adj : Bool) (spec : Block n ps adj → Prop) where

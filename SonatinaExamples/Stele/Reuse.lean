@@ -64,17 +64,16 @@ def table : Table where
     verify _ x s _ := verifyRoutine x s }
   all _ _ _ := ⟨⟩
 
-theorem stable : Stable table := by
-  intro v s _ y t post
+theorem writesPreserved {v s y t} (post : table.calls.post () v s ⟨⟩ (.inr (y,t))) :
+    s.writes = t.writes := by
   have h : invokeF v s = .inr (y,t) := post.down
   unfold invokeF at h
   split at h
-  · split at h
-    · cases h; exact ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
-    · cases h
+  · split at h <;> cases h
+    rfl
   · cases h
 
-def compiler := sharedCompiler table stable
+def compiler := sharedCompiler table
 
 def artifact : {a : Driver.Artifact compiler.target // a.source = main} :=
   (compiler.target.prepare main).toOption.get (by decide +kernel)

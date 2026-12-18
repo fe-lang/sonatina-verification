@@ -97,25 +97,42 @@ theorem Sim.before {p : Closed i j} {g : Option Nat} {m total : Nat}
         rt.Change sent sent st dst ∧ Keeps n total st dst ∧ Located m dst F δ pl') :
     Sim rt ex F n total pl ρ (x.before p g) s sent f fuel depth watch := by
   constructor
-  · intro cd out st data path ref ok hold range a code pc stop placed hits adj
+  · intro cd out st data path ref ok hold range a code pc stop placed hits supply adj
     obtain ⟨_,start,tail⟩ := placed.before
     obtain ⟨w,go,valid,ch,keep,held⟩ := run ref hold range
     obtain ⟨_,le,step⟩ := go start
     obtain ⟨dst,change,kept,done⟩ := next.run path valid ok held
-      (StackRanged.reachesIn (m := ⟨pc,s,st⟩) range step) tail hits adj
+      (StackRanged.reachesIn (m := ⟨pc,s,st⟩) range step) tail hits supply adj
     exact ⟨dst,changes.trans ch change,keep.trans (kept.widen lo hi),Finishes.step step le done⟩
-  · intro cd st k timeout ref hold range a code pc stop placed hits adj
+  · intro cd st k timeout ref hold range a code pc stop placed hits supply adj
     obtain ⟨_,start,tail⟩ := placed.before
     obtain ⟨_,go,valid,ch,_,held⟩ := run ref hold range
     obtain ⟨_,_,step⟩ := go start
     exact Spends.before step ((next.progress timeout valid held
-      (StackRanged.reachesIn (m := ⟨pc,s,st⟩) range step) tail hits adj).mono (rt.allowedMono ch))
-  · intro cd st e path mark ref hold range a code pc stop placed hits adj
+      (StackRanged.reachesIn (m := ⟨pc,s,st⟩) range step) tail hits supply adj).mono (rt.allowedMono ch))
+  · intro cd st e path mark ref hold range a code pc stop placed hits supply adj
     obtain ⟨_,start,tail⟩ := placed.before
     obtain ⟨_,go,valid,ch,_,held⟩ := run ref hold range
     obtain ⟨_,_,step⟩ := go start
     exact AtForbidden.before step ((next.trap path mark valid held
-      (StackRanged.reachesIn (m := ⟨pc,s,st⟩) range step) tail hits adj).mono (rt.allowedMono ch))
+      (StackRanged.reachesIn (m := ⟨pc,s,st⟩) range step) tail hits supply adj).mono (rt.allowedMono ch))
+
+/-- A return PC pushed above a pinned environment preserves every
+binding. Reading the argument can expand active memory but preserves
+the contents of every byte. -/
+theorem argument {p : Producer L A Γ} {c : Cover Γ Γ₁ Θ} {pl : Placement Θ}
+    (arg : MixedRead ops p (c.split pl).1 (h+1)) {F : List Nat}
+    (hf : F.length = h) (ret : Nat) {ρ : Env V Θ} {w : World} {n}
+    (held : Located n w F ρ pl) (cd : CallData) (allowed : Access → Prop)
+    {code pc stop} (atArg : Placed arg.code code pc stop ⟨⟩) :
+    ∃ g w', Machine.ReachesIn cd code allowed ⟨pc,ret :: F,w⟩ g
+        ⟨stop, enc A (p.evalVal V ops (c.split ρ).1) ++ ret :: F,w'⟩ ∧
+      w'.memory = w.memory ∧ nonMemory w' = nonMemory w := by
+  have ready : Located n w (ret :: F) (c.split ρ).1 (c.split pl).1 :=
+    (held.split c).1.push [ret] (fun _ _ => rfl)
+  obtain ⟨t,read,mem,stable⟩ := arg.run cd allowed (s := ret :: F) (congrArg Nat.succ hf) _ ready
+  obtain ⟨g,_,run⟩ := read atArg
+  exact ⟨g,t,run,mem,stable⟩
 
 theorem Sim.feed {p : Producer L A Γ} {c : Cover Γ Γ₁ Θ} {pl : Placement Θ} {ρ : Env V Θ}
     {x : Block (h+width A) ex.ports adj}
@@ -136,8 +153,8 @@ theorem Sim.extend {xs : List Nat} {l : Nat} (size : xs.length = l) (hf : F.leng
     (ok : ∀ {w}, Located n w F ρ pl → Located n w (xs ++ F) δ pl') :
     Sim rt ex F n slots pl ρ x s sent f fuel depth watch := by
   refine ⟨?_,fun t r h => next.progress t r (ok h),fun p m r h => next.trap p m r (ok h)⟩
-  intro cd out st data path ref good hold range a code pc stop placed hits adj
-  obtain ⟨dst,change,kept,done⟩ := next.run path ref good (ok hold) range placed hits adj
+  intro cd out st data path ref good hold range a code pc stop placed hits supply adj
+  obtain ⟨dst,change,kept,done⟩ := next.run path ref good (ok hold) range placed hits supply adj
   refine ⟨dst,change,kept,?_⟩
   cases out with
   | inl => exact done

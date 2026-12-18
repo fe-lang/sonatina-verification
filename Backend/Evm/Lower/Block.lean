@@ -104,21 +104,6 @@ theorem Block.closedFall (x : Block n ps false) : x.falls = none := by
 def Block.halt (f : Fragment n none ⟨[],[]⟩) (g : Option Nat) : Block n ps adj :=
   ⟨[],noPorts ps,false,(fun h => nomatch h),f,g⟩
 
-def Block.close (x : Block n ps false) (e : ps = []) : Fragment n none ⟨[],[]⟩ := by
-  subst ps
-  rcases x with ⟨_,live,fall,ok,f,g⟩
-  cases live
-  cases fall <;> exact f
-
-theorem Block.closed {x : Block n ps false} {e : ps = []}
-    (p : Placed (x.close e) code pc stop ⟨⟩) :
-    ∃ a : Labels ps, Placed x.body code pc stop (project x.live a) ∧
-      Hits code x.live a ∧ (x.falls ≠ none → firstPC a = stop) := by
-  subst ps
-  rcases x with ⟨_,live,fall,ok,f,g⟩
-  cases live
-  cases fall <;> exact ⟨⟨⟩,p,True.intro,fun no => False.elim (no rfl)⟩
-
 def Block.Valid (x : Block n ps adj) (cd : CallData) (allowed : Access → Prop) (s : List Nat)
     (t : Labels ps) (r : Result) (st final : World) : Prop :=
   ∀ {code pc stop}, Placed x.body code pc stop (project x.live t) →

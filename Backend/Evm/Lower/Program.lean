@@ -1,3 +1,4 @@
+import Backend.Evm.Lower.Attach
 import Backend.Evm.Lower.Simulation
 import Sonatina.Backend.Program
 
@@ -132,21 +133,21 @@ structure Monitored (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
     d.evalIn (ElgotModel.rel rt.machine ops) ι (input.read cd) sent (.inl e) →
     watch e → rt.Refines sent cd w → AtForbidden cd code (rt.Allowed sent) ⟨0,[],w⟩
 
-/-- A family of terminal exits has no physical imports. The simulation
-therefore closes directly, even for the empty exit context. -/
-def closeWatchingIn {watch : E → Prop} (rt : Runtime L R E) (ops : PureOp L V)
+/-- Terminal exits have no local imports. Attach the exact support of the
+callee ports after the main block, including for the empty exit context. -/
+def closeWatchingIn {lib : List Entry} {watch : E → Prop} (rt : Runtime L R E) (ops : PureOp L V)
     (input : Input Γ) (ι : Thin X Δ) (d : Command L Γ X)
-    (rc : All ReturnCode Δ) (x : LoweredIn rt ops (.terminal rc) ι d watch false) :
+    (rc : All ReturnCode Δ) (x : LoweredIn rt ops (.terminal rc 0 lib) ι d watch false) :
     Monitored rt ops input d (encodeReturns rc) watch ι := by
-  let body := x.block.close (Exits.terminal_ports rc)
+  let body := x.block.attach (es := lib) (Exits.terminalLabels rc)
   refine ⟨⟨input.code.before body, plus (some input.gas) x.block.gas, 0, ?_, ?_, ?_⟩, ?_⟩
   · intro code asm cd sent z sent' w Q tot verify run ref
     have sim := @x.sound [] rfl (input.read cd) sent Q tot verify
     rw [nilR] at sim
     obtain ⟨_,start,p⟩ := Placed.before (assemble_placed asm)
-    obtain ⟨a,p,hits,adj⟩ := Block.closed p
+    obtain ⟨_,a,p,hits,supply,adj⟩ := Block.attached p
     obtain ⟨dst,changed,_,path⟩ := sim.run (data := []) run ref True.intro
-      True.intro True.intro (a := a) p hits adj
+      True.intro True.intro (a := a) p hits supply adj
     rw [result, Exits.terminal_exit] at path
     obtain ⟨g,le,ends⟩ := Finishes.prepend
       ((input.sound cd w start).mono (fun _ h => h.elim)) path
@@ -155,28 +156,22 @@ def closeWatchingIn {watch : E → Prop} (rt : Runtime L R E) (ops : PureOp L V)
     have sim := @x.sound [] rfl (input.read cd) sent Q tot verify
     rw [nilR] at sim
     obtain ⟨_,start,p⟩ := Placed.before (assemble_placed asm)
-    obtain ⟨a,p,hits,adj⟩ := Block.closed p
-    obtain ⟨_,_,_,path⟩ := sim.run run ref clean True.intro True.intro (a := a) p hits adj
+    obtain ⟨_,a,p,hits,supply,adj⟩ := Block.attached p
+    obtain ⟨_,_,_,path⟩ := sim.run run ref clean True.intro True.intro (a := a) p hits supply adj
     exact Finishes.prepend ((input.sound cd w start).mono (fun _ h => h.elim)) path
   · intro code asm cd sent w Q tot verify ref k timeout
     have sim := @x.sound [] rfl (input.read cd) sent Q tot verify
     rw [nilR] at sim
     obtain ⟨_,start,p⟩ := Placed.before (assemble_placed asm)
-    obtain ⟨a,p,hits,adj⟩ := Block.closed p
+    obtain ⟨_,a,p,hits,supply,adj⟩ := Block.attached p
     exact Spends.before ((input.sound cd w start).mono (fun _ h => h.elim))
-      (sim.progress timeout ref True.intro True.intro (a := a) p hits adj)
+      (sim.progress timeout ref True.intro True.intro (a := a) p hits supply adj)
   · intro code asm cd sent e w Q tot verify run mark ref
     have sim := @x.sound [] rfl (input.read cd) sent Q tot verify
     rw [nilR] at sim
     obtain ⟨_,start,p⟩ := Placed.before (assemble_placed asm)
-    obtain ⟨a,p,hits,adj⟩ := Block.closed p
+    obtain ⟨_,a,p,hits,supply,adj⟩ := Block.attached p
     exact AtForbidden.before ((input.sound cd w start).mono (fun _ h => h.elim))
-      (sim.trap run mark ref True.intro True.intro (a := a) p hits adj)
-
-def closeIn (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
-    (ι : Thin X Δ) (d : Command L Γ X)
-    (rc : All ReturnCode Δ) (x : LoweredIn rt ops (.terminal rc) ι d) :
-    StateProgram rt ops input d (encodeReturns rc) ι :=
-  (closeWatchingIn rt ops input ι d rc x).toStateProgram
+      (sim.trap run mark ref True.intro True.intro (a := a) p hits supply adj)
 
 end Sonatina.Typed.Lower

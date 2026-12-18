@@ -377,18 +377,7 @@ private def observers : Observers runtime (· = true) := by
           · rintro x ⟨_|_,s⟩ e data eq clean <;> cases eq
             cases clean.1
           · exact firstTransient
-        | invoke p =>
-          refine (LocalCall.compile p h).map fun body =>
-            ⟨LocalCall.reply runtime false body ?_ (fun _ h => h.2),?_⟩
-          · intro x s
-            change tag s.1 id (p.respond x false s.2) = p.respond x false s
-            unfold Procedure.respond
-            cases p.result x <;> rfl
-          · intro cd x s e w pre eq mark
-            change tag s.1 id (p.respond x false s.2) = .inl e at eq
-            unfold Procedure.respond at eq
-            cases ep : p.result x <;> rw [ep] at eq <;> cases eq
-            cases mark
+        | invoke _ => exact none
         | tload =>
           refine some ⟨.returning .tload (some 100) ?_ ?_,?_⟩
           · intro cd x s y t w pre eq ref
@@ -453,11 +442,22 @@ abbrev Term := ScopedCmd L [] ABIExits
 abbrev Program (d : Term) :=
   Monitored.{0,0,0,0,0,0} runtime ops .empty d.term encodeABI (· = true) d.thin
 
+private def leafPolicy : LocalCall.Policy runtime (· = true) where
+  stop := false
+  agrees := by
+    intro p x s
+    change tag s.1 id (p.respond x false s.2) = p.respond x false s
+    unfold Procedure.respond
+    cases p.result x <;> rfl
+  clean _ h := h.2
+  unmarked h := nomatch h
+
 /-- Each effect reply certifies ordinary execution and detection of the
 first forbidden access, so assembly produces a single two-mode artifact. -/
 def target : Typed.Driver.Target Term (Option Nat) where
   Lowered := Program
   lower d := compileWatchingIn pureCode observers widthPC .empty d.thin d.term abiReturns
+    (LocalCall.library leafPolicy d.term)
   fragment p := p.fragment
   gas p := p.gas
 

@@ -1,3 +1,4 @@
+import Backend.Evm.Lower.Spill
 import Backend.Evm.Dialects.KVStorage
 import Backend.Evm.Lower.Calls
 
@@ -122,5 +123,99 @@ An unrelated storage slot retains even its high bits. -/
 theorem twoLoads :
     shared.fragment.maxStack = 3 ∧ sample code = some (28,1,4279,42,wordMod + 90) :=
   by decide +kernel
+
+namespace Static
+
+/-- A static frame still checks the callee's ownership precondition.
+The observed SSTORE is a trap, with no allowed persistent effect. -/
+private def guarded : Runtime L Mem Unit where
+  machine _ := .inl ()
+  spec := ⟨rt.spec.Pre, fun _ _ out => PLift (out = .inl ())⟩
+  ev := fun _ _ => ⟨rfl⟩
+  Refines sent _ w := WordStorage.Refines sent w.storage
+  Change _ _ _ _ := True
+  Reverts _ _ := False
+  Allowed _ _ := False
+  allowedMono _ _ h := h
+  refl := True.intro
+  trans _ _ := True.intro
+
+private def watch : Unit → Prop := fun _ => True
+
+private def observers : Observers (guarded.protect 64) watch := by
+  intro A B op h
+  cases op with
+  | load => exact none
+  | store =>
+    refine some ⟨.returning .sstore (some 22100) ?_ ?_,?_⟩
+    · intro _ _ _ _ _ _ _ eq; cases eq
+    · intro _ _ _ _ _ h; cases h
+    · rintro _ ⟨k,x⟩ _ _ _ _ _ _ _ l rfl _ _ _ p
+      exact AtForbidden.store p
+
+private def writer : CallTable (L := L) (Calls.types Unit ()) ops guarded.spec where
+  body _ := .full <| .perform .store (.pair .var (.both .nil) .var) (.both .nil)
+    (.drop (.cut .var (.left .nil) .covar))
+  pre _ x := KVStorage.Owned (X := Nat) (wrap256 x)
+  post _ _ _ _ out := PLift (out = .inl ())
+  verify _ _ _ own := .perform own (fun _ stop => by cases stop.down; exact ⟨rfl⟩)
+    (fun _ _ reply => by cases reply.down)
+
+private def provider := writer.acyclic guarded.machine (fun _ => trivial)
+private def service := Calls.runtime guarded writer provider
+
+private def verified (cd : CallData) {s : Mem} (owned : s (wrap256 (cd.word 0)) ≠ none) :
+    Command.Verify (Δ := [W]) (L := CallOp.sig (Calls.types Unit ())) (Calls.pureOps (Calls.types Unit ()))
+      service.spec true (fun out => PLift (out = .inl ()))
+      (Calls.twice () ()) ((Input.words () 1).read cd) s := by
+  have own : s (wrap256 (wrap256 (cd.word 0))) ≠ none := by rw [wrap256_idempotent]; exact owned
+  exact .perform (KVStorage.ownsOfNe own) (fun _ stop => by cases stop.down; exact ⟨rfl⟩)
+    (fun _ _ reply => by cases reply.down)
+
+private def byte : Fin 32 := ⟨0,by decide⟩
+
+private def calls : Checked (Calls.Library (service.protect 64) watch) := do
+  let shared ← Calls.compileWatching (guarded.protect 64) writer provider (fun op => nomatch op) observers byte ()
+  return ⟨[shared.entry],by
+    intro A B op
+    cases op with
+    | call f => cases f; exact some ⟨shared,.here⟩⟩
+
+private def monitored := do
+  compileWatching.{0,0,0,0,0,0} (rt := service.protect 64) (ops := Calls.pureOps (Calls.types Unit ()))
+    (fun op => nomatch op) (fun _ _ => none) byte (Input.words () 1)
+    (Calls.twice () ()) (.word,⟨⟩) (← calls)
+
+private def linked := monitored.toOption.get (by decide +kernel)
+def code := (assemble linked.fragment).get (by decide +kernel)
+
+/-- Both call sites share the writer. In static mode the first invocation
+reaches SSTORE without any forbidden access along its prefix. -/
+theorem trapped (cd : CallData) (w : World) {s : Mem}
+    (owned : s (wrap256 (cd.word 0)) ≠ none) (ref : WordStorage.Refines s w.storage) :
+    AtForbidden cd code (fun _ => False) ⟨0,[],w⟩ :=
+  linked.trap (Option.some_get _).symm cd (e := ()) (verified cd owned) ⟨⟨rfl⟩⟩ True.intro ref
+
+private def spilled := do
+  let safe : SpillSafe service 64 := ⟨fun h eq _ => by
+    have storage := congrArg World.storage eq
+    change WordStorage.Refines _ _ ∧ True
+    exact ⟨storage.symm ▸ h, trivial⟩⟩
+  compilePlacedWatching.{0,0,0,0,0,0} (rt := service) (ops := Calls.pureOps (Calls.types Unit ()))
+    (fun op => nomatch op) (fun _ _ => none) safe 0 byte (Input.words () 1)
+    (Calls.twice () ()) (.word,⟨⟩) (← calls)
+
+private def pinned := spilled.toOption.get (by decide +kernel)
+def spilledCode := (assemble pinned.2.fragment).get (by decide +kernel)
+
+/-- A zero-word stack budget forces the operand into memory. The same
+writer and its static monitor still reach the forbidden store. -/
+theorem trappedSpilled (cd : CallData) (w : World) {s : Mem}
+    (owned : s (wrap256 (cd.word 0)) ≠ none) (ref : WordStorage.Refines s w.storage) :
+    0 < pinned.1 ∧ AtForbidden cd spilledCode (fun _ => False) ⟨0,[],w⟩ :=
+  ⟨by decide +kernel,
+    pinned.2.trap (Option.some_get _).symm cd (e := ()) (verified cd owned) ⟨⟨rfl⟩⟩ True.intro ref⟩
+
+end Static
 
 end Sonatina.Checks.Calls.Storage

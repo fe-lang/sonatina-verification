@@ -156,9 +156,9 @@ The two additional dynamic returns trade gas for a smaller deployment. -/
 theorem metrics :
     (encode code).take 25 =
       [97,0,0,53,96,10,144,96,24,86,91,96,17,144,96,24,86,91,95,82,96,32,95,243,91] ∧
-    codeSize code = 87 ∧ compiled.fragment.maxStack = 5 ∧
+    codeSize code = 91 ∧ compiled.fragment.maxStack = 5 ∧
     inlineCode.map codeSize = some 134 ∧ copies.map (fun p => p.fragment.maxStack) = some 4 ∧
-    measure code 1 = some (395,beBytes 32 137561) ∧
+    measure code 1 = some (419,beBytes 32 137561) ∧
     inlineCode.bind (measure · 1) = some (347,beBytes 32 137561) := by decide +kernel
 
 end Sonatina.Typed.Lower.Calls.Checks

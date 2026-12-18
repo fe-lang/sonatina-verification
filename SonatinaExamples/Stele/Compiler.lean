@@ -1,3 +1,4 @@
+import SonatinaExamples.Stele.Procedure
 import Frontend.Stele.Dialect
 import Backend.Evm
 
@@ -131,51 +132,106 @@ private def effects : EffectCompiler target
 private def words : PureCompiler (L := Leaf) Procedure.ops :=
   fun op h => (pureCode op h).map fun c => ⟨c.code,c.gas,c.sound⟩
 
-abbrev Body (p : Procedure) (h : Nat) :=
-  Calls.Routine (Calls.runtime target p.table p.provider) (.call ()) h
+abbrev Body (p : Procedure) :=
+  Calls.Routine (Calls.runtime target p.table p.provider) (.call ())
 
-private def width : Fin 32 := ⟨1,by decide⟩
+variable {R E : Type} {m : Runtime L R E} {watch : E → Prop}
 
-def compile (p : Procedure) (h : Nat) : Option (Body p h) :=
-  (Calls.compile target p.table p.provider words effects width () h).toOption
+abbrev invoke (p : Procedure) : L.Eff W W := .inr (.inr (.extra (.invoke p)))
 
-/-- An internal invocation writes neither scratch nor user memory, and
-returns to the protected continuation with the entire caller frame. -/
-def reply {R E : Type} (m : Runtime L R E) (stop : E) {p : Procedure} {h : Nat}
-    (body : Body p h) (agrees : ∀ x s,
-      m.machine (⟨.inr (.inr (.extra (.invoke p))),x⟩,s) = p.respond x stop s)
-    (clean : ∀ data, m.Reverts stop data → data = []) :
-    Reply m h (.inr (.inr (.extra (.invoke p)))) :=
-  .fallible (body.closed width) none (by
-    intro cd x s y t w _ eq ref
-    rw [agrees,Procedure.respond] at eq
+/-- A scalar leaf only aborts or returns. It preserves both the caller's
+world and the permission carried by the enclosing machine. -/
+structure Policy (m : Runtime L R E) (watch : E → Prop) where
+  stop : E
+  agrees : ∀ p x s, m.machine (⟨invoke p,x⟩,s) = p.respond x stop s
+  clean : ∀ data, m.Reverts stop data → data = []
+  unmarked : ¬ watch stop
+
+def lift (cfg : Policy m watch) (p : Procedure) (body : Body p) :
+    Calls.Routine m (invoke p) watch := by
+  refine ⟨body.body,?_,?_⟩
+  · intro code pc endPc n atBody ret suffix hn x cd s w data out _ eq ref ok
+    rw [cfg.agrees,Procedure.respond] at eq
     cases path : p.result x with
-    | inl => rw [path] at eq; cases eq
+    | inl e =>
+      cases e
+      rw [path] at eq
+      cases eq
+      obtain ⟨dst,_,done⟩ := body.sound atBody ret suffix hn x (sent := ()) (w := w)
+        (cd := cd) (data := data) (out := .inl ()) ⟨⟩ path True.intro (cfg.clean data ok)
+      exact ⟨dst,True.intro,done.mono fun _ h => h.elim⟩
     | inr z =>
       rcases z with ⟨v,⟨⟩⟩
       rw [path] at eq
       cases eq
-      refine ⟨w,ref,m.refl,?_⟩
-      intro suffix hn code pc finish placed
-      obtain ⟨dst,⟨_,ch⟩,g,hg,done⟩ := body.runClosed (x := x) (sent := ()) (st := w)
-        (cd := cd) (data := []) (out := .inr (y,())) placed hn ⟨⟩ path True.intro True.intro
+      obtain ⟨dst,⟨_,ch⟩,done⟩ := body.sound atBody ret suffix hn x (sent := ()) (w := w)
+        (cd := cd) (data := data) (out := .inr (v,())) ⟨⟩ path True.intro True.intro
       change dst = w at ch
       subst dst
-      exact ⟨g,hg,Machine.ReachesIn.mono done (fun _ h => h.elim)⟩)
-    (by
-      intro cd x s e data w _ eq revert _ suffix hn code pc finish placed
-      rw [agrees,Procedure.respond] at eq
-      cases path : p.result x with
-      | inr z => cases z; rw [path] at eq; cases eq
-      | inl v =>
-        cases v
-        rw [path] at eq
-        cases eq
-        obtain ⟨_,_,g,hg,done⟩ := body.runClosed (x := x) (sent := ()) (st := w)
-          (cd := cd) (data := data) (out := .inl ()) placed hn ⟨⟩ path True.intro (clean data revert)
-        exact ⟨g,hg,Machine.EndsIn.mono done (fun _ h => h.elim)⟩)
+      exact ⟨w,⟨ref,m.refl⟩,done.mono fun _ h => h.elim⟩
+  · intro code pc endPc n atBody ret suffix hn x cd s w e _ eq _ mark
+    rw [cfg.agrees,Procedure.respond] at eq
+    cases ep : p.result x <;> rw [ep] at eq <;> cases eq
+    exact (cfg.unmarked mark).elim
+
+set_option backward.match.sparseCases false in
+private def lookup (p : Procedure) (r : Calls.Routine m (invoke p) watch)
+    (es : List Lower.Entry) : Calls.Resolver m watch (r.entry :: es)
+  | _, _, .inr (.inr (.extra (.invoke q))) =>
+    (Procedure.same p q).map fun (h : PLift (p = q)) => by
+      cases h.down
+      exact ⟨r,.here⟩
+  | _, _, _ => none
+
+private def add (cfg : Policy m watch) (p : Procedure) (lib : Calls.Library m watch) :
+    Calls.Library m watch :=
+  match lib.resolve (invoke p) with
+  | some _ => lib
+  | none =>
+    match Calls.compile target p.table p.provider words effects ⟨1,by decide⟩ () with
+    | .error _ => lib
+    | .ok body =>
+      let r := lift cfg p body
+      ⟨r.entry :: lib.entries,fun op =>
+        (lookup p r lib.entries op).orElse fun _ =>
+          (lib.resolve op).map fun t => ⟨t.routine,.there t.index⟩⟩
+
+private abbrev Build (m : Runtime L R E) (watch : E → Prop) :=
+  Calls.Library m watch → Bounce (Calls.Library m watch)
+
+set_option backward.match.sparseCases false in
+mutual
+  private def collectK (cfg : Policy m watch) :
+      {A : Sequent.Ty Unit} → {Γ Δ : Sequent.Ctx Unit} →
+      Consumer L A Γ Δ → Build m watch → Build m watch
+    | _,_,_, .covar, k, acc | _,_,_, .absurd, k, acc => .more fun _ => k acc
+    | _,_,_, .loop b, k, acc => .more fun _ => collectK cfg b k acc
+    | _,_,_, .caseSum l _ _ r, k, acc => .more fun _ =>
+      collectK cfg l (fun acc => .more fun _ => collectK cfg r k acc) acc
+    | _,_,_, .muTilde d, k, acc | _,_,_, .drop d, k, acc
+    | _,_,_, .splitBoth d, k, acc | _,_,_, .splitFst d, k, acc | _,_,_, .splitSnd d, k, acc =>
+      .more fun _ => collect cfg d k acc
+  private def collect (cfg : Policy m watch) :
+      {Γ Δ : Sequent.Ctx Unit} → Command L Γ Δ → Build m watch → Build m watch
+    | _,_, .cut _ _ b, k, acc => .more fun _ => collectK cfg b k acc
+    | _,_, .join d _ _ b, k, acc => .more fun _ =>
+      collect cfg d (fun acc => .more fun _ => collectK cfg b k acc) acc
+    | _,_, .perform (.inr (.inr (.extra (.invoke p)))) _ _ b, k, acc =>
+      .more fun _ => collectK cfg b k (add cfg p acc)
+    | _,_, .perform _ _ _ b, k, acc => .more fun _ => collectK cfg b k acc
+end
+
+/-- Discover the private entries of an arbitrary sequent. Unresolved
+operations are rejected at their source path by the ordinary traversal. -/
+def library (cfg : Policy m watch) {Γ Δ : Sequent.Ctx Unit} (d : Command L Γ Δ) :
+    Calls.Library m watch :=
+  (collect cfg d .done .empty).run
 
 end LocalCall
+
+def routines {Γ Δ : Sequent.Ctx Unit} (d : Command L Γ Δ) : Calls.Library rt (fun _ => False) :=
+  LocalCall.library ⟨(),fun _ _ _ => rfl,fun _ h => h,fun h => h⟩ d
+
 
 private def fields (fixed : Bool) : EffectCompiler
     ((provider fixed).restrict (P₁ := (CallEnv.sig ()).Pure) (E₁ := CallEnv ()) Sum.inl) :=
@@ -373,8 +429,7 @@ def effects : EffectCompiler rt
       rw [(ref.2.2.2.2 pre.down).2.2]
       exact Runs.withWorld (Runs.pushSymbol name hl) w)
       (fun _ _ _ _ bad => by cases bad)⟩
-  | _, _, .inr (.inr (.extra (.invoke p))), h => (LocalCall.compile p h).map fun body =>
-      ⟨LocalCall.reply rt () body (fun _ _ => rfl) (fun _ h => h)⟩
+  | _, _, .inr (.inr (.extra (.invoke _))), _ => none
   | _, _, .inr (.inr (.extra (.message _))), _
   | _, _, .inr (.inr (.extra (.query _))), _
   | _, _, .inr (.inr (.extra .gas)), _ => none
@@ -422,7 +477,7 @@ def compilerFor {Δ : Sonatina.Sequent.Ctx Unit} (ret : Prelude.All ReturnCode �
     Backend.Compiler.{0,0,0,0,0,0,0,0,0,0} (L := L) (Δ := Δ) (Γ := []) evmMachine rt ops
       Input.empty.read (encodeReturns ret) (Typed.Driver.Metrics (Option Nat)) :=
   Typed.Driver.compiler (L := L) (Δ := Δ) rt ops .empty (encodeReturns ret)
-    (fun d => compileToExcept pureCode effects ⟨1,by decide⟩ .empty d ret)
+    (fun d => compileToExcept pureCode effects ⟨1,by decide⟩ .empty d ret (routines d))
 
 def compiler := compilerFor (Δ := [W]) (.word,⟨⟩)
 

@@ -63,7 +63,8 @@ private def mixed : Bool := Id.run do
 private def publisherEntry : Option (Nat × List Nat × Option Nat × Option Nat) := do
   let d ← (_root_.Frontend.Stele.Constructor.elaborate ⟨[],[],[],[]⟩ []).toOption
   let b ← (Constructor.body d).toOption
-  return (b.block.body.byteSize,b.block.support,b.block.falls,b.block.gas)
+  let x := b.main.block
+  return (x.body.byteSize,x.support,x.falls,x.gas)
 
 /-- The empty constructor falls directly into the sole publisher at height
 zero. Its open body needs neither a label import nor a terminal instruction. -/

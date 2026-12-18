@@ -4,7 +4,7 @@ The [core design brief](CHARTER.md#core-design-brief) sets the direction. **Sona
 
 ## From an IR term to a verified implementation
 
-An IR program is a [`Command`](Sonatina/Sequent.lean) over a [`Sig`](Sonatina/Sequent.lean) of base types, pure generators and effectful generators. Its indices give the alternative exits and free inputs. A [`Model`](Sonatina/Sequent.lean) interprets the signature. Changing models leaves the syntax intact ([`LargeSharing.interpret`](Sonatina/Checks/Universes.lean)). Consider two commands that return a pair, with κ marking the output.
+An IR program is a [`Command`](Sonatina/Sequent.lean) over a [`Sig`](Sonatina/Sequent.lean) of base types, pure generators and effectful generators. Its indices give the free inputs and alternative exits. A [`Model`](Sonatina/Sequent.lean) interprets the signature. Changing models leaves the syntax intact ([`LargeSharing.interpret`](Sonatina/Checks/Universes.lean)). Consider two commands that return a pair, with κ marking the output.
 
 ```text
 ⟨(x,y) | κ⟩             ⟨(y,x) | κ⟩
@@ -152,6 +152,8 @@ The [`Lower.Input`](Backend/Evm/Lower/Interface.lean) contract connects calldata
 ### Intrinsically typed co-contextual bytecode
 
 Two jumps may expect the same stack layout and still require different destinations. The assembler must recover the selected destination after layout. Arjen Rouvoet, Robbert Krebbers and Eelco Visser, [*Intrinsically Typed Compilation with Nameless Labels*](https://doi.org/10.1145/3434303), POPL 2021, §§4–5 and 7, supply a method for tracking typed label obligations and resolving addresses from binding witnesses. Sonatina instantiates the [interface algebra](Sonatina/Binding/Label.lean) with entry heights. Export composition uses disjoint [`Split`](Sonatina/Binding.lean) witnesses up to permutation. Import composition allows overlapping covers so two references can share a destination. A register target could use register layouts instead.
+
+On EVM, [`Exits.ports`](Backend/Evm/Lower/Exits.lean) orders local jump labels before shared routine entries. Each block selects the ports it uses by occurrence. [`Block.attach`](Backend/Evm/Lower/Attach.lean) appends each selected routine once, even when two sites have different stack depths. [`Fragment.shift`](Backend/Evm/Typed.lean) accounts for the caller’s retained words without changing the bytes. The [call proof](docs/architecture/verification.md#how-do-internal-calls-return) covers ordinary return, rollback and the first forbidden access.
 
 A [permutation](Sonatina/Binding/Bag.lean) selects one remaining source occurrence per output. [`Perm.trans`](Sonatina/Binding/Bag.lean) composes those selections directly. [`Perm.applyInv`](Sonatina/Binding/Bag.lean) routes in reverse without constructing an inverse permutation. The two permutations in [`LabelIntf.Eqv`](Sonatina/Binding/Label.lean) reorder exports and imports independently. [`Labels.swapPublic`](Sonatina/Checks/Universes.lean) checks the addresses after exchanging two exports with the same stack type. [`LabelIntf.prsa`](Sonatina/Binding/Label.lean) uses [cross-splitting](Sonatina/Binding/Cross.lean) to regroup a composition. The outer export vector and all three child import vectors stay equal ([`Comp.exportsAssoc`](Sonatina/Binding/Label.lean), [`Comp.importsAssoc`](Sonatina/Binding/Label.lean)). [`assemble_seqAssoc`](Backend/Evm/Typed.lean) lifts this result to exact assembly, including rejection.
 
