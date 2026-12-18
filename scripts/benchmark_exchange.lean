@@ -8,18 +8,18 @@ open Sonatina.Sequent Sonatina.Sequent.Exchange
 open Structural
 
 private abbrev Tag : Ty Structural.Base := .sum .one .one
-private abbrev Term := Acyclic Structural [Pair Tag] [Tag, Tag]
-private abbrev Sibling := Consumer Structural .one [Pair Tag] [Tag, Tag]
+private abbrev Term := Acyclic Structural [Tag, Tag] [Pair Tag]
+private abbrev Sibling := Consumer Structural .one [Tag, Tag] [Pair Tag]
 private abbrev Hit := (d : Term) × Site valBase d
 
 private def terminal : Term :=
   ⟨.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) (swap Tag), trivial⟩
 
 private def branch (left : Sibling) (hl : left.isAcyclic) (right : Term) : Term :=
-  ⟨.cut (.inr .unit) (.right (.right .nil)) (.caseSum left (.both .nil) (.diag _) (.drop right.val)), hl, right.property⟩
+  ⟨.cut (.inr .unit) (.right (.right .nil)) (.caseSum left (.diag _) (.both .nil) (.drop right.val)), hl, right.property⟩
 
 private def wrap (x : Term) : Term :=
-  ⟨.join (.cut .unit .nil .covar) (.right .nil) (.right (.right .nil)) (.drop x.val), trivial, x.property⟩
+  ⟨.join (.cut .unit .nil .covar) (.right (.right .nil)) (.right .nil) (.drop x.val), trivial, x.property⟩
 
 private def bit : Val valBase Tag → Nat
   | .inl _ => 0
@@ -36,9 +36,9 @@ private def certified (x : Hit) : Term :=
 @[noinline] private def track (label : String) (x y : Sibling) : Bool :=
   withPtrEq x y (fun _ => dbgTrace label (fun _ => true)) (fun _ => rfl)
 
-private def checkArms (left : Sibling) : Nat → Command Structural [Pair Tag] [Tag, Tag] → Bool
+private def checkArms (left : Sibling) : Nat → Command Structural [Tag, Tag] [Pair Tag] → Bool
   | 0, _ => true
-  | n + 1, .cut (@Producer.inr _ .one .one [] .unit) (.right (.right .nil)) (.caseSum l (.both .nil) (.both (.both .nil)) (.drop r)) =>
+  | n + 1, .cut (@Producer.inr _ .one .one [] .unit) (.right (.right .nil)) (.caseSum l (.both (.both .nil)) (.both .nil) (.drop r)) =>
     track "copied left arm" left l && checkArms left n r
   | _, _ => false
 

@@ -13,22 +13,22 @@ universe u p e r err q
 namespace Sonatina.Typed.Lower.Spill
 open Prelude Binding Sequent
 
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D X Y Z : Ctx L.Base} {ι : Thin X D}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Γ₁ Θ Δ X Y Z : Ctx L.Base} {ι : Thin X Δ}
     {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
-    {ex : Exits 0 D} {n h : Nat}
+    {ex : Exits 0 Δ} {n h : Nat}
 
-abbrev Mixed (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D) (ι : Thin X D)
-    (n h : Nat) (pl : Placement Γ) (d : Command L X Γ) :=
+abbrev Mixed (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 Δ) (ι : Thin X Δ)
+    (n h : Nat) (pl : Placement Γ) (d : Command L Γ X) :=
   Plan h fun slots x =>
-    ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
+    ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V Δ) → Type q} {tot : Bool},
       Command.VerifyIn ops rt.spec tot ι Q d ρ sent → ∀ {s : List Nat}, s.length = h →
       SimAt rt ex n slots (fun w => Located n w s ρ pl) x s sent
         (d.evalIn (ElgotModel.rel rt.machine ops) ι ρ)
         (d.evalIn (ElgotModel.fuel rt.machine ops) ι ρ) (loopDepth d)
 
-private def extend {pl : Placement Θ} {p : Producer L A Γ} {d : Command L X (A :: Δ)}
-    (safe : SpillSafe rt 64) (c : Cover Γ Δ Θ) (arg : MixedRead ops p (c.split pl).1 h)
-    (next : Mixed (Γ := A :: Δ) rt ops ex ι n (h+width A) (.onStack h, (c.split pl).2) d) :
+private def extend {pl : Placement Θ} {p : Producer L A Γ} {d : Command L (A :: Γ₁) X}
+    (safe : SpillSafe rt 64) (c : Cover Γ Γ₁ Θ) (arg : MixedRead ops p (c.split pl).1 h)
+    (next : Mixed (Γ := A :: Γ₁) rt ops ex ι n (h+width A) (.onStack h, (c.split pl).2) d) :
     Mixed rt ops ex ι n h pl (.cut p c (.muTilde d)) :=
   ⟨next.slots,next.block.before arg.code arg.gas, by
     intro ρ sent Q tot v s hs
@@ -61,7 +61,7 @@ private def extend {pl : Placement Θ} {p : Producer L A Γ} {d : Command L X (A
 
 private def deliver {pl : Placement Θ} {p : Producer L A Γ}
     (safe : SpillSafe rt 64) (c : Cover Γ [] Θ) (arg : MixedRead ops p (c.split pl).1 h)
-    {ι : Thin [A] D} (target : Arrival ex (ι.embed .here)) (clear : Release 0 (width A) h) :
+    {ι : Thin [A] Δ} (target : Arrival ex (ι.embed .here)) (clear : Release 0 (width A) h) :
     Mixed rt ops ex ι n h pl (.cut p c .covar) :=
   let e := congrArg (· + width A) (Nat.zero_add h)
   let pop := cast (congr (congrArg Closed e) rfl) clear.code
@@ -86,24 +86,24 @@ private def deliver {pl : Placement Θ} {p : Producer L A Γ}
 
 set_option backward.match.sparseCases false in
 def mixed {α : Type} (compiler : PureCompiler (L := L) ops) (safe : SpillSafe rt 64)
-    (w : Fin 32) (ex : Exits 0 D) (n : Nat) (limit : Nat) (adj : Bool) :
-    {Γ X : Ctx L.Base} → (ι : Thin X D) → (h : Nat) → (pl : Placement Γ) → (d : Command L X Γ) →
+    (w : Fin 32) (ex : Exits 0 Δ) (n : Nat) (limit : Nat) (adj : Bool) :
+    {Γ X : Ctx L.Base} → (ι : Thin X Δ) → (h : Nat) → (pl : Placement Γ) → (d : Command L Γ X) →
     (Mixed.{u,p,e,r,err,q} rt ops ex ι n h pl d → Search α) → Search α
   | _, [A], ι, h, pl, .cut p c .covar, done =>
     match transfer w ex (ι.embed .here) adj, release 0 (width A) h with
     | some x, some pop => .more fun _ => mixedProducer [] compiler p (c.split pl).1 h fun arg =>
         .more fun _ => done (deliver (ι := ι) safe c arg x pop)
     | _, _ => reject [] .stackReach
-  | _, _, ι, h, pl, .cut (A := A) (Δ := Δ) p c (.muTilde d), done =>
+  | _, _, ι, h, pl, .cut (A := A) (Γ₂ := Γ₁) p c (.muTilde d), done =>
     if h + width A ≤ limit ∧ 0 < width A then
-      .more fun _ => mixed compiler safe w ex n limit adj (Γ := A :: Δ) ι (h + width A)
+      .more fun _ => mixed compiler safe w ex n limit adj (Γ := A :: Γ₁) ι (h + width A)
         (.onStack h,(c.split pl).2) d fun x => .more fun _ =>
         mixedProducer [] compiler p (c.split pl).1 h fun arg =>
           .more fun _ => done (extend safe c arg x)
     else reject [] .stackReach
   | _, _, _, _, _, _, _ => reject [] .stackReach
 
-def takeMixed {pl : Slots Γ} {d : Command L X (A :: Γ)}
+def takeMixed {pl : Slots Γ} {d : Command L (A :: Γ) X}
     (x : Mixed (Γ := A :: Γ) rt ops ex ι n (0+width A) (.onStack 0, Slots.place pl) d) :
     Take rt ops ex ι n pl (.muTilde d) :=
   ⟨x.slots,x.block,by

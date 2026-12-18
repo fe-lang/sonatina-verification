@@ -15,7 +15,7 @@ open Prelude Sequent Binding Typed Typed.Lower
 abbrev Words := WordArith.sig true
 abbrev Fields := CallEnv.sig true
 abbrev L := Sig.sum Words.Pure Words.Eff Fields.Pure Fields.Eff
-abbrev Term (n : Nat) := Command L [W] (env n)
+abbrev Term (n : Nat) := Command L (env n) [W]
 
 def ops : PureOp L V :=
   PureOp.sum (WordArith.nat (w := true) (V := V) rfl) (fun op => nomatch op)
@@ -59,15 +59,15 @@ theorem wideBypass :
     (transfer ⟨1, by decide⟩ ex (.there .here) false).map
       (fun t => (t.block.body.byteSize, t.block.gas)) = some (4,some 11) := by decide +kernel
 
-private def dispatch : Command L [W, W] [W] :=
+private def dispatch : Command L [W] [W, W] :=
   .cut (.prim (.inl .iszero) .var) (.left .nil) (.caseSum
-    (.drop (.cut (.const (.inl .one)) .nil .covar)) (.left (.right .nil)) .nil
+    (.drop (.cut (.const (.inl .one)) .nil .covar)) .nil (.left (.right .nil))
     (.drop (.cut (.const (.inl .zero)) .nil .covar)))
 
 /-- A nonzero flag returns to the handler with 1. A zero flag skips the
 nineteen captured words and returns 0 directly. -/
 def captured : Term 20 :=
-  .join dispatch (.both .nil) (.left (.allRight _)) (.muTilde
+  .join dispatch (.left (.allRight _)) (.both .nil) (.muTilde
     (.cut (aggregate 20) (Cover.allRight _).flip .covar))
 
 private def bindPredecessors : (n k : Nat) → Term (k+1)
@@ -262,12 +262,12 @@ private def restricted (d : Term 2) : Checked (List Opcode) := do
 
 private def wideJoin (live : Bool) : Term 2 :=
   let d : Term 2 := .cut (aggregate 2) (Cover.allRight _).flip .covar
-  let k : Frontend.TCons L W [W] (env 2) :=
-    ⟨_,.id _,[],thinEmpty _,.drop (.perform (.inr .caller) .unit .nil .covar)⟩
+  let k : Frontend.TCons L W (env 2) [W] :=
+    ⟨[],thinEmpty _,_,.id _,.drop (.perform (.inr .caller) .unit .nil .covar)⟩
   if live then
-    (Frontend.join ⟨_,.keep (.skip .nil),_,.id _,d⟩ k).term
+    (Frontend.join ⟨_,.id _,_,.keep (.skip .nil),d⟩ k).term
   else
-    (Frontend.join ⟨_,.skip (.keep .nil),_,.id _,d⟩ k).term
+    (Frontend.join ⟨_,.id _,_,.skip (.keep .nil),d⟩ k).term
 
 theorem liveUnsupported : restricted (wideJoin true) =
     .error ⟨[.joinRight,.drop],.unsupportedEffectOp⟩ :=

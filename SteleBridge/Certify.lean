@@ -17,7 +17,7 @@ namespace SteleBridge
 open Sonatina Sonatina.Sequent Sonatina.Typed Sonatina.Typed.Lower
 open Frontend.Stele SonatinaExamples.Stele EvmBridge
 
-abbrev Scalar := ScopedCmd L [Pair] []
+abbrev Scalar := ScopedCmd L [] [Pair]
 abbrev Reply := Relational.Out State Unit (ExitVal Frontend.Stele.V [Pair])
 
 /-- The only source observations matched by a local empty revert. -/

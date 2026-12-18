@@ -10,28 +10,33 @@ set_option autoImplicit false
 namespace Frontend.Stele
 open Sonatina.Sequent Prelude
 
-abbrev Table := CallTable.{0,0,0,0,0,0,0,0,0,0} (L := L) types ops spec
+structure Table where
+  calls : CallTable.{0,0,0,0,0,0,0,0,0,0,0} (L := L) types ops spec
+  all : calls.AdmitsAll
+
 def callOps : PureOp Lc V := ops
 
 namespace Table
 
 variable (T : Table)
 
-def machine : Container.Machine (Eff Lc V) State Unit
-  | (⟨.inl op,x⟩,s) => Stele.machine (⟨op,x⟩,s)
-  | (⟨.inr op,x⟩,s) => CallTable.machine T (P := L.Pure) Stele.evidence (⟨op,x⟩,s)
+def provider := T.calls.total Stele.evidence T.all
 
-def spec : Container.DepPoly ((Eff Lc V).runtime State Unit) where
+def machine : Container.Machine (Eff Lc.Base Lc.Eff V) State Unit
+  | (⟨.inl op,x⟩,s) => Stele.machine (⟨op,x⟩,s)
+  | (⟨.inr op,x⟩,s) => T.provider.machine (⟨op,x⟩,s)
+
+def spec : Container.DepPoly ((Eff Lc.Base Lc.Eff V).runtime State Unit) where
   Pre
     | (⟨.inl op,x⟩,s) => Stele.spec.Pre (⟨op,x⟩,s)
-    | (⟨.inr op,x⟩,s) => CallTable.spec T (P := L.Pure) |>.Pre (⟨op,x⟩,s)
+    | (⟨.inr op,x⟩,s) => T.calls.spec.Pre (⟨op,x⟩,s)
   Post
     | (⟨.inl op,x⟩,s) => Stele.spec.Post (⟨op,x⟩,s)
-    | (⟨.inr op,x⟩,s) => CallTable.spec T (P := L.Pure) |>.Post (⟨op,x⟩,s)
+    | (⟨.inr op,x⟩,s) => T.calls.spec.Post (⟨op,x⟩,s)
 
 def evidence : Container.Evidence (spec T) (machine T)
   | (⟨.inl op,x⟩,s) => Stele.evidence (⟨op,x⟩,s)
-  | (⟨.inr op,x⟩,s) => CallTable.evidence T (P := L.Pure) Stele.evidence (⟨op,x⟩,s)
+  | (⟨.inr op,x⟩,s) => T.provider.evidence Stele.evidence (⟨op,x⟩,s)
 
 end Table
 end Frontend.Stele

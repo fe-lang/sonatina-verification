@@ -12,7 +12,7 @@ namespace Sonatina.Typed.Lower
 open Prelude Binding Sequent
 
 universe u
-variable {S : Type u} {Γ Δ Θ : Ctx S} {n : Nat} {w t : World} {s : List Nat}
+variable {S : Type u} {Γ Γ₁ Θ : Ctx S} {n : Nat} {w t : World} {s : List Nat}
 
 /-- Count the words above a suffix of known length. -/
 theorem minusTail (a b : Nat) : a + b - b = a := by
@@ -40,7 +40,7 @@ theorem SlotsHold.located {ρ : Env V Γ} {pl : Slots Γ} (h : SlotsHold n w ρ 
   | cons A Γ ih => exact ⟨⟨h.1,by rw [encLength]; exact h.2.1⟩,ih h.2.2⟩
 
 theorem Located.split {ρ : Env V Θ} {pl : Placement Θ}
-    (h : Located n w s ρ pl) {ov : Bool} (c : Sep ov Γ Δ Θ) :
+    (h : Located n w s ρ pl) {ov : Bool} (c : Sep ov Γ Γ₁ Θ) :
     Located n w s (c.split ρ).1 (c.split pl).1 ∧
     Located n w s (c.split ρ).2 (c.split pl).2 := by
   induction c with

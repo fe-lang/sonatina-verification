@@ -1,4 +1,4 @@
-import Sonatina.Sequent
+import Sonatina.Dialects.WordArith
 
 /-!
 # Substitution at exact supports
@@ -11,13 +11,13 @@ set_option autoImplicit false
 namespace Sonatina.Checks.Substitution
 open Binding Sequent
 
-theorem passive {L : Sig} {Γ D : Ctx L.Base} (d : Command L D Γ) :
+theorem passive {L : Sig} {Γ Δ : Ctx L.Base} (d : Command L Γ Δ) :
     hsubC d (.identity Γ) = .full d := by cases d <;> rfl
 
 private abbrev T : Ty Structural.Base := .one
 private abbrev Pair := Ty.tensor T T
 private abbrev C := Ctx Structural.Base
-private abbrev Term := Command Structural [T]
+private abbrev Term := Command.onInputs Structural [T]
 
 private def done : Term [] := .cut .unit .nil .covar
 private def use : Term [T] := .cut .var (.left .nil) .covar
@@ -26,12 +26,25 @@ private def inputs : Producer Structural Pair [T,T] := .pair .var (.left (.right
 /-- The surviving field is selected by occurrence, even at equal types. -/
 theorem projected :
     (Command.cut inputs (.left (.left .nil)) (.splitFst use)).reduce =
-      ⟨[T], .keep .nil, [T], .keep (.skip .nil), use⟩ ∧
+      ⟨[T], .keep (.skip .nil), [T], .keep .nil, use⟩ ∧
     (Command.cut inputs (.left (.left .nil)) (.splitSnd use)).reduce =
-      ⟨[T], .keep .nil, [T], .skip (.keep .nil), use⟩ ∧
-    (Command.cut inputs (.left (.left .nil)) (.split (.skip (.skip .nil)) done)).reduce =
-      ⟨[T], .keep .nil, [], .skip (.skip .nil), done⟩ :=
+      ⟨[T], .skip (.keep .nil), [T], .keep .nil, use⟩ ∧
+    (Command.cut inputs (.left (.left .nil)) (.drop done)).reduce =
+      ⟨[], .skip (.skip .nil), [T], .keep .nil, done⟩ :=
   ⟨rfl, rfl, rfl⟩
+
+/-- A dead projection never demands that its sibling be a value. -/
+theorem deadPrimitive :
+    let W := Ty.base ()
+    let L := WordArith.sig ()
+    let p : Producer L W [W] := .prim .pred .var
+    let use : Command L [W] [W] := .cut .var (.left .nil) .covar
+    let w : Cover [W] [W] [W,W] := .left (.right .nil)
+    (Command.cut (.pair .var w p) (.left (.left .nil)) (.splitFst use)).reduce =
+      ⟨[W], .keep (.skip .nil), [W], .keep .nil, use⟩ ∧
+    (Command.cut (.pair p w .var) (.left (.left .nil)) (.splitSnd use)).reduce =
+      ⟨[W], .skip (.keep .nil), [W], .keep .nil, use⟩ :=
+  ⟨rfl, rfl⟩
 
 /-- Substitute through a partial binder. The second component and the
 free variable are both live in the body. The first field stays absent. -/

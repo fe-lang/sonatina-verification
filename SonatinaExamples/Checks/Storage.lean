@@ -139,7 +139,7 @@ private def shared : Term := ⟨[T], .keep (.skip (.skip .nil)), writeSelf, triv
 
 /-- The join handler must see the write performed by the body. -/
 private def resumed : Term :=
-  ⟨[T], .keep (.skip (.skip .nil)), .join writeSelf (.right .nil) (.left .nil)
+  ⟨[T], .keep (.skip (.skip .nil)), .join writeSelf (.left .nil) (.right .nil)
     (.muTilde (.perform .load .var (.left .nil) .covar)), trivial, trivial⟩
 
 theorem sharedKeyValue :
@@ -153,8 +153,8 @@ theorem writeThenRead :
 the first copy of the storage computation. -/
 private def branched : Term :=
   .full ⟨.join (.cut (.inr .unit) (.allRight _)
-    (.caseSum (A := .one) (.drop body) (.both .nil) (.diag _) (.drop body)))
-    (.right .nil) (.left (.left (.left .nil))) .covar, ⟨⟨trivial, trivial⟩, trivial⟩⟩
+    (.caseSum (A := .one) (.drop body) (.diag _) (.both .nil) (.drop body)))
+    (.left (.left (.left .nil))) (.right .nil) .covar, ⟨⟨trivial, trivial⟩, trivial⟩⟩
 
 private def third : Candidate tests baseline :=
   ⟨⟨branched, fun x a => baseline.property x a⟩, fun _ => rfl⟩
@@ -226,7 +226,7 @@ theorem forbiddenAtMachine :
   ⟨(fun safe => nomatch safe.1.2), (fun safe => nomatch safe.1.2)⟩
 
 private def unusedJoin : Term :=
-  let b : Sonatina.Frontend.TCmd L [T,T] [T,T,T] := ⟨_, .skip (.keep .nil), _, .id _, body⟩
+  let b : Sonatina.Frontend.TCmd L [T,T,T] [T,T] := ⟨_, .id _, _, .skip (.keep .nil), body⟩
   let d := Sonatina.Frontend.join b (Sonatina.Frontend.covar .here)
   .full ⟨d.term, trivial⟩
 
@@ -237,7 +237,7 @@ theorem unusedAccepted :
     (admit firstSource unused).toOption.map (fun c => c.term.code) = some first.code :=
   by decide +kernel
 
-private def padded : Nat → Command L [T] [T,T,T]
+private def padded : Nat → Command L [T,T,T] [T]
   | 0 => body
   | n + 1 => .cut (.const (.literal 256)) (.allRight _) (.drop (padded n))
 
@@ -245,7 +245,7 @@ private def padded : Nat → Command L [T] [T,T,T]
 PUSH1 range. The selected second arm still denotes the original program. -/
 private def far : Term :=
   .full ⟨.cut (.inr .unit) (.allRight _)
-    (.caseSum (A := .one) (.drop (padded 8)) (.both .nil) (.diag _) (.drop body)), ⟨trivial, trivial⟩⟩
+    (.caseSum (A := .one) (.drop (padded 8)) (.diag _) (.both .nil) (.drop body)), ⟨trivial, trivial⟩⟩
 
 private def overflow : Candidate tests baseline :=
   ⟨⟨far, fun x a => baseline.property x a⟩, fun _ => rfl⟩

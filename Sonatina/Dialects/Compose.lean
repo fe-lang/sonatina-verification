@@ -58,20 +58,22 @@ def Producer.mapSig : {A : Ty B} → {Γ : Ctx B} → Producer ⟨B,P₁,E₁⟩
   | _, _, .prim op p => .prim (h.pure op) (p.mapSig)
 
 mutual
-  def Consumer.mapSig : {A : Ty B} → {D Γ : Ctx B} → Consumer ⟨B,P₁,E₁⟩ A D Γ →
-      Consumer ⟨B,P₂,E₂⟩ A D Γ
+  def Consumer.mapSig : {A : Ty B} → {Γ Δ : Ctx B} → Consumer ⟨B,P₁,E₁⟩ A Γ Δ →
+      Consumer ⟨B,P₂,E₂⟩ A Γ Δ
     | _, _, _, .absurd => .absurd
     | _, _, _, .covar => .covar
     | _, _, _, .muTilde d => .muTilde (d.mapSig)
     | _, _, _, .drop d => .drop (d.mapSig)
-    | _, _, _, .split m d => .split m (d.mapSig)
-    | _, _, _, .caseSum l u w r => .caseSum (l.mapSig) u w (r.mapSig)
+    | _, _, _, .splitBoth d => .splitBoth (d.mapSig)
+    | _, _, _, .splitFst d => .splitFst (d.mapSig)
+    | _, _, _, .splitSnd d => .splitSnd (d.mapSig)
+    | _, _, _, .loop k => .loop (k.mapSig)
+    | _, _, _, .caseSum l w u r => .caseSum (l.mapSig) w u (r.mapSig)
 
-  def Command.mapSig : {D Γ : Ctx B} → Command ⟨B,P₁,E₁⟩ D Γ → Command ⟨B,P₂,E₂⟩ D Γ
-    | _, _, .loop p w k => .loop (p.mapSig h) w (k.mapSig)
+  def Command.mapSig : {Γ Δ : Ctx B} → Command ⟨B,P₁,E₁⟩ Γ Δ → Command ⟨B,P₂,E₂⟩ Γ Δ
     | _, _, .cut p w k => .cut (p.mapSig h) w (k.mapSig)
     | _, _, .perform op p w k => .perform (h.eff op) (p.mapSig h) w (k.mapSig)
-    | _, _, .join d u w k => .join (d.mapSig) u w (k.mapSig)
+    | _, _, .join d w u k => .join (d.mapSig) w u (k.mapSig)
 end
 
 /-- Interpret the smaller language by forwarding symbols to the larger one. -/
@@ -100,8 +102,8 @@ reflexivity and the three continuation congruences are needed here. -/
 structure ElgotModel.Congruent (M : ElgotModel.{s,p₂,e₂,v,c} ⟨B,P₂,E₂⟩)
   (rel : {X : Type v} → M.Comp X → M.Comp X → Prop) : Prop where
   same : ∀ {X} (x : M.Comp X), rel x x
-  joinStep : ∀ {A : Ty B} {D : Ctx B} {x y : M.Comp (ExitVal M.ValBase (A :: D))}
-    {k l : Val M.ValBase A → M.Comp (ExitVal M.ValBase D)}, rel x y →
+  joinStep : ∀ {A : Ty B} {Δ : Ctx B} {x y : M.Comp (ExitVal M.ValBase (A :: Δ))}
+    {k l : Val M.ValBase A → M.Comp (ExitVal M.ValBase Δ)}, rel x y →
     (∀ a, rel (k a) (l a)) → rel (resume M.toModel x k) (resume M.toModel y l)
   request : ∀ {A C X} (op : E₂ A C) (a : Val M.ValBase A)
     {k l : Val M.ValBase C → M.Comp X}, (∀ b, rel (k b) (l b)) →
@@ -116,27 +118,25 @@ variable (M : ElgotModel.{s,p₂,e₂,v,c} ⟨B,P₂,E₂⟩)
 include ok in
 mutual
   theorem Consumer.eval_mapSig_of_congr :
-      {A : Ty B} → {D Γ Z : Ctx B} → (t : Thin D Z) → (k : Consumer ⟨B,P₁,E₁⟩ A D Γ) →
+      {A : Ty B} → {Δ Γ Z : Ctx B} → (t : Thin Δ Z) → (k : Consumer ⟨B,P₁,E₁⟩ A Γ Δ) →
       (ρ : Env M.ValBase Γ) → (x : Val M.ValBase A) →
       rel ((k.mapSig h).evalIn M t ρ x) (k.evalIn (h.pull M) t ρ x)
     | _, _, _, _, _, .absurd, _, x => PEmpty.elim x
     | _, _, _, _, _, .covar, _, _ => ok.same _
     | _, _, _, _, t, .muTilde d, ρ, x => d.eval_mapSig_of_congr t (x,ρ)
     | _, _, _, _, t, .drop d, ρ, _ => d.eval_mapSig_of_congr t ρ
-    | _, _, _, _, t, .split m d, ρ, x =>
-      d.eval_mapSig_of_congr t (All.append (m.select (x.1,x.2,⟨⟩)) ρ)
-    | _, _, _, _, t, .caseSum l u w r, ρ, x => by
+    | _, _, _, _, t, .splitBoth d, ρ, x => d.eval_mapSig_of_congr t (x.1,x.2,ρ)
+    | _, _, _, _, t, .splitFst d, ρ, x => d.eval_mapSig_of_congr t (x.1,ρ)
+    | _, _, _, _, t, .splitSnd d, ρ, x => d.eval_mapSig_of_congr t (x.2,ρ)
+    | _, _, _, _, t, .loop k, ρ, x => ok.iteration (k.eval_mapSig_of_congr (.keep t) ρ) x
+    | _, _, _, _, t, .caseSum l w u r, ρ, x => by
       cases x with
       | inl a => exact l.eval_mapSig_of_congr (u.thinLeft.comp t) (w.split ρ).1 a
       | inr b => exact r.eval_mapSig_of_congr (u.thinRight.comp t) (w.split ρ).2 b
 
   theorem Command.eval_mapSig_of_congr :
-      {D Γ Z : Ctx B} → (t : Thin D Z) → (d : Command ⟨B,P₁,E₁⟩ D Γ) → (ρ : Env M.ValBase Γ) →
+      {Δ Γ Z : Ctx B} → (t : Thin Δ Z) → (d : Command ⟨B,P₁,E₁⟩ Γ Δ) → (ρ : Env M.ValBase Γ) →
       rel ((d.mapSig h).evalIn M t ρ) (d.evalIn (h.pull M) t ρ)
-    | _, _, _, t, .loop p w k, ρ => by
-      dsimp only [Command.mapSig, Command.evalIn]
-      rw [p.eval_mapSig h M]
-      exact ok.iteration (k.eval_mapSig_of_congr (.keep t) (w.split ρ).2) _
     | _, _, _, t, .cut p w k, ρ => by
       dsimp only [Command.mapSig, Command.evalIn]
       rw [p.eval_mapSig h M]
@@ -145,7 +145,7 @@ mutual
       dsimp only [Command.mapSig, Command.evalIn]
       rw [p.eval_mapSig h M]
       exact ok.request (h.eff op) _ (k.eval_mapSig_of_congr t (w.split ρ).2)
-    | _, _, _, t, .join d u w k, ρ => ok.joinStep (d.eval_mapSig_of_congr (.keep (u.thinLeft.comp t)) (w.split ρ).1)
+    | _, _, _, t, .join d w u k, ρ => ok.joinStep (d.eval_mapSig_of_congr (.keep (u.thinLeft.comp t)) (w.split ρ).1)
         (k.eval_mapSig_of_congr (u.thinRight.comp t) (w.split ρ).2)
 end
 
@@ -153,13 +153,13 @@ end
 
 variable (M : LawfulElgotModel.{s,p₂,e₂,v,c} ⟨B,P₂,E₂⟩)
 
-theorem Consumer.eval_mapSig {A D Γ} (k : Consumer ⟨B,P₁,E₁⟩ A D Γ)
+theorem Consumer.eval_mapSig {A Δ Γ} (k : Consumer ⟨B,P₁,E₁⟩ A Γ Δ)
     (ρ : Env M.ValBase Γ) (x : Val M.ValBase A) :
     M.Rel ((k.mapSig h).eval M.toElgotModel ρ x) (k.eval (h.pull M.toElgotModel) ρ x) :=
   k.eval_mapSig_of_congr h M.toElgotModel M.Rel
     ⟨M.refl, resumeCongr M.toLawfulModel, M.effOpCongr, M.iterCongr⟩ (.id _) ρ x
 
-theorem Command.eval_mapSig {D Γ} (d : Command ⟨B,P₁,E₁⟩ D Γ) (ρ : Env M.ValBase Γ) :
+theorem Command.eval_mapSig {Δ Γ} (d : Command ⟨B,P₁,E₁⟩ Γ Δ) (ρ : Env M.ValBase Γ) :
     M.Rel ((d.mapSig h).eval M.toElgotModel ρ) (d.eval (h.pull M.toElgotModel) ρ) :=
   d.eval_mapSig_of_congr h M.toElgotModel M.Rel
     ⟨M.refl, resumeCongr M.toLawfulModel, M.effOpCongr, M.iterCongr⟩ (.id _) ρ
@@ -176,16 +176,15 @@ remain independent since only requests contribute to the shapes. -/
 variable {E₁ : Ty B → Ty B → Type e} {E₂ : Ty B → Ty B → Type e}
   {R : Type r} {E : Type err}
 
-def parts (P₁ : Ty B → Ty B → Type p₁) (E₁ : Ty B → Ty B → Type e)
-    (P₂ : Ty B → Ty B → Type p₂) (E₂ : Ty B → Ty B → Type e) (V : B → Type v) :
+def parts (E₁ E₂ : Ty B → Ty B → Type e) (V : B → Type v) :
     Bool → Container.{max s e v, v}
-  | false => Sequent.Eff ⟨B,P₁,E₁⟩ V
-  | true => Sequent.Eff ⟨B,P₂,E₂⟩ V
+  | false => Sequent.Eff B E₁ V
+  | true => Sequent.Eff B E₂ V
 
 /-- Move the symbol tag to the container index. Arguments, result types,
 and replies are unchanged. -/
-def sumRequests : Container.Hom (Sequent.Eff (sum P₁ E₁ P₂ E₂) V)
-    (Container.sigma (parts P₁ E₁ P₂ E₂ V)) where
+def sumRequests : Container.Hom (Sequent.Eff B (fun A C => E₁ A C ⊕ E₂ A C) V)
+    (Container.sigma (parts E₁ E₂ V)) where
   shape
     | ⟨.inl op,x⟩ => ⟨false, ⟨op,x⟩⟩
     | ⟨.inr op,x⟩ => ⟨true, ⟨op,x⟩⟩
@@ -193,35 +192,35 @@ def sumRequests : Container.Hom (Sequent.Eff (sum P₁ E₁ P₂ E₂) V)
     | ⟨.inl _,_⟩ => id
     | ⟨.inr _,_⟩ => id
 
-variable {m₁ : Machine (Sequent.Eff ⟨B,P₁,E₁⟩ V) R E}
-  {m₂ : Machine (Sequent.Eff ⟨B,P₂,E₂⟩ V) R E}
-  {r₁ : DepPoly.{_,_,w,z} ((Sequent.Eff ⟨B,P₁,E₁⟩ V).runtime R E)}
-  {r₂ : DepPoly.{_,_,w,z} ((Sequent.Eff ⟨B,P₂,E₂⟩ V).runtime R E)}
+variable {m₁ : Machine (Sequent.Eff B E₁ V) R E}
+  {m₂ : Machine (Sequent.Eff B E₂ V) R E}
+  {r₁ : DepPoly.{_,_,w,z} ((Sequent.Eff B E₁ V).runtime R E)}
+  {r₂ : DepPoly.{_,_,w,z} ((Sequent.Eff B E₂ V).runtime R E)}
 
-private def machines (m₁ : Machine (Sequent.Eff ⟨B,P₁,E₁⟩ V) R E)
-    (m₂ : Machine (Sequent.Eff ⟨B,P₂,E₂⟩ V) R E) :
-    (j : Bool) → Machine (parts P₁ E₁ P₂ E₂ V j) R E
+private def machines (m₁ : Machine (Sequent.Eff B E₁ V) R E)
+    (m₂ : Machine (Sequent.Eff B E₂ V) R E) :
+    (j : Bool) → Machine (parts E₁ E₂ V j) R E
   | false => m₁
   | true => m₂
 
-private def specs (r₁ : DepPoly.{_,_,w,z} ((Sequent.Eff ⟨B,P₁,E₁⟩ V).runtime R E))
-    (r₂ : DepPoly.{_,_,w,z} ((Sequent.Eff ⟨B,P₂,E₂⟩ V).runtime R E)) :
-    (j : Bool) → DepPoly.{_,_,w,z} ((parts P₁ E₁ P₂ E₂ V j).runtime R E)
+private def specs (r₁ : DepPoly.{_,_,w,z} ((Sequent.Eff B E₁ V).runtime R E))
+    (r₂ : DepPoly.{_,_,w,z} ((Sequent.Eff B E₂ V).runtime R E)) :
+    (j : Bool) → DepPoly.{_,_,w,z} ((parts E₁ E₂ V j).runtime R E)
   | false => r₁
   | true => r₂
 
-def sumMachine (m₁ : Machine (Sequent.Eff ⟨B,P₁,E₁⟩ V) R E)
-    (m₂ : Machine (Sequent.Eff ⟨B,P₂,E₂⟩ V) R E) :
-    Machine (Sequent.Eff (sum P₁ E₁ P₂ E₂) V) R E := by
+def sumMachine (m₁ : Machine (Sequent.Eff B E₁ V) R E)
+    (m₂ : Machine (Sequent.Eff B E₂ V) R E) :
+    Machine (Sequent.Eff B (fun A C => E₁ A C ⊕ E₂ A C) V) R E := by
   let m := Machine.copair (machines m₁ m₂)
   rintro ⟨⟨op,x⟩,s⟩
   cases op with
   | inl f => exact m (⟨false,⟨f,x⟩⟩,s)
   | inr g => exact m (⟨true,⟨g,x⟩⟩,s)
 
-def sumSpec (r₁ : DepPoly.{_,_,w,z} ((Sequent.Eff ⟨B,P₁,E₁⟩ V).runtime R E))
-    (r₂ : DepPoly.{_,_,w,z} ((Sequent.Eff ⟨B,P₂,E₂⟩ V).runtime R E)) :
-    DepPoly.{_,_,w,z} ((Sequent.Eff (sum P₁ E₁ P₂ E₂) V).runtime R E) where
+def sumSpec (r₁ : DepPoly.{_,_,w,z} ((Sequent.Eff B E₁ V).runtime R E))
+    (r₂ : DepPoly.{_,_,w,z} ((Sequent.Eff B E₂ V).runtime R E)) :
+    DepPoly.{_,_,w,z} ((Sequent.Eff B (fun A C => E₁ A C ⊕ E₂ A C) V).runtime R E) where
   Pre a := (DepPoly.sigmaRuntime (specs r₁ r₂)).Pre (sumRequests.shape a.1,a.2)
   Post := by
     let p := DepPoly.sigmaRuntime (specs r₁ r₂)

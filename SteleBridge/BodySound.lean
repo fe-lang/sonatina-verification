@@ -21,14 +21,14 @@ def Invoke (x : Tx) (cfg : Stele.Config) (c : Stele.ContractDecl)
 /-- Parameters decoded so far agree with the compiled frame. Scalar
 arguments cannot introduce storage aliases into the transition body. -/
 def Decoded {Γ : Internal.Ctx} (s : Locals Γ) (ρ : Env V Γ) (args imms : Stele.Store) : Prop :=
-  FrameSync s ρ ⟨args,imms⟩ ∧ ∀ n er ty, args.get? n ≠ some (.storageRef er ty)
+  Sync s ρ ⟨args,imms⟩ ∧ ∀ n er ty, args.get? n ≠ some (.storageRef er ty)
 
 def BodySound (cfg : Stele.Config) (c : Stele.ContractDecl) (src : ContractDecl)
     (t : Stele.TransitionDecl) (ft : TransitionDecl) (imms : Stele.Store) : Prop :=
   ∀ (x : Tx) (p : Bool) (args : Stele.Store),
     (p = x.I.perm) → Invoke x cfg c imms args t →
     ∀ {Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ}, Decoded s ρ args imms →
-    ∀ {d}, body src ft.toFunctionDecl (.envelope ft.returnType .here) s = .ok (d : C [Pair] Γ) →
+    ∀ {d}, body src ft.toFunctionDecl (.envelope ft.returnType .here) s = .ok (d : C Γ [Pair]) →
     ∀ k out, Builder.cmd (machineFor p) d ρ (initial x imms) k = some out →
     Match x cfg c imms p out
 

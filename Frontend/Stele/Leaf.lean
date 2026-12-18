@@ -1,4 +1,5 @@
 import Frontend.Stele.Dialect
+import Sonatina.Frontend
 
 /-! # Projection onto the internal scalar ABI
 
@@ -39,8 +40,8 @@ private def operation {A B : Sequent.Ty Unit} (o : L.Eff A B) :
       | _ => exact none
 
 mutual
-  private def consumer : {A : Sequent.Ty Unit} → {D Γ : Ctx Unit} → (k : Consumer L A D Γ) →
-      Option {z : Consumer Leaf A D Γ // z.mapSig includeOp = k}
+  private def consumer : {A : Sequent.Ty Unit} → {Δ Γ : Ctx Unit} → (k : Consumer L A Γ Δ) →
+      Option {z : Consumer Leaf A Γ Δ // z.mapSig includeOp = k}
     | _, _, _, .absurd => some ⟨.absurd,rfl⟩
     | _, _, _, .covar => some ⟨.covar,rfl⟩
     | _, _, _, .muTilde d => do
@@ -49,25 +50,31 @@ mutual
     | _, _, _, .drop d => do
       let a ← project d
       return ⟨.drop a.val,congrArg Consumer.drop a.property⟩
-    | _, _, _, .split m d => do
+    | _, _, _, .loop _ => none
+    | _, _, _, .splitBoth d => do
       let a ← project d
-      return ⟨.split m a.val,congrArg (Consumer.split m) a.property⟩
-    | _, _, _, .caseSum l e w r => do
+      return ⟨.splitBoth a.val,congrArg Consumer.splitBoth a.property⟩
+    | _, _, _, .splitFst d => do
+      let a ← project d
+      return ⟨.splitFst a.val,congrArg Consumer.splitFst a.property⟩
+    | _, _, _, .splitSnd d => do
+      let a ← project d
+      return ⟨.splitSnd a.val,congrArg Consumer.splitSnd a.property⟩
+    | _, _, _, .caseSum l w e r => do
       let x ← consumer l
       let y ← consumer r
-      return ⟨.caseSum x.val e w y.val,both (fun a b => Consumer.caseSum a e w b) x.property y.property⟩
+      return ⟨.caseSum x.val w e y.val,both (fun a b => Consumer.caseSum a w e b) x.property y.property⟩
 
-  def project : {D Γ : Ctx Unit} → (d : Command L D Γ) →
-      Option {z : Command Leaf D Γ // z.mapSig includeOp = d}
-    | _, _, .loop .. => none
+  def project : {Δ Γ : Ctx Unit} → (d : Command L Γ Δ) →
+      Option {z : Command Leaf Γ Δ // z.mapSig includeOp = d}
     | _, _, .cut p w k => do
       let y ← consumer k
       return ⟨.cut (producer p).val w y.val,
         both (fun a b => Command.cut a w b) (producer p).property y.property⟩
-    | _, _, .join d e w k => do
+    | _, _, .join d w e k => do
       let x ← project d
       let y ← consumer k
-      return ⟨.join x.val e w y.val,both (fun a b => Command.join a e w b) x.property y.property⟩
+      return ⟨.join x.val w e y.val,both (fun a b => Command.join a w e b) x.property y.property⟩
     | _, _, .perform op p w k => do
       let y ← consumer k
       let o ← operation op
@@ -75,10 +82,15 @@ mutual
         rw [Command.mapSig, o.property, (producer p).property, y.property]⟩
 end
 
-def extract (d : Command L [W] [W]) : Option {p : Procedure // p.body.mapSig includeOp = d} := do
-  let q ← project d
+def lifted (p : Procedure) : Sonatina.Frontend.TCmd L [W] [W] :=
+  ⟨_,p.body.thinΓ,_,p.body.thinΔ,p.body.term.mapSig includeOp⟩
+
+def extract (d : Sonatina.Frontend.TCmd L [W] [W]) : Option {p : Procedure // p.lifted = d} := do
+  let q ← project d.term
   match q.val.decideAcyclic with
-  | .isTrue h => return ⟨⟨q.val,h⟩,q.property⟩
+  | .isTrue h =>
+    return ⟨⟨⟨_,d.thinΓ,_,d.thinΔ,q.val⟩,h⟩,congrArg (fun t =>
+      (⟨_,d.thinΓ,_,d.thinΔ,t⟩ : Sonatina.Frontend.TCmd L [W] [W])) q.property⟩
   | .isFalse _ => none
 
 end Frontend.Stele.Procedure

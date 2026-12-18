@@ -28,15 +28,15 @@ private theorem notRevert {X : Type} {e : E} {data : Bytes} {out : Unit ⊕ X}
 section Provider
 
 universe w z
-variable {m : Container.Machine (Eff ⟨B,P,KVStorage k v⟩ V) WordStorage.Mem E}
-    {r : Container.DepPoly.{_,_,w,z} ((Eff ⟨B,P,KVStorage k v⟩ V).runtime WordStorage.Mem E)}
+variable {m : Container.Machine (Eff B (KVStorage k v) V) WordStorage.Mem E}
+    {r : Container.DepPoly.{_,_,w,z} ((Eff B (KVStorage k v) V).runtime WordStorage.Mem E)}
     (ev : Container.Evidence r m)
     (provider : ∀ req, m req = Sum.map fault id
-      (KVStorage.machine (V := V) (P := P) (k := k) (v := v) wrap256 wrap256 req))
+      (KVStorage.machine (V := V) (k := k) (v := v) wrap256 wrap256 req))
 
 include provider in
 private def loadCode (distinct : ∀ data, clean (fault ()) data → False) (canRead : reads) (h : Nat) :
-    EffectCode ((WordStorage.runtime ev reads clean).protect 64) .load h :=
+    EffectCode ((WordStorage.runtime (L := ⟨B,P,KVStorage k v⟩) ev reads clean).protect 64) .load h :=
   ⟨.returning .sload (some 2100) (by
     rintro cd x sent y sent' w _ step ref
     change m (⟨.load,x⟩,sent) = .inr (y,sent') at step
@@ -46,7 +46,7 @@ private def loadCode (distinct : ∀ data, clean (fault ()) data → False) (can
     | some z =>
       rw [own] at step
       cases step
-      refine ⟨w,ref,((WordStorage.runtime ev reads clean).protect 64).refl,?_⟩
+      refine ⟨w,ref,((WordStorage.runtime (L := ⟨B,P,KVStorage k v⟩) ev reads clean).protect 64).refl,?_⟩
       intro s hs
       change RunsWith _ cd _ (x :: s) w (wrap256 z :: s) w _
       rw [← ref.1 _ _ own]
@@ -55,7 +55,7 @@ private def loadCode (distinct : ∀ data, clean (fault ()) data → False) (can
 
 include provider in
 private def storeCode (distinct : ∀ data, clean (fault ()) data → False) (h : Nat) :
-    EffectCode ((WordStorage.runtime ev reads clean).protect 64) .store h :=
+    EffectCode ((WordStorage.runtime (L := ⟨B,P,KVStorage k v⟩) ev reads clean).protect 64) .store h :=
   ⟨.returning .sstore (some 22100) (by
     rintro cd ⟨key,val⟩ sent y sent' w _ step ref
     change m (⟨.store,(key,val)⟩,sent) = .inr (y,sent') at step
@@ -73,10 +73,10 @@ private def storeCode (distinct : ∀ data, clean (fault ()) data → False) (h 
 /-- Different admission policies can share the same primitive proof.
 Ownership follows from success of the normalized provider itself. -/
 def compileKVWith [Decidable reads] (noRevert : ∀ data, clean (fault ()) data → False) :
-    EffectCompiler ((WordStorage.runtime ev reads clean).protect 64)
+    EffectCompiler ((WordStorage.runtime (L := ⟨B,P,KVStorage k v⟩) ev reads clean).protect 64)
   | _, _, .load, h => if ok : reads then
-      some (loadCode k v fault reads clean ev provider noRevert ok h) else none
-  | _, _, .store, h => some (storeCode k v fault reads clean ev provider noRevert h)
+      some (loadCode (P := P) k v fault reads clean ev provider noRevert ok h) else none
+  | _, _, .store, h => some (storeCode (P := P) k v fault reads clean ev provider noRevert h)
 
 end Provider
 

@@ -9,19 +9,19 @@ open Sonatina Sequent Binding Prelude Frontend.Stele Frontend.Stele.Internal
 open Builder (prod cmd)
 
 variable {u : Site} {pre : Assume} {l : Data} {e : EVM.State} {t : State}
-    {Γ D : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ}
-    {d : C D Γ} {fuel : Nat} {out : Obs u D}
+    {Γ Δ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ}
+    {d : C Γ Δ} {fuel : Nat} {out : Obs u Δ}
     {args : List Stele.Expr} {ys : List Expr} {ts : List RTy}
 
 def Arguments (u : Site) (pre : Assume) :=
   List.Forall₂ (fun x y => Reads u (expr u.slots y false) x pre)
 
 private theorem args_run (es : Arguments u pre args ys) (align : Aligned u l e t)
-    (valid : pre l e) (sync : Sync s ρ l) (k : MsgCont Γ D ts.length)
+    (valid : pre l e) (sync : Sync s ρ l) (k : MsgCont Γ Δ ts.length)
     (el : messageArgs u.slots ts ys s k = .ok d)
     (run : cmd (machineFor u.p) d ρ t fuel = some out) :
     (Stele.evalExprs? u.cfg (u.fr l) e args = .revert ∧ out = .inl (revert u.p)) ∨
-    ∃ (Δ : Internal.Ctx) (i : Thin Γ Δ) (p : Sonatina.Frontend.TProd L (Args ts.length) Δ) (d' : C D Δ) (ρ' : Env V Δ) (vs : List Stele.Value),
+    ∃ (Γ₁ : Internal.Ctx) (i : Thin Γ Γ₁) (p : Sonatina.Frontend.TProd L (Args ts.length) Γ₁) (d' : C Γ₁ Δ) (ρ' : Env V Γ₁) (vs : List Stele.Value),
       k i p = .ok d' ∧ i.select ρ' = ρ ∧ Stele.evalExprs? u.cfg (u.fr l) e args = .ok vs ∧
       Encoded ts vs (Args.words ts.length (prod p ρ')) ∧
       cmd (machineFor u.p) d' ρ' t fuel = some out := by
@@ -34,11 +34,11 @@ private theorem args_run (es : Arguments u pre args ys) (align : Aligned u l e t
     cases ts
     · contradiction
     rename_i a ts
-    rcases word_ok read align valid sync (D := D) (fun j b p => do
+    rcases word_ok read align valid sync (Δ := Δ) (fun j b p => do
       Internal.check a b
       messageArgs u.slots ts ys (Internal.shift j s) fun m rest =>
         k (j.comp m) (Sonatina.Frontend.pair (Sonatina.Frontend.rename m p) rest)) el run with
-      ⟨rev,rfl⟩ | ⟨Δ,j,b,p,d',ρ',x',ok,sel,ev,rep,path⟩
+      ⟨rev,rfl⟩ | ⟨Γ₁,j,b,p,d',ρ',x',ok,sel,ev,rep,path⟩
     · exact .inl ⟨by rw [Stele.evalExprs?, rev]; rfl,rfl⟩
     cases ch : Internal.check a b <;> rw [ch] at ok
     · cases ok
@@ -54,14 +54,14 @@ private theorem args_run (es : Arguments u pre args ys) (align : Aligned u l e t
     refine (congrArg (fun v => Encoded (a :: ts) (x' :: vs) (Args.words (ts.length+1) v)) pair).mpr ?_
     exact .cons rep.1 rep.2 enc
 
-abbrev Handle (D : Internal.Ctx) :=
-  ∀ {Δ : Internal.Ctx}, Locals (ReplyScope Δ) → Checked (C D (ReplyScope Δ))
+abbrev Handle (Δ : Internal.Ctx) :=
+  ∀ {Γ₁ : Internal.Ctx}, Locals (ReplyScope Γ₁) → Checked (C (ReplyScope Γ₁) Δ)
 
 def replyEnv (v : Nat × Nat × Nat) (ρ : Env V Γ) : Env V (ReplyScope Γ) :=
   (v.2.1,v.2.2,v.1,v.2,ρ)
 
 variable {n : Nat} {info : CallInfo n} {p : Sonatina.Frontend.TProd L (.tensor Pair (Args n)) Γ}
-  {body : C D (ReplyScope Γ)}
+  {body : C (ReplyScope Γ) Δ}
 
 private theorem issue_run (allowed : u.p = true ∨ info.kind ≠ .call ∨ wrap256 (prod p ρ).1.2 = 0)
     (run : cmd (machineFor u.p) (issue info p body) ρ t fuel = some out) :
@@ -119,8 +119,8 @@ def Called (kind : CallKind) (e : EVM.State) (target : Ethereum.AccountAddress)
   | .staticcall => Stele.callViaEVM e (EVM.address target) n input (ok,dst,bs) false
 
 inductive Sent (u : Site) (l : Data) (e : EVM.State) (f : Format)
-    (recv pay : Stele.Expr) (xs : List Stele.Expr) (k : Handle D) (fuel : Nat) :
-    Obs u D → Prop
+    (recv pay : Stele.Expr) (xs : List Stele.Expr) (k : Handle Δ) (fuel : Nat) :
+    Obs u Δ → Prop
   | receiver : Stele.evalExpr? u.cfg (u.fr l) e recv = .revert →
       Sent u l e f recv pay xs k fuel (.inl (revert u.p))
   | payment {addr} : Stele.evalExpr? u.cfg (u.fr l) e recv = .ok (.address addr) →
@@ -135,14 +135,14 @@ inductive Sent (u : Site) (l : Data) (e : EVM.State) (f : Format)
       Stele.evalExprs? u.cfg (u.fr l) e xs = .ok vs →
       EVM.wordOfInt n ≠ ⟨0⟩ → e.executionEnv.perm = false → u.p = false →
       Sent u l e f recv pay xs k fuel (.inl (violation u.p))
-  | completed {addr vs ns ok dst bs t' out} {n : Nat} {Δ : Internal.Ctx} {s : Locals Δ} {ρ : Env V Δ} {d} :
+  | completed {addr vs ns ok dst bs t' out} {n : Nat} {Γ₁ : Internal.Ctx} {s : Locals Γ₁} {ρ : Env V Γ₁} {d} :
       Stele.evalExpr? u.cfg (u.fr l) e recv = .ok (.address addr) →
       Stele.evalExpr? u.cfg (u.fr l) e pay = .ok (.int n) →
       Stele.evalExprs? u.cfg (u.fr l) e xs = .ok vs →
       (EVM.wordOfInt n = ⟨0⟩ ∨ e.executionEnv.perm = true) →
       Encoded f.params vs ns →
       Called f.kind e addr n ⟨(payload f.selector ns).toArray⟩ ok dst bs →
-      bs.size < wordMod → Aligned u l dst t' → FrameSync s ρ l →
+      bs.size < wordMod → Aligned u l dst t' → Sync s ρ l →
       k (replyScope s) = .ok d →
       cmd (machineFor u.p) d (replyEnv (resultWords ok bs) ρ) t' fuel = some out →
       Sent u l e f recv pay xs k fuel out
@@ -176,7 +176,7 @@ private theorem pay_nz {n : Nat} (small : n < wordMod) (nz : n ≠ 0) : EVM.word
   rw [EVM.wordOfInt,if_neg (by omega)] at eq
   exact (Nat.mod_eq_of_lt small).symm.trans eq
 
-variable {fmt : Format} {recv pay : Stele.Expr} {target eth : Eval} {k : Handle D}
+variable {fmt : Format} {recv pay : Stele.Expr} {target eth : Eval} {k : Handle Δ}
 
 structure MessageInputs (address value params payment bounded : Prop) : Prop where
   receive : address
@@ -205,7 +205,7 @@ def Staged (u : Site) (l : Data) (e : EVM.State) (fmt : Format)
 
 private theorem finish_send (call : SentFrom u pre fmt recv pay target eth args ys)
     (align : Aligned u l e t) (staged : Staged u l e fmt recv pay args ρ pkt)
-    (locals : FrameSync s ρ l) (compiled : k (replyScope s) = .ok body)
+    (locals : Sync s ρ l) (compiled : k (replyScope s) = .ok body)
     (run : cmd (machineFor u.p)
       (issue (n := fmt.params.length) ⟨fmt.kind,fmt.selector⟩ pkt body) ρ t fuel = some out) :
     Sent u l e fmt recv pay args k fuel out := by
@@ -239,8 +239,8 @@ private theorem finish_send (call : SentFrom u pre fmt recv pay target eth args 
     exact .forbidden addr amt ev (pay_nz limit nz) (align.permission.symm.trans off) off
 
 
-abbrev Packet (f : Format) (s : Locals Γ) (a b : P Γ) (k : Handle D) :
-    MsgCont Γ D f.params.length :=
+abbrev Packet (f : Format) (s : Locals Γ) (a b : P Γ) (k : Handle Δ) :
+    MsgCont Γ Δ f.params.length :=
   fun i v => do
     let pairArg := Sonatina.Frontend.pair (Sonatina.Frontend.rename i a)
       (Sonatina.Frontend.rename i b)
@@ -248,11 +248,11 @@ abbrev Packet (f : Format) (s : Locals Γ) (a b : P Γ) (k : Handle D) :
       (← k (replyScope (Internal.shift i s)))
 
 theorem send_ok (call : SentFrom u pre fmt recv pay target eth args ys)
-    (align : Aligned u l e t) (valid : pre l e) (sync : Sync s ρ l) (names : Names s)
+    (align : Aligned u l e t) (valid : pre l e) (sync : Sync s ρ l)
     (el : send u.slots fmt.kind target eth fmt.selector fmt.params ys s k = .ok d)
     (run : cmd (machineFor u.p) d ρ t fuel = some out) :
     Sent u l e fmt recv pay args k fuel out := by
-  rcases word_ok call.receive align valid sync (D := D) (fun i b a => do
+  rcases word_ok call.receive align valid sync (Δ := Δ) (fun i b a => do
     Internal.check .address b
     eth (Internal.shift i s) fun m v => asWord v fun j t amt => do
       Internal.check .uint256 t
@@ -260,7 +260,7 @@ theorem send_ok (call : SentFrom u pre fmt recv pay target eth args ys)
       let sc := Internal.shift mj (Internal.shift i s)
       messageArgs u.slots fmt.params ys sc (Packet fmt sc (Sonatina.Frontend.rename mj a) amt k))
     el run with
-    ⟨rev,rfl⟩ | ⟨Δ,j,b,a,d',ρ',x,ok,sel,addr,rep,path⟩
+    ⟨rev,rfl⟩ | ⟨Γ₁,j,b,a,d',ρ',x,ok,sel,addr,rep,path⟩
   · exact .receiver rev
   cases ch : Internal.check .address b <;> rw [ch] at ok
   · cases ok
@@ -268,7 +268,7 @@ theorem send_ok (call : SentFrom u pre fmt recv pay target eth args ys)
   have rep' := rep.2
   rw [Decode.unpack] at rep'
   split at rep' <;> cases rep'
-  rcases word_ok call.send align valid (sync.shift j sel) (D := D) (fun m t amt => do
+  rcases word_ok call.send align valid (sync.shift j sel) (Δ := Δ) (fun m t amt => do
     Internal.check .uint256 t
     let sc := Internal.shift m (Internal.shift j s)
     messageArgs u.slots fmt.params ys sc (Packet fmt sc (Sonatina.Frontend.rename m a) amt k))
@@ -288,8 +288,7 @@ theorem send_ok (call : SentFrom u pre fmt recv pay target eth args ys)
   · exact .arguments addr val rev
   dsimp only [Packet] at ok3
   cases cb : k (replyScope (Internal.shift o sc)) <;> rw [cb] at ok3 <;> cases ok3
-  refine finish_send call align ?_ ⟨(((sync.shift j sel).shift m sel2).shift o sel3),
-    ((names.shift j).shift m).shift o⟩ cb path3
+  refine finish_send call align ?_ (((sync.shift j sel).shift m sel2).shift o sel3) cb path3
   unfold Staged
   have eq1 := Builder.prod_rename o amt ρ₃
   have eq2 := Builder.prod_rename o (Sonatina.Frontend.rename m a) ρ₃

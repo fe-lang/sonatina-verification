@@ -22,10 +22,10 @@ private theorem value {Γ : Internal.Ctx} (p : P Γ) (ρ : Env V Γ) (a b : Nat)
 
 theorem affineSim {w : Context} {f : Eval} {e : Stele.Expr} (sim : Sim w f e) (a b : Nat) :
     Sim w (affine f a b) (.inRange Arithmetic.uint256 (.binary .add (.binary .mul e (.intLit a)) (.intLit b))) := by
-  intro Γ D s ρ sync k d fuel out ok run
+  intro Γ Δ s ρ sync k d fuel out ok run
   unfold affine at ok
   rcases sim s ρ sync _ d fuel out ok run with
-    ⟨ev,bad⟩ | ⟨Δ,i,v,t,ρ',x,ks,sel,ev,rep,path⟩
+    ⟨ev,bad⟩ | ⟨Γ₁,i,v,t,ρ',x,ks,sel,ev,rep,path⟩
   · refine .inl ⟨?_,bad⟩
     rw [Stele.evalExpr?.eq_26, Stele.evalExpr?.eq_23 _ _ _ _ _ _ (by decide) (by decide),
       Stele.evalExpr?.eq_23 _ _ _ _ _ _ (by decide) (by decide),ev]

@@ -21,29 +21,29 @@ private def increment : Command Lang [N] [N] :=
       (.drop (.cut (.prim (.inl .pred) .var) (.left .nil) .covar))))
 
 /-- The pair's second component is unused at its binder. -/
-private def answer : Command Lang [N] [] :=
+private def answer : Command Lang [] [N] :=
   .perform (.inl .load) zero .nil (.muTilde
     (.cut (.pair .var (.left .nil) zero) (.left .nil)
-      (.split (.keep (.skip .nil)) (.cut .var (.left .nil) .covar))))
+      (.splitFst (.cut .var (.left .nil) .covar))))
 
-private def finish : Command Lang [N] [B] :=
+private def finish : Command Lang [B] [N] :=
   .cut (.prim (.inl .test) .var) (.left .nil)
-    (.caseSum (.drop (.perform (.inr .revert) .unit .nil .absurd)) (.right .nil) .nil (.drop answer))
+    (.caseSum (.drop (.perform (.inr .revert) .unit .nil .absurd)) .nil (.right .nil) (.drop answer))
 
-private def body : Consumer Lang N Exits [B] :=
+private def body : Consumer Lang N [B] Exits :=
   .muTilde (.cut (.prim (.inl .iszero) .var) (.both (.right .nil))
     (.caseSum (.drop increment) (.left (.right .nil)) (.left (.right .nil)) (.drop finish)))
 
-def countdown : Command Lang [N] [N,B] :=
-  .loop .var (.left (.right .nil)) body
+def countdown : Command Lang [N,B] [N] :=
+  .cut .var (.left (.right .nil)) (.loop body)
 
 /-- The only break targets the outer exit, so the local handler is dead. -/
-def counter : Command Lang [N] [N,B] :=
-  let k : Frontend.TCons Lang N [N] [N,B] :=
-    ⟨_, .id _, [], thinEmpty _, .muTilde
+def counter : Command Lang [N,B] [N] :=
+  let k : Frontend.TCons Lang N [N,B] [N] :=
+    ⟨[], thinEmpty _, _, .id _, .muTilde
       (.perform (.inl .store) (.pair zero (.right .nil) .var) (.both .nil)
         (.drop (.cut .var (.left .nil) .covar)))⟩
-  (Frontend.join ⟨_, .skip (.keep .nil), _, .id _, countdown⟩ k).term
+  (Frontend.join ⟨_, .id _, _, .skip (.keep .nil), countdown⟩ k).term
 
 def Receipt (old n : Nat) (commit : Bool) :
     Relational.Out Mem Stop (ExitVal Value [N]) → Type
@@ -57,7 +57,7 @@ def verify {s : Mem} {old : Nat} (own : Heap.PointsTo 0 old s)
     Command.Verify ops spec true (Receipt old n commit) counter (n,commit,⟨⟩) s := by
   let inv := fun (m : Nat) (a : Nat) (t : Mem) =>
     PLift (a = m) × ((x : Nat) × PLift (x + m = old + n) × Heap.PointsTo 0 x t)
-  refine .loopCount inv n ⟨⟨rfl⟩,old,⟨rfl⟩,own⟩ ?_
+  refine .cut (.loopCount inv n ⟨⟨rfl⟩,old,⟨rfl⟩,own⟩ ?_)
   rintro m a t ⟨⟨eq⟩,x,⟨sum⟩,cell⟩
   cases eq
   cases m with
@@ -72,7 +72,7 @@ def verify {s : Mem} {old : Nat} (own : Heap.PointsTo 0 old s)
     | true =>
       refine .inr (.drop (.perform ⟨x,cell⟩ (fun _ stop => PEmpty.elim stop.2) ?_))
       intro y u loaded
-      exact .muTilde (.cut (.split (.cut (.covar ⟨x,⟨rfl,sum,loaded.down.1.down⟩,loaded.down.2⟩))))
+      exact .muTilde (.cut (.splitFst (.cut (.covar ⟨x,⟨rfl,sum,loaded.down.1.down⟩,loaded.down.2⟩))))
   | succ m =>
     refine .muTilde (.cut (.inl (.drop (.perform ⟨x,cell⟩ (fun _ stop => PEmpty.elim stop.2) ?_))))
     intro y u loaded

@@ -301,13 +301,12 @@ def prepare (src : ExtendedDecl) : Except String Compiled :=
     match elaborateExtended src with
     | .error _ => .error "scalar elaboration failed"
     | .ok d =>
-      if Grants.safe true true d.term then
-        match Static.target.prepare d with
-        | .error _ => .error "EVM lowering or assembly failed"
-        | .ok a =>
-          if Sonatina.runtimeFits a.val.code then .ok a.val
-          else .error "runtime exceeds EIP-170 limit"
-      else .error "undeclared storage access"
+      match Static.target.prepare d with
+      | .error _ => .error "EVM lowering or assembly failed"
+      | .ok a =>
+        if Sonatina.runtimeFits a.val.code then .ok a.val
+        else .error "runtime exceeds EIP-170 limit"
+
 
 def compileWith (layout : Layout) (c : Stele.ContractDecl) : Except String Compiled :=
   (Ingest.extended layout c).bind prepare
@@ -334,15 +333,13 @@ theorem compile_ok {layout : Layout} {c : Stele.ContractDecl} {code}
     · cases h
     next d he =>
       split at h
-      · split at h
-        · cases h
-        next a _ =>
-          split at h
-          · rename_i len
-            cases h
-            exact ⟨src, a.val, rfl, ha, he.trans (congrArg Except.ok a.property.symm),
-              rfl, Nat.lt_of_le_of_lt ((Sonatina.runtimeFits_iff _).mp len) (by decide)⟩
-          · cases h
       · cases h
+      next a _ =>
+        split at h
+        · rename_i len
+          cases h
+          exact ⟨src, a.val, rfl, ha, he.trans (congrArg Except.ok a.property.symm),
+            rfl, Nat.lt_of_le_of_lt ((Sonatina.runtimeFits_iff _).mp len) (by decide)⟩
+        · cases h
 
 end SteleBridge

@@ -126,7 +126,7 @@ theorem subtract {a c : Nat} (ha : a < wordMod) (ok : c ≤ a) : minus a c = a -
   rw [Nat.add_comm c,← Nat.add_assoc,cancel,cancel]
   exact removeWord (Nat.lt_of_le_of_lt (Nat.le_add_left _ _) ha)
 
-abbrev Term := Command L Done []
+abbrev Term := Command L [] Done
 
 def target : Typed.Driver.Target Term (Option Nat) where
   Lowered d := Lower.StateProgram.{0,0,0,0,0,0} runtime ops .empty d

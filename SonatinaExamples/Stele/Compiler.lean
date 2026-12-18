@@ -132,12 +132,12 @@ private def words : PureCompiler (L := Leaf) Procedure.ops :=
   fun op h => (pureCode op h).map fun c => ⟨c.code,c.gas,c.sound⟩
 
 abbrev Body (p : Procedure) (h : Nat) :=
-  Calls.Routine (Calls.runtime target p.table) (.call ()) h
+  Calls.Routine (Calls.runtime target p.table p.provider) (.call ()) h
 
 private def width : Fin 32 := ⟨1,by decide⟩
 
 def compile (p : Procedure) (h : Nat) : Option (Body p h) :=
-  (Calls.compile target p.table words effects width () h).toOption
+  (Calls.compile target p.table p.provider words effects width () h).toOption
 
 /-- An internal invocation writes neither scratch nor user memory, and
 returns to the protected continuation with the entire caller frame. -/
@@ -158,7 +158,7 @@ def reply {R E : Type} (m : Runtime L R E) (stop : E) {p : Procedure} {h : Nat}
       refine ⟨w,ref,m.refl,?_⟩
       intro suffix hn code pc finish placed
       obtain ⟨dst,⟨_,ch⟩,g,hg,done⟩ := body.runClosed (x := x) (sent := ()) (st := w)
-        (cd := cd) (data := []) (out := .inr (y,())) placed hn path True.intro True.intro
+        (cd := cd) (data := []) (out := .inr (y,())) placed hn ⟨⟩ path True.intro True.intro
       change dst = w at ch
       subst dst
       exact ⟨g,hg,Machine.ReachesIn.mono done (fun _ h => h.elim)⟩)
@@ -172,7 +172,7 @@ def reply {R E : Type} (m : Runtime L R E) (stop : E) {p : Procedure} {h : Nat}
         rw [path] at eq
         cases eq
         obtain ⟨_,_,g,hg,done⟩ := body.runClosed (x := x) (sent := ()) (st := w)
-          (cd := cd) (data := data) (out := .inl ()) placed hn path True.intro (clean data revert)
+          (cd := cd) (data := data) (out := .inl ()) placed hn ⟨⟩ path True.intro (clean data revert)
         exact ⟨g,hg,Machine.EndsIn.mono done (fun _ h => h.elim)⟩)
 
 end LocalCall
@@ -415,7 +415,7 @@ def effects : EffectCompiler rt
       (fun _ _ _ _ bad => by cases bad)⟩
   | _, _, op, h => basicEffects false op h
 
-abbrev Term := Command L [W] []
+abbrev Term := Command L [] [W]
 
 /-- Choose the ABI result layout independently of scalar elaboration. -/
 def compilerFor {A : Sonatina.Sequent.Ty Unit} (ret : ReturnCode A) :

@@ -7,7 +7,7 @@ universe u p e r err b q
 namespace Sonatina.Typed.Lower
 open Prelude Sonatina.Binding Sonatina.Sequent
 
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D X Y Z : Ctx L.Base} {ι : Thin X D}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Γ₁ Θ Δ X Y Z : Ctx L.Base} {ι : Thin X Δ}
   {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
   {code : List Opcode} {cd : CallData} {pc stop n m g h : Nat} {b : Option Nat}
   {allowed : Access → Prop} {st midSt dst : World} {s t F : List Nat}
@@ -21,7 +21,7 @@ def output {S : Type u} : (T : Ty S) → Val V T → Bytes
   | T, x => (enc T x).flatMap (beBytes 32)
 
 structure StateProgramIn (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
-    (ι : Thin X [A]) (d : Command L X Γ) (encode : Val V A → Bytes := output A) where
+    (ι : Thin X [A]) (d : Command L Γ X) (encode : Val V A → Bytes := output A) where
   fragment : Fragment 0 none ⟨[], []⟩
   gas : Option Nat
   spillSlots : Nat
@@ -50,14 +50,14 @@ structure StateProgramIn (rt : Runtime L R E) (ops : PureOp L V) (input : Input 
     Spends cd code (rt.Allowed sent) ⟨0,[],w⟩ k
 
 abbrev StateProgram (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
-    (d : Command L [A] Γ) (encode : Val V A → Bytes := output A) :=
+    (d : Command L Γ [A]) (encode : Val V A → Bytes := output A) :=
   StateProgramIn.{u,p,e,r,err,q} rt ops input (.id _) d encode
 
-variable {input : Input Γ} {d : Command L [A] Γ} {encode : Val V A → Bytes}
+variable {input : Input Γ} {d : Command L Γ [A]} {encode : Val V A → Bytes}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool}
 
 section
-variable {ι : Thin X [A]} {d : Command L X Γ}
+variable {ι : Thin X [A]} {d : Command L Γ X}
 
 /-- Divergence supplies prefixes at every finite budget, without a
 termination assumption or any reliance on the finiteness of machine states. -/
@@ -143,7 +143,7 @@ theorem StateProgram.framedAbort [PRSA R] {Bad : E → Type b}
 /-- The static interpreter flags a forbidden write. The monitored compiler
 must point to the corresponding instruction in the same assembled program. -/
 structure MonitoredIn (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
-    (ι : Thin X [A]) (d : Command L X Γ) (encode : Val V A → Bytes) (watch : E → Prop)
+    (ι : Thin X [A]) (d : Command L Γ X) (encode : Val V A → Bytes) (watch : E → Prop)
     extends StateProgramIn.{u,p,e,r,err,q} rt ops input ι d encode where
   trap : ∀ {code}, assemble fragment = some code → ∀ cd {sent e w}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
@@ -151,7 +151,7 @@ structure MonitoredIn (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
     d.evalIn (ElgotModel.rel rt.machine ops) ι (input.read cd) sent (.inl e) →
     watch e → rt.Refines sent cd w → AtForbidden cd code (rt.Allowed sent) ⟨0,[],w⟩
 
-def closeWatchingIn {watch : E → Prop} (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (ι : Thin X [A]) (d : Command L X Γ)
+def closeWatchingIn {watch : E → Prop} (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (ι : Thin X [A]) (d : Command L Γ X)
     (rc : ReturnCode A) (x : LoweredIn rt ops (.last rc) ι d watch) :
     Option (MonitoredIn rt ops input ι d rc.encode watch) := by
   rcases x with ⟨⟨labels, fall, body, gas⟩, sound⟩
@@ -194,13 +194,13 @@ def closeWatchingIn {watch : E → Prop} (rt : Runtime L R E) (ops : PureOp L V)
         exact AtForbidden.before ((input.sound cd w start).mono (fun _ h => h.elim))
           (sim.trap run mark ref (a := fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl)))
 
-def closeIn (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (ι : Thin X [A]) (d : Command L X Γ)
+def closeIn (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (ι : Thin X [A]) (d : Command L Γ X)
     (rc : ReturnCode A) (x : LoweredIn rt ops (.last rc) ι d) :
     Option (StateProgramIn rt ops input ι d rc.encode) :=
   (closeWatchingIn rt ops input ι d rc x).map MonitoredIn.toStateProgramIn
 
 abbrev Monitored (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
-    (d : Command L [A] Γ) (encode : Val V A → Bytes) (watch : E → Prop) :=
+    (d : Command L Γ [A]) (encode : Val V A → Bytes) (watch : E → Prop) :=
   MonitoredIn.{u,p,e,r,err,q} rt ops input (.id _) d encode watch
 
 abbrev Monitored.toStateProgram {watch : E → Prop}

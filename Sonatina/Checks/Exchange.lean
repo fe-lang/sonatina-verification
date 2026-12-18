@@ -16,15 +16,15 @@ open Structural
 
 variable {A : Ty Structural.Base}
 
-private def answer (d : Acyclic Structural [Pair A] [A, Tag, A]) :=
+private def answer (d : Acyclic Structural [A, Tag, A] [Pair A]) :=
   Structural.run d.val d.property
 
 /-- Place the tag between the two fields. The result can have the same
 type in all three positions, so only the cut witness identifies the tag. -/
-private def branch (p : Producer Structural Tag [Tag]) (right : Command Structural [Pair A] [A, A])
-    (ha : right.isAcyclic) : Acyclic Structural [Pair A] [A, Tag, A] :=
+private def branch (p : Producer Structural Tag [Tag]) (right : Command Structural [A, A] [Pair A])
+    (ha : right.isAcyclic) : Acyclic Structural [A, Tag, A] [Pair A] :=
   ⟨.cut p (.right (.left (.right .nil)))
-    (.caseSum (.drop (send (first A))) (.both .nil) (.diag _) (.drop right)), trivial, ha⟩
+    (.caseSum (.drop (send (first A))) (.diag _) (.both .nil) (.drop right)), trivial, ha⟩
 
 def source (A : Ty Structural.Base) (p : Producer Structural Tag [Tag]) :=
   branch p (program (first A) (second A)) trivial
@@ -36,10 +36,10 @@ private def allInputs (_ : Env valBase [A, Tag, A]) := True
 
 -- Price the remaining tensor elimination in the right arm.
 set_option backward.match.sparseCases false in
-private def cost (d : Acyclic Structural [Pair A] [A, Tag, A]) : Nat :=
+private def cost (d : Acyclic Structural [A, Tag, A] [Pair A]) : Nat :=
   match d.val with
-  | .cut _ _ (.caseSum _ _ _ (.drop (.cut _ _ (.split _ _))))
-  | .join _ _ _ (.caseSum _ _ _ (.drop (.cut _ _ (.split _ _)))) => 1
+  | .cut _ _ (.caseSum _ _ _ (.drop (.cut _ _ (.splitBoth _))))
+  | .join _ _ _ (.caseSum _ _ _ (.drop (.cut _ _ (.splitBoth _)))) => 1
   | _ => 0
 
 theorem found (p : Producer Structural Tag [Tag]) : (find (V := valBase) (source A p)).isSome = true := rfl
@@ -103,15 +103,15 @@ theorem guardedResult (ρ : Env valBase [A, Tag, A]) (h : onRight ρ) :
 
 /-- The tag command can jump to the case or bypass the case entirely.
 Only a jump to the handler carrying a right tag reaches the exchange. -/
-private def joined {D} (v : Binding.Cover D [Pair A] [Pair A])
-    (p : Command Structural (Tag :: D) [Tag]) (hp : p.isAcyclic)
-    (right : Command Structural [Pair A] [A, A]) (hr : right.isAcyclic) :
-    Acyclic Structural [Pair A] [A, Tag, A] :=
-  ⟨.join p v (.right (.left (.right .nil)))
-    (.caseSum (.drop (send (first A))) (.both .nil) (.diag _) (.drop right)), hp, trivial, hr⟩
+private def joined {Δ} (v : Binding.Cover Δ [Pair A] [Pair A])
+    (p : Command Structural [Tag] (Tag :: Δ)) (hp : p.isAcyclic)
+    (right : Command Structural [A, A] [Pair A]) (hr : right.isAcyclic) :
+    Acyclic Structural [A, Tag, A] [Pair A] :=
+  ⟨.join p (.right (.left (.right .nil))) v
+    (.caseSum (.drop (send (first A))) (.diag _) (.both .nil) (.drop right)), hp, trivial, hr⟩
 
-theorem joinedCondition {D} (v : Binding.Cover D [Pair A] [Pair A])
-    (p : Command Structural (Tag :: D) [Tag]) (hp : p.isAcyclic)
+theorem joinedCondition {Δ} (v : Binding.Cover Δ [Pair A] [Pair A])
+    (p : Command Structural [Tag] (Tag :: Δ)) (hp : p.isAcyclic)
     (admit : Env valBase [A, Tag, A] → Prop) :
     obligation valBase pureOp noEff admit Prod.fst (find (joined v p hp (program (first A) (second A)) trivial)) ↔
       ∀ ρ, admit ρ → p.runPureIn valBase pureOp (.keep (v.thinLeft.comp (.id _))) (p.straightOf noEff hp) ⟨ρ.2.1, ⟨⟩⟩ = Sum.inl (.inr ()) →
@@ -170,7 +170,7 @@ theorem firstDifferent :
 
 /-- The admission carries a numeric receipt. The result must retain that
 receipt as well as the entire input pair in its original order. -/
-private def contract (A : Ty Structural.Base) : Container.DepPoly (interaction valBase [Pair A] [A, Tag, A]) where
+private def contract (A : Ty Structural.Base) : Container.DepPoly (interaction valBase [A, Tag, A] [Pair A]) where
   Pre ρ := Nat × PLift (onRight ρ)
   Post ρ h out := (n : Nat) × PLift (n = h.1 ∧ out = Sum.inl (ρ.1, ρ.2.2.1))
 
@@ -200,9 +200,9 @@ theorem receipt (ρ : Env valBase [A, Tag, A]) (h : onRight ρ) (n : Nat) :
   (selectedEvidence A ρ ⟨n, ⟨h⟩⟩).2.down.1
 
 /-- Exchange in the inner right arm is reached only on two delivered right tags. -/
-private def nested (A : Ty Structural.Base) : Acyclic Structural [Pair A] [Tag, A, Tag, A] :=
+private def nested (A : Ty Structural.Base) : Acyclic Structural [Tag, A, Tag, A] [Pair A] :=
   ⟨.cut .var (.left (.right (.right (.right .nil))))
-    (.caseSum (.drop (direct A .var).val) (.both .nil) (.diag _) (.drop (source A .var).val)),
+    (.caseSum (.drop (direct A .var).val) (.diag _) (.both .nil) (.drop (source A .var).val)),
     (direct A .var).property, (source A .var).property⟩
 
 theorem nestedCondition (admit : Env valBase [Tag, A, Tag, A] → Prop) :
@@ -224,16 +224,16 @@ open Prelude Prelude.Container Sonatina.Sequent Sonatina.Sequent.Exchange Sonati
 private abbrev L := Sig.sum (fun _ _ => Empty) (KVStorage false true) (fun _ _ => Empty) Abort
 private abbrev V : Bool → Type := fun _ => Bool
 private abbrev W : Ty L.Base := .base true
-private abbrev T := Command L [Pair W] [.base false, W]
+private abbrev T := Command L [.base false, W] [Pair W]
 private abbrev Stop := Unit ⊕ Unit
 
 private def ops : PureOp L V :=
   PureOp.sum (P₁ := (Abort.sig Bool).Pure) (P₂ := (Abort.sig Bool).Pure) (fun op => nomatch op) (fun op => nomatch op)
 
-private def machine : Machine (Eff L V) (Heap Bool Bool) Stop :=
+private def machine : Machine (Eff L.Base L.Eff V) (Heap Bool Bool) Stop :=
   Sig.sumMachine ((KVStorage.machine id id).mapStop Sum.inl) (Abort.machine (.inr ()))
 
-private def afterLoad (k : Consumer L (Pair W) [Pair W] []) : T :=
+private def afterLoad (k : Consumer L (Pair W) [] [Pair W]) : T :=
   .perform (.inl .load) .var (.left (.right .nil))
     (.muTilde (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) k))
 

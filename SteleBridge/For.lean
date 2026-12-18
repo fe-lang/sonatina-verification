@@ -57,20 +57,21 @@ private theorem forRules : LoopRules u x (Round u ys zs)
 
 private theorem withPost_ok (first : Correct u body (Seq u ys)) (last : Correct u post (Seq u zs)) :
     Correct u (withPost body post) (Round u ys zs) := by
-  intro l e t align _ Γ D s ρ sync names ty i ctrl k d fuel out hc run
+  intro l e t align _ Γ Δ s ρ sync exit ctrl k d fuel out hc run
   cases ctrl with
   | outside => cases hc
   | inside b c =>
-    let vs := locals body.writes s
-    let tail : Tail D := fun s' => post.run s' (.result (.post c.vars) c.label) .outside k
-    let control : Control (frame vs :: D) := .inside ⟨b.vars,.there b.label⟩ ⟨vs,.here⟩
+    let live := retainScalars body.hidden s
+    let vs := locals body.changes live
+    let tail : Tail Δ := fun s' => post.run s'  .none .outside k
+    let control : Control (frame vs :: Δ) := .inside ⟨b.vars,.there b.label⟩ ⟨vs,.here⟩
     change (do
-      let next ← unpack tail vs s
-      let a ← body.run s (.result ty (.there i)) control (Internal.resume vs .here)
+      let next ← unpack tail vs live
+      let a ← body.run s exit.lift control (Internal.resume vs .here)
       return Sonatina.Frontend.join a next) = Except.ok d at hc
-    cases hu : unpack tail vs s <;> rw [hu] at hc
+    cases hu : unpack tail vs live <;> rw [hu] at hc
     · cases hc
-    cases ha : body.run s (.result ty (.there i)) control (Internal.resume vs .here) <;>
+    cases ha : body.run s exit.lift control (Internal.resume vs .here) <;>
       rw [ha] at hc <;> cases hc
     rename_i next a
     rw [Builder.cmd_join] at run
@@ -78,31 +79,33 @@ private theorem withPost_ok (first : Correct u body (Seq u ys)) (last : Correct 
     cases arm : cmd (machineFor u.p) a ρ t fuel <;> rw [arm] at run
     · cases run
     have advance {l' e' t' v} (ex : Onward u ys (u.fr l) e (u.fr l') e') (al : Aligned u l' e' t')
-        (rest : Rest body.writes l l') (pk : Packed vs l' v)
+        (rest : Rest body.changes l l') (pk : Packed vs l' v)
         (go : (cons (machineFor u.p) next ρ v).run t' fuel = some out) :
         ∃ r, Round u ys zs (u.fr l) e r ∧
-          Post u l (body.writes ++ post.writes) ty i k fuel (.inside b c) r out := by
-      obtain ⟨_,_,_,_,ok,sy,ns,eq⟩ :=
-        unpack_ok (writes := body.writes) ⟨sync,names⟩ hu ⟨rest,pk⟩ (machineFor u.p)
+          Post u l (body.changes ++ post.changes) exit k fuel (.inside b c) r out := by
+      obtain ⟨_,_,_,_,ok,sy,eq⟩ :=
+        unpack_ok (writes := body.changes) (sync.retainScalars _) hu ⟨rest,pk⟩ (machineFor u.p)
       rw [eq] at go
-      obtain ⟨_,p,h⟩ := last al True.intro sy ns (.post c.vars) c.label .outside k ok go
+      obtain ⟨_,p,h⟩ := last al True.intro sy .none .outside k ok go
       cases h.prepend rest with
-      | normal al' rest' sy' ns' hc' run' => exact ⟨_,.step ex p,.normal al' rest' sy' ns' hc' run'⟩
+      | normal al' rest' sy' hc' run' => exact ⟨_,.step ex p,.normal al' rest' sy' hc' run'⟩
       | returned _ rep => exact False.elim rep
       | reverted => exact ⟨_,.postRevert ex p,.reverted⟩
       | forbidden hp => exact ⟨_,.postStatic ex p,.forbidden hp⟩
-    obtain ⟨_,ex,h⟩ := first align True.intro sync names ty (.there i) control
+    obtain ⟨_,ex,h⟩ := first align True.intro sync exit.lift control
       (Internal.resume vs .here) ha arm
     dsimp only [control] at h
     cases h with
-    | normal al rest sy _ send path =>
+    | normal al rest sy send path =>
       obtain ⟨_,pk,rfl⟩ := resumed sy send path
       exact advance (.inl ex) al rest pk run
     | continued al rest pk => exact advance (.inr ex) al rest pk run
     | broke al rest pk =>
       cases run
       exact ⟨_,.leave ex,.broke al (fun n hn => rest n (fun j => hn (List.mem_append_left _ j))) pk⟩
-    | returned al rep => cases run; exact ⟨_,.ret ex,.returned al rep⟩
+    | returned al rep =>
+      cases exit; · exact False.elim rep
+      cases run; exact ⟨_,.ret ex,.returned al rep⟩
     | reverted => cases run; exact ⟨_,.rev ex,.reverted⟩
     | forbidden hp => cases run; exact ⟨_,.deny ex,.forbidden hp⟩
 
@@ -110,16 +113,16 @@ theorem for_ok {init : Block} {xs : List Stele.Stmt}
     (setup : Correct u init (Seq u xs)) (read : Reads u f x)
     (last : Correct u post (Seq u zs)) (first : Correct u body (Seq u ys)) :
     Correct u (forBlock init f post body) (S u (.for xs x zs ys)) := by
-  intro l e t align _ Γ D s ρ sync names ty i ctrl k d fuel out hc run
-  obtain ⟨_,ex,h⟩ := setup align True.intro sync names ty i .outside
-    (fun s => (loopBlock f (withPost body post)).run s (.result ty i) ctrl k) hc run
+  intro l e t align _ Γ Δ s ρ sync exit ctrl k d fuel out hc run
+  obtain ⟨_,ex,h⟩ := setup align True.intro sync exit .outside
+    (fun s => (loopBlock f (withPost body post)).run s exit ctrl k) hc run
   cases h with
   | returned al rep => exact ⟨_,.forInitReturn ex,.returned al rep⟩
   | reverted => exact ⟨_,.forInitRevert ex,.reverted⟩
   | forbidden hp => exact ⟨_,.forInitStatic ex,.forbidden hp⟩
-  | normal al rest sy ns ok go =>
+  | normal al rest sy ok go =>
     obtain ⟨_,ex',h'⟩ := iterate_ok forRules read (withPost_ok first last)
-      al True.intro sy ns ty i ctrl k ok go
+      al True.intro sy exit ctrl k ok go
     exact ⟨_,.for ex ex',h'.prepend rest⟩
 
 end SteleBridge.Elab

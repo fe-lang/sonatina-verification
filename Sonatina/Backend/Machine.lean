@@ -33,8 +33,8 @@ def Within : Option Nat → Nat → Prop
 
 structure Runtime (M : TargetMachine) (L : Sig.{s,p,e}) (V : L.Base → Type v)
     (R : Type r) (E : Type err) where
-  machine : Container.Machine (Eff L V) R E
-  spec : Container.DepPoly.{_,_,w,z} ((Eff L V).runtime R E)
+  machine : Container.Machine (Eff L.Base L.Eff V) R E
+  spec : Container.DepPoly.{_,_,w,z} ((Eff L.Base L.Eff V).runtime R E)
   ev : Container.Evidence spec machine
   Refines : R → M.Env → M.World → Prop
   Change : R → R → M.World → M.World → Prop
@@ -74,10 +74,10 @@ def Runtime.restrict {B : Type s} {V : B → Type v} {P : Ty B → Ty B → Type
   trans := rt.trans
 
 def Runtime.ofCallsWith (P : Ty L.Base → Ty L.Base → Type p') (rt : Runtime M L V R E)
-    (T : CallTable (L := L) sig (@ops) rt.spec) : Runtime M ⟨L.Base,P,CallOp sig⟩ V R E where
-  machine := T.machine rt.ev
+    (T : CallTable (L := L) sig (@ops) rt.spec) (run : T.Provider rt.machine) : Runtime M ⟨L.Base,P,CallOp sig⟩ V R E where
+  machine := run.machine
   spec := T.spec
-  ev := T.evidence rt.ev
+  ev := run.evidence rt.ev
   Refines := rt.Refines
   Change := rt.Change
   Reverts := rt.Reverts
@@ -86,15 +86,15 @@ def Runtime.ofCallsWith (P : Ty L.Base → Ty L.Base → Type p') (rt : Runtime 
   refl := rt.refl
   trans := rt.trans
 
-abbrev Runtime.ofCalls (rt : Runtime M L V R E) (T : CallTable (L := L) sig (@ops) rt.spec) :
+abbrev Runtime.ofCalls (rt : Runtime M L V R E) (T : CallTable (L := L) sig (@ops) rt.spec) (run : T.Provider rt.machine) :
     Runtime M (CallOp.sig sig) V R E :=
-  Runtime.ofCallsWith (L := L) (CallOp.sig sig).Pure rt T
+  Runtime.ofCallsWith (L := L) (CallOp.sig sig).Pure rt T run
 
-def Framing.ofCalls (rt : Runtime M L V R E) (T : CallTable (L := L) sig (@ops) rt.spec)
+def Framing.ofCalls (rt : Runtime M L V R E) (T : CallTable (L := L) sig (@ops) rt.spec) (run : T.Provider rt.machine)
     [PRSA R] {Bad : E → Type b} (law : Framing rt Bad)
     (classify : ∀ e, Bad e ⊕ PLift (Bad e → False)) :
-    Framing (rt.ofCalls T) Bad :=
-  ⟨law.revertsSafe, T.localMachine rt.ev law.locality classify, law.restrict, law.rejoin⟩
+    Framing (rt.ofCalls T run) Bad :=
+  ⟨law.revertsSafe, run.localMachine law.locality classify, law.restrict, law.rejoin⟩
 
 /-- Forward observation of one confined execution by an external semantics.
 The target determines which side conditions and budget guarantees apply. -/

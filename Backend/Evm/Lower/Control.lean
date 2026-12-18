@@ -6,21 +6,21 @@ universe u p e r err b q
 namespace Sonatina.Typed.Lower
 open Prelude Sonatina.Binding Sonatina.Sequent
 
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Γ₁ Θ Δ : Ctx L.Base}
   {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
   {code : List Opcode} {cd : CallData} {pc stop n m g h : Nat} {b : Option Nat}
   {allowed : Access → Prop} {st midSt dst : World} {s t F : List Nat}
-variable {watch : E → Prop} {ex : Exits h D} {sent : R}
+variable {watch : E → Prop} {ex : Exits h Δ} {sent : R}
 
 /-- A path invoking the head carries exactly the captured environment.
 Bypasses instead select a suffix of the enclosing frame. -/
-theorem Implements.bind {d : Relational.Comp R E (ExitVal V (A :: D))}
-    {f : Val V A → Relational.Comp R E (ExitVal V D)}
-    {u : Fuel.Run R E (ExitVal V (A :: D))} {v : Val V A → Fuel.Run R E (ExitVal V D)}
+theorem Implements.bind {d : Relational.Comp R E (ExitVal V (A :: Δ))}
+    {f : Val V A → Relational.Comp R E (ExitVal V Δ)}
+    {u : Fuel.Run R E (ExitVal V (A :: Δ))} {v : Val V A → Fuel.Run R E (ExitVal V Δ)}
     {i j : Nat} {body y : Block n}
-    {k : Block (height h Δ + width A)} {ρ : Env V Δ} (hf : F.length = h)
+    {k : Block (height h Γ₁ + width A)} {ρ : Env V Γ₁} (hf : F.length = h)
     (sim : Fuel.Sim d u)
-    (x : Implements rt (.push Δ ex) (stack ρ ++ F) body s sent d u i watch)
+    (x : Implements rt (.push Γ₁ ex) (stack ρ ++ F) body s sent d u i watch)
     (handler : ∀ a mid, d sent (.inr (.inl a, mid)) →
       Implements rt ex F k (enc A a ++ (stack ρ ++ F)) mid (f a) (v a) j watch)
     (glue : Links body k y) :
@@ -46,7 +46,7 @@ theorem Implements.bind {d : Relational.Comp R E (ExitVal V (A :: D))}
         intro a code pc stop p hits adj
         obtain ⟨b, _, l, hl, eq, le, _⟩ := glue p hits adj
         have done := first (pushTarget b a) l hl eq
-        change Finishes _ _ _ _ _ (ex.exit ((stack ρ ++ F).drop (ctxWidth Δ)) a z) _ at done
+        change Finishes _ _ _ _ _ (ex.exit ((stack ρ ++ F).drop (ctxWidth Γ₁)) a z) _ at done
         rw [dropStack] at done
         exact done.weaken le
       | inl v =>
@@ -132,15 +132,15 @@ def feedback {l : Imports} (body : Fragment n none ⟨[], ports l⟩) :
 
 /-- Re-enter the head with the invariant receipt from the actual preceding step. -/
 theorem Implements.iter {l t : Imports} {gas : Option Nat}
-    {body : Fragment (height h Δ + width A) none ⟨[], ports l⟩}
-    {head : Fragment (height h Δ + width A) none ⟨[], ports t⟩}
+    {body : Fragment (height h Γ₁ + width A) none ⟨[], ports l⟩}
+    {head : Fragment (height h Γ₁ + width A) none ⟨[], ports t⟩}
     (link : Feedback (l := l) (t := t) body head)
-    {f : Val V A → Relational.Comp R E (ExitVal V (A :: D))}
-    {ρ : Env V Δ} (hf : F.length = h) {Inv : Val V A → R → Type q}
-    {u : Val V A → Fuel.Run R E (ExitVal V (A :: D))} {depth : Nat}
+    {f : Val V A → Relational.Comp R E (ExitVal V (A :: Δ))}
+    {ρ : Env V Γ₁} (hf : F.length = h) {Inv : Val V A → R → Type q}
+    {u : Val V A → Fuel.Run R E (ExitVal V (A :: Δ))} {depth : Nat}
     (sim : ∀ a s i out, u a s i = some out → Nonempty (f a s out))
     (step : ∀ v s, Inv v s →
-      Implements rt (.push Δ ex) (stack ρ ++ F) ⟨l, none, body, gas⟩
+      Implements rt (.push Γ₁ ex) (stack ρ ++ F) ⟨l, none, body, gas⟩
         (enc A v ++ (stack ρ ++ F)) s (f v) (u v) depth watch)
     (advance : ∀ v s, Inv v s → ∀ w mid, f v s (.inr (.inl w,mid)) → Inv w mid)
     (x : Val V A) (entry : Inv x sent) :
@@ -148,8 +148,8 @@ theorem Implements.iter {l t : Imports} {gas : Option Nat}
       (Relational.iter f x) (Fuel.iter u x) (depth+1) watch := by
   refine ⟨?_,?_,?_⟩
   · intro cd out st data run ref ok
-    let headBlock : Block (height h Δ + width A) := ⟨t, none, head, none⟩
-    let inv := fun (a : Val V A × R) (z : Relational.Out R E (ExitVal V D)) =>
+    let headBlock : Block (height h Γ₁ + width A) := ⟨t, none, head, none⟩
+    let inv := fun (a : Val V A × R) (z : Relational.Out R E (ExitVal V Δ)) =>
       PLift (Inv a.1 a.2 → ∀ st, rt.Refines a.2 cd st → good rt data z →
         ∃ dst, changes rt cd a.2 st dst z ∧ ∀ u,
           headBlock.Valid cd (rt.Allowed a.2) (enc A a.1 ++ (stack ρ ++ F)) u
@@ -170,7 +170,7 @@ theorem Implements.iter {l t : Imports} {gas : Option Nat}
       cases z with
       | inl => exact endRun
       | inr z =>
-        change Finishes _ _ _ _ _ (ex.exit ((stack ρ ++ F).drop (ctxWidth Δ)) u z.1) _ at endRun
+        change Finishes _ _ _ _ _ (ex.exit ((stack ρ ++ F).drop (ctxWidth Γ₁)) u z.1) _ at endRun
         rw [dropStack] at endRun
         exact endRun
     · rintro ⟨v,s⟩ ⟨w,mid⟩ z path ih
@@ -209,7 +209,7 @@ theorem Implements.iter {l t : Imports} {gas : Option Nat}
 
   · intro cd st e path mark ref a code pc stop placed hits _
     obtain ⟨addr,dest,_,here,targets,enter⟩ := link placed hits
-    let inv := fun (v : Val V A × R) (z : Relational.Out R E (ExitVal V D)) =>
+    let inv := fun (v : Val V A × R) (z : Relational.Out R E (ExitVal V Δ)) =>
       PLift (z = .inl e → Inv v.1 v.2 → ∀ w, rt.Refines v.2 cd w →
         AtForbidden cd code (rt.Allowed v.2) ⟨pc,enc A v.1 ++ (stack ρ ++ F),w⟩)
     refine (Loop.elim (R := inv) ?_ ?_ path).down rfl entry st ref

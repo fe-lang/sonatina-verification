@@ -161,11 +161,6 @@ theorem unique (h : validateParams ps = .ok ()) : (ps.map Param.name).Nodup := b
       obtain ⟨q,atQ,eq⟩ := List.mem_map.mp hit
       exact fresh (List.any_eq_true.mpr ⟨q,atQ,beq_iff_eq.mpr eq.symm⟩)
 
-theorem names (xs : Bindings) : Names (scope xs) := by
-  induction xs with
-  | nil => exact .nil
-  | cons a xs ih => cases a; exact ih.pushVar _
-
 private theorem sync_input (xs : Bindings)
     (h : ∀ a ∈ xs, Field a.1 l (a.2.read (wordAt bs))) :
     Sync (scope xs) (Constructor.initial (wordAt bs) xs) l := by

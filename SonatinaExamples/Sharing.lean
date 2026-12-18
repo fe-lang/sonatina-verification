@@ -27,7 +27,7 @@ inductive Ops : Ty Unit → Ty Unit → Type where
   deriving DecidableEq
 
 abbrev L : Sig := ⟨Unit, Ops, fun _ _ => Empty⟩
-abbrev Term := Acyclic L [T] [T, Flag]
+abbrev Term := Acyclic L [T, Flag] [T]
 abbrev V (_ : L.Base) := Nat
 
 def noEff : NoEff L := fun o => nomatch o
@@ -51,17 +51,17 @@ private abbrev WordExpr := Producer L T [T]
 private def arm (p : WordExpr) : Consumer L .one [T] [T] :=
   .drop (.cut p (.left .nil) .covar)
 
-private def fork (p q : WordExpr) : Command L [T] [T, Flag] :=
-  .cut .var (.right (.left .nil)) (.caseSum (arm p) (.both .nil) (.diag _) (arm q))
+private def fork (p q : WordExpr) : Command L [T, Flag] [T] :=
+  .cut .var (.right (.left .nil)) (.caseSum (arm p) (.diag _) (.both .nil) (arm q))
 
-private def reuse (p q : WordExpr) : Command L [T] [T, Flag] :=
+private def reuse (p q : WordExpr) : Command L [T, Flag] [T] :=
   .cut (.prim .h .var) (.left (.right .nil)) (.muTilde (fork p q))
 
-private def finish : Consumer L T [T] [] :=
+private def finish : Consumer L T [] [T] :=
   .muTilde (.cut (.prim .f .var) (.left .nil) .covar)
 
-private def tail (d : Command L [T] [T, Flag]) (hd : d.isAcyclic) : Term :=
-  ⟨.join d (.right .nil) (.left (.left .nil)) finish, hd, trivial⟩
+private def tail (d : Command L [T, Flag] [T]) (hd : d.isAcyclic) : Term :=
+  ⟨.join d (.left (.left .nil)) (.right .nil) finish, hd, trivial⟩
 
 def unshared : Term :=
   ⟨fork (.prim .f (.prim .g (.prim .h .var))) (.prim .f (.prim .g' (.prim .h .var))), trivial, trivial⟩
@@ -105,7 +105,7 @@ private theorem agrees {d e : Term}
     (d.val.straightOf noEff d.property) (e.val.straightOf noEff e.property) ρ (eq ρ))
 
 private def accept (source : Term)
-    (edit : Option (Candidate (Contextual.Tests.ofModel model) source.val)) :
+    (edit : Option (Candidate (Contextual.Tests.ofExactModel model) source.val)) :
     List (Candidate tests source) :=
   match edit with
   | none => []

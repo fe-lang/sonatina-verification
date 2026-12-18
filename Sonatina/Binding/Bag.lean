@@ -402,7 +402,7 @@ private theorem locate_route {x : L} {U : List L} (p : Pick x W U) (s : Sep ov X
       rw [locate]
       cases e : locate p s <;> rw [e] at h <;> exact h
 
-private def push : {ov : Bool} → {W Z : List L} → Perm W Z → {X Y : List L} → Sep ov X Y W →
+def push : {ov : Bool} → {W Z : List L} → Perm W Z → {X Y : List L} → Sep ov X Y W →
     Normal ov X Y Z
   | _, _, _, .nil, _, _, .nil => ⟨[], [], .nil, .nil, .nil⟩
   | _, _, _, .cons i p, _, _, w =>
@@ -417,7 +417,7 @@ private def push : {ov : Bool} → {W Z : List L} → Perm W Z → {X Y : List L
       let n := push p s
       ⟨_, _, Perm.insert t n.px, Perm.insert u n.py, .both n.w⟩
 
-private theorem push_sound (p : Perm W Z) (w : Sep ov X Y W) (z : All F W) :
+theorem push_sound (p : Perm W Z) (w : Sep ov X Y W) (z : All F W) :
     let n := push p w
     let t := n.w.split (p.apply z)
     (n.px.apply t.1, n.py.apply t.2) = w.split z := by

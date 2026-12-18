@@ -17,7 +17,7 @@ def Range (w : Context) (e : Expr) : Prop :=
 
 theorem wrapSim {w : Context} {e : Expr} (mode : Bool) (sub : checkable e = true → Range w e) :
     Sim w (expr w.slots (.inRange .uint256 e) mode) (source (.inRange .uint256 e)) := by
-  intro Γ D s ρ sync k d fuel out ok run
+  intro Γ Δ s ρ sync k d fuel out ok run
   change (match checkable e with
     | false => Except.error (SteleError.unsupported "unbounded intermediate in checked expression")
     | true => expr w.slots e true s fun i v => asWord v fun j t p => do
@@ -27,7 +27,7 @@ theorem wrapSim {w : Context} {e : Expr} (mode : Bool) (sub : checkable e = true
   · cases ok
   obtain ⟨x,tag,sim⟩ := sub valid
   dsimp only at ok
-  rcases sim s ρ sync _ d fuel out ok run with ⟨err,stop⟩ | ⟨Δ,i,v,d',ρ',X,kv,si,hx,rep,path⟩
+  rcases sim s ρ sync _ d fuel out ok run with ⟨err,stop⟩ | ⟨Γ₁,i,v,d',ρ',X,kv,si,hx,rep,path⟩
   · left
     refine ⟨?_,stop⟩
     rcases tag with rfl|rfl
@@ -73,7 +73,7 @@ theorem rangedBinary {w : Context} {o : BinaryOp} {x y : Expr}
     split
     · exact .inr rfl
     · exact .inl rfl
-  · intro Γ D
+  · intro Γ Δ
     have ok : Sim w (strictOp o true (expr w.slots x true) (expr w.slots y true)) (binarySource o (source x) (source y)) := strictSim (checked := true) a b (fun _ => rfl) l r
     cases o
     · cases x <;> first | contradiction | exact ok

@@ -42,27 +42,29 @@ private abbrev base := ElgotModel.fuel Procedure.machine Procedure.ops
 private abbrev target (p : Bool) := ElgotModel.fuel (machineFor p) ops
 
 mutual
-  private theorem consumer (p : Bool) : {A : Sequent.Ty Unit} → {D Γ Ω : Ctx Unit} → (j : Thin D Ω) →
-      (c : Consumer Leaf A D Γ) → c.isAcyclic → (ρ : Env V Γ) → (x : Val V A) →
+  private theorem consumer (p : Bool) : {A : Sequent.Ty Unit} → {Δ Γ Ω : Ctx Unit} → (j : Thin Δ Ω) →
+      (c : Consumer Leaf A Γ Δ) → c.isAcyclic → (ρ : Env V Γ) → (x : Val V A) →
       Projects p (c.evalIn base j ρ x) ((c.mapSig Procedure.includeOp).evalIn (target p) j ρ x)
     | _, _, _, _, _, .absurd, _, _, x => PEmpty.elim x
     | _, _, _, _, _, .covar, _, _, _ => fun _ _ => rfl
     | _, _, _, _, j, .muTilde d, ha, ρ, x => command p j d ha ⟨x,ρ⟩
     | _, _, _, _, j, .drop d, ha, ρ, _ => command p j d ha ρ
-    | _, _, _, _, j, .split mask d, ha, ρ, x =>
-      command p j d ha (All.append (mask.select (x.1,x.2,⟨⟩)) ρ)
-    | _, _, _, _, j, .caseSum l u w r, ha, ρ, x => by
+    | _, _, _, _, j, .splitBoth d, ha, ρ, x => command p j d ha (x.1,x.2,ρ)
+    | _, _, _, _, j, .splitFst d, ha, ρ, x => command p j d ha (x.1,ρ)
+    | _, _, _, _, j, .splitSnd d, ha, ρ, x => command p j d ha (x.2,ρ)
+    | _, _, _, _, _, .loop .., h, _, _ => False.elim h
+    | _, _, _, _, j, .caseSum l w u r, ha, ρ, x => by
       cases x with
       | inl a => exact consumer p (u.thinLeft.comp j) l ha.1 (w.split ρ).1 a
       | inr b => exact consumer p (u.thinRight.comp j) r ha.2 (w.split ρ).2 b
 
-  private theorem command (p : Bool) : {D Γ Ω : Ctx Unit} → (j : Thin D Ω) → (d : Command Leaf D Γ) →
+  private theorem command (p : Bool) : {Δ Γ Ω : Ctx Unit} → (j : Thin Δ Ω) → (d : Command Leaf Γ Δ) →
       d.isAcyclic → (ρ : Env V Γ) →
       Projects p (d.evalIn base j ρ) ((d.mapSig Procedure.includeOp).evalIn (target p) j ρ)
     | _, _, _, j, .cut x w k, ha, ρ => by
       rw [Command.mapSig,Command.evalIn,Command.evalIn,Producer.eval_mapSig]
       exact consumer p j k ha (w.split ρ).2 _
-    | _, _, _, j, .join d u w k, ha, ρ => by
+    | _, _, _, j, .join d w u k, ha, ρ => by
       refine bindStep (command p (.keep (u.thinLeft.comp j)) d ha.1 (w.split ρ).1) ?_
       rintro (a|b)
       · exact consumer p (u.thinRight.comp j) k ha.2 (w.split ρ).2 a
@@ -70,19 +72,16 @@ mutual
     | _, _, _, _, .perform o _ _ _, _, _ => by
       cases o
       cases p <;> exact fun _ _ => rfl
-    | _, _, _, _, .loop .., h, _ => False.elim h
 end
 
 theorem outcome (p : Bool) (s : State) (f : Procedure) (x : Nat) :
-    ∃ k, ((f.body.mapSig Procedure.includeOp).eval (target p) (x,⟨⟩)) s k =
+    ∃ k, cmd (machineFor p) f.lifted (x,⟨⟩) s k =
       some (CallTable.exit (f.respond x (revert p) s)) := by
-  have path : f.body.eval (ElgotModel.rel Procedure.machine Procedure.ops) (x,⟨⟩) ()
-      (CallTable.exit (f.result x)) :=
-    CallTable.path (L := Leaf) (V := V) (P := (CallOp.sig types).Pure) f.table Procedure.evidence () x ()
-  obtain ⟨k,h⟩ := (f.body.relIffFuel _ _ _ _ _).mp ⟨path⟩
+  obtain ⟨k,h⟩ := (f.body.term.relIffFuelIn _ _ _ _ _ _).mp ⟨f.path x⟩
   refine ⟨k,?_⟩
-  unfold Command.eval
-  rw [command p (.id _) f.body f.finite _ s k,h]
+  change (f.body.term.mapSig Procedure.includeOp).evalIn (target p) f.body.thinΔ
+    (f.body.thinΓ.select (x,⟨⟩)) s k = _
+  rw [command p _ f.body.term f.finite _ s k,h]
   unfold Procedure.respond
   cases f.result x <;> rfl
 
@@ -143,28 +142,18 @@ private abbrev finish (ret : RTy) : Exit [W] := .result (.word ret) .here
 private theorem elaborated {arg : Param} {ret : RTy} {xs : List Stmt} {p : Procedure}
     (h : Internal.procedure [] arg ret xs = .ok p) :
     (stmts [] xs).run (pushVar arg (Γ := []) []) (finish ret) .outside (done (finish ret)) =
-      .ok ⟨[W],.keep .nil,[W],.keep .nil,p.body.mapSig Procedure.includeOp⟩ := by
+      .ok p.lifted := by
   change ((stmts [] xs).run (pushVar arg (Γ := []) []) (finish ret) .outside (done (finish ret))
     >>= Internal.procedure.ofTerm) = _ at h
-  cases a : (stmts [] xs).run (pushVar arg (Γ := []) []) (finish ret) .outside
-    (done (finish ret)) <;> rw [a] at h
+  cases hd : (stmts [] xs).run (pushVar arg (Γ := []) []) (finish ret) .outside
+      (done (finish ret)) <;> rw [hd] at h
   · cases h
-  case ok z =>
-    rcases z with ⟨_,j,_,i,d⟩
-    cases j with
-    | skip j => cases j; cases h
-    | keep j =>
-      cases j
-      cases i with
-      | skip i => cases i; cases h
-      | keep i =>
-        cases i
-        change Internal.procedure.ofTerm ⟨[W],.keep .nil,[W],.keep .nil,d⟩ = .ok p at h
-        rw [Internal.procedure.ofTerm] at h
-        cases e : Procedure.extract d <;> rw [e] at h <;> cases h
-        rename_i y
-        rw [y.property]
-
+  rename_i d
+  change Internal.procedure.ofTerm d = _ at h
+  rw [Internal.procedure.ofTerm] at h
+  cases e : Procedure.extract d <;> rw [e] at h <;> cases h
+  rename_i y
+  rw [y.property]
 
 /-- The caller and the callee have different scopes. The latter cannot
 capture storage, caller locals, or another function reference. -/
@@ -219,20 +208,19 @@ theorem ready (bodies : LocalBodies u) : Ready u := by
     rw [params]; rfl
   have loc : Aligned (localSite u) callee e t := (enter align).insert rep p.arg.name
   have sync : Sync (Γ := []) [] ⟨⟩ empty := by intro _ m; cases m
-  have names : Names (Γ := []) [] := by simp [Names]
   obtain ⟨k,run⟩ := outcome u.p t p.code x
   obtain ⟨r,ex,post⟩ := bodies q.body hx adm loc True.intro
-    (sync.pushVar p.arg rep pub) (names.pushVar p.arg)
-    (.word p.ret) (D := [W]) .here .outside (done (finish p.ret)) (elaborated ok)
+    (sync.pushVar p.arg rep pub)
+    (finish p.ret) .outside (done (finish p.ret)) (elaborated ok)
     (out := CallTable.exit (p.code.respond x (revert u.p) t)) (fuel := k) run
   unfold Procedure.respond at post
   cases result : p.code.result x with
   | inl z =>
     rw [result] at post
-    change Post (localSite u) callee (stmts [] xs).writes (.word p.ret) (D := [W]) .here (done (finish p.ret)) k .outside r (.inl (revert (localSite u).p)) at post
+    change Post (localSite u) callee (stmts [] xs).changes (finish p.ret) (done (finish p.ret)) k .outside r (.inl (revert (localSite u).p)) at post
     generalize eq : revert (localSite u).p = stopped at post
     cases post with
-    | normal _ _ _ _ tail => cases tail
+    | normal _ _ _ tail => cases tail
     | reverted => exact Stele.ExecFuncBody.execBlockRevert ex
     | forbidden hp =>
       have f : revert u.p ≠ violation u.p := by
@@ -244,7 +232,7 @@ theorem ready (bodies : LocalBodies u) : Ready u := by
     rcases z with ⟨y,⟨⟩⟩
     rw [result] at post
     cases post with
-    | normal _ _ _ _ tail => cases tail
+    | normal _ _ _ tail => cases tail
     | returned b delivered =>
       obtain ⟨z,rfl,rep'⟩ := delivered
       exact ⟨_,_,z,Stele.ExecFuncBody.execBlockRet ex,restore align b,rep'⟩
@@ -253,13 +241,13 @@ theorem invoke_ok {pre : Assume} {arg : Eval} {e : Stele.Expr}
     (lib : Ready u) (lookup : u.b.procedures.find? (·.name == name) = some f)
     (read : Reads u arg e pre) (dest : String) (pub : secret dest = false) :
     Correct u (invoke f arg dest) (S u (.internalCall name [e] dest)) pre := by
-  intro l world t align valid Γ D s ρ sync names ty i ctrl k d fuel out hc run
-  rcases word_ok read align valid sync (D := D) (fun j b a => do
+  intro l world t align valid Γ Δ s ρ sync exit ctrl k d fuel out hc run
+  rcases word_ok read align valid sync (Δ := Δ) (fun j b a => do
       Internal.check f.arg.ty b
       let body ← k (pushVar ⟨dest,f.ret⟩ (Internal.shift j s))
       return Sonatina.Frontend.call (.inr (.inr (.extra (.invoke f.code)))) a body)
     hc run with
-    ⟨eq,rfl⟩ | ⟨Δ,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩
+    ⟨eq,rfl⟩ | ⟨Γ₁,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩
   · refine ⟨_,.internalCallArgsRevert ?_,.reverted⟩
     simp only [Stele.evalExprs?,eq,Stele.EvalResult.bind,bind]
   cases ch : Internal.check f.arg.ty b <;> rw [ch] at ok
@@ -285,7 +273,7 @@ theorem invoke_ok {pre : Assume} {arg : Eval} {e : Stele.Expr}
     simp only [Fuel.request,req,Procedure.respond,result,Fuel.resume] at path
     exact ⟨_,.internalCallReturn (value := some [v]) args call params body,
       .normal (after.insert rep' dest) (local_frame l dest v)
-        ((sync.shift j sel).pushVar ⟨dest,f.ret⟩ rep' pub) ((names.shift j).pushVar _) tail path⟩
+        ((sync.shift j sel).pushVar ⟨dest,f.ret⟩ rep' pub) tail path⟩
 
 end Invoke
 end SteleBridge.Elab

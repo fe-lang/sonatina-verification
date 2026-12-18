@@ -17,9 +17,9 @@ def binarySource (o : BinaryOp) (x y : Stele.Expr) : Stele.Expr :=
   let e := Stele.Expr.binary (bin o) x y
   if arithmetic o then .inRange Arithmetic.uint256 e else e
 
-variable {Γ D Δ : Internal.Ctx} {w : Context} {ρ : Env V Γ}
-  {fuel : Nat} {d : C D Γ} {out : Relational.Out State (Stop w.p) (ExitVal V D)}
-  {k : Next Γ D} {a b : P Γ} {x y : Stele.Expr}
+variable {Γ Δ Γ₁ : Internal.Ctx} {w : Context} {ρ : Env V Γ}
+  {fuel : Nat} {d : C Γ Δ} {out : Relational.Out State (Stop w.p) (ExitVal V Δ)}
+  {k : Next Γ Δ} {a b : P Γ} {x y : Stele.Expr}
   {X Y : Stele.Value} {r : Stele.EvalResult Stele.Value}
   {t u : Frontend.Stele.Ty} {checked : Bool}
 
@@ -28,13 +28,13 @@ theorem Outcome.emit {v : Value Γ} (h : k (.id _) v = .ok d)
     (val : Rep v ρ X) : Outcome w k ρ (.ok X) fuel out :=
   .inr ⟨_,.id _,v,d,ρ,X,h,Thin.selectId _,rfl,val,run⟩
 
-theorem Outcome.weaken {ρ' : Env V Δ} {i : Thin Γ Δ} (hi : i.select ρ' = ρ)
+theorem Outcome.weaken {ρ' : Env V Γ₁} {i : Thin Γ Γ₁} (hi : i.select ρ' = ρ)
     (h : Outcome w (fun j => k (i.comp j)) ρ' r fuel out) : Outcome w k ρ r fuel out := by
   rcases h with err | ⟨_,j,v,t,σ,z,kj,sel,hx,hv,run⟩
   · exact .inl err
   · exact .inr ⟨_,i.comp j,v,t,σ,z,kj,by rw [Thin.selectComp,sel,hi],hx,hv,run⟩
 
-theorem Outcome.failed (run : cmd (machineFor w.p) (D := D) fail ρ w.st fuel = some out) :
+theorem Outcome.failed (run : cmd (machineFor w.p) (Δ := Δ) fail ρ w.st fuel = some out) :
     Outcome w k ρ .revert fuel out := by
   rw [fail_run] at run
   exact .inl ⟨rfl,(Option.some.inj run).symm⟩
@@ -52,7 +52,7 @@ theorem flag (P : Prop) [Decidable P] (inv : Bool) :
     if inv then !decide P else decide P := by
   cases inv <;> by_cases hp : P <;> simp [hp,asBool]
 
-theorem branch_iff {p : B Γ} {yes no : C D Γ} {P : Prop} [Decidable P]
+theorem branch_iff {p : B Γ} {yes no : C Γ Δ} {P : Prop} [Decidable P]
     (eq : prod p ρ = if P then .inr ⟨⟩ else .inl ⟨⟩) :
     cmd (machineFor w.p) (branch p yes no) ρ =
        if P then cmd (machineFor w.p) yes ρ else cmd (machineFor w.p) no ρ := by
@@ -126,13 +126,13 @@ private theorem compare_ok {o : BinaryOp} (op : Comparison o)
     rw [binary,ch] at h; exact h
   all_goals
     have ne : t ≠ .bool := by intro h'; subst t; cases h
-    obtain ⟨A,B,C,D⟩ := orderValue ha hb ne
+    obtain ⟨A,B,C,Δ⟩ := orderValue ha hb ne
     rw [binary,ch] at h
     simp only [Bind.bind,Except.bind,ne,↓reduceIte] at h
   case lt => rw [A]; apply Outcome.emit h run; rw [Rep,prod_lt,wrap256_of_lt ha.1,wrap256_of_lt hb.1,flag]; rfl
   case le => rw [B]; apply Outcome.emit h run; rw [Rep,prod_gt,wrap256_of_lt ha.1,wrap256_of_lt hb.1,flag]; rfl
   case gt => rw [C]; apply Outcome.emit h run; rw [Rep,prod_gt,wrap256_of_lt ha.1,wrap256_of_lt hb.1,flag]; rfl
-  case ge => rw [D]; apply Outcome.emit h run; rw [Rep,prod_lt,wrap256_of_lt ha.1,wrap256_of_lt hb.1,flag]; rfl
+  case ge => rw [Δ]; apply Outcome.emit h run; rw [Rep,prod_lt,wrap256_of_lt ha.1,wrap256_of_lt hb.1,flag]; rfl
 
 private theorem wrapped_lt (n : Nat) : wrap256 n < wordMod := Nat.mod_lt _ (by decide)
 
@@ -278,15 +278,15 @@ theorem strictSimWith {o : BinaryOp} {f g : Eval} {z : Stele.Expr}
       (∃ v, Stele.evalExpr? w.cfg w.fr w.evm x = .ok v) ∧
         Stele.evalExpr? w.cfg w.fr w.evm y = .revert →
       Stele.evalExpr? w.cfg w.fr w.evm z = .revert)
-    (ok : ∀ {Γ D : Internal.Ctx} {ρ : Env V Γ} {t u : Frontend.Stele.Ty}
-        {k : Next Γ D} {a b : P Γ} {X Y : Stele.Value} {d fuel out},
+    (ok : ∀ {Γ Δ : Internal.Ctx} {ρ : Env V Γ} {t u : Frontend.Stele.Ty}
+        {k : Next Γ Δ} {a b : P Γ} {X Y : Stele.Value} {d fuel out},
       Represents t (prod a ρ) X → Represents u (prod b ρ) Y →
       Stele.evalExpr? w.cfg w.fr w.evm x = .ok X → Stele.evalExpr? w.cfg w.fr w.evm y = .ok Y →
       binary o checked t u a b k = .ok d →
       cmd (machineFor w.p) d ρ w.st fuel = some out →
       Outcome w k ρ (Stele.evalExpr? w.cfg w.fr w.evm z) fuel out) :
     Sim w (strictOp o checked f g) z := by
-  intro Γ D s ρ sync k d fuel out h run
+  intro Γ Δ s ρ sync k d fuel out h run
   unfold strictOp at h
   rcases l s ρ sync _ d fuel out h run with ⟨err,stop⟩ | ⟨A,i,v,_,ρ₁,X,kx,sx,ex,hx,rx⟩
   · exact .inl ⟨error (.inl err),stop⟩
@@ -322,7 +322,7 @@ theorem guardedSub {f g : Eval} (l : Sim w f x) (r : Sim w g y)
     rcases err with e | ⟨⟨v,e⟩,f⟩
     · rw [e]; rfl
     · rw [e,f]; rfl
-  intro Γ D ρ t u k a b X Y d fuel out ha hb ex ey h run
+  intro Γ Δ ρ t u k a b X Y d fuel out ha hb ex ey h run
   obtain ⟨rfl,rfl⟩ : t = .uint256 ∧ u = .uint256 := by
     cases t <;> cases u <;> first | exact ⟨rfl,rfl⟩ | cases h
   rw [ha.nat] at ex

@@ -26,8 +26,8 @@ def permits (reads : Prop) (owned : Nat → Prop) : Access → Prop
   | .tload _ | .tstore _ | .selfbalance | .external _ | .query | .log => False
 
 variable {L : Sig.{u,p,e}} {E : Type err}
-    {m : Container.Machine (Eff L Lower.V) Mem E}
-    {r : Container.DepPoly.{_,_,w,z} ((Eff L Lower.V).runtime Mem E)}
+    {m : Container.Machine (Eff L.Base L.Eff Lower.V) Mem E}
+    {r : Container.DepPoly.{_,_,w,z} ((Eff L.Base L.Eff Lower.V).runtime Mem E)}
 
 def runtime (ev : Container.Evidence r m) (reads : Prop) (clean : E → Bytes → Prop) :
     Lower.Runtime L Mem E where

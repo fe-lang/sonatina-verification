@@ -38,24 +38,24 @@ def Bad : Stop → Type
 open Container
 
 /-- A missing cell faults. A clean rollback uses the other stop. -/
-def machine : Container.Machine (Eff L V) Mem Stop :=
+def machine : Container.Machine (Eff L.Base L.Eff V) Mem Stop :=
   Sig.sumMachine ((KVStorage.machine wrap256 wrap256).mapStop Sum.inl)
     (Abort.machine (.inr ()))
 
-def spec : DepPoly.{_,_,0,0} ((Eff L V).runtime Mem Stop) :=
+def spec : DepPoly.{_,_,0,0} ((Eff L.Base L.Eff V).runtime Mem Stop) :=
   Sig.sumSpec ((KVStorage.spec wrap256 wrap256).mapStop Sum.inl)
     (Abort.spec (.inr ()))
 
 def evidence : Evidence spec machine :=
   Sig.sumEvidence
-    ((KVStorage.evidence (P := WordArith ()) (V := V) (k := ()) (v := ())
+    ((KVStorage.evidence (V := V) (k := ()) (v := ())
       wrap256 wrap256).mapStop Sum.inl)
     (Abort.evidence (V := V) (R := Mem) (.inr () : Stop))
 
 def localMachine : machine.Local Bad :=
   Sig.sumLocal
     (Container.Machine.Local.mapStop (Bad' := Bad) Sum.inl (fun _ _ => ())
-      (KVStorage.localMachine (P := WordArith ()) (V := V) (k := ()) (v := ()) wrap256 wrap256))
+      (KVStorage.localMachine (V := V) (k := ()) (v := ()) wrap256 wrap256))
     (Abort.localMachine (V := V) (R := Mem) (.inr () : Stop) Bad)
 
 abbrev relation := ElgotModel.rel machine ops
@@ -68,37 +68,37 @@ def abort : Command L [] [] := .perform (.inr .revert) .unit .nil .absurd
 def writeAbort (k : WordArith () .one T) : Command L [] [] :=
   .perform (.inl .store) (.pair (.const (.inl k)) .nil (.const (.inl .one))) .nil (.drop abort)
 
-def advance : Consumer L T [State] [Bit] :=
+def advance : Consumer L T [Bit] [State] :=
   .muTilde
     (.perform (.inl .store) (.pair (.const (.inl .zero)) (.right .nil) .var)
       (.both (.right .nil)) (.drop
         (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) .covar)))
 
-def step : Command L [State] [T,Bit] :=
+def step : Command L [T,Bit] [State] :=
   .cut (.prim (.inl .pred) .var) (.left (.right .nil)) advance
 
-def test : Consumer L Bit [State,Bit] [T,Bit] :=
-  .caseSum (.drop step) (.left (.right .nil)) (.left (.both .nil))
+def test : Consumer L Bit [T,Bit] [State,Bit] :=
+  .caseSum (.drop step) (.left (.both .nil)) (.left (.right .nil))
     (.drop (.cut .var (.left .nil) .covar))
 
-def body : Consumer L State [State,Bit] [] :=
+def body : Consumer L State [] [State,Bit] :=
   .splitBoth (.cut (.prim (.inl .iszero) .var) (.both (.right .nil)) test)
 
 def initial : Producer L State [T,Bit] := .pair .var (.left (.right .nil)) .var
 
-def countdown : Command L [Bit] [T,Bit] := .loop initial (.left (.left .nil)) body
+def countdown : Command L [T,Bit] [Bit] := .cut initial (.left (.left .nil)) (.loop body)
 
-def finish : Consumer L Bit [T] [] :=
-  .caseSum (.drop (.cut (.const (.inl .zero)) .nil .covar)) (.left .nil) .nil (.drop abort)
+def finish : Consumer L Bit [] [T] :=
+  .caseSum (.drop (.cut (.const (.inl .zero)) .nil .covar)) .nil (.left .nil) (.drop abort)
 
 def finishCtx : Context L (.cmd [Bit]) [T,Bit] (.cmd [T]) [T,Bit] :=
-  .push .hole (.joinLeft (.right .nil) (.left (.left .nil)) finish)
+  .push .hole (.joinLeft (.left (.left .nil)) (.right .nil) finish)
 
-def count : Command L [T] [T,Bit] := finishCtx.plug countdown
+def count : Command L [T,Bit] [T] := finishCtx.plug countdown
 
 theorem storeStep {s : Mem} (k v : Nat) (own : s (wrap256 k) ≠ none) :
     machine (⟨.inl .store,(k,v)⟩,s) = .inr ((),s.set (wrap256 k) (wrap256 v)) := by
-  have step := KVStorage.storeStep (P := WordArith ()) (V := V) (k := ()) (v := ())
+  have step := KVStorage.storeStep (V := V) (k := ()) (v := ())
     wrap256 wrap256 k v s
   refine (congrArg (Sum.map (Sum.inl : Unit → Stop) id) step).trans ?_
   cases h : s (wrap256 k) with
@@ -159,12 +159,12 @@ def verify {s : Mem} {old : Nat} (own : Heap.PointsTo 0 old s)
   let mid := fun (flag : Flag) t => Progress old n 0 t × PLift (flag = b)
   let inv := fun (m : Nat) (a : Val V State) t =>
     PLift (a.1 = m) × Progress old n m t × PLift (a.2 = b)
-  refine .join mid (.loopCount inv n
-    ⟨⟨rfl⟩,⟨bound,0,rfl,old,own,fun e => congrArg (finalWord old) e.symm⟩,⟨rfl⟩⟩ ?_) ?_
+  refine .join mid (.cut (.loopCount inv n
+    ⟨⟨rfl⟩,⟨bound,0,rfl,old,own,fun e => congrArg (finalWord old) e.symm⟩,⟨rfl⟩⟩ ?_)) ?_
   · rintro m ⟨left,flag⟩ t ⟨⟨eq⟩,h,e⟩
     change left = m at eq
     subst m
-    refine .split (.cut ?_)
+    refine .splitBoth (.cut ?_)
     cases left with
     | zero => exact .inr (.drop (.cut (.covar ⟨h,e⟩)))
     | succ x =>
@@ -232,7 +232,7 @@ private def lastWrite : Consumer L Bit [Bit] [Bit] :=
 
 /-- Only a nonempty countdown writes slot zero. The final guard still
 executes after the store, so either branch can roll back. -/
-def collapsed : Command L [T] [T,Bit] :=
+def collapsed : Command L [T,Bit] [T] :=
   finishCtx.plug
     (.cut (.prim (.inl .iszero) .var) (.left (.right .nil)) lastWrite)
 
@@ -259,8 +259,8 @@ def verifyCollapsed {s : Mem} {old : Nat} (own : Heap.PointsTo 0 old s)
       cases Sum.inl.inj post.down.down
       exact ⟨fun _ => rfl⟩
 
-def unrolled : Command L [T] [T,Bit] :=
-  finishCtx.plug (.loop initial (.left (.left .nil)) body.twice)
+def unrolled : Command L [T,Bit] [T] :=
+  finishCtx.plug (.cut initial (.left (.left .nil)) (.loop body.twice))
 
 /-- The same stored words and rollback decision survive grouping the
 iterations in pairs. Only the number of executed back-edges changes. -/
@@ -272,8 +272,8 @@ theorem unroll (ρ : Env V [T,Bit]) :
 /-- The loop body carries the same heap invariant across either half of a pair. -/
 def verifyUnrolled {ρ : Env V [T,Bit]} {s : Mem} {Q : Result → Type} :
     Command.Verify ops spec true Q count ρ s → Command.Verify ops spec true Q unrolled ρ s
-  | .join mid (.loopCount inv n entry step) post =>
-    .join mid (.loopCount inv n entry (Consumer.VerifyIn.twiceCount (body := body) step)) post
+  | .join mid (.cut (.loopCount inv n entry step)) post =>
+    .join mid (.cut (.loopCount inv n entry (Consumer.VerifyIn.twiceCount (body := body) step))) post
 
 def Rolled : Result → Type
   | .inl (.inr ()) => Unit

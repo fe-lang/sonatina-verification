@@ -127,11 +127,10 @@ private def finish (src : ExtendedDecl) (ps : List Param) (body : List Stmt) (co
   match elaborate (decl src ps body) (info.patches.map (resultParam src.immutables)) with
   | .error _ => .error "constructor scope or type error"
   | .ok d =>
-    if Grants.safe true true d.term then
-      match assembleImage d info.size (info.patches.map Prod.fst) with
-      | .error _ => .error "constructor layout, assembly or size limit"
-      | .ok img => .ok ⟨img.ops,code,img.object.link.maxStack⟩
-    else .error "unsupported constructor access"
+    match assembleImage d info.size (info.patches.map Prod.fst) with
+    | .error _ => .error "constructor layout, assembly or size limit"
+    | .ok img => .ok ⟨img.ops,code,img.object.link.maxStack⟩
+
 
 def declared (c : Stele.ContractDecl) (info : Template.Summary) : Bool :=
   info.patches.all fun p => c.immutables.any fun d => d.name == p.2.2
@@ -184,7 +183,6 @@ structure PreparedCtor.Valid (p : PreparedCtor) (layout : Layout) (c : Stele.Con
   parsed : Ingest.blockIn (context p.src) c.ctor.body = .ok p.body
   safe : Admission.statementsIn (context p.src) p.body = .ok ()
   el : elaborate (decl p.src p.params p.body) (outputs p.src.immutables p.code) = .ok p.program
-  grants : Grants.safe true true p.program.term
 
 theorem build_ok (ok : build layout c = .ok o) :
     ∃ p : PreparedCtor, p.Valid layout c ∧ compile layout c = .ok p.code ∧
@@ -213,16 +211,13 @@ theorem build_ok (ok : build layout c = .ok o) :
     · contradiction
     rename_i d el
     split at ok
-    · rename_i safe
-      split at ok
-      · contradiction
-      next img _ =>
-        cases ok
-        obtain ⟨publicNames,sites⟩ := (Bool.and_eq_true _ _ |>.mp pub)
-        exact ⟨⟨src,ps,body,a.code,d,img⟩,
-          ⟨ing,good,parsed,publicNames,parsedBody,adm,el,safe⟩,
-          rc,sites,rfl⟩
     · contradiction
+    next img _ =>
+      cases ok
+      obtain ⟨publicNames,sites⟩ := (Bool.and_eq_true _ _ |>.mp pub)
+      exact ⟨⟨src,ps,body,a.code,d,img⟩,
+        ⟨ing,good,parsed,publicNames,parsedBody,adm,el⟩,
+        rc,sites,rfl⟩
   · contradiction
 
 end Creation

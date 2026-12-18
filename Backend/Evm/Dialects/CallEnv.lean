@@ -21,7 +21,7 @@ variable {Base : Type u} {w : Base} {R : Type r} {E : Type e}
 /-- Each read leaves the source state and target world unchanged.
 The absence of clean stops is required even for a provider with faults. -/
 def compileCallEnv (rt : Runtime (CallEnv.sig w) R E)
-    (reads : ∀ (req : Request (CallEnv.sig w) V) {s cd world}, rt.Refines s cd world →
+    (reads : ∀ (req : Request (CallEnv.sig w).Base (CallEnv.sig w).Eff V) {s cd world}, rt.Refines s cd world →
       rt.machine (req,s) = .inr (CallEnv.read (V := V) (callFields cd) req.op req.arg,s))
     (never : ∀ req s e data, rt.machine (req,s) = .inl e → rt.Reverts e data → False) :
     EffectCompiler rt :=

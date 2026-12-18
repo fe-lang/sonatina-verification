@@ -48,7 +48,7 @@ universe u
 set_option backward.match.sparseCases false in
 /-- Accumulate publications in reverse, without issuing heap operations. -/
 def lowerRequests {X : Type u} :
-    Free (Eff HeapSig HeapVal) X → List Cell → Free (Heap.container Nat Cell) (X × List Cell)
+    Free (Eff HeapSig.Base HeapSig.Eff HeapVal) X → List Cell → Free (Heap.container Nat Cell) (X × List Cell)
   | .pure x, log => .pure (x, log.reverse)
   | .request ⟨HeapEff.load A, i⟩ k, log =>
     .request (.load i) fun c => lowerRequests (k (Cell.read A c)) log
@@ -57,11 +57,11 @@ def lowerRequests {X : Type u} :
   | .request ⟨HeapEff.publish (A := A), v⟩ k, log =>
     lowerRequests (k ()) (⟨A, v⟩ :: log)
 
-def Command.lower {D Γ : Ctx Unit} (d : Command HeapSig D Γ) (ha : d.isAcyclic) (ρ : Env HeapVal Γ) :
-    Free (Heap.container Nat Cell) (ExitVal HeapVal D × List Cell) :=
+def Command.lower {Γ Δ : Ctx Unit} (d : Command HeapSig Γ Δ) (ha : d.isAcyclic) (ρ : Env HeapVal Γ) :
+    Free (Heap.container Nat Cell) (ExitVal HeapVal Δ × List Cell) :=
   lowerRequests (d.evalFree HeapVal HeapPure.eval ha ρ) []
 
-private theorem lowerCongr {X : Type u} {x y : Free (Eff HeapSig HeapVal) X}
+private theorem lowerCongr {X : Type u} {x y : Free (Eff HeapSig.Base HeapSig.Eff HeapVal) X}
     (h : Free.Agreement x y) (log : List Cell) :
     Free.Agreement (lowerRequests x log) (lowerRequests y log) := by
   induction h generalizing log with
@@ -78,7 +78,7 @@ private theorem lowerCongr {X : Type u} {x y : Free (Eff HeapSig HeapVal) X}
 
 /-- Agreement in the free model survives lowering, including the order
 of publications on each successful exit. -/
-theorem Command.lowerAgreement {D Γ : Ctx Unit} {d e : Command HeapSig D Γ} {ρ : Env HeapVal Γ}
+theorem Command.lowerAgreement {Γ Δ : Ctx Unit} {d e : Command HeapSig Γ Δ} {ρ : Env HeapVal Γ}
     {ha : d.isAcyclic} {hb : e.isAcyclic}
     (h : HeapModel.Rel (d.evalFree HeapVal HeapPure.eval ha ρ) (e.evalFree HeapVal HeapPure.eval hb ρ)) :
     Free.Agreement (d.lower ha ρ) (e.lower hb ρ) :=
@@ -90,7 +90,7 @@ namespace Sonatina.Binding.Thinned
 open Sonatina.Sequent
 
 /-- A pass may shrink the input support while preserving the caller's interface. -/
-def lower {D Γ : Ctx Unit} (d : Thinned (Acyclic HeapSig D) Γ) (ρ : Env HeapVal Γ) :=
+def lower {Γ Δ : Ctx Unit} (d : Thinned (Acyclic.onInputs HeapSig Δ) Γ) (ρ : Env HeapVal Γ) :=
   d.term.val.lower d.term.property (d.thin.select ρ)
 
 end Sonatina.Binding.Thinned

@@ -98,7 +98,7 @@ def shared : Library
   | _ + 1 => none
 
 private def calls : EffectCompiler tags service shared :=
-  compileCalls (rt := rt) (T := table) (enc := tags) (lib := shared) L.Pure (fun _ => entry shared) (fun _ => 0) (fun _ => rfl)
+  compileCalls (rt := rt) (T := table) (enc := tags) (lib := shared) Writer.provider L.Pure (fun _ => entry shared) (fun _ => 0) (fun _ => rfl)
 
 def program : Compiled :=
   (compile (rt := service) (ops := Writer.ops)

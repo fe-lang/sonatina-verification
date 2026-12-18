@@ -14,7 +14,7 @@ abbrev Names {S : Type s} (Γ : Ctx S) := All (fun _ => Reg) Γ
 
 section
 variable {S : Type s} {V : S → Type v} {enc : Encoding V} {A B : Ty S}
-  {Γ Δ Θ : Ctx S} {n : Nat} {r : Regs}
+  {Γ Γ₁ Θ : Ctx S} {n : Nat} {r : Regs}
 
 def Live (enc : Encoding V) (n : Nat) (r : Regs) :
     {Γ : Ctx S} → Names Γ → Env V Γ → Prop
@@ -36,7 +36,7 @@ theorem Live.inc (h : Live enc n r ns ρ) : Live enc (n+1) r ns ρ := by
   | nil => trivial
   | cons _ _ ih => exact ⟨Nat.lt_succ_of_lt h.1,h.2.1,ih h.2.2⟩
 
-theorem Live.divide {ov : Bool} {ns : Names Θ} {ρ : Env V Θ} (h : Live enc n r ns ρ) (c : Sep ov Γ Δ Θ) :
+theorem Live.divide {ov : Bool} {ns : Names Θ} {ρ : Env V Θ} (h : Live enc n r ns ρ) (c : Sep ov Γ Γ₁ Θ) :
     Live enc n r (c.split ns).1 (c.split ρ).1 ∧ Live enc n r (c.split ns).2 (c.split ρ).2 := by
   induction c with
   | nil => exact ⟨trivial,trivial⟩
@@ -44,20 +44,20 @@ theorem Live.divide {ov : Bool} {ns : Names Θ} {ρ : Env V Θ} (h : Live enc n 
   | right _ ih => exact ⟨(ih h.2.2).1,⟨h.1,h.2.1,(ih h.2.2).2⟩⟩
   | both _ ih => exact ⟨⟨h.1,h.2.1,(ih h.2.2).1⟩,⟨h.1,h.2.1,(ih h.2.2).2⟩⟩
 
-theorem Live.thin (h : Live enc n r ns ρ) (t : Thin Δ Γ) :
+theorem Live.thin (h : Live enc n r ns ρ) (t : Thin Γ₁ Γ) :
     Live enc n r (t.select ns) (t.select ρ) := by
   induction t with
   | nil => trivial
   | keep _ ih => exact ⟨h.1,h.2.1,ih h.2.2⟩
   | skip _ ih => exact ih h.2.2
 
-theorem Live.append {js : Names Δ} {δ : Env V Δ} (h : Live enc n r ns ρ) (k : Live enc n r js δ) :
+theorem Live.append {js : Names Γ₁} {δ : Env V Γ₁} (h : Live enc n r ns ρ) (k : Live enc n r js δ) :
     Live enc n r (All.append ns js) (All.append ρ δ) := by
   induction Γ with
   | nil => exact k
   | cons _ _ ih => exact ⟨h.1,h.2.1,ih h.2.2⟩
 
-theorem Live.unpack (h : Live enc n r ns ρ) (mask : Thin Δ [A,B]) (x : Val V A) (y : Val V B) :
+theorem Live.unpack (h : Live enc n r ns ρ) (mask : Thin Γ₁ [A,B]) (x : Val V A) (y : Val V B) :
     Live enc (n+2) (setReg (setReg r n (enc.val A x)) (n+1) (enc.val B y))
       (All.append (mask.select (n,n+1,⟨⟩)) ns) (All.append (mask.select (x,y,⟨⟩)) ρ) := by
   have first : Live enc (n+1) (setReg r n (enc.val A x)) (Γ := [A]) (n,⟨⟩) (x,⟨⟩) :=

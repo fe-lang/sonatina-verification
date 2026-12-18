@@ -19,14 +19,17 @@ private abbrev ops : PureOp L V := WordArith.nat (w := ()) (V := V) rfl
 
 def inc (x : Nat) := wrap256 (1 + x)
 
-private def table : CallTable.{0,0,0,0,0,0,0,0,0,0} (L := K) sig ops (silent K).spec where
-  body _ := .cut (.prim .add (.pair (.prim .one .unit) (.right .nil) .var))
+private def table : CallTable.{0,0,0,0,0,0,0,0,0,0,0} (L := K) sig ops (silent K).spec where
+  body _ := .full <| .cut (.prim .add (.pair (.prim .one .unit) (.right .nil) .var))
     (.left .nil) .covar
-  post _ x s out := PLift (out = .inr (inc x,s))
-  verify _ _ _ := .cut (.covar ⟨rfl⟩)
+  pre _ _ _ := PUnit
+  post _ x s _ out := PLift (out = .inr (inc x,s))
+  verify _ _ _ _ := .cut (.covar ⟨rfl⟩)
+
+private def run := table.acyclic (silent K).machine (fun _ => trivial)
 
 private def rt : Runtime L Unit Unit :=
-  runtimeWith (L := K) L.Pure (silent K) table
+  runtimeWith (L := K) L.Pure (silent K) table run
 
 private def compiler : PureCompiler (L := L) ops :=
   fun op h => (compileWord () op h).map fun p => ⟨p.code,p.gas,p.sound⟩
@@ -34,8 +37,8 @@ private def compiler : PureCompiler (L := L) ops :=
 private def byte : Fin 32 := ⟨0,by decide⟩
 
 private def lower (n : Nat) : Option (Routine rt (.call ()) n) :=
-  (Calls.compile (silent K) table (compileWord ()) (fun _ _ => none) byte () n).toOption.map
-    (retag (L := K) (P := L.Pure) (rt := silent K) (T := table) (f := ()) (n := n))
+  (Calls.compile (silent K) table run (compileWord ()) (fun _ _ => none) byte () n).toOption.map
+    (retag (L := K) (P := L.Pure) (rt := silent K) (T := table) (run := run) (f := ()) (n := n))
 
 private def shared := (lower 0).get (by decide +kernel)
 private def deeper := (lower 1).get (by decide +kernel)
@@ -46,7 +49,7 @@ private theorem compatible : Fits shared deeper :=
 private def sum : Producer L W [W,W] :=
   .prim .add (.pair .var (.left (.right .nil)) .var)
 
-def caller : Command L [W] [W,W] :=
+def caller : Command L [W,W] [W] :=
   .perform (.call ()) .var (.left (.right .nil)) (.muTilde
     (.perform (.call ()) sum (.left (.left .nil)) .covar))
 
@@ -72,7 +75,7 @@ def answer (cd : CallData) :=
   inc (wrap256 (inc (wrap256 (cd.word 0)) + wrap256 (cd.word 32)))
 
 private def verify (cd : CallData) :
-    Command.Verify ops rt.spec true (D := [W])
+    Command.Verify ops rt.spec true (Δ := [W])
       (fun out => PLift (out = .inr (.inl (answer cd),())))
       caller ((Input.words () 2).read cd) () := by
   refine .perform ⟨⟩ ?_ ?_

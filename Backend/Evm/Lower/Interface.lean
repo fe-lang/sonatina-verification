@@ -24,7 +24,7 @@ abbrev evmMachine : Backend.TargetMachine where
     (Access.NoExternal P → ∀ k, ¬ P (.sstore k) → w'.storage k = w.storage k) ∧ (¬ P .log → w'.logs = w.logs)
   endsIn_frame run := run.frame
 
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Γ₁ Θ Δ : Ctx L.Base}
 
 abbrev Runtime (L : Sig) (R : Type r) (E : Type err) :=
   Backend.Runtime evmMachine L V R E

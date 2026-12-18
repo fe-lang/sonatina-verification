@@ -105,7 +105,7 @@ theorem emitFacts {name args} {b : Block} :
   exact valid
 
 theorem retainFacts {b : Block} {x : Stele.Stmt} :
-    NextFacts u b x (Holds u fs) (Holds u (retain b.writes fs)) :=
+    NextFacts u b x (Holds u fs) (Holds u (retain b.changes fs)) :=
   fun left h _ right same => retain_ok left h right same
 
 theorem clearFacts {b : Block} {x : Stele.Stmt} :

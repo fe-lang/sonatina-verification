@@ -20,7 +20,7 @@ theorem emit_ok {args : List Stele.Expr} {ys : List Expr} (name : String)
     Correct u (emitBlock u.slots ys) (S u (.emit name args)) pre := by
   induction es with
   | nil =>
-    intro l e t align _ Γ D s ρ sync names ty i ctrl k d fuel out hc run
+    intro l e t align _ Γ Δ s ρ sync exit ctrl k d fuel out hc run
     change emitArgs u.slots [] s k = .ok d at hc
     rw [emitArgs] at hc
     cases tail : k s <;> rw [tail] at hc <;> cases hc
@@ -34,20 +34,20 @@ theorem emit_ok {args : List Stele.Expr} {ys : List Expr} (name : String)
       rw [stop]
       exact ⟨_,.emitStatic (vals := []) (by rw [Stele.evalExprs?]; rfl) perm.symm,.forbidden mode⟩
     · refine ⟨_,.emit (vals := []) perm.symm (by rw [Stele.evalExprs?]; rfl),
-        .normal align (fun _ _ => rfl) sync names tail ?_⟩
+        .normal align (fun _ _ => rfl) sync tail ?_⟩
       revert out
       rw [mode]
       intro _ h; exact h
   | cons read _ ih =>
-    intro l e t align valid Γ D s ρ sync names ty i ctrl k d fuel out hc run
+    intro l e t align valid Γ Δ s ρ sync exit ctrl k d fuel out hc run
     change emitArgs u.slots (_ :: _) s k = .ok d at hc
     rw [emitArgs] at hc
     rcases read align valid s ρ sync _ _ _ _ hc run with
-      ⟨rev,rfl⟩ | ⟨Δ,j,_,_,ρ',X,ht,sel,eq,_,path⟩
+      ⟨rev,rfl⟩ | ⟨Γ₁,j,_,_,ρ',X,ht,sel,eq,_,path⟩
     · change Stele.evalExpr? u.cfg (u.fr l) e _ = .revert at rev
       exact ⟨_,.emitArgsRevert (by rw [Stele.evalExprs?,rev]; rfl),.reverted⟩
     change Stele.evalExpr? u.cfg (u.fr l) e _ = .ok X at eq
-    obtain ⟨r,ex,post⟩ := ih align valid (sync.shift j sel) (names.shift j) ty i ctrl k ht path
+    obtain ⟨r,ex,post⟩ := ih align valid (sync.shift j sel) exit ctrl k ht path
     cases ex with
     | emit perm ok =>
       rename_i vals
@@ -66,14 +66,14 @@ theorem map_ok {xs : List Stele.StorageRefStep} {ys : Keys} (name : String)
     (checked : Admission.checkedKeysIn u.b ys = true) :
     Correct u (setMap u.slots name ys f) (S u (.assign .storage ⟨name,xs⟩ v)) pre := by
   rw [shapeKeys keys]
-  intro l e t align valid Γ D s ρ sync names ty i ctrl k d fuel out hc run
-  rcases word_ok read align valid sync (D := D) (fun j b a => do
+  intro l e t align valid Γ Δ s ρ sync exit ctrl k d fuel out hc run
+  rcases word_ok read align valid sync (Δ := Δ) (fun j b a => do
     let entry ← mappingSlot u.slots name
     Internal.check entry.ty b
     resolve u.slots ys entry.keys (Internal.shift j s) (lit entry.slot) fun m p => do
       return putSlot (.inr (.inl .load)) (.inr (.inl .store)) entry.range
         p (Sonatina.Frontend.rename m a) (← k (Internal.shift (j.comp m) s))) hc run with
-    ⟨eq,rfl⟩ | ⟨Δ,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩
+    ⟨eq,rfl⟩ | ⟨Γ₁,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩
   · exact ⟨_,.assignExprRevert eq,.reverted⟩
   cases sl : mappingSlot u.slots name <;> rw [sl] at ok
   · cases ok
@@ -107,7 +107,7 @@ theorem map_ok {xs : List Stele.StorageRefStep} {ys : Keys} (name : String)
     rw [stop]
     exact ⟨_,.assignStatic eq asgn perm.symm,.forbidden mode⟩
   · refine ⟨_,.assign (.inr perm.symm) eq asgn,.normal alg (fun _ _ => rfl)
-      (sync.shift (j.comp m) sel') (names.shift (j.comp m)) tail ?_⟩
+      (sync.shift (j.comp m) sel') tail ?_⟩
     revert out
     rw [mode]
     intro _ h; exact h
@@ -152,13 +152,13 @@ theorem temp_ok {xs : List Stele.StorageRefStep} {ys : Keys}
     (checked : Admission.checkedKeysIn u.b ys = true) :
     Correct u (setTransient u.slots entry ys f) (S u (.assign .transient ⟨entry.name,xs⟩ v)) pre := by
   rw [shapeKeys keys]
-  intro l e t align valid Γ D s ρ sync names ty i ctrl k d fuel out hc run
-  rcases word_ok read align valid sync (D := D) (fun j b a => do
+  intro l e t align valid Γ Δ s ρ sync exit ctrl k d fuel out hc run
+  rcases word_ok read align valid sync (Δ := Δ) (fun j b a => do
     Internal.check entry.ty b
     resolve u.slots ys entry.keys (Internal.shift j s) (lit entry.slot) fun m p => do
       return putSlot (.inr (.inr (.extra .tload))) (.inr (.inr (.extra .tstore))) entry.range
         p (Sonatina.Frontend.rename m a) (← k (Internal.shift (j.comp m) s))) hc run with
-    ⟨eq,rfl⟩ | ⟨Δ,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩
+    ⟨eq,rfl⟩ | ⟨Γ₁,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩
   · exact ⟨_,.assignExprRevert eq,.reverted⟩
   dsimp only [Except.bind,bind] at ok
   cases ch : Internal.check entry.ty b <;> rw [ch] at ok
@@ -191,7 +191,7 @@ theorem temp_ok {xs : List Stele.StorageRefStep} {ys : Keys}
     rw [stop]
     exact ⟨_,.assignTransientStatic eq asgn perm.symm,.forbidden mode⟩
   · refine ⟨_,.assign (.inr perm.symm) eq asgn,.normal alg (fun _ _ => rfl)
-      (sync.shift (j.comp m) sel') (names.shift (j.comp m)) tail ?_⟩
+      (sync.shift (j.comp m) sel') tail ?_⟩
     revert out
     rw [mode]
     intro _ h; exact h

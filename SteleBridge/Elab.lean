@@ -15,7 +15,7 @@ def Stop : Bool → Type
   | true => Unit
   | false => Bool
 
-def machineFor : (p : Bool) → Container.Machine (Eff L V) State (Stop p)
+def machineFor : (p : Bool) → Container.Machine (Eff L.Base L.Eff V) State (Stop p)
   | true => machine
   | false => Static.machine
 
@@ -32,7 +32,7 @@ def Represents (t : Frontend.Stele.Ty) (n : Nat) (x : Stele.Value) : Prop :=
 
 def asBool (inv : Bool) (x : Val V Bit) := Sum.elim (fun _ => inv) (fun _ => !inv) x
 
-variable {Γ Δ : Internal.Ctx}
+variable {Γ Γ₁ : Internal.Ctx}
 
 def Rep (v : Value Γ) (ρ : Env V Γ) (x : Stele.Value) : Prop :=
   match v with
@@ -159,18 +159,13 @@ theorem Context.scalarRead (w : Context) {name v} (atSlot : slot w.slots name = 
     (by rw [Stele.evalStorageRefSteps]; rfl)
   simpa only [List.foldl_nil, Ethereum.UInt256.toNat_ofNat_of_lt small] using h
 
-def Names (s : Locals Γ) : Prop := (s.map (fun b => b.1.name)).Nodup
-
 variable {s : Locals Γ} {ρ : Env V Γ} {l : Data}
-
-/-- The source frame and the compiled locals agree, with unique live names. -/
-def FrameSync (s : Locals Γ) (ρ : Env V Γ) (l : Data) : Prop := Sync s ρ l ∧ Names s
 
 def Rest (writes : List String) (l l' : Data) := ∀ n, n ∉ writes → l'.get? n = l.get? n
 
 theorem Sync.empty : Sync ([] : Locals Γ) ρ l := by simp [Sync]
 
-theorem Sync.shift (h : Sync s ρ l) (i : Thin Γ Δ) {ρ' : Env V Δ}
+theorem Sync.shift (h : Sync s ρ l) (i : Thin Γ Γ₁) {ρ' : Env V Γ₁}
     (sel : i.select ρ' = ρ) : Sync (Internal.shift i s) ρ' l := by
   rintro a ha
   obtain ⟨⟨p,j⟩,hmem,rfl⟩ := List.mem_map.mp ha
@@ -205,15 +200,5 @@ theorem Sync.pushVar (h : Sync s ρ l) (v : Param) {n x} (rep : Represents v.ty 
     change Represents p.ty (All.lookup ((Thin.id Γ).select ρ) j) y
     rw [Thin.selectId]
     exact hv
-
-theorem Names.shift (h : Names s) (i : Thin Γ Δ) : Names (Internal.shift i s) := by
-  simpa [Names,Internal.shift,List.map_map, Function.comp_def] using h
-
-theorem Names.pushVar (h : Names s) (v : Param) : Names (Internal.pushVar v s) := by
-  apply List.nodup_cons.mpr
-  constructor
-  · simp [Internal.shift, List.map_map]
-  · apply Names.shift
-    exact List.Nodup.sublist (List.Sublist.map _ List.filter_sublist) h
 
 end SteleBridge.Elab

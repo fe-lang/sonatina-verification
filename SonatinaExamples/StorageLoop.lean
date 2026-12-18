@@ -47,12 +47,12 @@ theorem Input.permits (x : Input) (write : x.grants (.sstore 0)) (a : Access) (h
 
 abbrev entry (st : Nat → Nat) : Machine := ⟨0, [], World.entry st⟩
 
-abbrev Term (Γ : Ctx Unit) := ScopedCmd L [T] Γ
+abbrev Term (Γ : Ctx Unit) := ScopedCmd L Γ [T]
 
 variable {Γ : Ctx Unit}
 
-private abbrev live (d : Command L [T] Γ) : Term Γ := .full d
-abbrev stopped (d : Command L [] Γ) : Term Γ := ⟨[],abortIn,d⟩
+private abbrev live (d : Command L Γ [T]) : Term Γ := .full d
+abbrev stopped (d : Command L Γ []) : Term Γ := ⟨[],abortIn,d⟩
 
 private abbrev Verified (tot : Bool) (Q : Result → Type) (d : Term Γ) :=
   Command.VerifyIn ops spec tot d.thin Q d.term
@@ -64,7 +64,7 @@ def target (input : Lower.Input Γ) : Typed.Driver.Target (Term Γ) (Option Nat)
   gas p := p.gas
 
 abbrev Artifact (input : Lower.Input Γ) := Typed.Driver.Artifact (target input)
-abbrev prepare (d : Command L [T] [T,Bit]) := (target Lower.wordFlag).prepare (live d)
+abbrev prepare (d : Command L [T,Bit] [T]) := (target Lower.wordFlag).prepare (live d)
 
 /-- A stop carries no heap. A normal exit exposes only the requested cell,
 including whether it was present in the local footprint. -/

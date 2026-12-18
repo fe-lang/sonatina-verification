@@ -239,7 +239,7 @@ private theorem matched {imms} {u : Site} {fr : Stele.Frame} {e : EVM.State} {s 
 
 private theorem done_eq {Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ}
     {p k d ty} {σ : State} {out : Result p}
-    (el : done (.envelope ty .here) s = .ok (d : C [Pair] Γ))
+    (el : done (.envelope ty .here) s = .ok (d : C Γ [Pair]))
     (run : cmd (machineFor p) d ρ σ k = some out) :
     ty = none ∧ out = .inr (.inl ((0 : Nat),(0 : Nat)),σ) := by
   cases ty with
@@ -254,15 +254,15 @@ private theorem finish {u : Site} {t : Stele.TransitionDecl} {locals writes ty k
     (call : Invoke u.x u.cfg u.c imms locals t)
     (types : Ingest.resultType Ingest.abi t.returnType = .ok ty)
     (exec : Seq u t.body (u.fr ⟨locals,imms⟩) u.x.state r)
-    (post : Post (D := [Pair]) u ⟨locals,imms⟩ writes (.abi ty) .here
+    (post : Post (Δ := [Pair]) u ⟨locals,imms⟩ writes (.envelope ty .here)
       (done (.envelope ty .here)) k .outside r out) :
     Match u.x u.cfg u.c imms u.p out := by
   cases post with
-  | normal align _ _ _ el run =>
+  | normal align _ _ el run =>
     obtain ⟨rfl,rfl⟩ := done_eq el run
     exact matched (call (.execBlockOK exec)) ⟨align.store,fallthroughABI types⟩
   | returned align rep =>
-    unfold Delivered at rep
+    change Return ty _ _ at rep
     cases rep with
     | void => exact matched (call (.execBlockRet exec)) ⟨align.store,emptyABI types⟩
     | scalar v => exact matched (call (.execBlockRet exec)) ⟨align.store,returnedABI types v⟩
@@ -282,12 +282,12 @@ theorem applyBody (agree : layout.Agrees cfg c) (ing : Ingest.extended layout c 
       Correct u (Internal.stmts u.slots ft.body) (Seq u t.body)) :
     BodySound cfg c src.toContractDecl t ft imms := by
   intro x p args mode call Γ s ρ decoded d el k out run
-  obtain ⟨⟨sync,names⟩,clean⟩ := decoded
+  obtain ⟨sync,clean⟩ := decoded
   let u := site agree ing adm x p mode false
   have env : Aligned u ⟨args,imms⟩ x.state (initial x imms) :=
     ⟨clean,rfl,rfl,rfl,by unfold Site.memory; rw [show (initial x imms).aux.token = encodeToken x.σ from rfl, decode_encodeToken]; exact inputs_entry x imms,fun _ => fit,
       immutableReads (b := u.b) fit u.declaration,⟨rfl,rfl,by rw [show (initial x imms).aux.token = encodeToken x.σ from rfl, decode_encodeToken]; rfl⟩⟩
-  obtain ⟨r,exec,post⟩ := correct u rfl env True.intro sync names (.abi ft.returnType) .here .outside
+  obtain ⟨r,exec,post⟩ := correct u rfl env True.intro sync (.envelope ft.returnType .here) .outside
     (done (.envelope ft.returnType .here)) el run
   exact finish (u := u) call (Ingest.transition_ok i).2.2.2.1 exec post
 

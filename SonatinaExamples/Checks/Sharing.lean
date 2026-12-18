@@ -69,7 +69,7 @@ theorem sizeStackChoice :
 def wrongArm : Term :=
   let p : Sequent.Producer L T [T] := .prim .f (.prim .g (.prim .h .var))
   let arm : Sequent.Consumer L .one [T] [T] := .drop (.cut p (.left .nil) .covar)
-  ⟨.cut .var (.right (.left .nil)) (.caseSum arm (.both .nil) (.diag _) arm), trivial, trivial⟩
+  ⟨.cut .var (.right (.left .nil)) (.caseSum arm (.diag _) (.both .nil) arm), trivial, trivial⟩
 
 /-- The bad term passes the independent stack and address checks. -/
 theorem wrongArmAssembles : (emit wrongArm).isOk = true := by decide +kernel
@@ -88,7 +88,7 @@ theorem wrongArmUnselectable (cost : Artifact → Nat) : (select cost).winner.te
 
 /-- The head exit is skipped by both arms, so building the join is the identity. -/
 def unusedJoin : Term :=
-  let d : Frontend.TCmd L [T,T] [T,Flag] := ⟨_, .skip (.keep .nil), _, .id _, unshared.val⟩
+  let d : Frontend.TCmd L [T,Flag] [T,T] := ⟨_, .id _, _, .skip (.keep .nil), unshared.val⟩
   ⟨(Frontend.join d (Frontend.covar .here)).term,unshared.property⟩
 
 def unused : Candidate tests unshared := ⟨unusedJoin, fun _ => rfl⟩

@@ -23,7 +23,7 @@ def ops : PureOp L V :=
   PureOp.sum
     (WordArith.nat (V := V) (w := true) rfl) (fun e => nomatch e)
 
-def machine : Container.Machine (Eff L V) CallData Empty :=
+def machine : Container.Machine (Eff L.Base L.Eff V) CallData Empty :=
   Sig.sumMachine (fun q => nomatch q.1.op) (CallEnv.machine (w := true) (V := V) callFields)
 
 def rt : Runtime L CallData Empty where
@@ -55,7 +55,7 @@ private def ratio : Producer L W [W,W] :=
 
 /-- Read a word at byte offset one, divide by the calldata length,
 then subtract the ratio of the call value to the caller. -/
-def query : Command L [W] [] :=
+def query : Command L [] [W] :=
   .perform (.inr .caller) .unit .nil (.muTilde
     (.perform (.inr .callvalue) .unit (.right .nil) (.muTilde
       (.perform (.inr .calldatasize) .unit (.right (.right .nil)) (.muTilde
@@ -89,7 +89,7 @@ abbrev L := KVStorage.sig false true
 
 private def ops : PureOp L V := fun op => nomatch op
 
-private def lookup : Command L [.base true] [.base false, .sum .one .one] :=
+private def lookup : Command L [.base false, .sum .one .one] [.base true] :=
   .cut .var (.right (.left .nil)) (.drop (.perform .load .var (.left .nil) .covar))
 
 private def code (reads : Prop) [Decidable reads] : Option (List Opcode) := do
@@ -150,8 +150,8 @@ private abbrev emit := compileUnit.{0,0,0,0,0,0} (rt := silent L)
   (compileWord ()) (fun _ _ => none) ⟨0,by decide⟩ .empty
 
 /-- Immediate breaks require neither fuel nor a target header. -/
-private def nested : Command L [.one] [] :=
-  let outer : Frontend.TCons L .one [.one,.one] [] :=
+private def nested : Command L [] [.one] :=
+  let outer : Frontend.TCons L .one [] [.one,.one] :=
     Frontend.drop (Frontend.loop Frontend.unit (Frontend.covar (.there (.there .here))))
   (Frontend.loop Frontend.unit outer).term
 
@@ -166,7 +166,7 @@ theorem noGas (cd : CallData) (P : Access → Prop) (w : World) {g t}
   | refl => rfl
   | step eq => cases eq
 
-private def spin : Command L [] [] := .loop .unit .nil .covar
+private def spin : Command L [] [] := .cut .unit .nil (.loop .covar)
 
 private theorem timeout (i : Nat) :
     spin.evalIn (ElgotModel.fuel (silent L).machine ops) (.skip (.nil) : Binding.Thin [] [.one]) ⟨⟩ () i = none := by

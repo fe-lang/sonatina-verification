@@ -4,7 +4,7 @@ import Backend.Evm.Lower.Calls
 /-! # Two calls through a shared storage lookup
 
 The first read supplies the key for the second read. The callee's contract
-covers all words and heaps, including access faults. The caller's two
+requires a separated points-to witness for the target cell. The caller’s two
 ownership hypotheses suffice for both calls under an arbitrary caller frame. -/
 
 set_option autoImplicit false
@@ -15,60 +15,64 @@ open WordStorage (Mem)
 abbrev L := KVStorage.sig () ()
 abbrev W : Ty Unit := .base ()
 
-def machine : Container.Machine (Eff L V) Mem Unit :=
+def machine : Container.Machine (Eff L.Base L.Eff V) Mem Unit :=
   KVStorage.machine wrap256 wrap256
 
 def rt : Runtime L Mem Unit :=
-  WordStorage.runtime (Container.Section.graphEvidence machine) True (fun _ _ => False)
+  WordStorage.runtime (KVStorage.framed (V := V) (k := ()) (v := ()) wrap256 wrap256) True (fun _ _ => False)
 
 def law : Framing rt (fun _ => Unit) :=
   WordStorage.framing
-    (KVStorage.localMachine (P := L.Pure) (k := ()) (v := ()) (V := V) wrap256 wrap256)
+    (KVStorage.localMachine (k := ()) (v := ()) (V := V) wrap256 wrap256)
     (fun _ _ bad => bad.elim)
 
 def ops : PureOp L V := fun op => nomatch op
 
 def effects : EffectCompiler rt :=
   EffectCompiler.unprotect (compileKVWith () () id True (fun _ _ => False)
-    (Container.Section.graphEvidence machine)
+    (KVStorage.framed (V := V) (k := ()) (v := ()) wrap256 wrap256)
     (fun req => by change machine req = Sum.map id id (machine req); cases machine req <;> rfl)
     (fun _ bad => bad.elim))
 
 def table : CallTable (L := L) (Calls.types Unit ()) ops rt.spec where
-  body _ := .perform .load .var (.left .nil) .covar
-  post _ x s out := PLift (machine (⟨.load,x⟩,s) = out)
-  verify _ _ _ := .perform ⟨⟩ (fun _ stop => stop) (fun _ _ reply => .covar reply)
+  body _ := .full <| .perform .load .var (.left .nil) .covar
+  pre _ x := KVStorage.Owned (X := Nat) (wrap256 x)
+  post _ _ s own := KVStorage.Returns (wrap256 own.px.1) s
+  verify _ _ _ own := .perform own (fun _ stop => stop.down.elim)
+    (fun _ _ reply => .covar ⟨reply.2.2.1.down,own.unchanged reply.2.1 reply.2.2.2⟩)
 
-def caller := Calls.runtime rt table
+def run := table.acyclic rt.machine (fun _ => trivial)
+def caller := Calls.runtime rt table run
 
 def frameLaw : Framing caller (fun _ => Unit) :=
-  Calls.framing rt table law (fun _ => .inl ())
-
-theorem lookup {x y : Nat} {s : Mem} (own : s (wrap256 x) = some y) :
-    machine (⟨.load,wrap256 x⟩,s) = .inr (wrap256 y,s) := by
-  unfold machine
-  rw [KVStorage.loadStep, wrap256_idempotent, own]
-  rfl
+  Calls.framing rt table run law (fun _ => .inl ())
 
 def verify (cd : CallData) {y z : Nat} {s : Mem}
     (first : s (wrap256 (cd.word 0)) = some y)
     (second : s (wrap256 y) = some z) :
-    Command.Verify (D := [W]) (L := CallOp.sig (Calls.types Unit ())) (Calls.pureOps (Calls.types Unit ()))
-      caller.spec true (fun out => PLift (out = .inr (.inl (wrap256 z),s)))
+    Command.Verify (Δ := [W]) (L := CallOp.sig (Calls.types Unit ())) (Calls.pureOps (Calls.types Unit ()))
+      caller.spec true (KVStorage.Returns (.inl (wrap256 z)) s)
       (Calls.twice () ()) ((Input.words () 1).read cd) s := by
-  refine .perform ⟨⟩ (fun _ stop => nomatch (lookup first).symm.trans stop.down) ?_
+  have own : s (wrap256 (wrap256 (cd.word 0))) = some y :=
+    (congrArg s (wrap256_idempotent _)).trans first
+  refine .perform (KVStorage.owns own) (fun _ h => h.elim) ?_
   intro b t reply
-  cases (lookup first).symm.trans reply.down
-  refine .muTilde (.perform ⟨⟩ (fun _ stop => nomatch (lookup second).symm.trans stop.down) ?_)
-  intro b t reply
-  cases (lookup second).symm.trans reply.down
-  exact .covar ⟨rfl⟩
+  have ok : b = wrap256 y ∧ ∀ j, t j = s j := reply.down
+  obtain ⟨eq,same⟩ := ok
+  subst b
+  have own' : t (wrap256 (wrap256 y)) = some z := by
+    rw [same, wrap256_idempotent]
+    exact second
+  refine .muTilde (.perform (KVStorage.owns own') (fun _ h => h.elim) ?_)
+  intro b u reply
+  have ok' : b = wrap256 z ∧ ∀ j, u j = t j := reply.down
+  exact .covar ⟨congrArg Sum.inl ok'.1,fun j => (ok'.2 j).trans (same j)⟩
 
 abbrev Program := StateProgram.{0,0,0,0,0,0} caller (Calls.pureOps (Calls.types Unit ()))
   (Input.words () 1) (Calls.twice () ())
 
 def shared : Program :=
-  (Calls.program rt table (fun op => nomatch op) effects ⟨0,by decide⟩ ()).toOption.get (by decide +kernel)
+  (Calls.program rt table run (fun op => nomatch op) effects ⟨0,by decide⟩ ()).toOption.get (by decide +kernel)
 
 def code := (assemble shared.fragment).get (by decide +kernel)
 
@@ -85,20 +89,22 @@ theorem readTwice
       (∀ q, sent q = none → st q = w.storage q) ∧ WordStorage.Refines whole' st ∧
       Nonempty (PRSA.Sep sent frame whole') := by
   have proof := verify cd first second
-  obtain ⟨out,run,⟨same⟩⟩ := proof.total caller.ev
-  cases same
+  obtain ⟨out,path,receipt⟩ := proof.total caller.ev
+  rcases out with stop | ⟨a,after⟩
+  · exact PEmpty.elim receipt
+  have ok : a = Sum.inl (wrap256 z) ∧ ∀ j, after j = sent j := receipt.down
+  rcases ok with ⟨rfl,same⟩
   obtain ⟨g,dst,whole',le,ends,_,big,kept,logs,_,sep⟩ :=
-    shared.framed frameLaw (code := code) (Option.some_get _).symm cd σ w ⟨ref,present⟩ proof run
+    shared.framed frameLaw (code := code) (Option.some_get _).symm cd σ w ⟨ref,present⟩ proof path
   rw [logs (fun bad => bad), ends.noTransient (fun _ h => h) (fun _ h => h), ends.noSnapshot (fun _ h => h)] at ends
   exact ⟨g,dst.storage,whole',le,ends.mono (WordStorage.permitsFrame σ),
-    fun q free => kept (fun _ h => h) q (fun h => h free),big.1,sep⟩
+    fun q free => kept (fun _ h => h) q (fun h => h free),big.1,by obtain ⟨sp⟩ := sep; exact ⟨KVStorage.rejoin same sp⟩⟩
 
-/-- A graph admission cannot turn a missing cell into a successful read. -/
+/-- A missing cell has no admissible footprint and the operational lookup faults. -/
 theorem missing {s : Mem} {x : Nat} (absent : s (wrap256 x) = none) :
     caller.machine (⟨.call (),x⟩,s) = .inl () := by
-  have eq : machine (⟨.load,x⟩,s) = caller.machine (⟨.call (),x⟩,s) :=
-    (caller.ev (⟨.call (),x⟩,s) ⟨⟩).down
-  rw [← eq]
+  change CallTable.reply (machine.run _ s) = _
+  change CallTable.reply (Container.Free.resume _ (machine (⟨.load,x⟩,s)) |>.run machine) = _
   unfold machine
   rw [KVStorage.loadStep, absent]
   rfl

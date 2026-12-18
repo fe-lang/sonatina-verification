@@ -161,11 +161,11 @@ private def effects (write : Bool) : EffectCompiler (rt write) :=
     cases ref
     rfl) (by rintro ⟨_,_⟩ _ _ _ step; cases step)) (stateCompiler write)
 
-private def lookup : Command L [W] [] :=
+private def lookup : Command L [] [W] :=
   .perform (.inl .caller) .unit .nil (.muTilde
     (.perform (.inr (.inr (.inl .load))) .var (.left .nil) .covar))
 
-private def credit : Command L [W] [W,W,W] :=
+private def credit : Command L [W,W,W] [W] :=
   .cut (.prim (.inr .add) (.pair .var (.left (.right .nil)) .var))
     (.left (.left (.right .nil))) (.muTilde
       (.perform (.inr (.inr (.inl .store))) (.pair .var (.right (.left .nil)) .var)
@@ -173,24 +173,24 @@ private def credit : Command L [W] [W,W,W] :=
           (.perform (.inr (.inr (.inr .emit))) (.pair .var (.left (.right .nil)) .var)
             (.left (.left .nil)) .covar))))
 
-private def deposit : Command L [W] [] :=
+private def deposit : Command L [] [W] :=
   .perform (.inl .caller) .unit .nil (.muTilde
     (.perform (.inr (.inr (.inr .hash))) .var (.left .nil) (.muTilde
       (.perform (.inr (.inr (.inl .load))) .var (.both .nil) (.muTilde
         (.perform (.inl .calldataload) (.const (.inr .zero)) (.right (.right .nil))
           (.muTilde credit)))))))
 
-private def guarded : Consumer L (.sum .one .one) [W] [] :=
-  .caseSum (.drop (.perform (.inr (.inl .revert)) .unit .nil .absurd)) (.right .nil) .nil (.drop deposit)
+private def guarded : Consumer L (.sum .one .one) [] [W] :=
+  .caseSum (.drop (.perform (.inr (.inl .revert)) .unit .nil .absurd)) .nil (.right .nil) (.drop deposit)
 
-private def update : Command L [W] [] :=
+private def update : Command L [] [W] :=
   .perform (.inl .callvalue) .unit .nil (.muTilde
     (.cut (.prim (.inr .iszero) .var) (.left .nil) guarded))
 
-private def lower (write : Bool) (d : Command L [W] []) :=
+private def lower (write : Bool) (d : Command L [] [W]) :=
   compileRel.{0,0,0,0,0,0} (rt := rt write) (ops := ops) compiler (effects write) byte .empty d
 
-private def emitted (write : Bool) (d : Command L [W] []) :=
+private def emitted (write : Bool) (d : Command L [] [W]) :=
   (lower write d).map fun p => (p.gas, assemble p.fragment)
 
 def updateCode : List Opcode :=
@@ -223,7 +223,7 @@ def event (cd : CallData) (st : Storage) : Log :=
 
 def entry (st : Storage) : Machine := ⟨0, [], World.entry st⟩
 
-private theorem checked {write : Bool} {d : Command L [W] []} {gas : Nat} {code : List Opcode}
+private theorem checked {write : Bool} {d : Command L [] [W]} {gas : Nat} {code : List Opcode}
     (built : emitted write d = some (some gas, some code)) :
     ∃ p : StateProgram.{0,0,0,0,0,0} (rt write) ops .empty d,
       p.gas = some gas ∧ assemble p.fragment = some code := by

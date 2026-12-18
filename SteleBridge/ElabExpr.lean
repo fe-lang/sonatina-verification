@@ -88,7 +88,7 @@ private theorem structural (w : Context) (a : Expr) : Sound w a := by
       have keys : Admission.checkedKeysIn w.b xs = true := by
         cases o <;> first | exact ok | exact (Bool.and_eq_true_iff.mp ok).2
       have hs := keysBelow w xs _ ih (by simp) keys
-      intro Γ D
+      intro Γ Δ
       rcases Classical.em (∃ d, o = .transient d) with t | t
       · obtain ⟨d,rfl⟩ := t
         exact tempRead w d (Admission.mem (Bool.and_eq_true_iff.mp ok).1) hs mode

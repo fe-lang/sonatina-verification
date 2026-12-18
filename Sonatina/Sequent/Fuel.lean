@@ -223,7 +223,7 @@ variable {L : Sig.{s,p,e}} {V : L.Base → Type v}
 
 /-- Run one response path on a deterministic machine. Exhausting the loop
 budget produces `none`. A stop remains visible as `some (.inl e)`. -/
-@[reducible] def ElgotModel.fuel (m : Container.Machine (Eff L V) R E) (ops : PureOp L V) :
+@[reducible] def ElgotModel.fuel (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V) :
     ElgotModel L where
   ValBase := V
   pureOp := ops
@@ -237,7 +237,7 @@ open Fuel Binding
 
 /-- The relational model supplies laws for *all* stable fuel computations,
 including those unrelated to a particular sequent term. -/
-def LawfulElgotModel.fuel (m : Container.Machine (Eff L V) R E) (ops : PureOp L V) :
+def LawfulElgotModel.fuel (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V) :
     LawfulElgotModel L where
   toElgotModel := ElgotModel.fuel m ops
   Rel := Fuel.Agree
@@ -293,51 +293,53 @@ def LawfulElgotModel.fuel (m : Container.Machine (Eff L V) R E) (ops : PureOp L 
       (Sim.bind (Sim.self (g z)) (fun t => Sim.ret (Sum.map h id t))) (e z)) a)
 
 mutual
-  private theorem Consumer.simFuel (m : Container.Machine (Eff L V) R E) (ops : PureOp L V) :
-      {A : Ty L.Base} → {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) → (k : Consumer L A D Γ) → (ρ : Env V Γ) →
+  private theorem Consumer.simFuel (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V) :
+      {A : Ty L.Base} → {Γ Δ Ω : Ctx L.Base} → (j : Thin Δ Ω) → (k : Consumer L A Γ Δ) → (ρ : Env V Γ) →
       (x : Val V A) → Sim (k.evalIn (ElgotModel.rel m ops) j ρ x) (k.evalIn (ElgotModel.fuel m ops) j ρ x)
     | _, _, _, _, _, .absurd, _, x => PEmpty.elim x
     | _, _, _, _, _, .covar, _, _ => Sim.ret _
     | _, _, _, _, j, .muTilde d, ρ, x => d.simFuel m ops j ⟨x, ρ⟩
     | _, _, _, _, j, .drop d, ρ, _ => d.simFuel m ops j ρ
-    | _, _, _, _, j, .split mask d, ρ, x => d.simFuel m ops j (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ)
-    | _, _, _, _, j, .caseSum l u w r, ρ, x =>
+    | _, _, _, _, j, .splitBoth d, ρ, x => d.simFuel m ops j (x.1,x.2,ρ)
+    | _, _, _, _, j, .splitFst d, ρ, x => d.simFuel m ops j (x.1,ρ)
+    | _, _, _, _, j, .splitSnd d, ρ, x => d.simFuel m ops j (x.2,ρ)
+    | _, _, _, _, j, .loop k, ρ, x => Sim.iter (k.simFuel m ops (.keep j) ρ) x
+    | _, _, _, _, j, .caseSum l w u r, ρ, x =>
       Sim.sum (l.simFuel m ops (u.thinLeft.comp j) (w.split ρ).1) (r.simFuel m ops (u.thinRight.comp j) (w.split ρ).2) x
 
-  private theorem Command.simFuel (m : Container.Machine (Eff L V) R E) (ops : PureOp L V) :
-      {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) → (d : Command L D Γ) → (ρ : Env V Γ) →
+  private theorem Command.simFuel (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V) :
+      {Γ Δ Ω : Ctx L.Base} → (j : Thin Δ Ω) → (d : Command L Γ Δ) → (ρ : Env V Γ) →
       Sim (d.evalIn (ElgotModel.rel m ops) j ρ) (d.evalIn (ElgotModel.fuel m ops) j ρ)
     | _, _, _, j, .cut p w k, ρ => k.simFuel m ops j (w.split ρ).2 (p.evalVal V ops (w.split ρ).1)
-    | _, _, _, j, .join d u w k, ρ => Sim.bind (d.simFuel m ops (.keep (u.thinLeft.comp j)) (w.split ρ).1)
+    | _, _, _, j, .join d w u k, ρ => Sim.bind (d.simFuel m ops (.keep (u.thinLeft.comp j)) (w.split ρ).1)
         (Sim.sum (k.simFuel m ops (u.thinRight.comp j) (w.split ρ).2) Sim.ret)
     | _, _, _, j, .perform op p w k, ρ => Sim.request (k.simFuel m ops j (w.split ρ).2)
         (fun s => m (⟨op, p.evalVal V ops (w.split ρ).1⟩, s))
-    | _, _, _, j, .loop p w k, ρ => Sim.iter (k.simFuel m ops (.keep j) (w.split ρ).2) (p.evalVal V ops (w.split ρ).1)
 end
 
-theorem Consumer.relIffFuelIn (m : Container.Machine (Eff L V) R E) (ops : PureOp L V)
-    {A : Ty L.Base} {D Ω Γ : Ctx L.Base} (k : Consumer L A D Γ) (j : Thin D Ω)
+theorem Consumer.relIffFuelIn (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V)
+    {A : Ty L.Base} {Γ Δ Ω : Ctx L.Base} (k : Consumer L A Γ Δ) (j : Thin Δ Ω)
     (ρ : Env V Γ) (x : Val V A) (s : R) (out : Out R E (ExitVal V Ω)) :
     Nonempty (k.evalIn (ElgotModel.rel m ops) j ρ x s out) ↔
       ∃ n, k.evalIn (ElgotModel.fuel m ops) j ρ x s n = some out :=
   k.simFuel m ops j ρ x s out
 
-theorem Command.relIffFuelIn (m : Container.Machine (Eff L V) R E) (ops : PureOp L V)
-    {D Ω Γ : Ctx L.Base} (d : Command L D Γ) (j : Thin D Ω)
+theorem Command.relIffFuelIn (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V)
+    {Γ Δ Ω : Ctx L.Base} (d : Command L Γ Δ) (j : Thin Δ Ω)
     (ρ : Env V Γ) (s : R) (out : Out R E (ExitVal V Ω)) :
     Nonempty (d.evalIn (ElgotModel.rel m ops) j ρ s out) ↔
       ∃ n, d.evalIn (ElgotModel.fuel m ops) j ρ s n = some out :=
   d.simFuel m ops j ρ s out
 
 /-- The finite-run relation is adequate at every outcome, including stops. -/
-theorem Command.relIffFuel (m : Container.Machine (Eff L V) R E) (ops : PureOp L V)
-    {D Γ : Ctx L.Base} (d : Command L D Γ) (ρ : Env V Γ) (s : R) (out : Out R E (ExitVal V D)) :
+theorem Command.relIffFuel (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V)
+    {Γ Δ : Ctx L.Base} (d : Command L Γ Δ) (ρ : Env V Γ) (s : R) (out : Out R E (ExitVal V Δ)) :
     Nonempty (d.eval (ElgotModel.rel m ops) ρ s out) ↔
       ∃ n, d.eval (ElgotModel.fuel m ops) ρ s n = some out :=
   d.simFuel m ops (.id _) ρ s out
 
-private theorem Fuel.evalResume (m : Container.Machine (Eff L V) R E) (n : Nat)
-    {f : X → Run R E Y} {k : X → Container.Free (Eff L V) Y}
+private theorem Fuel.evalResume (m : Container.Machine (Eff L.Base L.Eff V) R E) (n : Nat)
+    {f : X → Run R E Y} {k : X → Container.Free (Eff L.Base L.Eff V) Y}
     (h : ∀ x s, f x s n = some (m.run (k x) s)) (w : Out R E X) :
     Fuel.resume f w n = some (m.resume k w) := by
   cases w with
@@ -345,29 +347,32 @@ private theorem Fuel.evalResume (m : Container.Machine (Eff L V) R E) (n : Nat)
   | inr z => exact h z.1 z.2
 
 mutual
-  theorem Consumer.evalFreeIn_fuel (m : Container.Machine (Eff L V) R E) (ops : PureOp L V) :
-      {A : Ty L.Base} → {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) → (k : Consumer L A D Γ) → (h : k.isAcyclic) →
+  theorem Consumer.evalFreeIn_fuel (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V) :
+      {A : Ty L.Base} → {Γ Δ Ω : Ctx L.Base} → (j : Thin Δ Ω) → (k : Consumer L A Γ Δ) → (h : k.isAcyclic) →
       (ρ : Env V Γ) → (x : Val V A) → (s : R) → (n : Nat) →
       k.evalIn (ElgotModel.fuel m ops) j ρ x s n = some (m.run (k.evalFreeIn V ops j h ρ x) s)
     | _, _, _, _, _, .absurd, _, _, x, _, _ => PEmpty.elim x
     | _, _, _, _, _, .covar, _, _, _, _, _ => rfl
     | _, _, _, _, j, .muTilde d, h, ρ, x, s, n => d.evalFreeIn_fuel m ops j h ⟨x, ρ⟩ s n
     | _, _, _, _, j, .drop d, h, ρ, _, s, n => d.evalFreeIn_fuel m ops j h ρ s n
-    | _, _, _, _, j, .split mask d, h, ρ, x, s, n => d.evalFreeIn_fuel m ops j h (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ) s n
-    | _, _, _, _, j, .caseSum l u w r, h, ρ, x, s, n => by
+    | _, _, _, _, j, .splitBoth d, h, ρ, x, s, n => d.evalFreeIn_fuel m ops j h (x.1,x.2,ρ) s n
+    | _, _, _, _, j, .splitFst d, h, ρ, x, s, n => d.evalFreeIn_fuel m ops j h (x.1,ρ) s n
+    | _, _, _, _, j, .splitSnd d, h, ρ, x, s, n => d.evalFreeIn_fuel m ops j h (x.2,ρ) s n
+    | _, _, _, _, _, .loop _, h, _, _, _, _ => False.elim h
+    | _, _, _, _, j, .caseSum l w u r, h, ρ, x, s, n => by
       cases x with
       | inl a => exact l.evalFreeIn_fuel m ops (u.thinLeft.comp j) h.1 (w.split ρ).1 a s n
       | inr b => exact r.evalFreeIn_fuel m ops (u.thinRight.comp j) h.2 (w.split ρ).2 b s n
 
   /-- An acyclic term needs no loop budget. It agrees with the free request
   interpreter at every depth, including zero. -/
-  theorem Command.evalFreeIn_fuel (m : Container.Machine (Eff L V) R E) (ops : PureOp L V) :
-      {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) → (d : Command L D Γ) → (h : d.isAcyclic) → (ρ : Env V Γ) →
+  theorem Command.evalFreeIn_fuel (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V) :
+      {Γ Δ Ω : Ctx L.Base} → (j : Thin Δ Ω) → (d : Command L Γ Δ) → (h : d.isAcyclic) → (ρ : Env V Γ) →
       (s : R) → (n : Nat) →
       d.evalIn (ElgotModel.fuel m ops) j ρ s n = some (m.run (d.evalFreeIn V ops j h ρ) s)
     | _, _, _, j, .cut p w k, h, ρ, s, n =>
       k.evalFreeIn_fuel m ops j h (w.split ρ).2 (p.evalVal V ops (w.split ρ).1) s n
-    | _, _, _, j, .join d u w k, h, ρ, s, n => by
+    | _, _, _, j, .join d w u k, h, ρ, s, n => by
       let r := w.split ρ
       let f := Sum.elim (k.evalIn (ElgotModel.fuel m ops) (u.thinRight.comp j) r.2) (Fuel.ret (R := R) (E := E))
       let g := Sum.elim (k.evalFreeIn V ops (u.thinRight.comp j) h.2 r.2) Container.Free.pure
@@ -381,7 +386,7 @@ mutual
       | inr _ => rfl
     | _, _, _, j, .perform op p w k, h, ρ, s, n => by
       let r := w.split ρ
-      let q : Request L V := ⟨op, p.evalVal V ops r.1⟩
+      let q : Request L.Base L.Eff V := ⟨op, p.evalVal V ops r.1⟩
       let f := k.evalIn (ElgotModel.fuel m ops) j r.2
       let g := k.evalFreeIn V ops j h r.2
       change Fuel.resume f (m (q, s)) n = some (m.run (.request q g) s)
@@ -389,26 +394,25 @@ mutual
       cases m (q, s) with
       | inl _ => rfl
       | inr t => exact k.evalFreeIn_fuel m ops j h r.2 t.1 t.2 n
-    | _, _, _, _, .loop _ _ _, h, _, _, _ => False.elim h
 end
 
-theorem Consumer.evalFree_fuel (m : Container.Machine (Eff L V) R E) (ops : PureOp L V)
-    {A : Ty L.Base} {D Γ : Ctx L.Base} (k : Consumer L A D Γ) (h : k.isAcyclic)
+theorem Consumer.evalFree_fuel (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V)
+    {A : Ty L.Base} {Γ Δ : Ctx L.Base} (k : Consumer L A Γ Δ) (h : k.isAcyclic)
     (ρ : Env V Γ) (x : Val V A) (s : R) (n : Nat) :
     k.eval (ElgotModel.fuel m ops) ρ x s n = some (m.run (k.evalFree V ops h ρ x) s) :=
   k.evalFreeIn_fuel m ops (.id _) h ρ x s n
 
-theorem Command.evalFree_fuel (m : Container.Machine (Eff L V) R E) (ops : PureOp L V)
-    {D Γ : Ctx L.Base} (d : Command L D Γ) (h : d.isAcyclic)
+theorem Command.evalFree_fuel (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V)
+    {Γ Δ : Ctx L.Base} (d : Command L Γ Δ) (h : d.isAcyclic)
     (ρ : Env V Γ) (s : R) (n : Nat) :
     d.eval (ElgotModel.fuel m ops) ρ s n = some (m.run (d.evalFree V ops h ρ) s) :=
   d.evalFreeIn_fuel m ops (.id _) h ρ s n
 
 /-- For acyclic commands, the relational outcomes are exactly those of the
 free interpretation run on the same machine. -/
-theorem Command.evalFree_rel (m : Container.Machine (Eff L V) R E) (ops : PureOp L V)
-    {D Γ : Ctx L.Base} (d : Command L D Γ) (ha : d.isAcyclic) (ρ : Env V Γ)
-    (s : R) (out : Out R E (ExitVal V D)) :
+theorem Command.evalFree_rel (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V)
+    {Γ Δ : Ctx L.Base} (d : Command L Γ Δ) (ha : d.isAcyclic) (ρ : Env V Γ)
+    (s : R) (out : Out R E (ExitVal V Δ)) :
     Nonempty (d.eval (ElgotModel.rel m ops) ρ s out) ↔ m.run (d.evalFree V ops ha ρ) s = out :=
   (d.relIffFuel m ops ρ s out).trans
     ⟨fun ⟨n, h⟩ => Option.some.inj ((d.evalFree_fuel m ops ha ρ s n).symm.trans h),
@@ -416,13 +420,13 @@ theorem Command.evalFree_rel (m : Container.Machine (Eff L V) R E) (ops : PureOp
 
 /-- Specialize an Elgot law to the script interpreter. At acyclic endpoints
 this determines the exact tree of requests, including all possible replies. -/
-theorem Command.evalFree_agreement [DecidableEq (Request L V)] (ops : PureOp L V)
-    {D Γ Δ : Ctx L.Base} (d : Command L D Γ) (e : Command L D Δ)
-    (ha : d.isAcyclic) (hb : e.isAcyclic) (ρ : Env V Γ) (τ : Env V Δ)
+theorem Command.evalFree_agreement [DecidableEq (Request L.Base L.Eff V)] (ops : PureOp L V)
+    {Γ Γ₁ Δ : Ctx L.Base} (d : Command L Γ Δ) (e : Command L Γ₁ Δ)
+    (ha : d.isAcyclic) (hb : e.isAcyclic) (ρ : Env V Γ) (τ : Env V Γ₁)
     (same : Relational.Agree (d.eval (ElgotModel.rel Container.Script.machine ops) ρ)
       (e.eval (ElgotModel.rel Container.Script.machine ops) τ)) :
     Container.Free.Agreement (d.evalFree V ops ha ρ) (e.evalFree V ops hb τ) := by
-  refine @Container.Script.agreement (Eff L V) _ ‹DecidableEq (Request L V)› _ _ fun s => ?_
+  refine @Container.Script.agreement (Eff L.Base L.Eff V) _ ‹DecidableEq (Request L.Base L.Eff V)› _ _ fun s => ?_
   have run := (d.evalFree_rel Container.Script.machine ops ha ρ s _).mpr rfl
   exact ((e.evalFree_rel Container.Script.machine ops hb τ s _).mp ((same s _).mp run)).symm
 
@@ -433,9 +437,9 @@ does not change the fuel at which a loop times out or an effect stops. -/
 private abbrev liftOut (f : X → Y) : Out R E X → Out R E Y :=
   Sum.map id (Prod.map f id)
 
-private theorem iter_comp {A : Ty L.Base} {D D' : Ctx L.Base} (t : Thin D D')
-    {f : Val V A → Run R E (ExitVal V (A :: D))}
-    {g : Val V A → Run R E (ExitVal V (A :: D'))}
+private theorem iter_comp {A : Ty L.Base} {Δ Δ' : Ctx L.Base} (t : Thin Δ Δ')
+    {f : Val V A → Run R E (ExitVal V (A :: Δ))}
+    {g : Val V A → Run R E (ExitVal V (A :: Δ'))}
     (h : ∀ x s n, g x s n = (f x s n).map (liftOut (Thin.keep t).injectExit))
     (x : Val V A) (s : R) (n : Nat) :
     iter g x s n = (iter f x s n).map (liftOut t.injectExit) := by
@@ -452,9 +456,9 @@ private theorem iter_comp {A : Ty L.Base} {D D' : Ctx L.Base} (t : Thin D D')
       · exact ih v r
       · rfl
 
-private theorem join_comp {A : Ty L.Base} {D D' : Ctx L.Base} (t : Thin D D')
-    {d : Run R E (ExitVal V (A :: D))} {d' : Run R E (ExitVal V (A :: D'))}
-    {k : Val V A → Run R E (ExitVal V D)} {k' : Val V A → Run R E (ExitVal V D')}
+private theorem join_comp {A : Ty L.Base} {Δ Δ' : Ctx L.Base} (t : Thin Δ Δ')
+    {d : Run R E (ExitVal V (A :: Δ))} {d' : Run R E (ExitVal V (A :: Δ'))}
+    {k : Val V A → Run R E (ExitVal V Δ)} {k' : Val V A → Run R E (ExitVal V Δ')}
     (s : R) (n : Nat)
     (h : d' s n = (d s n).map (liftOut (Thin.keep t).injectExit))
     (l : ∀ x s, k' x s n = (k x s n).map (liftOut t.injectExit)) :
@@ -471,9 +475,9 @@ private theorem join_comp {A : Ty L.Base} {D D' : Ctx L.Base} (t : Thin D D')
     · rfl
 
 mutual
-  theorem Consumer.fuel_comp (m : Container.Machine (Eff L V) R E) (ops : PureOp L V) :
-      {A : Ty L.Base} → {D Γ Ω Z : Ctx L.Base} → (k : Consumer L A D Γ) →
-      (i : Thin D Ω) → (j : Thin Ω Z) → (ρ : Env V Γ) → (x : Val V A) → (s : R) → (n : Nat) →
+  theorem Consumer.fuel_comp (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V) :
+      {A : Ty L.Base} → {Γ Δ Ω Z : Ctx L.Base} → (k : Consumer L A Γ Δ) →
+      (i : Thin Δ Ω) → (j : Thin Ω Z) → (ρ : Env V Γ) → (x : Val V A) → (s : R) → (n : Nat) →
       k.evalIn (ElgotModel.fuel m ops) (i.comp j) ρ x s n =
         (k.evalIn (ElgotModel.fuel m ops) i ρ x s n).map (Sum.map id (Prod.map j.injectExit id))
     | _, _, _, _, _, .absurd, _, _, _, x, _, _ => PEmpty.elim x
@@ -481,36 +485,40 @@ mutual
       exact congrArg (fun z => some (Sum.inr (z,s))) (Thin.injectExitComp i j (Sum.inl x))
     | _, _, _, _, _, .muTilde d, i, j, ρ, x, s, n => d.fuel_comp m ops i j ⟨x,ρ⟩ s n
     | _, _, _, _, _, .drop d, i, j, ρ, _, s, n => d.fuel_comp m ops i j ρ s n
-    | _, _, _, _, _, .split mask d, i, j, ρ, x, s, n =>
-      d.fuel_comp m ops i j (All.append (mask.select (x.1,x.2,⟨⟩)) ρ) s n
-    | _, _, _, _, _, .caseSum l u w r, i, j, ρ, x, s, n => by
+    | _, _, _, _, _, .splitBoth d, i, j, ρ, x, s, n =>
+      d.fuel_comp m ops i j (x.1,x.2,ρ) s n
+    | _, _, _, _, _, .splitFst d, i, j, ρ, x, s, n =>
+      d.fuel_comp m ops i j (x.1,ρ) s n
+    | _, _, _, _, _, .splitSnd d, i, j, ρ, x, s, n =>
+      d.fuel_comp m ops i j (x.2,ρ) s n
+    | _, _, _, _, _, .loop k, i, j, ρ, x, s, n =>
+      iter_comp (V := V) j
+        (f := k.evalIn (ElgotModel.fuel m ops) (.keep i) ρ)
+        (g := k.evalIn (ElgotModel.fuel m ops) (.keep (i.comp j)) ρ)
+        (k.fuel_comp m ops (.keep i) (.keep j) ρ)
+        x s n
+    | _, _, _, _, _, .caseSum l w u r, i, j, ρ, x, s, n => by
       dsimp only [Consumer.evalIn]
       rw [← Thin.compAssoc, ← Thin.compAssoc]
       cases x with
       | inl a => exact l.fuel_comp m ops (u.thinLeft.comp i) j (w.split ρ).1 a s n
       | inr b => exact r.fuel_comp m ops (u.thinRight.comp i) j (w.split ρ).2 b s n
 
-  theorem Command.fuel_comp (m : Container.Machine (Eff L V) R E) (ops : PureOp L V) :
-      {D Γ Ω Z : Ctx L.Base} → (d : Command L D Γ) →
-      (i : Thin D Ω) → (j : Thin Ω Z) → (ρ : Env V Γ) → (s : R) → (n : Nat) →
+  theorem Command.fuel_comp (m : Container.Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V) :
+      {Γ Δ Ω Z : Ctx L.Base} → (d : Command L Γ Δ) →
+      (i : Thin Δ Ω) → (j : Thin Ω Z) → (ρ : Env V Γ) → (s : R) → (n : Nat) →
       d.evalIn (ElgotModel.fuel m ops) (i.comp j) ρ s n =
         (d.evalIn (ElgotModel.fuel m ops) i ρ s n).map (Sum.map id (Prod.map j.injectExit id))
     | _, _, _, _, .cut p w k, i, j, ρ, s, n =>
       k.fuel_comp m ops i j (w.split ρ).2 (p.evalVal V ops (w.split ρ).1) s n
     | _, _, _, _, .perform op p w k, i, j, ρ, s, n => by
-      let req : Request L V := ⟨op, p.evalVal V ops (w.split ρ).1⟩
+      let req : Request L.Base L.Eff V := ⟨op, p.evalVal V ops (w.split ρ).1⟩
       change Fuel.resume (k.evalIn (ElgotModel.fuel m ops) (i.comp j) (w.split ρ).2) (m (req,s)) n =
         (Fuel.resume (k.evalIn (ElgotModel.fuel m ops) i (w.split ρ).2) (m (req,s)) n).map _
       cases m (req,s) with
       | inl _ => rfl
       | inr pair => exact k.fuel_comp m ops i j (w.split ρ).2 pair.1 pair.2 n
-    | _, _, _, _, .loop p w k, i, j, ρ, s, n =>
-      iter_comp (V := V) j
-        (f := k.evalIn (ElgotModel.fuel m ops) (.keep i) (w.split ρ).2)
-        (g := k.evalIn (ElgotModel.fuel m ops) (.keep (i.comp j)) (w.split ρ).2)
-        (k.fuel_comp m ops (.keep i) (.keep j) (w.split ρ).2)
-        (p.evalVal V ops (w.split ρ).1) s n
-    | _, _, _, _, .join d u w k, i, j, ρ, s, n => by
+    | _, _, _, _, .join d w u k, i, j, ρ, s, n => by
       dsimp only [Command.evalIn]
       rw [← Thin.compAssoc, ← Thin.compAssoc]
       exact join_comp (V := V) j

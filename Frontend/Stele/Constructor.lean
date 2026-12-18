@@ -48,7 +48,7 @@ structure Decl where
 
 def Decl.inputs (d : Decl) := bindings d.params d.imms
 
-abbrev Term (d : Decl) (outs : List Param) := C [frame outs, Pair] (ctx d.inputs)
+abbrev Term (d : Decl) (outs : List Param) := C (ctx d.inputs) [frame outs, Pair]
 
 /-- Both fallthrough and a bare return publish exactly the current immutable
 tuple at the head exit. The enclosing deployment linker owns this exit. -/

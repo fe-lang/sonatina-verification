@@ -92,21 +92,21 @@ private def power : Command L [W] [W] :=
   .cut (.const .one) (.right .nil) (.muTilde
   (.cut (.const .zero) (.right (.right .nil)) (.muTilde
   (.join
-    (.loop (.pair .var (.left (.right .nil)) .var)
+    (.cut (.pair .var (.left (.right .nil)) .var)
       (.left (.left (.right .nil)))
-      (.splitBoth
+      (.loop (.splitBoth
         (.cut (.prim .lt (.pair .var (.left (.right .nil)) .var))
           (.both (.right (.left .nil)))
           (.caseSum
             (.drop (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) .covar))
-            (.right (.left .nil)) (.both (.both .nil))
+            (.both (.both .nil)) (.right (.left .nil))
             (.drop
               (.cut (.prim .mul (.pair .var (.left .nil) (.const (.literal 2)))) (.right (.left .nil))
                 (.muTilde
                   (.cut (.prim .add (.pair .var (.left .nil) (.const .one))) (.right (.left .nil))
                     (.muTilde (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) .covar))))))))))
-    (.right .nil) (.left (.left (.left .nil)))
-    (.split (.skip (.keep .nil)) (.cut .var (.left .nil) .covar))))))
+    ) (.left (.left (.left .nil))) (.right .nil)
+    (.splitSnd (.cut .var (.left .nil) .covar))))))
 
 private def bad : Consumer L .one [] [] := .drop (.perform (.inr (.inr .revert)) .unit .nil .absurd)
 
@@ -125,11 +125,11 @@ private def matchSize : Command L [W] [W] :=
         (.cut (.prim .lt (.pair .var (.left .nil) (.const (.literal 36)))) (.both .nil)
           (.caseSum (.drop
             (.cut (.prim .lt (.pair .var (.left .nil) (.const (.literal (2^255+4))))) (.left .nil)
-              (.caseSum bad (.right .nil) .nil (.drop
+              (.caseSum bad .nil (.right .nil) (.drop
                 (.perform (.inl .calldataload) (.const (.literal 4)) .nil (.muTilde paid))))))
             (.left .nil) (.left .nil) bad))))))
 
-private def shape : Command L [W] [] :=
+private def shape : Command L [] [W] :=
   .perform (.inl .calldatasize) .unit .nil (.muTilde
     (.cut (.prim .lt (.pair .var (.left .nil) (.const (.literal 4)))) (.both .nil)
       (.caseSum (.drop matchSize) (.left .nil) (.left .nil) bad)))
@@ -162,12 +162,12 @@ private def verifyBody (s : State) :
   let mid := fun (a : Nat × Nat) (t : State) => PLift (a.2 = 2 ^ n ∧ s = t)
   let inv := fun (m : Nat) (a : Nat × Nat) (t : State) =>
     PLift (m = n - a.1 ∧ a.2 = 2 ^ a.1 ∧ a.1 ≤ n ∧ s = t)
-  refine .cut (.muTilde (.cut (.muTilde (.join mid (.loopCount inv n ⟨rfl,rfl,Nat.zero_le _,rfl⟩ ?_) ?_))))
+  refine .cut (.muTilde (.cut (.muTilde (.join mid (.cut (.loopCount inv n ⟨rfl,rfl,Nat.zero_le _,rfl⟩ ?_)) ?_))))
   · rintro m ⟨i,r⟩ t ⟨eq,hr,le,same⟩
     change @Eq Nat r (Nat.pow 2 i) at hr
     change m = Nat.sub n i at eq
     subst r m
-    refine .split (.cut (checked (P := wrap256 i < n) (fun lt => .drop ?_) (fun ge => .drop ?_)))
+    refine .splitBoth (.cut (checked (P := wrap256 i < n) (fun lt => .drop ?_) (fun ge => .drop ?_)))
     · rw [wrap256_of_lt (Nat.lt_trans (Nat.lt_of_le_of_lt le hn) (by decide))] at lt
       refine .cut (.muTilde (.cut (.muTilde (.cut (.covar ?_)))))
       change Prev inv _ (wrap256 (Nat.succ i), wrap256 (Nat.mul (Nat.pow 2 i) 2)) _
@@ -176,7 +176,7 @@ private def verifyBody (s : State) :
     · rw [wrap256_of_lt (Nat.lt_trans (Nat.lt_of_le_of_lt le hn) (by decide))] at ge
       exact .cut (.covar ⟨congrArg (fun j => 2 ^ j) (Nat.le_antisymm le (Nat.le_of_not_lt ge)),same⟩)
   · rintro ⟨i,r⟩ t ⟨hr,same⟩
-    exact .split (.cut (.covar ⟨congrArg some hr.symm, same⟩))
+    exact .splitSnd (.cut (.covar ⟨congrArg some hr.symm, same⟩))
 
 /-- Total correctness of the actual elaborated dispatcher. -/
 def verify (s : State) :

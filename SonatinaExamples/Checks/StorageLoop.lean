@@ -32,7 +32,7 @@ private def twiceCode := compile loopPool preferPair
 private def metrics {Γ} {i : Typed.Lower.Input Γ} (a : Artifact i) := ((encode a.code).length,a.peak,a.gas)
 
 /-- Without a reference to exit zero, even a loop needs no destination marker. -/
-private def withoutBackEdge (k : Sonatina.Frontend.TCons L T [T,T] []) := do
+private def withoutBackEdge (k : Sonatina.Frontend.TCons L T [] [T,T]) := do
   let d := (Sonatina.Frontend.loop (Sonatina.Frontend.const (L := L) (A := T) (.inl .one)) k).closed
   let p ← (Typed.Lower.compileToExceptIn.{_,_,_,_,_,0} compilePure compileEffect ⟨0, by decide⟩
     .empty d.thin d.term .word).toOption
@@ -47,11 +47,11 @@ theorem noBackEdge :
 
 /-- A captured join pins a word under the aborting code. The handler is
 live in the other arm, so the compiler cannot eliminate the capture. -/
-private def captured : Command L [T] [T,Bit] :=
+private def captured : Command L [T,Bit] [T] :=
   .join (.cut .var (.left .nil)
-    (.caseSum (.drop (.cut .unit .nil .covar)) (.left .nil) .nil
+    (.caseSum (.drop (.cut .unit .nil .covar)) .nil (.left .nil)
       (.drop (.perform (.inr .revert) .unit .nil .absurd))))
-    (.right .nil) (.right (.left .nil)) (.drop (.cut .var (.left .nil) .covar))
+    (.right (.left .nil)) (.right .nil) (.drop (.cut .var (.left .nil) .covar))
 
 private def capturedCode :=
   ((Typed.Lower.compileRel.{_,_,_,_,_,0} compilePure compileEffect ⟨0, by decide⟩ Typed.Lower.wordFlag captured).bind

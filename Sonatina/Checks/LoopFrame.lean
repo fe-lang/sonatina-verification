@@ -56,12 +56,12 @@ private def locality : (tag : Bool) → (providers tag).Local Bad
   | true => fun _ _ => .inr ⟨⟨rfl⟩⟩
 
 set_option backward.match.sparseCases false in
-private def calls : Impl (Eff Lang V) (Container.sigma parts)
+private def calls : Impl (Eff Lang.Base Lang.Eff V) (Container.sigma parts)
   | ⟨.store, x⟩ => Free.call (C := Container.sigma parts) ⟨false, Heap.Op.store (address x.1) x.2⟩
   | ⟨.revert, _⟩ => Free.call (C := Container.sigma parts) ⟨true, ()⟩
 
 /-- A missing slot faults. Only the explicit abort produces a clean stop. -/
-def machine : Machine (Eff Lang V) Mem Stop :=
+def machine : Machine (Eff Lang.Base Lang.Eff V) Mem Stop :=
   (Machine.copair providers).impl calls
 
 def localMachine : machine.Local Bad :=
@@ -76,34 +76,34 @@ def bit : Bool → Producer Lang Bit []
 
 def abort : Command Lang [] [] := .perform .revert .unit .nil .absurd
 
-def write {D} (k : Bool) (d : Command Lang D []) : Command Lang D [] :=
+def write {Δ} (k : Bool) (d : Command Lang [] Δ) : Command Lang [] Δ :=
   .perform .store (.pair (bit k) .nil (.const (.literal 42))) .nil (.drop d)
 
-def done : Command Lang [.one] [] := .cut .unit .nil .covar
+def done : Command Lang [] [.one] := .cut .unit .nil .covar
 
 /-- The skipped handler would fault on the small heap. -/
-def handler : Consumer Lang .one [.one] [] := .drop (write true done)
+def handler : Consumer Lang .one [] [.one] := .drop (write true done)
 
 def rollback : Command Lang [] [] :=
-  (Frontend.join (L := Lang) (Γ := []) (D := [.one]) (A := .one)
-    ⟨[], .skip (.skip .nil), [], .nil, abort⟩
-    ⟨[.one], .keep .nil, [], .nil, handler⟩).term
+  (Frontend.join (L := Lang) (Γ := []) (Δ := [.one]) (A := .one)
+    ⟨[], .nil, [], .skip (.skip .nil), abort⟩
+    ⟨[], .nil, [.one], .keep .nil, handler⟩).term
 
 theorem deadHandler : rollback = abort := rfl
 
-private def via {D : Ctx Unit} : Thin D (Word :: D) :=
-  .skip ((Cover.thinLeft (Cover.allRight D).flip).comp (.id D))
+private def via {Δ : Ctx Unit} : Thin Δ (Word :: Δ) :=
+  .skip ((Cover.thinLeft (Cover.allRight Δ).flip).comp (.id Δ))
 
 /-- The counter is decremented, written into the owned slot and sent back
 to the loop head. At zero control goes to the supplied exit. -/
-private def round {D} (finish : Command Lang D []) : Consumer Lang Word (Word :: D) [] :=
+private def round {Δ} (finish : Command Lang [] Δ) : Consumer Lang Word [] (Word :: Δ) :=
   .muTilde (.cut (.prim .predecessor .var) (.left .nil)
-    (.caseSum (.drop finish) (.right (Cover.allRight D).flip) .nil
+    (.caseSum (.drop finish) .nil (.right (Cover.allRight Δ).flip)
       (.muTilde (.perform .store (.pair (bit false) (.right .nil) .var)
         (.both .nil) (.drop (.cut .var (.left .nil) .covar))))))
 
-def count {D} (finish : Command Lang D []) : Command Lang D [Word] :=
-  .loop .var (.left .nil) (round finish)
+def count {Δ} (finish : Command Lang [] Δ) : Command Lang [Word] Δ :=
+  .cut .var (.left .nil) (round finish).loop
 
 def sent : Mem := PMap.single false 9
 def frame : Mem := PMap.single true 77
@@ -142,8 +142,8 @@ private theorem storeStep {s : Mem} (k : Val V Bit) (own : s (address k) ≠ non
   rfl
 
 /-- Prepend the actual sequence of writes to either kind of exit. -/
-def rounds {D} (finish : Command Lang D [])
-    {out : Relational.Out Mem Stop (ExitVal V D)} :
+def rounds {Δ} (finish : Command Lang [] Δ)
+    {out : Relational.Out Mem Stop (ExitVal V Δ)} :
     (n : Nat) → (s : Mem) → s false ≠ none →
     finish.evalIn relation via ⟨⟩ (writes n s) (Relational.pack (.inl out)) →
     (count finish).eval relation ⟨n,⟨⟩⟩ s out
@@ -214,7 +214,7 @@ private def abortPost : Stop ⊕ (PEmpty × Mem) → Type
 
 set_option backward.match.sparseCases false in
 /-- A store owns exactly its destination. Only an explicit abort may stop. -/
-def spec : DepPoly ((Eff Lang V).runtime Mem Stop) where
+def spec : DepPoly ((Eff Lang.Base Lang.Eff V).runtime Mem Stop) where
   Pre
     | (⟨.store, x⟩, s) => (v : Nat) × Heap.PointsTo (address x.1) v s
     | (⟨.revert, _⟩, _) => Unit
@@ -292,13 +292,13 @@ def Rolled (n : Nat) : Out Mem Stop (ExitVal V []) → Type
   | .inr _ => Empty
 
 /-- The final round chooses the exit. Every earlier round preserves the same invariant. -/
-private def verifyCount (n : Nat) {D} {finish : Command Lang D []}
-    {Q : Out Mem Stop (ExitVal V D) → Type}
+private def verifyCount (n : Nat) {Δ} {finish : Command Lang [] Δ}
+    {Q : Out Mem Stop (ExitVal V Δ) → Type}
     (exit : ∀ t, Progress n 0 t →
       Command.VerifyIn ops spec false via (StepPost (Progress n) Q) finish ⟨⟩ t) :
     Command.Verify ops spec false Q (count finish) ⟨(n : Nat), ⟨⟩⟩ sent := by
-  refine .loop (Progress n) ⟨0, rfl, 9, Heap.PointsTo.single false 9,
-    fun h => congrArg finalWord h.symm⟩ ?_
+  refine .cut (.loop (Progress n) ⟨0, rfl, 9, Heap.PointsTo.single false 9,
+    fun h => congrArg finalWord h.symm⟩ ?_)
   intro a s h
   refine .muTilde (.cut ?_)
   cases a with
@@ -326,23 +326,24 @@ section Unroll
 
 private abbrev top : Mem → Type := fun _ => PUnit
 
-private def grouped {D} (finish : Command Lang D []) : Command Lang D [Word] :=
-  .loop .var (.left .nil) (round finish).twice
+private def grouped {Δ} (finish : Command Lang [] Δ) : Command Lang [Word] Δ :=
+  .cut .var (.left .nil) (round finish).twice.loop
 
-private def groupedProof {tot : Bool} {D} {finish : Command Lang D []}
-    {Q : Out Mem Stop (ExitVal V D) → Type} {ρ : Env V [Word]} :
+set_option backward.match.sparseCases false in
+private def groupedProof {tot : Bool} {Δ} {finish : Command Lang [] Δ}
+    {Q : Out Mem Stop (ExitVal V Δ) → Type} {ρ : Env V [Word]} :
     Command.Verify ops spec tot Q (count finish) ρ sent →
       Command.Verify ops spec tot Q (grouped finish) ρ sent
-  | .loop inv entry step => .loop inv entry (Consumer.Verify.twice (body := round finish) step)
-  | .loopCount inv n entry step =>
-    .loopCount inv n entry (Consumer.Verify.twiceCount (body := round finish) step)
+  | .cut (.loop inv entry step) => .cut (.loop inv entry (Consumer.Verify.twice (body := round finish) step))
+  | .cut (.loopCount inv n entry step) =>
+    .cut (.loopCount inv n entry (Consumer.Verify.twiceCount (body := round finish) step))
 
 /-- Two steps share one invariant, and both disjoint extensions use the same
 provider contract. The inner empty frame and the outer caller remain distinct. -/
-private def groupReceipt {tot : Bool} {D} {finish : Command Lang D []}
-    {Q : Out Mem Stop (ExitVal V D) → Type} {ρ : Env V [Word]}
+private def groupReceipt {tot : Bool} {Δ} {finish : Command Lang [] Δ}
+    {Q : Out Mem Stop (ExitVal V Δ) → Type} {ρ : Env V [Word]}
     (proof : Command.Verify ops spec tot Q (count finish) ρ sent)
-    {out : Out Mem Stop (ExitVal V D)}
+    {out : Out Mem Stop (ExitVal V Δ)}
     (path : (grouped finish).eval relation ρ whole out) :
     Framed (Framed Q PRSA.unit) frame out := by
   let saturated := (groupedProof proof).frame (F := top) (PRSA.idRight sent) ⟨⟩
@@ -409,12 +410,12 @@ theorem threeCounts :
   have cells := counted 3 (framed split (fun h => nomatch h) 3).2.2
   exact ⟨cells.1, cells.2, rfl, rfl⟩
 
-private def store (v : Nat) : Command Lang [.one] [] :=
+private def store (v : Nat) : Command Lang [] [.one] :=
   .perform .store (.pair (bit false) .nil (.const (.literal v))) .nil .covar
 
 /-- The join handler must receive the ownership witness established by the first write. -/
-def writeTwice : Command Lang [.one] [] :=
-  .join (store 42) (.right .nil) .nil (.drop (store 84))
+def writeTwice : Command Lang [] [.one] :=
+  .join (store 42) .nil (.right .nil) (.drop (store 84))
 
 def Tagged : Out Mem Stop (ExitVal V [.one]) → Type
   | .inl _ => Empty

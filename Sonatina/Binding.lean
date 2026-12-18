@@ -17,13 +17,6 @@ namespace Sonatina.Binding
 
 open Prelude
 
-private theorem transportCons {S : Type u} {A B : List S} {F : S → Type v}
-    {x : S} (h : A = B) (v : F x) (ρ : All F A) :
-    @Eq.rec (List S) (x :: A) (fun L _ => All F L) (v, ρ) (x :: B) (congrArg (x :: ·) h) =
-      (v, Eq.rec (motive := fun L _ => All F L) ρ h) := by
-  cases h
-  rfl
-
 variable {L : Type u} {F : L → Type v}
 
 /-- McBride, *Everybody's Got To Be Somewhere* (MSFP 2018), §6.
@@ -185,8 +178,12 @@ theorem splitEmptyLeft : {ov : Bool} → {A Z : List L} → (w : Sep ov [] A Z) 
     Eq.rec (motive := fun L _ => All F L) (w.split ρ).2 (emptyLeftInv w) = ρ
   | _, _, _, .nil, _ => rfl
   | _, _, _, .right w, ρ =>
-    (transportCons (emptyLeftInv w) ρ.1 (w.split ρ.2).2).trans
-      (congrArg (ρ.1, ·) (splitEmptyLeft w ρ.2))
+    by
+      have ih := splitEmptyLeft w ρ.2
+      dsimp only [split, emptyLeftInv]
+      generalize emptyLeftInv w = h at *
+      cases h
+      exact congrArg (ρ.1, ·) ih
 
 /-- Eliminating an empty right support leaves the entire environment on the left. -/
 theorem splitEmptyRight (w : Sep ov A [] B) (ρ : All F B) :
@@ -514,9 +511,9 @@ theorem selectThinR (w : Cover A B C) (i : Thin B' B) (ρ : All F C) :
 end Cover
 
 /-- A term over exactly the occurrences it uses, placed in a larger context. -/
-structure Thinned {S : Type u} (P : List S → Type v) (Ω : List S) where
+structure Thinned {S : Type u} (P : List S → Type v) (Γ : List S) where
   supp : List S
-  thin : Thin supp Ω
+  thin : Thin supp Γ
   term : P supp
 
 def Thinned.full {P : List L → Type v} (x : P A) : Thinned P A :=
@@ -610,42 +607,6 @@ theorem splitAppend_append : {A B : List S} → (x : All F A) → (y : All F B) 
 
 end Prelude.All
 
-namespace Sonatina.Binding.Thin
-open Prelude
-
-variable {S : Type u} {F : S → Type v}
-
-/-- McBride §7, with locally bound variables at the front of a list. -/
-structure Prefix (Δ P Γ : List S) where
-  bound : List S
-  free : List S
-  mask : Thin bound P
-  rest : Thin free Γ
-  eq : Δ = bound ++ free
-
-def splitPrefix : (P : List S) → {Δ Γ : List S} → Thin Δ (P ++ Γ) → Prefix Δ P Γ
-  | [], _, _, i => ⟨[], _, .nil, i, rfl⟩
-  | _ :: P, _, _, .keep i =>
-    let r := splitPrefix P i
-    ⟨_, _, .keep r.mask, r.rest, congrArg (_ :: ·) r.eq⟩
-  | _ :: P, _, _, .skip i =>
-    let r := splitPrefix P i
-    ⟨_, _, .skip r.mask, r.rest, r.eq⟩
-
-theorem selectPrefix : (P : List S) → {Δ Γ : List S} → (i : Thin Δ (P ++ Γ)) →
-    (x : All F P) → (ρ : All F Γ) →
-    let r := splitPrefix P i
-    Eq.rec (motive := fun X _ => All F X) (i.select (All.append x ρ)) r.eq =
-      All.append (r.mask.select x) (r.rest.select ρ)
-  | [], _, _, _, _, _ => rfl
-  | _ :: P, _, _, .keep i, x, ρ => by
-    have ih := selectPrefix P i x.2 ρ
-    dsimp only [splitPrefix, select, All.append] at *
-    exact (transportCons _ _ _).trans (congrArg (x.1, ·) ih)
-  | _ :: P, _, _, .skip i, x, ρ => selectPrefix P i x.2 ρ
-
-end Sonatina.Binding.Thin
-
 namespace Sonatina.Binding
 open Prelude
 
@@ -723,22 +684,22 @@ theorem coprodRight : {A B C : List S} → (i : Thin A C) → (j : Thin B C) →
 
 end Thin
 
-/-- Exact output and input supports in their respective ambient contexts. -/
-structure BiThinned (P : List S → List S → Type v) (D Γ : List S) where
-  suppD : List S
-  thinD : Thin suppD D
-  suppG : List S
-  thinG : Thin suppG Γ
-  term : P suppD suppG
+/-- Independent embeddings of exact input and exit supports. -/
+structure BiThinned (P : List S → List S → Type v) (Γ Δ : List S) where
+  suppΓ : List S
+  thinΓ : Thin suppΓ Γ
+  suppΔ : List S
+  thinΔ : Thin suppΔ Δ
+  term : P suppΓ suppΔ
 
 namespace BiThinned
 variable {P : List S → List S → Type v}
 
 def full (d : P A B) : BiThinned P A B := ⟨_, .id _, _, .id _, d⟩
-abbrev supp (d : BiThinned P A B) := d.suppG
-abbrev thin (d : BiThinned P A B) := d.thinG
-def inputs (d : BiThinned P A B) : Thinned (P d.suppD) B := ⟨_, d.thinG, d.term⟩
-def ofInputs (d : Thinned (P A) B) : BiThinned P A B := ⟨_, .id _, _, d.thin, d.term⟩
+abbrev supp (d : BiThinned P A B) := d.suppΓ
+abbrev thin (d : BiThinned P A B) := d.thinΓ
+def inputs (d : BiThinned P A B) : Thinned (fun Γ => P Γ d.suppΔ) A := ⟨_, d.thinΓ, d.term⟩
+def ofInputs (d : Thinned (fun Γ => P Γ B) A) : BiThinned P A B := ⟨_, d.thin, _, .id _, d.term⟩
 end BiThinned
 
 end Sonatina.Binding

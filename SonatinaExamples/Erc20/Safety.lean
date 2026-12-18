@@ -53,7 +53,7 @@ abbrev Safe {X : Type} : Out R Stop X → Type
   | .inl (.inl ()) => Empty
   | _ => Unit
 
-def verifyFail {D : Ctx Unit} {j : Thin [] D} {Q : Out R Stop (ExitVal V D) → Type} {s : R}
+def verifyFail {Δ : Ctx Unit} {j : Thin [] Δ} {Q : Out R Stop (ExitVal V Δ) → Type} {s : R}
     (abort : Q (.inl (.inr ()))) :
     Consumer.VerifyIn ops spec true j Q reject ⟨⟩ () s := by
   refine .drop (.perform {px := ⟨⟩,sep := PRSA.idRight s,qx := ⟨⟩} ?_ (fun x => PEmpty.elim x))
@@ -61,13 +61,13 @@ def verifyFail {D : Ctx Unit} {j : Thin [] D} {Q : Out R Stop (ExitVal V D) → 
   have eq : e = (.inr () : Stop) := Sum.inl.inj h.down.down
   exact eq.symm ▸ abort
 
-def casesVerify {Γl Γr Γ Dl Dr D Ω : Ctx Unit} {j : Thin D Ω} {u : Cover Dl Dr D}
-    {l : Consumer L .one Dl Γl} {r : Consumer L .one Dr Γr}
+def casesVerify {Γ₁ Γ₂ Γ Δ₁ Δ₂ Δ Ω : Ctx Unit} {j : Thin Δ Ω} {u : Cover Δ₁ Δ₂ Δ}
+    {l : Consumer L .one Γ₁ Δ₁} {r : Consumer L .one Γ₂ Δ₂}
     {Q : Out R Stop (ExitVal V Ω) → Type}
-    {c : Cover Γl Γr Γ} {ρ : Env V Γ} {t : R} (x : Val V Bit)
+    {c : Cover Γ₁ Γ₂ Γ} {ρ : Env V Γ} {t : R} (x : Val V Bit)
     (no : Consumer.VerifyIn ops spec true (u.thinLeft.comp j) Q l (c.split ρ).1 () t)
     (yes : Consumer.VerifyIn ops spec true (u.thinRight.comp j) Q r (c.split ρ).2 () t) :
-    Consumer.VerifyIn ops spec true j Q (.caseSum l u c r) ρ x t :=
+    Consumer.VerifyIn ops spec true j Q (.caseSum l c u r) ρ x t :=
   .caseSum x (fun _ _ => no) (fun _ _ => yes)
 
 abbrev mid (cd : CallData) (_ : Val V (.one : Ty Unit)) (s : R) :=
@@ -279,7 +279,7 @@ private theorem balanceResult {cd : CallData} {p : Cells} {a b : Nat} {z : Check
     (machine (⟨.load,src cd⟩,before cd p)) z at run
   rw [loadStep (s := before cd p) (x := src cd) ((congrArg p (stableSrc cd)).trans ha)] at run
   change (Consumer.caseSum (.drop (.cut (.prim Pure.eq duo) (.right (.right (.left (.both (.right .nil)))))
-    (.caseSum (.drop recipient) (.both .nil) (.left (.left (.left (.left .nil)))) (.drop notify)))) (.left .nil) (.left (.left (.left (.left (.left .nil))))) reject).evalIn model notifyIn
+    (.caseSum (.drop recipient) (.left (.left (.left (.left .nil)))) (.both .nil) (.drop notify)))) (.left (.left (.left (.left (.left .nil))))) (.left .nil) reject).evalIn model notifyIn
     ⟨a,src cd,sender cd,recipientId cd,amount cd,⟨⟩⟩ (flag (decide (wrap256 a < wrap256 (amount cd)))) (before cd p) z at run
   rw [show wrap256 (amount cd) = amount cd from wrap256_idempotent _] at run
   unfold approved
@@ -289,7 +289,7 @@ private theorem balanceResult {cd : CallData} {p : Cells} {a b : Nat} {z : Check
     exact run.down.down.symm
   rw [if_neg poor]
   rw [decide_eq_false poor] at run
-  change (Consumer.caseSum (.drop recipient) (.both .nil) (.left (.left (.left (.left .nil)))) (.drop notify)).evalIn model notifyIn
+  change (Consumer.caseSum (.drop recipient) (.left (.left (.left (.left .nil)))) (.both .nil) (.drop notify)).evalIn model notifyIn
     ⟨a,src cd,recipientId cd,amount cd,⟨⟩⟩ (flag (decide (wrap256 (sender cd) = wrap256 (recipientId cd)))) (before cd p) z at run
   rw [show wrap256 (sender cd) = sender cd from wrap256_idempotent _,
     show wrap256 (recipientId cd) = recipientId cd from wrap256_idempotent _] at run
@@ -303,7 +303,7 @@ private theorem balanceResult {cd : CallData} {p : Cells} {a b : Nat} {z : Check
     (machine (⟨.load,dst cd⟩,before cd p)) z at run
   rw [loadStep (s := before cd p) (x := dst cd) ((congrArg p (stableDst cd)).trans hb)] at run
   let y := wrap256 (b + amount cd)
-  change (Consumer.caseSum (.drop writes) (.left .nil) (.left (.left (.left (.left (.left .nil))))) reject).evalIn model notifyIn
+  change (Consumer.caseSum (.drop writes) (.left (.left (.left (.left (.left .nil))))) (.left .nil) reject).evalIn model notifyIn
     ⟨y,dst cd,a,src cd,amount cd,⟨⟩⟩ (flag (decide (wrap256 y < wrap256 b))) (before cd p) z at run
   rw [show wrap256 y = y from wrap256_idempotent _] at run
   unfold paid
@@ -343,7 +343,7 @@ theorem transferResult {cd : CallData} {p : Cells} {a b : Nat} {z : Result}
     (run : transfer.eval model ⟨⟩ (before cd p) z) :
     z = (if wrap256 cd.size < 68 then rollback
        else if wrap256 cd.callvalue = 0 then dispatched cd p a b else rollback) := by
-  change (Consumer.caseSum (.drop nonpayable) (.left .nil) .nil reject).eval model
+  change (Consumer.caseSum (.drop nonpayable) .nil (.left .nil) reject).eval model
     ⟨⟩ (flag (decide (wrap256 (wrap256 cd.size) < 68))) (before cd p) z at run
   rw [wrap256_idempotent] at run
   by_cases short : wrap256 cd.size < 68
@@ -352,7 +352,7 @@ theorem transferResult {cd : CallData} {p : Cells} {a b : Nat} {z : Result}
     exact run.down.down.symm
   rw [if_neg short]
   rw [decide_eq_false short] at run
-  change (Consumer.caseSum reject (.right .nil) .nil (.drop bySelector)).eval model
+  change (Consumer.caseSum reject .nil (.right .nil) (.drop bySelector)).eval model
     ⟨⟩ (flag (decide (wrap256 (wrap256 cd.callvalue) = 0))) (before cd p) z at run
   rw [wrap256_idempotent] at run
   by_cases valid : wrap256 cd.callvalue = 0
@@ -364,7 +364,7 @@ theorem transferResult {cd : CallData} {p : Cells} {a b : Nat} {z : Result}
   rw [decide_eq_true valid] at run
   unfold dispatched
   let n := wrap256 (cd.word 0)
-  change (Consumer.caseSum reject (.right .nil) .nil (.drop body)).eval model
+  change (Consumer.caseSum reject .nil (.right .nil) (.drop body)).eval model
     ⟨⟩ (flag (decide (wrap256 (wrap256 n / 2^224) = selector))) (before cd p) z at run
   have bound : n / 2^224 ≤ n := by
     have le := Nat.mul_le_mul_right (n / 2^224) (by decide : 1 ≤ 2^224)
@@ -381,7 +381,7 @@ theorem transferResult {cd : CallData} {p : Cells} {a b : Nat} {z : Result}
   rw [if_pos ok]
   rw [decide_eq_true ok] at run
   unfold checkedAddress
-  change (Consumer.caseSum reject (.right .nil) (.right (.right .nil)) (.drop commit)).eval model
+  change (Consumer.caseSum reject (.right (.right .nil)) (.right .nil) (.drop commit)).eval model
     ⟨recipientId cd,amount cd,⟨⟩⟩ (flag (decide (wrap256 (recipientId cd) < 2^160))) (before cd p) z at run
   rw [show wrap256 (recipientId cd) = recipientId cd from wrap256_idempotent _] at run
   by_cases canonical : recipientId cd < 2^160

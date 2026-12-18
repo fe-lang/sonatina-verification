@@ -16,7 +16,7 @@ namespace Sonatina.Typed.Lower
 open Prelude Binding Sequent
 
 universe u
-variable {S : Type u} {Γ Δ Θ : Ctx S} {n m : Nat} {w t : World}
+variable {S : Type u} {Γ Γ₁ Θ : Ctx S} {n m : Nat} {w t : World}
 
 /-- Stack offsets count words below the binding. Slot indices count
 from the start of the spill region, independent of stack height. -/
@@ -32,7 +32,7 @@ def SlotsHold (next : Nat) (w : World) : {Γ : Ctx S} → Env V Γ → Slots Γ 
       SlotsHold next w ρ.2 pl.2
 
 theorem SlotsHold.split {ρ : Env V Θ} {pl : Slots Θ}
-    (h : SlotsHold n w ρ pl) {ov : Bool} (c : Sep ov Γ Δ Θ) :
+    (h : SlotsHold n w ρ pl) {ov : Bool} (c : Sep ov Γ Γ₁ Θ) :
     SlotsHold n w (c.split ρ).1 (c.split pl).1 ∧ SlotsHold n w (c.split ρ).2 (c.split pl).2 := by
   induction c with
   | nil => exact ⟨True.intro,True.intro⟩

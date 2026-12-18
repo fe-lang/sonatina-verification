@@ -455,7 +455,7 @@ private def observers : Observers runtime (· = true) := by
           cases clean.1
         · exact firstLog (h := h)
 
-abbrev Term := ScopedCmd L [Pair] []
+abbrev Term := ScopedCmd L [] [Pair]
 abbrev Program (d : Term) :=
   MonitoredIn.{0,0,0,0,0,0} runtime ops .empty d.thin d.term encodePair (· = true)
 

@@ -25,18 +25,18 @@ abbrev Mem := Heap Nat Nat
 
 def ops : PureOp L V := WordArith.nat (V := V) (w := ()) rfl
 
-def impl : Impl (Eff L V) (Heap.container Nat Nat) :=
+def impl : Impl (Eff L.Base L.Eff V) (Heap.container Nat Nat) :=
   KVStorage.impl wrap256 wrap256
 
-def machine : Container.Machine (Eff L V) Mem Unit := KVStorage.machine wrap256 wrap256
+def machine : Container.Machine (Eff L.Base L.Eff V) Mem Unit := KVStorage.machine wrap256 wrap256
 
 def machineLocal : machine.Local (fun _ => Unit) :=
-  KVStorage.localMachine (P := WordArith ()) (k := ()) (v := ()) (V := V) wrap256 wrap256
+  KVStorage.localMachine (k := ()) (v := ()) (V := V) wrap256 wrap256
 
-def translated {X : Type} (p : Free (Eff L V) X) : Free (Heap.container Nat Nat) X :=
+def translated {X : Type} (p : Free (Eff L.Base L.Eff V) X) : Free (Heap.container Nat Nat) X :=
   p.subst impl
 
-theorem translatedRun {X : Type} (p : Free (Eff L V) X) (s : Mem) :
+theorem translatedRun {X : Type} (p : Free (Eff L.Base L.Eff V) X) (s : Mem) :
     Heap.machine.run (translated p) s = machine.run p s :=
   Container.Machine.runSubst impl Heap.machine p s
 
@@ -44,11 +44,11 @@ def i (cd : CallData) := wrap256 (cd.word 0)
 def j (cd : CallData) := wrap256 (cd.word 32)
 def k (cd : CallData) := wrap256 (cd.word 64)
 
-abbrev Term := Thinned (Acyclic L [T]) [T,T,T]
+abbrev Term := Thinned (Acyclic.onInputs L [T]) [T,T,T]
 
 def inputs (cd : CallData) : Env V [T,T,T] := ⟨i cd, j cd, k cd, ⟨⟩⟩
 
-def eval (d : Term) (cd : CallData) : Free (Eff L V) (ExitVal V [T]) :=
+def eval (d : Term) (cd : CallData) : Free (Eff L.Base L.Eff V) (ExitVal V [T]) :=
   d.term.val.evalFree V ops d.term.property (d.thin.select (inputs cd))
 
 structure Input where
@@ -91,14 +91,14 @@ def tests : Contextual.Tests Program (Unit ⊕ (Nat × Option Nat)) :=
 private def pairArg (v : L.Pure .one T) : Producer L (.tensor T T) [T] :=
   .pair .var (.left .nil) (.const v)
 
-private def tail : Consumer L .one [T] [T,T] :=
+private def tail : Consumer L .one [T,T] [T] :=
   .drop (.perform .load .var (.left (.right .nil)) (.muTilde
     (.perform .store (pairArg .zero) (.right (.left .nil)) (.drop
       (.cut .var (.left .nil) .covar)))))
 
 private def splitStore : Cover [T] [T,T] [T,T,T] := .left (.right (.right .nil))
 
-def body : Command L [T] [T,T,T] :=
+def body : Command L [T,T,T] [T] :=
   .perform .store (pairArg .one) splitStore tail
 
 def original : Term := .full ⟨body, trivial⟩
@@ -229,15 +229,15 @@ private def compareKeys : Producer L Bit [T,T] :=
 
 /-- Return the fallback flag. A distinct last key always needs both stores.
 When the keys agree, a load of the first key still needs both stores. -/
-private def fallback : Command L [Bit] [T,T,T] :=
+private def fallback : Command L [T,T,T] [Bit] :=
   .cut compareKeys (.both (.right (.left .nil))) (.caseSum
-    (.drop (.cut (.inr .unit) .nil .covar)) (.both .nil) (.right (.right .nil))
+    (.drop (.cut (.inr .unit) .nil .covar)) (.right (.right .nil)) (.both .nil)
     (.drop (.cut compareKeys (.left (.left .nil)) .covar)))
 
 /-- The join shares a single copy of the fallback and deleted bodies. -/
 def guarded : Term :=
-  .full ⟨.join fallback (.right .nil) (Cover.diag _) (.caseSum (.drop eliminated.term.val) (.both .nil)
-    (.right (.both (.both .nil))) (.drop original.term.val)),
+  .full ⟨.join fallback (Cover.diag _) (.right .nil) (.caseSum (.drop eliminated.term.val) (.right (.both (.both .nil)))
+    (.both .nil) (.drop original.term.val)),
     ⟨⟨trivial,trivial⟩, trivial,trivial⟩⟩
 
 private def flag (x y : Nat) : Val V Bit :=
@@ -246,7 +246,7 @@ private def flag (x y : Nat) : Val V Bit :=
 private theorem fallbackEval (cd : CallData) :
     fallback.evalFreeIn V ops (Thin.keep (Thin.skip Thin.nil) : Thin [Bit] [Bit,T]) ⟨trivial,trivial⟩ (inputs cd) =
       .pure (.inl (if i cd = k cd then flag (i cd) (j cd) else .inr ⟨⟩)) := by
-  let answer := fun b : Val V Bit => Free.pure (C := Eff L V) (.inl b : ExitVal V [Bit,T])
+  let answer := fun b : Val V Bit => Free.pure (C := Eff L.Base L.Eff V) (.inl b : ExitVal V [Bit,T])
   change Sum.elim (fun _ => answer (.inr ⟨⟩))
     (fun _ => answer (flag (wrap256 (i cd)) (wrap256 (j cd))))
     (flag (wrap256 (i cd)) (wrap256 (k cd))) = _
@@ -453,7 +453,7 @@ theorem winningTicket (c : Candidate tests baseline) (x : Input) (a : Admission 
 
 /-- Each storage request has to return successfully on its sent heap.
 A request that depends on the caller's frame cannot supply this admission. -/
-def requirement : DepPoly ((Eff L V).runtime Mem Unit) where
+def requirement : DepPoly ((Eff L.Base L.Eff V).runtime Mem Unit) where
   Pre req := PLift (machine req ≠ .inl ())
   Post req _ out := PLift (machine req = out)
 
@@ -474,7 +474,7 @@ private def extendDelivered {Q : Unit ⊕ Nat → Type} (noStop : Q (.inl ()) �
 continuation, locality extends the remaining successful computation over
 the retained part without changing its receipt. -/
 private def permitTree {Q : Unit ⊕ Nat → Type} (noStop : Q (.inl ()) → False) :
-    (d : Free (Eff L V) (ExitVal V [T])) → (s : Mem) →
+    (d : Free (Eff L.Base L.Eff V) (ExitVal V [T])) → (s : Mem) →
     Q (reply (machine.run d s)) → FreeDep permitsCalls (fun r => Q (reply r)) (d.thread s)
   | .pure _, _, h => .pure h
   | .request op k, s, h => by

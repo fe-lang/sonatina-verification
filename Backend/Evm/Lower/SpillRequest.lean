@@ -14,11 +14,11 @@ universe u p e r err q
 namespace Sonatina.Typed.Lower.Spill
 open Prelude Binding Sequent
 
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D X Y Z : Ctx L.Base} {ι : Thin X D}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Γ₁ Θ Δ X Y Z : Ctx L.Base} {ι : Thin X Δ}
   {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
-  {p : Producer L A Γ} {c : Cover Γ Δ Θ} {ex : Exits 0 D} {n : Nat} {pl : Slots Θ}
+  {p : Producer L A Γ} {c : Cover Γ Γ₁ Θ} {ex : Exits 0 Δ} {n : Nat} {pl : Slots Θ}
 
-private def resume {k : Consumer L B X Δ} {op : L.Eff A B} (safe : SpillSafe rt 64)
+private def resume {k : Consumer L B Γ₁ X} {op : L.Eff A B} (safe : SpillSafe rt 64)
     (arg : Read ops p (c.split pl).1 0)
     (body : Closed (0 + width A) (0 + width B)) (gas : Option Nat)
     (sound : Returns (rt.protect 64) op 0 body gas)
@@ -71,7 +71,7 @@ private def resume {k : Consumer L B X Δ} {op : L.Eff A B} (safe : SpillSafe rt
           exact Spends.before exec (((tail.sound _ y (next y mid post)).progress timeout valid
             (held.scratch mem) (range.reachesIn exec) tailAt hits adj).mono (rt.allowedMono first))⟩
 
-private def abort {op : L.Eff A .zero} {k : Consumer L .zero X Δ}
+private def abort {op : L.Eff A .zero} {k : Consumer L .zero Γ₁ X}
     (safe : SpillSafe rt 64) (arg : Read ops p (c.split pl).1 0)
     (body : Fragment (0 + width A) none ⟨[],[]⟩) (gas : Option Nat)
     (sound : ∀ cd x {sent e data w}, rt.spec.Pre (⟨op,x⟩,sent) →
@@ -107,7 +107,7 @@ private def abort {op : L.Eff A .zero} {k : Consumer L .zero X Δ}
         | inr pair => exact PEmpty.elim pair.1⟩
 
 def request {α : Type} (safe : SpillSafe rt 64) {op : L.Eff A B}
-    {k : Consumer L B X Δ} (arg : Read ops p (c.split pl).1 0)
+    {k : Consumer L B Γ₁ X} (arg : Read ops p (c.split pl).1 0)
     (u : EffectCode (rt.protect 64) op 0)
     (next : (Take.{u,p,e,r,err,q} rt ops ex ι n (c.split pl).2 k → Search α) → Search α)
     (done : Cmd.{u,p,e,r,err,q} rt ops ex ι n pl (.perform op p c k) → Search α) : Search α :=
@@ -120,11 +120,11 @@ def request {α : Type} (safe : SpillSafe rt 64) {op : L.Eff A B}
 
 /-- Body and handler use the same frontier. They can reuse one another's
 temporary slots because their only shared bindings lie below that frontier. -/
-def joinCut {d : Command L (A :: Y) Γ} {k : Consumer L A Z Δ}
+def joinCut {d : Command L Γ (A :: Y)} {k : Consumer L A Γ₁ Z}
     (wD : Cover Y Z X)
-    (c : Cover Γ Δ Θ) (x : Cmd rt ops (ex.pin (c.split pl).2) (.keep (wD.thinLeft.comp ι)) n (c.split pl).1 d)
+    (c : Cover Γ Γ₁ Θ) (x : Cmd rt ops (ex.pin (c.split pl).2) (.keep (wD.thinLeft.comp ι)) n (c.split pl).1 d)
     (handler : Take rt ops ex (wD.thinRight.comp ι) n (c.split pl).2 k) :
-    Option (Cmd rt ops ex ι n pl (.join d wD c k)) := do
+    Option (Cmd rt ops ex ι n pl (.join d c wD k)) := do
   let y ← connect x.block handler.block
   return ⟨maxNat x.slots handler.slots, y.val, by
     intro ρ sent Q tot v

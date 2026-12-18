@@ -19,7 +19,7 @@ open Prelude Binding Sequent Typed Typed.Lower
 abbrev W : Ty Bool := .base true
 abbrev L := WordArith.sig true
 abbrev args (n : Nat) := Input.wordsCtx true (n+1)
-abbrev Term (n : Nat) := Command L [W] (args n)
+abbrev Term (n : Nat) := Command L (args n) [W]
 abbrev Config (n : Nat) := Nat × Term n
 abbrev ops : PureOp L V := WordArith.nat (w := true) rfl
 abbrev model := LawfulElgotModel.observe L V ops
@@ -40,21 +40,21 @@ def source (n a b : Nat) : Term n :=
     (.cut (chain b) (.right (.both (.allRight _))) (.muTilde
       (.cut (twicePlus (twicePlus (sum (n+1)))) (Cover.allRight _).flip .covar))))
 
-def tests (n : Nat) := (Contextual.Tests.ofModel (D := [W]) (Γ := args n) model).pull
+def tests (n : Nat) := (Contextual.Tests.ofExactModel (Δ := [W]) (Γ := args n) model).pull
   (Prod.snd (α := Nat))
 
 /-- The recognizer uses the primitive count only to choose which binder to
 try. The equality of the recomputed value comes from substitution. -/
 def sites (n a b : Nat) : List (Discover.Site (tests n)) :=
   [a,b].map fun size =>
-    Discover.keepPolicy (Discover.scan model (Discover.Rule.inlineCut model (· == size)))
+    Discover.keepPolicy (Discover.scanExact model (Discover.Rule.inlineCut model (· == size)))
 
 /-- Two ordered reuse sites and, optionally, a policy choice. The baseline
 policy remains an option after each source transformation. -/
 def schedule (n a b : Nat) (limits : List Nat) : List (Discover.Site (tests n)) :=
   sites n a b ++ match limits with
   | [] => []
-  | _ :: _ => [Discover.retune (.ofModel model) limits]
+  | _ :: _ => [Discover.retune (.ofExactModel model) limits]
 
 variable {n : Nat}
 

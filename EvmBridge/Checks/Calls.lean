@@ -16,13 +16,15 @@ open Ethereum Ethereum.EVM
 private abbrev L := WordArith.sig ()
 private abbrev ops : PureOp L V := WordArith.nat (w := ()) (V := V) rfl
 private abbrev sig := types Unit ()
-private abbrev Table := CallTable.{0,0,0,0,0,0,0,0,0,0} sig ops (silent L).spec
+private structure Table where
+  calls : CallTable.{0,0,0,0,0,0,0,0,0,0,0} (L := L) sig ops (silent L).spec
+  run : calls.Provider (silent L).machine
 
 private abbrev Linked (T : Table) :=
-  StateProgram.{0,0,0,0,0,0} (runtime (silent L) T) (pureOps sig) (Input.words () 1) (twice () ())
+  StateProgram.{0,0,0,0,0,0} (runtime (silent L) T.calls T.run) (pureOps sig) (Input.words () 1) (twice () ())
 
 private abbrev Verified (T : Table) (cd : CallData) (answer : Nat) :=
-  Command.Verify (pureOps sig) (runtime (silent L) T).spec true (D := [.base ()])
+  Command.Verify (pureOps sig) (runtime (silent L) T.calls T.run).spec true (Δ := [.base ()])
     (fun out => PLift (out = .inr (.inl answer,()))) (twice () ()) ((Input.words () 1).read cd) ()
 
 variable {cd : CallData} {st : Sonatina.Storage} {code : List Opcode}
@@ -40,7 +42,7 @@ theorem linkedCalls {T : Table} {answer : Nat} (p : Linked T)
          (Ξ σ σ₀ gas A I)) := by
   obtain ⟨size,bytes,env⟩ := load
   dsimp only at *
-  obtain ⟨out,path,post⟩ := proof.total (runtime (silent L) T).ev
+  obtain ⟨out,path,post⟩ := proof.total (runtime (silent L) T.calls T.run).ev
   cases post.down
   let program := p.toProgram asm
   obtain ⟨g,dst,_,ends,_,same⟩ := program.sound cd (w := World.entry st) proof path True.intro
@@ -55,11 +57,14 @@ theorem linkedCalls {T : Table} {answer : Nat} (p : Linked T)
 
 private def inc (x : Nat) := wrap256 (1 + x)
 
-private def table : Table where
-  body _ := .cut (.prim .add (.pair (.prim .one .unit) (.right .nil) .var))
+private def increment : CallTable.{0,0,0,0,0,0,0,0,0,0,0} (L := L) sig ops (silent L).spec where
+  body _ := .full <| .cut (.prim .add (.pair (.prim .one .unit) (.right .nil) .var))
     (.left .nil) .covar
-  post _ x s out := PLift (out = .inr (inc x,s))
-  verify _ _ _ := .cut (.covar ⟨rfl⟩)
+  pre _ _ _ := PUnit
+  post _ x s _ out := PLift (out = .inr (inc x,s))
+  verify _ _ _ _ := .cut (.covar ⟨rfl⟩)
+
+private def table : Table := ⟨increment,increment.acyclic _ (fun _ => trivial)⟩
 
 def result (cd : CallData) := inc (inc (wrap256 (cd.word 0)))
 
@@ -85,7 +90,7 @@ def callerCode : List Opcode :=
    .jumpdest, .push one 1, .add, .swap ⟨0,by decide⟩, .jump]
 
 private def emitted : Option (Linked table) :=
-  (program (silent L) table (compileWord ()) (fun _ _ => none) one ()).toOption
+  (program (silent L) table.calls table.run (compileWord ()) (fun _ _ => none) one ()).toOption
 
 private theorem built : ∃ p : Linked table, assemble p.fragment = some callerCode := by
   have compile : emitted.bind (fun p => assemble p.fragment) = some callerCode := by decide +kernel

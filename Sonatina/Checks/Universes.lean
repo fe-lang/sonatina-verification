@@ -24,18 +24,18 @@ open Prelude
 
 /-- Suspending a builder preserves both supports and its dependent term,
 even when the term lives in a different universe from the indices. -/
-theorem resumeBuilder {S : Type u} {P : List S → List S → Type v} {D Γ : List S}
-    (x : Binding.BiThinned P D Γ) :
+theorem resumeBuilder {S : Type u} {P : List S → List S → Type v} {Γ Δ : List S}
+    (x : Binding.BiThinned P Γ Δ) :
     (Bounce.more fun _ => .more fun _ => .done x).run = x := rfl
 
 /-- The result of currying can depend on the whole split and two
 independently sized witnesses. -/
 def extend {R : Type r} [PRSA R] (A : R → Type a) (B : {i : R} → A i → R → Type b)
     (C : {i j : R} → (x : A i) → B x j → R → Type c)
-    (D : (t : R) → PRSA.Conj (PRSA.Conj A B) (fun z => C z.px z.qx) t → Type u)
-    (h : (t : R) → (z : PRSA.Conj (PRSA.Conj A B) (fun z => C z.px z.qx) t) → D t z)
+    (Δ : (t : R) → PRSA.Conj (PRSA.Conj A B) (fun z => C z.px z.qx) t → Type u)
+    (h : (t : R) → (z : PRSA.Conj (PRSA.Conj A B) (fun z => C z.px z.qx) t) → Δ t z)
     {t : R} (ab : PRSA.Conj A B t) :
-    PRSA.DWand (Q := fun z => C z.px z.qx) D ab :=
+    PRSA.DWand (Q := fun z => C z.px z.qx) Δ ab :=
   PRSA.DWand.curry h ab
 
 /-- Test indices, observations and the two sides of a hole can live at
@@ -68,42 +68,42 @@ value and computation levels. The second input is unused. -/
 theorem scopedRequest {L : Sig.{code,prim,op}} {A B C : Ty L.Base}
     (M : ElgotModel.{code,prim,op,carry,runtime} L)
     (f : L.Pure A B) (req : L.Eff B C) (x : Val M.ValBase A) (y : Val M.ValBase C) :
-    let d : Frontend.TCmd L [C] [A,C] :=
+    let d : Frontend.TCmd L [A,C] [C] :=
       Frontend.call req (Frontend.prim f (Frontend.var .here))
         (Frontend.returnVal (Frontend.var .here))
-    d.term.evalIn M d.thinD (d.thinG.select (F := Val M.ValBase) (x,y,⟨⟩)) =
+    d.term.evalIn M d.thinΔ (d.thinΓ.select (F := Val M.ValBase) (x,y,⟨⟩)) =
       M.effOp (X := ExitVal M.ValBase [C]) req (M.pureOp f x) (fun z => M.ret (.inl z)) :=
   rfl
 
 /-- Inject an arbitrary command into a larger language. The two pure and
 effect alphabets can vary independently of both model universes. -/
-theorem embedSlice {L : Sig.{code,prim,op}} {D Γ : Ctx L.Base}
+theorem embedSlice {L : Sig.{code,prim,op}} {Γ Δ : Ctx L.Base}
     (P : Ty L.Base → Ty L.Base → Type a) (E : Ty L.Base → Ty L.Base → Type b)
     (M : LawfulElgotModel.{code,max prim a,max op b,carry,runtime} (Sig.sum L.Pure L.Eff P E))
-    (d : Command L D Γ) (ρ : Env M.ValBase Γ) :
+    (d : Command L Γ Δ) (ρ : Env M.ValBase Γ) :
     let h := SigHom.inl (P₁ := L.Pure) (E₁ := L.Eff) (P₂ := P) (E₂ := E)
     M.Rel ((d.mapSig h).eval M.toElgotModel ρ) (d.eval (h.pull M.toElgotModel) ρ) :=
   d.eval_mapSig _ M ρ
 
-theorem contextualLift {L : Sig.{code,prim,op}} {D Γ Δ Ξ : Ctx L.Base}
+theorem contextualLift {L : Sig.{code,prim,op}} {Γ Ξ Δ Ω : Ctx L.Base}
     (M : LawfulElgotModel.{code,prim,op,carry,runtime} L)
-    (k : Context L (.cmd D) Γ (.cmd Δ) Ξ) (d : Command L D Γ)
-    (x : Candidate (Contextual.Tests.ofModel M) d) :
-    Contextual.Equivalent (Contextual.Tests.ofModel M) (k.plug d) (k.plug x.term) :=
+    (k : Context L (.cmd Δ) Γ (.cmd Ω) Ξ) (d : Command L Γ Δ)
+    (x : Candidate (Contextual.Tests.ofExactModel M) d) :
+    Contextual.Equivalent (Contextual.Tests.ofExactModel M) (k.plug d) (k.plug x.term) :=
   k.plugCongr M x.correct
 
 variable {L : Sig.{code, prim, op}} (V : L.Base → Type v) (ops : PureOp L V)
 
-private def afterSubst {A : Ty L.Base} {D Γ Δ : Ctx L.Base}
-    (M : ElgotModel L) (k : Consumer L A D Γ) (s : HSub L Γ Δ)
-    (ρ : Env M.ValBase Δ) (x : Val M.ValBase A) : M.Comp (ExitVal M.ValBase D) :=
+private def afterSubst {A : Ty L.Base} {Γ Γ₁ Δ : Ctx L.Base}
+    (M : ElgotModel L) (k : Consumer L A Γ Δ) (s : HSub L Γ Γ₁)
+    (ρ : Env M.ValBase Γ₁) (x : Val M.ValBase A) : M.Comp (ExitVal M.ValBase Δ) :=
   let r := hsubK k s
   r.term.eval M (r.thin.select ρ) x
 
 /-- The cover sends the bound value to both subtrees. Substitution for the
 other input lands between its two uses, even at equal types. -/
 theorem sharedSubst {A : Ty L.Base} (x : Val V A) (y : L.Pure .one A) :
-    let k : Consumer L A [.tensor A (.tensor A A)] [A] :=
+    let k : Consumer L A [A] [.tensor A (.tensor A A)] :=
       .muTilde (.cut (.pair .var (.both (.right .nil))
         (.pair .var (.right (.left .nil)) .var)) (.left (.left .nil)) .covar)
     let s : HSub L [A] [] := .ofCut (.const y) .nil
@@ -115,32 +115,32 @@ theorem sharedSubst {A : Ty L.Base} (x : Val V A) (y : L.Pure .one A) :
 
 /-- The operation, constant and carrier live at independent levels. -/
 theorem issueLiteral {A B : Ty L.Base} (op : L.Eff A B) (x : L.Pure .one A) :
-    let d : Command L [B] [] := .perform op (.const x) .nil .covar
+    let d : Command L [] [B] := .perform op (.const x) .nil .covar
     d.evalFree V ops trivial ⟨⟩ =
-      Container.Free.request (C := Eff L V) ⟨op, ops x ⟨⟩⟩ (fun y => .pure (Sum.inl y)) :=
+      Container.Free.request (C := Eff L.Base L.Eff V) ⟨op, ops x ⟨⟩⟩ (fun y => .pure (Sum.inl y)) :=
   rfl
 
 /-- Observe a command composed with a receiving consumer. A tail exit
 bypasses that consumer and keeps its occurrence. -/
-theorem observeCut {A : Ty L.Base} {Γ Δ Θ D : Ctx L.Base} {O : Type y}
-    {D₁ D₂ : Ctx L.Base} (d : Command L (A :: D₁) Γ) (u : Binding.Cover D₁ D₂ D)
-    (w : Binding.Cover Γ Δ Θ) (k : Consumer L A D₂ Δ)
-    (hd : d.isStraight) (hk : k.isStraight) (ρ : Env V Θ) (observe : ExitVal V D → O) :
+theorem observeCut {A : Ty L.Base} {Γ Γ₁ Θ Δ : Ctx L.Base} {O : Type y}
+    {Δ₁ Δ₂ : Ctx L.Base} (d : Command L Γ (A :: Δ₁)) (u : Binding.Cover Δ₁ Δ₂ Δ)
+    (w : Binding.Cover Γ Γ₁ Θ) (k : Consumer L A Γ₁ Δ₂)
+    (hd : d.isStraight) (hk : k.isStraight) (ρ : Env V Θ) (observe : ExitVal V Δ → O) :
     let r := w.split ρ
-    observe ((Command.join d u w k).runPure V ops ⟨hd, hk⟩ ρ) =
+    observe ((Command.join d w u k).runPure V ops ⟨hd, hk⟩ ρ) =
       observe (Sum.elim (k.runPureIn V ops (u.thinRight.comp (.id _)) hk r.2) id
         (d.runPureIn V ops (.keep (u.thinLeft.comp (.id _))) hd r.1)) :=
   rfl
 
-def reducePost {D Γ : Ctx L.Base} (d : Command L D Γ) (hd : d.isStraight)
-    {S : Container.DepPoly.{_, _, a, b} (interaction V D Γ)}
+def reducePost {Γ Δ : Ctx L.Base} (d : Command L Γ Δ) (hd : d.isStraight)
+    {S : Container.DepPoly.{_, _, a, b} (interaction V Γ Δ)}
     (good : Container.Evidence S (d.runPure V ops hd)) (ρ : Env V Γ) (admit : S.Pre ρ) :
     S.Post ρ admit (d.runReduced V ops hd ρ) :=
   d.reduceVerified V ops hd good ρ admit
 
 def exchangePost {A : Ty L.Base} {Γ : Ctx L.Base} (h : NoEff L)
-    {d : Acyclic L [.tensor A A] Γ} (s : Sequent.Exchange.Site V d)
-    {S : Container.DepPoly.{_, _, a, b} (interaction V [.tensor A A] Γ)}
+    {d : Acyclic L Γ [.tensor A A]} (s : Sequent.Exchange.Site V d)
+    {S : Container.DepPoly.{_, _, a, b} (interaction V Γ [.tensor A A])}
     (ok : s.Need V ops h (fun ρ => Nonempty (S.Pre ρ)) id)
     (good : Container.Evidence S (d.val.runPure V ops (d.val.straightOf h d.property)))
     (ρ : Env V Γ) (pre : S.Pre ρ) :
@@ -149,21 +149,21 @@ def exchangePost {A : Ty L.Base} {Γ : Ctx L.Base} (h : NoEff L)
   s.refill V ops h S ok good ρ pre
 
 /-- Uncurry verification on the formation witness at independent contract levels. -/
-def cutPost {A : Ty L.Base} {D : Ctx L.Base} {Θ : Ctx L.Base}
-    (s : PRSA.Star (Producer L A) (Consumer L A D) Θ) (hk : s.qx.isStraight)
+def cutPost {A : Ty L.Base} {Δ : Ctx L.Base} {Θ : Ctx L.Base}
+    (s : PRSA.Star (Producer L A) (Consumer.onInputs L A Δ) Θ) (hk : s.qx.isStraight)
     {P : Container.DepPoly.{_, _, u, w} (valueInteraction V A s.left)}
-    {S : Container.DepPoly.{_, _, a, b} (interaction V D Θ)}
+    {S : Container.DepPoly.{_, _, a, b} (interaction V Θ Δ)}
     (good : Container.Evidence P (s.px.evalVal V ops)) (accept : s.qx.Accepts V ops hk s.sep P S)
     (ρ : Env V Θ) (h : S.Pre ρ) :
     S.Post ρ h ((cut s).runPure V ops hk ρ) :=
-  PRSA.DWand.uncurry (Producer.verifyCut (L := L) (A := A) (D := D) V ops) Θ s hk good accept ρ h
+  PRSA.DWand.uncurry (Producer.verifyCut (L := L) (A := A) (Δ := Δ) V ops) Θ s hk good accept ρ h
 
 /-- Sending a consumer proof through the structural obligations recovers
 the same dependent postcondition witness for the actual producer. -/
-theorem recoverPost {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
-    (p : Producer L A Γ) (split : Binding.Cover Γ Δ Θ) (k : Consumer L A D Δ) (hk : k.isStraight)
+theorem recoverPost {A : Ty L.Base} {Δ : Ctx L.Base} {Γ Γ₁ Θ : Ctx L.Base}
+    (p : Producer L A Γ) (split : Binding.Cover Γ Γ₁ Θ) (k : Consumer L A Γ₁ Δ) (hk : k.isStraight)
     {P : Container.DepPoly.{_, _, u, w} (valueInteraction V A Γ)}
-    {S : Container.DepPoly.{_, _, a, b} (interaction V D Θ)}
+    {S : Container.DepPoly.{_, _, a, b} (interaction V Θ Δ)}
     (good : Container.Evidence P (p.evalVal V ops)) (accept : k.Accepts V ops hk split P S)
     (ρ : Env V Θ) (h : S.Pre ρ) :
     let recovered := k.toAccepts V ops hk split P S (k.ofAccepts V ops hk split P S accept)
@@ -177,10 +177,10 @@ theorem recoverPost {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
 
 /-- Linking a verified producer through a specification map or as a
 one-call implementation gives exactly the evidence of the separating rule. -/
-theorem cutEvidence {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
-    (p : Producer L A Γ) (witness : Binding.Cover Γ Δ Θ) (k : Consumer L A D Δ) (hk : k.isStraight)
+theorem cutEvidence {A : Ty L.Base} {Δ : Ctx L.Base} {Γ Γ₁ Θ : Ctx L.Base}
+    (p : Producer L A Γ) (witness : Binding.Cover Γ Γ₁ Θ) (k : Consumer L A Γ₁ Δ) (hk : k.isStraight)
     {P : Container.DepPoly.{_, _, u, w} (valueInteraction V A Γ)}
-    {S : Container.DepPoly.{_, _, a, b} (interaction V D Θ)}
+    {S : Container.DepPoly.{_, _, a, b} (interaction V Θ Δ)}
     (good : Container.Evidence P (p.evalVal V ops)) (accept : k.Accepts V ops hk witness P S) :
     let l := k.lens V ops hk witness
     let proof := p.verifyCut V ops witness k hk (P := P) (S := S) good accept
@@ -190,10 +190,10 @@ theorem cutEvidence {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
 
 /-- The consumer's premise specializes the dependent action at exactly
 the producer inputs chosen by the cover. -/
-theorem cutAction {A : Ty L.Base} {D : Ctx L.Base} {Γ Δ Θ : Ctx L.Base}
-    (k : Consumer L A D Δ) (hk : k.isStraight) (s : Binding.Cover Γ Δ Θ)
+theorem cutAction {A : Ty L.Base} {Δ : Ctx L.Base} {Γ Γ₁ Θ : Ctx L.Base}
+    (k : Consumer L A Γ₁ Δ) (hk : k.isStraight) (s : Binding.Cover Γ Γ₁ Θ)
     (P : Container.DepPoly.{_, _, u, w} (valueInteraction V A Γ))
-    (S : Container.DepPoly.{_, _, a, b} (interaction V D Θ)) :
+    (S : Container.DepPoly.{_, _, a, b} (interaction V Θ Δ)) :
     k.Accepts V ops hk s P S = ((ρ : Env V Θ) → (h : S.Pre ρ) →
       P.act (s.split ρ).1 (fun x => S.Post ρ h (k.runPure V ops hk (s.split ρ).2 x))) :=
   rfl
@@ -206,25 +206,25 @@ open Sonatina.Sequent Sonatina.Sequent.Relational Prelude.Container
 universe symbols pure effect state stop pre post receipt extra forbidden pre' post'
 
 variable {tot : Bool} {L : Sig.{symbols,pure,effect}} {V : L.Base → Type v}
-  {R : Type state} {E : Type stop} {S : DepPoly.{_,_,pre,post} ((Eff L V).runtime R E)}
-  {m : Machine (Eff L V) R E} {ops : PureOp L V} {D Γ : Ctx L.Base}
-  {d : Command L D Γ} {ρ : Env V Γ} {t : R}
-  {Q : Out R E (ExitVal V D) → Type receipt}
+  {R : Type state} {E : Type stop} {S : DepPoly.{_,_,pre,post} ((Eff L.Base L.Eff V).runtime R E)}
+  {m : Machine (Eff L.Base L.Eff V) R E} {ops : PureOp L V} {Γ Δ : Ctx L.Base}
+  {d : Command L Γ Δ} {ρ : Env V Γ} {t : R}
+  {Q : Out R E (ExitVal V Δ) → Type receipt}
 
 /-- Skipping the first field leaves the second in front of the free inputs.
 Its certificate retains the caller's postcondition and evidence universe. -/
 def verifySecond {A B : Ty L.Base} (x : Val V A) (y : Val V B)
-    {body : Command L D (B :: Γ)}
+    {body : Command L (B :: Γ) Δ}
     (cert : Command.Verify ops S tot Q body (y, ρ) t) :
     Consumer.Verify ops S tot Q (.splitSnd (A := A) body) ρ (x, y) t :=
-  .split cert
+  .splitSnd cert
 
 /-- Change both the supplier's contract and the requested receipt before
 executing the proof. The two specifications may use unrelated levels. -/
-def mapReceipt {T : DepPoly.{_,_,pre',post'} ((Eff L V).runtime R E)}
-    {Q' : Out R E (ExitVal V D) → Type receipt}
+def mapReceipt {T : DepPoly.{_,_,pre',post'} ((Eff L.Base L.Eff V).runtime R E)}
+    {Q' : Out R E (ExitVal V Δ) → Type receipt}
     (cert : Command.Verify ops S tot Q d ρ t) (rely : S.Map T) (give : ∀ o, Q o → Q' o)
-    (ev : Evidence T m) {out : Out R E (ExitVal V D)}
+    (ev : Evidence T m) {out : Out R E (ExitVal V Δ)}
     (path : d.eval (ElgotModel.rel m ops) ρ t out) : Q' out :=
   ((cert.mapSpec rely).mapQ give).run ev path
 
@@ -234,7 +234,7 @@ def verifyFramed [PRSA R] {F : R → Type extra} {Bad : E → Type forbidden}
     {frame whole : R} (σ : PRSA.Sep t frame whole) (f : F frame)
     (loc : m.Local Bad) (safe : ∀ a pre e, S.Post a pre (.inl e) → Bad e → Empty)
     (ev : Evidence S m) (cert : Command.Verify ops S tot Q d ρ t)
-    {out : Out R E (ExitVal V D)} (path : d.eval (ElgotModel.rel m ops) ρ whole out) :
+    {out : Out R E (ExitVal V Δ)} (path : d.eval (ElgotModel.rel m ops) ρ whole out) :
     Framed Q frame out :=
   (cert.frame (F := F) σ f).run (Evidence.frame F loc safe ev) path
 
@@ -259,19 +259,19 @@ def saturate [PRSA R] {frame whole : R} (σ : PRSA.Sep t frame whole)
 
 /-- The trivial contract imposes no requirement on which commands have
 finite runs. Receipts and both contract fields may have unrelated levels. -/
-def unrestricted (d : Command L D Γ) (ρ : Env V Γ) (t : R) (ops : PureOp L V) :
-    Command.Verify ops (DepPoly.trivial.{_,_,pre,post} ((Eff L V).runtime R E)) false
+def unrestricted (d : Command L Γ Δ) (ρ : Env V Γ) (t : R) (ops : PureOp L V) :
+    Command.Verify ops (DepPoly.trivial.{_,_,pre,post} ((Eff L.Base L.Eff V).runtime R E)) false
       (fun _ => PUnit.{receipt+1}) d ρ t :=
   Command.Verify.trivial ops d ρ t
 
 /-- Unrolling a body that captures every input reuses the invariant at
 the same receipt level. The captured environment stays fixed. -/
 def unroll {A : Ty L.Base} (p : Producer L A Γ)
-    (body : Consumer L A (A :: D) Γ) (Inv : Val V A → R → Type receipt)
+    (body : Consumer L A Γ (A :: Δ)) (Inv : Val V A → R → Type receipt)
     (start : Inv (p.evalVal V ops ρ) t)
-    (step : ∀ a u, Inv a u → Consumer.Verify ops S false (D := A :: D) (StepPost Inv Q) body ρ a u) :
-    Command.Verify ops S false Q (.loop p (.diag Γ) body.twice) ρ t := by
-  refine .loop Inv ?_ ?_
+    (step : ∀ a u, Inv a u → Consumer.Verify ops S false (Δ := A :: Δ) (StepPost Inv Q) body ρ a u) :
+    Command.Verify ops S false Q (.cut p (.diag Γ) body.twice.loop) ρ t := by
+  refine .cut (.loop Inv ?_ ?_)
   · rw [Sonatina.Binding.Cover.splitDiag]
     exact start
   · rw [Sonatina.Binding.Cover.splitDiag]
@@ -279,7 +279,7 @@ def unroll {A : Ty L.Base} (p : Producer L A Γ)
 
 /-- A join may carry more data than the final receipt. The lifted interface
 keeps the receipt universe independent of every runtime and contract level. -/
-theorem embedReceipt (ops : PureOp L V) (d : Command L D Γ) (ha : d.isAcyclic)
+theorem embedReceipt (ops : PureOp L V) (d : Command L Γ Δ) (ha : d.isAcyclic)
     (ρ : Env V Γ) (t : R) (h : FreeDep S Q ((d.evalFree V ops ha ρ).thread t))
     (ev : Evidence S m)
     (path : d.eval (ElgotModel.rel m ops) ρ t (m.run (d.evalFree V ops ha ρ) t)) :
@@ -292,7 +292,7 @@ def raisedReceipt (cert : Command.Verify ops S tot Q d ρ t) :
   cert.raise fun _ => ULift.up
 
 def computeReceipt (cert : Command.Verify ops S true Q d ρ t) (ev : Evidence S m) :
-    (o : Out R E (ExitVal V D)) × d.eval (ElgotModel.rel m ops) ρ t o × Q o :=
+    (o : Out R E (ExitVal V Δ)) × d.eval (ElgotModel.rel m ops) ρ t o × Q o :=
   cert.total ev
 
 theorem projectedReceipt (cert : Command.Verify ops S tot Q d ρ t)
@@ -321,7 +321,7 @@ def ops : PureOp L V := by
   cases op
   exact id
 
-private def provider : Container.Machine (Eff L V) (PUnit.{2}) Unit := by
+private def provider : Container.Machine (Eff L.Base L.Eff V) (PUnit.{2}) Unit := by
   rintro ⟨⟨op,x⟩,s⟩
   cases op
   exact .inr (x,s)
@@ -358,15 +358,15 @@ theorem order (ρ : Env V [.sum T T, .sum T T]) :
 private theorem independent (x y : Val V T) : model.Commutes Symbol.step x Symbol.step y :=
   fun _ _ _ => Iff.rfl
 
-private def done : Command L [T] [T, T] := .cut .var (.left (.right .nil)) keep
+private def done : Command L [T, T] [T] := .cut .var (.left (.right .nil)) keep
 
 theorem commute (ρ : Env V [T, T]) :
     model.Rel ((Command.perform Symbol.step .var (.left (.right .nil)) (.muTilde
       (.perform Symbol.step .var (.right (.left .nil)) (.muTilde done)))).eval model.toElgotModel ρ)
       ((Command.swapPerform (L := L) Symbol.step .var Symbol.step .var
-        (.left (.right .nil)) (.left .nil) done).term.eval model.toElgotModel ρ) :=
+        (.left (.right .nil)) (.left .nil) (.both done)).eval model.toElgotModel ρ) :=
   Command.performComm model Symbol.step .var (.left (.right .nil))
-    Symbol.step .var (.left .nil) done ρ (independent _ _)
+    Symbol.step .var (.left .nil) (.both done) ρ (independent _ _)
 
 /-- The two requests read a common input. Their order still requires
 value-specific commutation in the execution model. -/
@@ -374,9 +374,9 @@ theorem sharedCommute (ρ : Env V [T]) :
     model.Rel ((Command.perform Symbol.step .var (.both .nil) (.muTilde
       (.perform Symbol.step .var (.right (.left .nil)) (.muTilde done)))).eval model.toElgotModel ρ)
       ((Command.swapPerform (L := L) Symbol.step .var Symbol.step .var
-        (.both .nil) (.left .nil) done).term.eval model.toElgotModel ρ) :=
+        (.both .nil) (.left .nil) (.both done)).eval model.toElgotModel ρ) :=
   Command.performComm model Symbol.step .var (.both .nil)
-    Symbol.step .var (.left .nil) done ρ (independent _ _)
+    Symbol.step .var (.left .nil) (.both done) ρ (independent _ _)
 
 theorem bypass (ρ : Env V [T, T]) :
     let d : Command L [T] [T] := .cut .var (.left .nil) .covar
@@ -390,20 +390,20 @@ theorem fold (ρ : Env V [T]) :
     F.Rel (F.fold (request.evalFree V ops trivial ρ)) (request.evalAcyclic F.toModel trivial ρ) :=
   request.evalFold (LawfulModel.free L V ops) trivial ρ
 
-private def finish : Consumer L T [T,T] [] :=
+private def finish : Consumer L T [] [T,T] :=
   let arm : Consumer L .one [T] [T] := .drop (.cut .var (.left .nil) .covar)
-  .muTilde (.cut (.inr .unit) (.right .nil) (.caseSum arm (.left (.right .nil)) (.both .nil) arm))
-private def cycleOnce : Command L [T] [T] := .loop .var (.left .nil) finish
+  .muTilde (.cut (.inr .unit) (.right .nil) (.caseSum arm (.both .nil) (.left (.right .nil)) arm))
+private def cycleOnce : Command L [T] [T] := .cut .var (.left .nil) finish.loop
 
 theorem peel (ρ : Env V [T]) :
     model.Rel (cycleOnce.eval model.toElgotModel ρ)
-      ((Command.join (.cut .var (.left .nil) finish) (.both .nil) (.left .nil)
-        (.muTilde (.loop .var (.left .nil) finish))).eval model.toElgotModel ρ) :=
-  Command.loopUnfold model .var (.left .nil) finish ρ
+      ((Command.join (.cut .var (.left .nil) finish) (.left .nil) (.both .nil)
+        finish.loop).eval model.toElgotModel ρ) :=
+  Consumer.loopUnfold model finish ⟨⟩ ρ.1
 
 theorem twice (ρ : Env V [T]) :
     model.Rel (cycleOnce.eval model.toElgotModel ρ)
-      ((Command.loop .var (.left .nil) finish.twice).eval model.toElgotModel ρ) :=
+      ((Command.cut .var (.left .nil) finish.twice.loop).eval model.toElgotModel ρ) :=
   Command.loopUnroll2 model .var (.left .nil) finish ρ
 
 theorem agrees (ρ : Env V [T]) (s : PUnit.{2}) (o : Unit ⊕ ExitVal V [T] × PUnit.{2}) :
@@ -416,7 +416,7 @@ inductive Stop : Ty Type → Ty Type → Type 1 where
 
 abbrev AbortSig : Sig.{1,1,1} := ⟨Type, Symbol, Stop⟩
 
-private def stopper : Container.Machine (Eff AbortSig V) PUnit.{2} Unit :=
+private def stopper : Container.Machine (Eff AbortSig.Base AbortSig.Eff V) PUnit.{2} Unit :=
   fun _ => .inl ()
 
 private abbrev combined : LawfulElgotModel.{1,1,1,2,3} (Sig.sum Symbol Stop Symbol Symbol) :=
@@ -431,8 +431,8 @@ theorem returningSlice (ρ : Env V [T]) :
   request.eval_mapSig (.inr (P₁ := Symbol) (E₁ := Stop)) combined ρ
 
 theorem abortJoin (M : LawfulElgotModel.{1,1,1,2,2} AbortSig)
-    (ρ : Env M.ValBase [T]) (k : Consumer AbortSig T [T] []) :
-    let d : Command AbortSig [] [T] := .perform Stop.abort .var (.left .nil) .absurd
+    (ρ : Env M.ValBase [T]) (k : Consumer AbortSig T [] [T]) :
+    let d : Command AbortSig [T] [] := .perform Stop.abort .var (.left .nil) .absurd
     M.Rel (resume M.toModel (d.evalIn M.toElgotModel (thinEmpty [T,T]) ρ) (k.eval M.toElgotModel ⟨⟩))
       (d.evalIn M.toElgotModel (thinEmpty [T]) ρ) :=
   Command.performAbortJoin M Stop.abort .var (.left .nil) k ρ
@@ -456,7 +456,7 @@ private def input : Container.DepPoly (valueInteraction V T [T]) where
   Pre _ := Unit
   Post _ _ _ := Unit
 
-private def target : Container.DepPoly (interaction V [T, T] [T]) where
+private def target : Container.DepPoly (interaction V [T] [T, T]) where
   Pre _ := Unit
   Post ρ _ z := PLift (z = .inr (.inl ρ.1))
 
@@ -465,13 +465,13 @@ def secondExit : Container.Evidence target
     (fun ρ => step.runPureIn V ops (.skip (x := T) (.keep .nil)) True.intro ρ) :=
   let post : Container.DepPoly (interaction V [T] [T]) :=
     ⟨target.Pre, fun ρ h y => target.Post ρ h (.inr y)⟩
-  Producer.verifyCut (L := L) (D := [T]) V ops (.prim Symbol.step .var)
+  Producer.verifyCut (L := L) (Δ := [T]) V ops (.prim Symbol.step .var)
     (.left .nil) .covar True.intro (P := input) (S := post)
     (fun _ _ => ()) (fun ρ _ => ⟨(), fun y _ => by cases y; cases ρ.1; exact ⟨rfl⟩⟩)
 
 /-- One input feeds an increment and the consumer of that increment.
 The shared occurrence in the separating conjunction is computational. -/
-private def sharing : PRSA.Star (Producer L T) (Consumer L T [.tensor T T]) [T] :=
+private def sharing : PRSA.Star (Producer L T) (Consumer.onInputs L T [.tensor T T]) [T] :=
   ⟨.prim Symbol.step .var, .both .nil, .muTilde
     (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) .covar)⟩
 
@@ -479,7 +479,7 @@ private def incSpec : Container.DepPoly (valueInteraction (fun _ => Nat) T [T]) 
   Pre _ := Unit
   Post ρ _ y := PLift (y = Nat.succ ρ.1)
 
-private def pairSpec : Container.DepPoly (interaction (fun _ => Nat) [.tensor T T] [T]) where
+private def pairSpec : Container.DepPoly (interaction (fun _ => Nat) [T] [.tensor T T]) where
   Pre _ := Unit
   Post ρ _ z := PLift (z = .inl (Nat.succ ρ.1, ρ.1))
 

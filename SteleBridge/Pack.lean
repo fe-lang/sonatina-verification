@@ -12,7 +12,7 @@ namespace SteleBridge.Elab
 open Sonatina Sonatina.Sequent Sonatina.Binding Sonatina.Frontend Prelude
 open Frontend.Stele Frontend.Stele.Internal Builder
 
-variable {Γ D Δ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ} {l l' : Data}
+variable {Γ Δ Γ₁ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ} {l l' : Data}
 
 def Field (p : Param) (l : Data) (v : Nat) : Prop :=
   ∃ x, l.get? p.name = some x ∧ Represents p.ty v x
@@ -91,39 +91,50 @@ private theorem Pending.swap {p q vs} (h : Pending s ρ l (p :: q :: vs)) :
 private theorem Pending.done (h : Pending s ρ l []) : Sync s ρ l :=
   fun a ha => h a ha (by simp)
 
+theorem Sync.retainScalars (h : Sync s ρ l) (hidden) :
+    Sync (Internal.retainScalars hidden s) ρ l :=
+  fun a ha => h a (List.mem_filter.mp ha).1
+
+private theorem tail_ok {E : Type} {T : Sequent.Ty L.Base}
+    (m : Container.Machine (Eff L.Base L.Eff V) State E)
+    (c : TCons L T (W :: T :: Γ) Δ) (ρ : Env V Γ) (x : Val V W) (y : Val V T) :
+    cons m (unpackTail c) ρ (x,y) = cons m c (x,y,ρ) y := by
+  rcases c with ⟨_,j,_,i,k⟩
+  cases k <;> unfold unpackTail <;> rw [cons_splitPair]
+  case drop => rfl
+  all_goals rw [cmd_cut, prod_var]; rfl
+
 private theorem unpack_general {E : Type}
-    (m : Container.Machine (Eff L V) State E) (k : Tail D) :
+    (m : Container.Machine (Eff L.Base L.Eff V) State E) (k : Tail Δ) :
     ∀ (vs : List Param) {Γ : Internal.Ctx} (s : Locals Γ) (ρ : Env V Γ)
-    (v : Val V (frame vs)) (c : TCons L (frame vs) D Γ),
-    Pending s ρ l vs → Names s → unpack k vs s = .ok c → Packed vs l v →
-    ∃ (Δ : Internal.Ctx) (s' : Locals Δ) (ρ' : Env V Δ) (d : C D Δ), k s' = .ok d ∧
-      Sync s' ρ' l ∧ Names s' ∧ cons m c ρ v = cmd m d ρ'
-  | [], _, s, ρ, v, c, h, names, ok, _ => by
+    (v : Val V (frame vs)) (c : TCons L (frame vs) Γ Δ),
+    Pending s ρ l vs → unpack k vs s = .ok c → Packed vs l v →
+    ∃ (Γ₁ : Internal.Ctx) (s' : Locals Γ₁) (ρ' : Env V Γ₁) (d : C Γ₁ Δ), k s' = .ok d ∧
+      Sync s' ρ' l ∧ cons m c ρ v = cmd m d ρ'
+  | [], _, s, ρ, v, c, h, ok, _ => by
     rw [unpack] at ok
     cases eq : k s <;> rw [eq] at ok <;> cases ok
-    exact ⟨_,s,ρ,_,eq,h.done,names,cons_drop ..⟩
-  | [p], Γ, s, ρ, v, c, h, names, ok, packed => by
+    exact ⟨_,s,ρ,_,eq,h.done,cons_drop ..⟩
+  | [p], Γ, s, ρ, v, c, h, ok, packed => by
     rw [unpack] at ok
     cases eq : k (pushVar p s) <;> rw [eq] at ok <;> cases ok
-    exact ⟨W :: Γ,_,(v,ρ),_,eq,(h.push packed).done,names.pushVar p,cons_bind ..⟩
-  | [p,q], Γ, s, ρ, v, c, h, names, ok, packed => by
+    exact ⟨W :: Γ,_,(v,ρ),_,eq,(h.push packed).done,cons_bind ..⟩
+  | [p,q], Γ, s, ρ, v, c, h, ok, packed => by
     rw [unpack] at ok
     cases eq : k (pushVar p (pushVar q s)) <;> rw [eq] at ok <;> cases ok
     exact ⟨W :: W :: Γ,_,(v.1,v.2,ρ),_,eq,((h.swap.push packed.2).push packed.1).done,
-      (names.pushVar q).pushVar p,cons_splitPair ..⟩
-  | p :: q :: b :: vs, Γ, s, ρ, v, c, h, names, ok, packed => by
+      cons_splitPair ..⟩
+  | p :: q :: b :: vs, Γ, s, ρ, v, c, h, ok, packed => by
     let t := frame (q :: b :: vs)
     let scope := pushVar p (shift (.skip (x := t) (Thin.id Γ)) s)
     rw [unpack] at ok
     cases eq : unpack k (q :: b :: vs) scope <;> rw [eq] at ok <;> cases ok
-    obtain ⟨Δ,s',ρ',d,eq',sync,names',run⟩ := unpack_general m k (q :: b :: vs)
+    obtain ⟨Γ₁,s',ρ',d,eq',sync,run⟩ := unpack_general m k (q :: b :: vs)
       scope (v.1,v.2,ρ) v.2 _ ((h.shift v.2).push packed.1)
-      ((names.shift _).pushVar _) eq packed.2
-    refine ⟨Δ,s',ρ',d,eq',sync,names',?_⟩
+      eq packed.2
+    refine ⟨Γ₁,s',ρ',d,eq',sync,?_⟩
     rename_i c
-    refine (cons_splitPair m (Sonatina.Frontend.cut (var (.there .here)) c) ρ v).trans ?_
-    rw [cmd_cut,prod_var]
-    exact run
+    exact (tail_ok m c ρ v.1 v.2).trans run
 
 /-- Only names in the write set may change. The frame supplies exactly
 their updated values to the enclosing continuation. -/
@@ -131,17 +142,17 @@ def FrameUpdate (s : Locals Γ) (writes : List String) (l l' : Data)
     (v : Val V (frame (locals writes s))) : Prop :=
   Rest writes l l' ∧ Packed (locals writes s) l' v
 
-theorem unpack_ok {E : Type} {writes : List String} {k : Tail D}
-    {c : TCons L (frame (locals writes s)) D Γ} {v : Val V (frame (locals writes s))}
-    (localsOk : FrameSync s ρ l)
+theorem unpack_ok {E : Type} {writes : List String} {k : Tail Δ}
+    {c : TCons L (frame (locals writes s)) Γ Δ} {v : Val V (frame (locals writes s))}
+    (localsOk : Sync s ρ l)
     (ok : unpack k (locals writes s) s = .ok c)
     (update : FrameUpdate s writes l l' v)
-    (m : Container.Machine (Eff L V) State E) :
-    ∃ (Δ : Internal.Ctx) (s' : Locals Δ) (ρ' : Env V Δ) (d : C D Δ), k s' = .ok d ∧
-      Sync s' ρ' l' ∧ Names s' ∧ cons m c ρ v = cmd m d ρ' := by
-  obtain ⟨sync,names⟩ := localsOk
+    (m : Container.Machine (Eff L.Base L.Eff V) State E) :
+    ∃ (Γ₁ : Internal.Ctx) (s' : Locals Γ₁) (ρ' : Env V Γ₁) (d : C Γ₁ Δ), k s' = .ok d ∧
+      Sync s' ρ' l' ∧ cons m c ρ v = cmd m d ρ' := by
+  have sync := localsOk
   obtain ⟨rest,packed⟩ := update
-  refine unpack_general m k _ _ _ _ _ ?_ names ok packed
+  refine unpack_general m k _ _ _ _ _ ?_ ok packed
   intro a ha clean
   have unchanged : a.1.name ∉ writes := by
     intro mem

@@ -408,7 +408,22 @@ where
 
 end SteleBridge.Extended
 
+/-- A sequence of checked calls shares each trailing continuation.
+Measure assembled bytes so the regression includes the actual jump layout. -/
+private def checkedBytes (count : Nat) : Option Nat := do
+  let request := Frontend.Stele.Stmt.checked true (.env .caller) (.intLit 0)
+    ⟨"quote",42,[]⟩ [] "x" "e" [] []
+  let d ← (Frontend.Stele.elaborateABI {name := "Linear",transitions := [{
+    name := "main", selector := 777, params := [], returnType := some .uint256
+    body := List.replicate count request ++ [.return [.intLit 7]]}]}).toOption
+  let a ← (SteleBridge.Static.target.prepare d).toOption
+  return (encode a.val.code).length
+
 def main : IO Unit := do
+  let sizes := [1,2,3,4].map checkedBytes
+  unless sizes == [some 241, some 402, some 563, some 724] do
+    throw (IO.userError s!"Sequential try/catch size mismatch: {repr sizes}")
+  IO.println "Sequential try/catch: 241 / 402 / 563 / 724 B (+161 B per continuation)"
   Deployment.checkAll
   SteleBridge.Extended.check
   for c in cases, n in [:cases.length] do

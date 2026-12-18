@@ -127,11 +127,11 @@ open Sequent Lower
 universe u p e r err q
 variable {L : Sig.{u,p,e}} {R : Type r} {E : Type err} {Γ : Ctx L.Base} {A : Ty L.Base}
     (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (encode : Val V A → Bytes)
-    (lower : (d : Command L [A] Γ) → Checked (StateProgram.{u,p,e,r,err,q} rt ops input d encode))
+    (lower : (d : Command L Γ [A]) → Checked (StateProgram.{u,p,e,r,err,q} rt ops input d encode))
 
 /-- Assemble the given lowering and retain its exact byte count, peak
 stack height and optional gas bound. -/
-def stateTarget : Target (Command L [A] Γ) (Option Nat) where
+def stateTarget : Target (Command L Γ [A]) (Option Nat) where
   Lowered d := StateProgram.{u,p,e,r,err,q} rt ops input d encode
   lower := lower
   fragment p := p.fragment

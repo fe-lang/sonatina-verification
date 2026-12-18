@@ -120,7 +120,7 @@ def substitution : IO Unit := do
     unless r.supp == Γ do throw (IO.userError "Lost a passive input")
   for n in [1000, 2000, 4000] do
     let r ← measure s!"reduce {n}" 50000 Command.reduce (band 32 n)
-    unless r.suppG == inputsOf 32 do throw (IO.userError "Incorrect residual support")
+    unless r.suppΓ == inputsOf 32 do throw (IO.userError "Incorrect residual support")
 
 end Stress
 

@@ -204,4 +204,45 @@ theorem checkedReplies :
     (tryQuote true 33,tryQuote false 0,tryQuote true 31) =
       (some (some 35),some (some 19),some none) := by decide +kernel
 
+/-- A byte-string binding cannot travel through a scalar frame, even when
+its name coincides with the outer parameter. Rejoining does not need it. -/
+private def hideData : Stmt :=
+  .raw .delegatecall (.env .caller) (.intLit 0) "ok" "x"
+
+private def hideError : Stmt :=
+  .checked true (.env .caller) (.intLit 0) ⟨"quote",42,[]⟩ [] "value" "x" [] []
+
+theorem omitByteBindings :
+    let finish := Stmt.return [.intLit 7]
+    (localError (fixture .uint256 [.ite (.boolLit true) [hideData] [],finish]),
+     localError (fixture .uint256 [.while (.boolLit false) [hideError],finish]),
+     localError (fixture .uint256 [.ite (.boolLit true) [hideError] [],.return [.var "x"]])) =
+      (none,none,some (.unknownLocal "x")) := by decide +kernel
+
+set_option backward.match.sparseCases false in
+private def onlyFirst : {A : Sonatina.Sequent.Ty Unit} → {Γ Δ : Ctx Unit} → Consumer L A Γ Δ → Bool
+  | _, _, _, .splitFst _ => true
+  | _, _, _, _ => false
+
+private def projectsHead : Bool :=
+  let x : Param := ⟨"x",.uint256⟩
+  let slots := [x,⟨"y",.uint256⟩,⟨"z",.uint256⟩]
+  match Internal.unpack (Internal.resume [x] .here) (Γ := []) (Δ := [W]) slots [] with
+  | .ok k => onlyFirst k.term
+  | .error _ => false
+
+/-- Selecting only the head leaves no administrative cut on the dead tail. -/
+theorem deadFrameTail : projectsHead = true := by decide +kernel
+
+theorem scalarWrites :
+    (Internal.stmt [] hideData).writes = ["ok"] ∧
+    (Internal.stmt [] hideError).writes = ["value"] := by decide +kernel
+
+/-- A private leaf may ignore its parameter and omit its normal exit. -/
+theorem ignoredArgument :
+    let arg : Param := ⟨"x",.uint256⟩
+    (Internal.procedure [] arg .uint256 [.return [.intLit 3]]).toOption.isSome = true ∧
+    (Procedure.extract Internal.fail).isSome = true :=
+  by decide +kernel
+
 end Frontend.Checks.Stele

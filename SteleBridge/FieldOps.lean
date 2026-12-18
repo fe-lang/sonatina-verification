@@ -41,13 +41,13 @@ theorem shl_ok {a b : Nat} (ha : a < wordMod) (hb : b < wordMod) :
     rw [scalar_val ha,scalar_val hb,Nat.shiftLeft_eq]
     rfl
 
-variable {Γ D : Internal.Ctx} {p : Bool} {state : State} {fuel : Nat}
+variable {Γ Δ : Internal.Ctx} {p : Bool} {state : State} {fuel : Nat}
   {ρ : Env V Γ} {n : Nat}
 
 private def compute (o : Frontend.Stele.Arithmetic) (a b : Nat) :=
   (o.apply (Scalar.ofNat a) (Scalar.ofNat b)).val
 
-private theorem step_ok (o : Frontend.Stele.Arithmetic) (a b : P Γ) (k : C D (W::Γ)) :
+private theorem step_ok (o : Frontend.Stele.Arithmetic) (a b : P Γ) (k : C (W::Γ) Δ) :
     cmd (machineFor p) (bitStep o a b k) ρ state fuel =
       cmd (machineFor p) k (compute o (prod a ρ) (prod b ρ),ρ) state fuel := by
   rw [bitStep,cmd_call,prod_pair]
@@ -91,7 +91,7 @@ private theorem compute_put (s : Slice) {old : Nat} (lt : n < wordMod) (ho : old
   rw [shift,compute_or _ _ (Nat.and_lt_two_pow _ (clear_lt s)) (part_lt s n)]
   rfl
 
-private theorem canonical_ok (t : Frontend.Stele.Ty) (k : C D (W :: Γ)) (lt : n < wordMod) :
+private theorem canonical_ok (t : Frontend.Stele.Ty) (k : C (W :: Γ) Δ) (lt : n < wordMod) :
     cmd (machineFor p) (canonical t k) (n,ρ) state fuel =
       cmd (machineFor p) k (Packed.norm t n,ρ) state fuel := by
   cases t with
@@ -113,7 +113,7 @@ private theorem canonical_ok (t : Frontend.Stele.Ty) (k : C D (W :: Γ)) (lt : n
       Fuel.bind,Fuel.ret,Option.bind_some,Fuel.resume,cons_bind] <;>
       rw [cmd_rename] <;> simp only [selectSkip,selectKeep,Thin.selectId] <;> rfl
 
-theorem unpackSlot_ok (d : Frontend.Stele.StorageDecl) (k : C D (W :: Γ)) (lt : n < wordMod) :
+theorem unpackSlot_ok (d : Frontend.Stele.StorageDecl) (k : C (W :: Γ) Δ) (lt : n < wordMod) :
     cmd (machineFor p) (unpackSlot d k) (n,ρ) state fuel =
       cmd (machineFor p) k (Packed.get d n,ρ) state fuel := by
   rw [unpackSlot,Packed.get]
@@ -127,17 +127,17 @@ theorem unpackSlot_ok (d : Frontend.Stele.StorageDecl) (k : C D (W :: Γ)) (lt :
 variable {load : L.Eff W W} {store : L.Eff Pair .one} {old : Nat} {key val : P Γ}
 
 private def storeNow (p : Bool) (op : L.Eff Pair .one) (a v : Nat)
-    (k : Fuel.Run State (Stop p) (ExitVal V D)) :=
+    (k : Fuel.Run State (Stop p) (ExitVal V Δ)) :=
   Fuel.request (R := State) (X := Val V .one) (E := Stop p)
     (fun t => machineFor p (⟨op,a,v⟩,t)) (fun _ => k)
 
-private theorem store_eq (k : C D Γ) :
+private theorem store_eq (k : C Γ Δ) :
     cmd (machineFor p) (perform store (pair key val) (drop k)) ρ =
       storeNow p store (prod key ρ) (prod val ρ) (cmd (machineFor p) k ρ) := by
   rw [cmd_perform,prod_pair]
   rfl
 
-theorem put_ok (s : Slice) (k : C D Γ) (lt : (show Nat from prod val ρ) < wordMod)
+theorem put_ok (s : Slice) (k : C Γ Δ) (lt : (show Nat from prod val ρ) < wordMod)
     (read : machineFor p (⟨load,prod key ρ⟩,state) = .inr (wrap256 old,state)) :
     cmd (machineFor p) (putSlot load store s key val k) ρ state fuel =
       Fuel.request (R := State) (X := Val V .one) (E := Stop p)
@@ -159,7 +159,7 @@ theorem put_ok (s : Slice) (k : C D Γ) (lt : (show Nat from prod val ρ) < word
     rw [compute_put s lt small]
     rfl
 
-theorem putStorage (lt : (show Nat from prod val ρ) < wordMod) {s : Slice} {k : C D Γ} :
+theorem putStorage (lt : (show Nat from prod val ρ) < wordMod) {s : Slice} {k : C Γ Δ} :
     cmd (machineFor p) (putSlot (.inr (.inl .load)) (.inr (.inl .store)) s key val k) ρ state fuel =
       Fuel.request (R := State) (X := Val V .one) (E := Stop p)
         (fun a => machineFor p (⟨.inr (.inl .store),prod key ρ,
@@ -168,7 +168,7 @@ theorem putStorage (lt : (show Nat from prod val ρ) < wordMod) {s : Slice} {k :
   apply put_ok s k lt
   cases p <;> rfl
 
-theorem putTransient (lt : (show Nat from prod val ρ) < wordMod) {s : Slice} {k : C D Γ} :
+theorem putTransient (lt : (show Nat from prod val ρ) < wordMod) {s : Slice} {k : C Γ Δ} :
     cmd (machineFor p) (putSlot (.inr (.inr (.extra .tload)))
       (.inr (.inr (.extra .tstore))) s key val k) ρ state fuel =
       Fuel.request (R := State) (X := Val V .one) (E := Stop p)

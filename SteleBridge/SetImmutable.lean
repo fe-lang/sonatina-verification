@@ -111,12 +111,12 @@ set_option backward.match.sparseCases false in
 theorem setImmutable_ok {u : Site} {d : Param} {f : Eval} {v : Stele.Expr} {pre : Assume}
     (member : d ∈ u.b.immutables) (ctor : u.b.ctor = true) (read : Reads u f v pre) :
     Correct u (setLocal (privateName d.name) f (some d.ty) true) (S u (.setImmutable d.name v)) pre := by
-  intro l e t align valid Γ D s ρ sync names ty i ctrl k z fuel out hc run
+  intro l e t align valid Γ Δ s ρ sync exit ctrl k z fuel out hc run
   let n := privateName d.name
-  rcases word_ok read align valid sync (D := D) (fun j b p => do
+  rcases word_ok read align valid sync (Δ := Δ) (fun j b p => do
     Internal.check d.ty b
     return Sonatina.Frontend.letBind p (← k (pushVar ⟨n,b⟩ (Internal.shift j s)))) hc run with
-    ⟨eq,rfl⟩ | ⟨Δ,j,b,p,d',ρ',x,ok,sel,eq,rep,path⟩
+    ⟨eq,rfl⟩ | ⟨Γ₁,j,b,p,d',ρ',x,ok,sel,eq,rep,path⟩
   · exact ⟨_,.setImmutableRevert eq,.reverted⟩
   cases ch : Internal.check d.ty b <;> rw [ch] at ok
   · cases ok
@@ -139,6 +139,6 @@ theorem setImmutable_ok {u : Site} {d : Param} {f : Eval} {v : Stele.Expr} {pre 
   subst b
   exact ⟨_,.setImmutable eq decl fit,.normal (align.set ctor _ maintain)
     (private_frame l d.name x) (push_private (sync.shift j sel) d rep)
-    ((names.shift j).pushVar _) tail path⟩
+    tail path⟩
 
 end SteleBridge.Elab

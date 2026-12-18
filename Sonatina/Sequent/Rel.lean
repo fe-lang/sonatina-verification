@@ -53,7 +53,7 @@ end Relational
 variable {L : Sig.{s,p,e}} {V : L.Base → Type v} {R : Type r} {E : Type err}
 
 /-- Interpret an effect with the named provider and iterate by finite runs. -/
-@[reducible] def ElgotModel.rel (m : Container.Machine (Eff L V) R E)
+@[reducible] def ElgotModel.rel (m : Container.Machine (Eff L.Base L.Eff V) R E)
     (ops : PureOp L V) : ElgotModel L where
   ValBase := V
   pureOp := ops
@@ -372,7 +372,7 @@ theorem iterUniform (f : A → Comp R E (A ⊕ B)) (g : C → Comp R E (C ⊕ B)
 end Relational
 
 /-- The laws compare the finite outcomes reachable from every initial state. -/
-def LawfulElgotModel.rel (m : Container.Machine (Eff L V) R E)
+def LawfulElgotModel.rel (m : Container.Machine (Eff L.Base L.Eff V) R E)
     (ops : PureOp L V) : LawfulElgotModel L where
   toElgotModel := ElgotModel.rel m ops
   Rel := Relational.Agree
@@ -527,19 +527,23 @@ end Relational
 section Frame
 
 open Binding
-variable [PRSA R] {Bad : E → Type b} {m : Container.Machine (Eff L V) R E}
+variable [PRSA R] {Bad : E → Type b} {m : Container.Machine (Eff L.Base L.Eff V) R E}
 
 mutual
   /-- Locality of an open consumer at the supplied input. -/
   def Consumer.localEvalIn (loc : m.Local Bad) (ops : PureOp L V) :
-      {A : Ty L.Base} → {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) → (k : Consumer L A D Γ) →
+      {A : Ty L.Base} → {Γ Δ Ω : Ctx L.Base} → (j : Thin Δ Ω) → (k : Consumer L A Γ Δ) →
       (ρ : Env V Γ) → (x : Val V A) → Relational.Local Bad (k.evalIn (ElgotModel.rel m ops) j ρ x)
     | _, _, _, _, _, .absurd, _, x => PEmpty.elim x
     | _, _, _, _, _, .covar, _, _ => Relational.localRet _
     | _, _, _, _, j, .muTilde d, ρ, x => d.localEvalIn loc ops j ⟨x,ρ⟩
     | _, _, _, _, j, .drop d, ρ, _ => d.localEvalIn loc ops j ρ
-    | _, _, _, _, j, .split mask d, ρ, x => d.localEvalIn loc ops j (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ)
-    | _, _, _, _, j, .caseSum l u w r, ρ, x => by
+    | _, _, _, _, j, .splitBoth d, ρ, x => d.localEvalIn loc ops j (x.1,x.2,ρ)
+    | _, _, _, _, j, .splitFst d, ρ, x => d.localEvalIn loc ops j (x.1,ρ)
+    | _, _, _, _, j, .splitSnd d, ρ, x => d.localEvalIn loc ops j (x.2,ρ)
+    | _, _, _, _, j, .loop k, ρ, x =>
+      Relational.localIter (k.localEvalIn loc ops (.keep j) ρ) x
+    | _, _, _, _, j, .caseSum l w u r, ρ, x => by
       cases x with
       | inl a => exact l.localEvalIn loc ops (u.thinLeft.comp j) (w.split ρ).1 a
       | inr b => exact r.localEvalIn loc ops (u.thinRight.comp j) (w.split ρ).2 b
@@ -547,30 +551,28 @@ mutual
   /-- Framing a command covers cuts, handlers, effect requests and arbitrary
   finite loop executions, including clean aborts in the body. -/
   def Command.localEvalIn (loc : m.Local Bad) (ops : PureOp L V) :
-      {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) → (d : Command L D Γ) → (ρ : Env V Γ) →
+      {Γ Δ Ω : Ctx L.Base} → (j : Thin Δ Ω) → (d : Command L Γ Δ) → (ρ : Env V Γ) →
       Relational.Local Bad (d.evalIn (ElgotModel.rel m ops) j ρ)
     | _, _, _, j, .cut p w k, ρ =>
       k.localEvalIn loc ops j (w.split ρ).2 (p.evalVal V ops (w.split ρ).1)
-    | _, _, _, j, .loop p w k, ρ =>
-      Relational.localIter (k.localEvalIn loc ops (.keep j) (w.split ρ).2) (p.evalVal V ops (w.split ρ).1)
     | _, _, _, j, .perform op p w k, ρ =>
       Relational.localRequest loc ⟨op,p.evalVal V ops (w.split ρ).1⟩
         (k.localEvalIn loc ops j (w.split ρ).2)
-    | _, _, _, j, .join d u w k, ρ =>
+    | _, _, _, j, .join d w u k, ρ =>
       Relational.localBind (d.localEvalIn loc ops (.keep (u.thinLeft.comp j)) (w.split ρ).1) fun z => by
         cases z with
         | inl a => exact k.localEvalIn loc ops (u.thinRight.comp j) (w.split ρ).2 a
         | inr y => exact Relational.localRet y
 end
 
-variable {D Γ : Ctx L.Base}
+variable {Γ Δ : Ctx L.Base}
 
 def Consumer.localEval (loc : m.Local Bad) (ops : PureOp L V) {A : Ty L.Base}
-    (k : Consumer L A D Γ) (ρ : Env V Γ) (x : Val V A) :
+    (k : Consumer L A Γ Δ) (ρ : Env V Γ) (x : Val V A) :
     Relational.Local Bad (k.eval (ElgotModel.rel m ops) ρ x) :=
   k.localEvalIn loc ops (.id _) ρ x
 
-def Command.localEval (loc : m.Local Bad) (ops : PureOp L V) (d : Command L D Γ) (ρ : Env V Γ) :
+def Command.localEval (loc : m.Local Bad) (ops : PureOp L V) (d : Command L Γ Δ) (ρ : Env V Γ) :
     Relational.Local Bad (d.eval (ElgotModel.rel m ops) ρ) :=
   d.localEvalIn loc ops (.id _) ρ
 
@@ -578,14 +580,14 @@ end Frame
 
 section Pure
 universe a post
-variable {L : Sig.{s,p,e}} {Γ Δ D : Ctx L.Base} (V : L.Base → Type v) (ops : PureOp L V)
+variable {L : Sig.{s,p,e}} {Γ Γ₁ Δ : Ctx L.Base} (V : L.Base → Type v) (ops : PureOp L V)
 
 /-- A model in which pure returns are separated by the exact exit and payload. -/
 abbrev LawfulElgotModel.observe (L : Sig) (V : L.Base → Type v) (ops : PureOp L V) :=
   LawfulElgotModel.rel (L := L) (V := V) (R := Unit) (E := Unit) (fun _ => .inl ()) ops
 
-private theorem straightEq {d : Command L D Γ} {D' : Ctx L.Base} {e : Command L D' Δ} (j : Binding.Thin D' D)
-    (hd : d.isStraight) (he : e.isStraight) (ρ : Env V Γ) (τ : Env V Δ)
+private theorem straightEq {d : Command L Γ Δ} {Δ' : Ctx L.Base} {e : Command L Γ₁ Δ'} (j : Binding.Thin Δ' Δ)
+    (hd : d.isStraight) (he : e.isStraight) (ρ : Env V Γ) (τ : Env V Γ₁)
     (h : let M := LawfulElgotModel.observe L V ops
          M.Rel (d.eval M.toElgotModel ρ) (e.evalIn M.toElgotModel j τ)) :
     d.runPure V ops hd ρ = e.runPureIn V ops j he τ := by
@@ -594,7 +596,7 @@ private theorem straightEq {d : Command L D Γ} {D' : Ctx L.Base} {e : Command L
   obtain ⟨eq⟩ := (same () (.inr (e.runPureIn V ops j he τ, ()))).mpr ⟨⟨⟨rfl⟩⟩⟩
   exact congrArg Prod.fst (Sum.inr.inj eq.down.down)
 
-theorem Command.runPureEq {d e : Command L D Γ}
+theorem Command.runPureEq {d e : Command L Γ Δ}
     (hd : d.isStraight) (he : e.isStraight) (ρ : Env V Γ)
     (h : let M := LawfulElgotModel.observe L V ops
          M.Rel (d.eval M.toElgotModel ρ) (e.eval M.toElgotModel ρ)) :
@@ -603,17 +605,17 @@ theorem Command.runPureEq {d e : Command L D Γ}
 
 /-- Execute a residual in the original environment. Reduction supplies its
 support and preserves purity and acyclicity. -/
-def Command.runReduced (d : Command L D Γ) (h : d.isStraight) (ρ : Env V Γ) : ExitVal V D :=
-  d.reduce.term.runPureIn V ops d.reduce.thinD (d.reducePermits h) (d.reduce.thinG.select ρ)
+def Command.runReduced (d : Command L Γ Δ) (h : d.isStraight) (ρ : Env V Γ) : ExitVal V Δ :=
+  d.reduce.term.runPureIn V ops d.reduce.thinΔ (d.reducePermits h) (d.reduce.thinΓ.select ρ)
 
-theorem Command.reduceRunPure (d : Command L D Γ) (h : d.isStraight) (ρ : Env V Γ) :
+theorem Command.reduceRunPure (d : Command L Γ Δ) (h : d.isStraight) (ρ : Env V Γ) :
     d.runPure V ops h ρ = d.runReduced V ops h ρ :=
-  straightEq V ops d.reduce.thinD h (d.reducePermits h) ρ (d.reduce.thinG.select ρ)
+  straightEq V ops d.reduce.thinΔ h (d.reducePermits h) ρ (d.reduce.thinΓ.select ρ)
     (d.reduceSound (LawfulElgotModel.observe L V ops) ρ)
 
 /-- Guarded reduction of a pure acyclic command preserves any dependent receipt. -/
-def Command.reduceVerified (d : Command L D Γ) (h : d.isStraight)
-    {S : Container.DepPoly.{_, _, a, post} (interaction V D Γ)}
+def Command.reduceVerified (d : Command L Γ Δ) (h : d.isStraight)
+    {S : Container.DepPoly.{_, _, a, post} (interaction V Γ Δ)}
     (good : Container.Evidence S (d.runPure V ops h)) :
     Container.Evidence S (d.runReduced V ops h) :=
   Container.Evidence.reindex (d.reduceRunPure V ops h) good
@@ -626,10 +628,21 @@ open Sequent
 
 /-- Test at every input under the model's own observation relation. In the
 finite-run model this compares possible outcomes, including absence of a run. -/
-def Tests.ofModel {L : Sig.{s,p,e}} {D Γ : Ctx L.Base} (M : LawfulElgotModel L) :
-    Tests (Command L D Γ) (M.Comp (ExitVal M.ValBase D)) where
+def Tests.ofExactModel {L : Sig.{s,p,e}} {Γ Δ : Ctx L.Base} (M : LawfulElgotModel L) :
+    Tests (Command L Γ Δ) (M.Comp (ExitVal M.ValBase Δ)) where
   Test := Env M.ValBase Γ
   observe ρ d := d.eval M.toElgotModel ρ
+  Rel := M.Rel
+  refl := M.refl
+  symm := M.symm
+  trans := M.trans
+
+/-- A candidate may omit inputs and exits while retaining the same
+ambient interface for every observation, including a subsequent edit. -/
+def Tests.ofModel {L : Sig.{s,p,e}} {Γ Δ : Ctx L.Base} (M : LawfulElgotModel L) :
+    Tests (Binding.BiThinned (Command L) Γ Δ) (M.Comp (ExitVal M.ValBase Δ)) where
+  Test := Env M.ValBase Γ
+  observe ρ d := d.term.evalIn M.toElgotModel d.thinΔ (d.thinΓ.select ρ)
   Rel := M.Rel
   refl := M.refl
   symm := M.symm

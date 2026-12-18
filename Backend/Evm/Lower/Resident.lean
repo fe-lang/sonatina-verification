@@ -57,18 +57,18 @@ theorem Finishes.step {cd : CallData} {code : List Opcode} {allowed : Access →
   · exact fun k hit => run.trans (last k hit)
 
 namespace Spill
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D X Y Z : Ctx L.Base} {ι : Thin X D}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Γ₁ Θ Δ X Y Z : Ctx L.Base} {ι : Thin X Δ}
     {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
-    {ex : Exits 0 D} {sent : R}
+    {ex : Exits 0 Δ} {sent : R}
 
 structure Plan (h : Nat) (spec : Nat → Block h → Prop) where
   slots : Nat
   block : Block h
   sound : spec slots block
 
-structure SimAt (rt : Runtime L R E) (ex : Exits 0 D) (n slots : Nat) (entry : World → Prop)
+structure SimAt (rt : Runtime L R E) (ex : Exits 0 Δ) (n slots : Nat) (entry : World → Prop)
     (x : Block h) (s : List Nat) (sent : R)
-    (f : Relational.Comp R E (ExitVal V D)) (u : Fuel.Run R E (ExitVal V D)) (depth : Nat) : Prop where
+    (f : Relational.Comp R E (ExitVal V Δ)) (u : Fuel.Run R E (ExitVal V Δ)) (depth : Nat) : Prop where
   run : ∀ {cd out st data}, f sent out → rt.Refines sent cd st → good rt data out →
     entry st → StackRanged s →
     ∀ {a : Targets} {code pc stop}, Placed x.body code pc stop (project x.live a) →
@@ -82,30 +82,30 @@ structure SimAt (rt : Runtime L R E) (ex : Exits 0 D) (n slots : Nat) (entry : W
       Hits code x.live a → (x.falls ≠ none → (a 0).2 = stop) →
       Spends cd code (rt.Allowed sent) ⟨pc,s,st⟩ k
 
-abbrev Sim (rt : Runtime L R E) (ex : Exits 0 D) (n slots : Nat) (pl : Slots Γ)
+abbrev Sim (rt : Runtime L R E) (ex : Exits 0 Δ) (n slots : Nat) (pl : Slots Γ)
     (ρ : Env V Γ) (x : Block h) (s : List Nat) (sent : R)
-    (f : Relational.Comp R E (ExitVal V D)) (u : Fuel.Run R E (ExitVal V D)) (depth : Nat) :=
+    (f : Relational.Comp R E (ExitVal V Δ)) (u : Fuel.Run R E (ExitVal V Δ)) (depth : Nat) :=
   SimAt rt ex n slots (fun w => SlotsHold n w ρ pl) x s sent f u depth
 
-abbrev Cmd (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D) (ι : Thin X D) (n : Nat)
-    (pl : Slots Γ) (d : Command L X Γ) :=
+abbrev Cmd (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 Δ) (ι : Thin X Δ) (n : Nat)
+    (pl : Slots Γ) (d : Command L Γ X) :=
   Plan 0 fun slots x =>
-    ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
+    ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V Δ) → Type q} {tot : Bool},
       Command.VerifyIn ops rt.spec tot ι Q d ρ sent →
       Sim rt ex n slots pl ρ x [] sent (d.evalIn (ElgotModel.rel rt.machine ops) ι ρ)
         (d.evalIn (ElgotModel.fuel rt.machine ops) ι ρ) (loopDepth d)
 
-abbrev Take (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D) (ι : Thin X D) (n : Nat)
-    (pl : Slots Γ) (k : Consumer L A X Γ) :=
+abbrev Take (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 Δ) (ι : Thin X Δ) (n : Nat)
+    (pl : Slots Γ) (k : Consumer L A Γ X) :=
   Plan (0 + width A) fun slots x =>
-    ∀ (ρ : Env V Γ) (a : Val V A) {sent} {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
+    ∀ (ρ : Env V Γ) (a : Val V A) {sent} {Q : Relational.Out R E (ExitVal V Δ) → Type q} {tot : Bool},
       Consumer.VerifyIn ops rt.spec tot ι Q k ρ a sent →
       Sim rt ex n slots pl ρ x (enc A a) sent (k.evalIn (ElgotModel.rel rt.machine ops) ι ρ a)
         (k.evalIn (ElgotModel.fuel rt.machine ops) ι ρ a) (bodyDepth k)
 
-theorem Sim.feed {p : Producer L A Γ} {c : Cover Γ Δ Θ} {pl : Slots Θ} {ρ : Env V Θ}
-    {x : Block (0+width A)} {f : Relational.Comp R E (ExitVal V D)}
-    {u : Fuel.Run R E (ExitVal V D)} {i : Nat}
+theorem Sim.feed {p : Producer L A Γ} {c : Cover Γ Γ₁ Θ} {pl : Slots Θ} {ρ : Env V Θ}
+    {x : Block (0+width A)} {f : Relational.Comp R E (ExitVal V Δ)}
+    {u : Fuel.Run R E (ExitVal V Δ)} {i : Nat}
     (safe : SpillSafe rt 64) (arg : Read ops p (c.split pl).1 0)
     (next : Sim rt ex n slots (c.split pl).2 (c.split ρ).2 x
       (enc A (p.evalVal V ops (c.split ρ).1)) sent f u i) :

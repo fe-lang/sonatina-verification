@@ -13,11 +13,11 @@ open Prelude Sequent Binding
 universe s p e v r err q
 
 variable {L : Sig.{s,p,e}} {V : L.Base → Type v} {A B : Ty L.Base}
-  {D Γ Δ Θ X Y Z : Ctx L.Base} {ι : Thin X D} {R : Type r} {E : Type err}
+  {Δ Γ Γ₁ Θ X Y Z : Ctx L.Base} {ι : Thin X Δ} {R : Type r} {E : Type err}
   {enc : Encoding V} {ops : PureOp L V} {rt : Backend.Runtime regMachine L V R E}
   {lib : Library} {n : Nat}
 
-private def enough (budget : Option Nat) (required : Nat) (path : List Driver.Locus) :
+def checkRegs (budget : Option Nat) (required : Nat) (path : List Driver.Locus) :
     Checked Unit :=
   match budget with
   | none => .ok ()
@@ -38,14 +38,14 @@ private def checkInstruction (lib : Library) (budget : Option Nat) (path : List 
   | .call f =>
     match lib f with
     | none => .error ⟨path.reverse,.danglingLabel⟩
-    | some b => enough budget b.regs path
+    | some b => checkRegs budget b.regs path
   | .load | .store | .abort _ => .ok ()
 
-private def branch {l : Consumer L A Y Γ} {k : Consumer L B Z Δ} (u : Cover Y Z X) {c : Cover Γ Δ Θ}
+private def branch {l : Consumer L A Γ Y} {k : Consumer L B Γ₁ Z} (u : Cover Y Z X) {c : Cover Γ Γ₁ Θ}
     {ns : Names Θ}
     (x : TakeIn.{s,p,e,v,r,err,q} enc rt ops lib n (c.split ns).1 (u.thinLeft.comp ι) l)
     (y : TakeIn.{s,p,e,v,r,err,q} enc rt ops lib n (c.split ns).2 (u.thinRight.comp ι) k) :
-    TakeIn.{s,p,e,v,r,err,q} enc rt ops lib n ns ι (.caseSum l u c k) :=
+    TakeIn.{s,p,e,v,r,err,q} enc rt ops lib n ns ι (.caseSum l c u k) :=
   ⟨.branch n x.block y.block, by
     intro regs ρ a sent Q tot valid here ver cd out w data path ref ok
     have split := valid.divide c
@@ -61,7 +61,7 @@ set_option backward.match.sparseCases false in
 mutual
   def consumer (pureC : PureCompiler (L := L) enc ops) (effectC : EffectCompiler enc rt lib)
       (budget : Option Nat) (path : List Driver.Locus) (n : Nat) :
-      {A : Ty L.Base} → {X Γ D : Ctx L.Base} → (ι : Thin X D) → (ns : Names Γ) → (k : Consumer L A X Γ) →
+      {A : Ty L.Base} → {X Γ Δ : Ctx L.Base} → (ι : Thin X Δ) → (ns : Names Γ) → (k : Consumer L A Γ X) →
       Checked (TakeIn.{s,p,e,v,r,err,q} enc rt ops lib n ns ι k)
     | _,_,_,_,_,_,.absurd => .ok ⟨.trap, fun {_ _ x _ _ _} _ _ _ => PEmpty.elim x⟩
     | _,_,_,_,ι,_,.covar => .ok (jump ι)
@@ -77,50 +77,65 @@ mutual
         intro regs ρ a sent Q tot valid _ ver
         cases ver with
         | drop h => exact x.sound valid h⟩
-    | _,_,_,_,ι,ns,.caseSum l u c k => do
+    | _,_,_,_,ι,ns,.caseSum l c u k => do
       let x ← consumer pureC effectC budget (.caseLeft :: path) n (u.thinLeft.comp ι) (c.split ns).1 l
       let y ← consumer pureC effectC budget (.caseRight :: path) n (u.thinRight.comp ι) (c.split ns).2 k
       return branch (c := c) (ns := ns) u x y
-    | _,_,_,_,ι,ns,.split mask d => do
-      enough budget (n+2) path
-      let x ← command pureC effectC budget (.split :: path) (n+2) ι
-        (All.append (mask.select (n,n+1,⟨⟩)) ns) d
+    | _,_,_,_,ι,ns,.loop k => do
+      let y ← consumer pureC effectC budget (.loop :: path) n (.keep ι) ns k
+      return iterate y
+    | .tensor A B,_,Γ,_,ι,ns,.splitBoth d => do
+      checkRegs budget (n+2) path
+      let x ← command pureC effectC budget (.split :: path) (n+2) (Γ := A :: B :: Γ) ι (n,n+1,ns) d
       return ⟨.unpack n x.block,by
         intro regs ρ a sent Q tot valid eq ver cd out w data run ref ok
         cases ver with
-        | split h =>
-          obtain ⟨g,dst,ch,done⟩ := x.sound (valid.unpack mask a.1 a.2) h run ref ok
+        | splitBoth h =>
+          obtain ⟨g,dst,ch,done⟩ := x.sound (valid.unpack (.keep (.keep .nil)) a.1 a.2) h run ref ok
+          exact ⟨_,dst,ch,.unpack eq done⟩⟩
+    | .tensor A B,_,Γ,_,ι,ns,.splitFst d => do
+      checkRegs budget (n+2) path
+      let x ← command pureC effectC budget (.split :: path) (n+2) (Γ := A :: Γ) ι (n,ns) d
+      return ⟨.unpack n x.block,by
+        intro regs ρ a sent Q tot valid eq ver cd out w data run ref ok
+        cases ver with
+        | splitFst h =>
+          obtain ⟨g,dst,ch,done⟩ := x.sound (valid.unpack (.keep (.skip .nil)) a.1 a.2) h run ref ok
+          exact ⟨_,dst,ch,.unpack eq done⟩⟩
+    | .tensor A B,_,Γ,_,ι,ns,.splitSnd d => do
+      checkRegs budget (n+2) path
+      let x ← command pureC effectC budget (.split :: path) (n+2) (Γ := B :: Γ) ι (n+1,ns) d
+      return ⟨.unpack n x.block,by
+        intro regs ρ a sent Q tot valid eq ver cd out w data run ref ok
+        cases ver with
+        | splitSnd h =>
+          obtain ⟨g,dst,ch,done⟩ := x.sound (valid.unpack (.skip (.keep .nil)) a.1 a.2) h run ref ok
           exact ⟨_,dst,ch,.unpack eq done⟩⟩
 
   def command (pureC : PureCompiler (L := L) enc ops) (effectC : EffectCompiler enc rt lib)
       (budget : Option Nat) (path : List Driver.Locus) (n : Nat) :
-      {X Γ D : Ctx L.Base} → (ι : Thin X D) → (ns : Names Γ) → (d : Command L X Γ) →
+      {X Γ Δ : Ctx L.Base} → (ι : Thin X Δ) → (ns : Names Γ) → (d : Command L Γ X) →
       Checked (CmdIn.{s,p,e,v,r,err,q} enc rt ops lib n ns ι d)
     | _,_,_,ι,ns,.cut p c k => do
-      enough budget (n+1) path
+      checkRegs budget (n+1) path
       let a ← producer pureC path (c.split ns).1 p
       let b ← consumer pureC effectC budget (.cut :: path) n ι (c.split ns).2 k
       return assign (c := c) (ns := ns) a b
-    | _,_,_,ι,ns,.loop p c k => do
-      enough budget (n+1) path
-      let a ← producer pureC path (c.split ns).1 p
-      let b ← consumer pureC effectC budget (.loop :: path) n (.keep ι) (c.split ns).2 k
-      return iterate (c := c) (ns := ns) a b
     | _,_,_,ι,ns,.perform op p c k => do
-      enough budget (n+1) path
+      checkRegs budget (n+1) path
       let some i := effectC op | .error ⟨path.reverse,.unsupportedEffectOp⟩
       checkInstruction lib budget path i.instr
       let a ← producer pureC path (c.split ns).1 p
       let b ← consumer pureC effectC budget (.perform :: path) n ι (c.split ns).2 k
       return request (c := c) (ns := ns) i a b
-    | _,_,_,ι,ns,.join d u c k => do
+    | _,_,_,ι,ns,.join d c u k => do
       let a ← command pureC effectC budget (.joinLeft :: path) n (.keep (u.thinLeft.comp ι)) (c.split ns).1 d
-      enough budget (n+1) path
+      checkRegs budget (n+1) path
       let b ← consumer pureC effectC budget (.joinRight :: path) n (u.thinRight.comp ι) (c.split ns).2 k
       return bind (c := c) (ns := ns) u a b
 end
 
-def finishIn (input : Input enc Γ) {ι : Thin X [A]} {d : Command L X Γ}
+def finishIn (input : Input enc Γ) {ι : Thin X [A]} {d : Command L Γ X}
     (x : CmdIn.{s,p,e,v,r,err,q} enc rt ops lib Γ.length (indices Γ) ι d) :
     Backend.ProgramIn.{s,p,e,v,r,err,q} regMachine rt ops input.read (enc.val A) ι d where
   code := ⟨fun cd => loadRegs enc (input.read cd),x.block,lib⟩
@@ -138,30 +153,30 @@ def finishIn (input : Input enc Γ) {ι : Thin X [A]} {d : Command L X Γ}
     exact ⟨g,True.intro,run⟩
 
 def lowerIn (enc : Encoding V) (pureC : PureCompiler (L := L) enc ops)
-    (effectC : EffectCompiler enc rt lib) (ι : Thin X [A]) (d : Command L X Γ) (maxRegs : Option Nat) :
+    (effectC : EffectCompiler enc rt lib) (ι : Thin X [A]) (d : Command L Γ X) (maxRegs : Option Nat) :
     Checked (CmdIn.{s,p,e,v,r,err,q} enc rt ops lib Γ.length (indices Γ) ι d) := do
-  enough maxRegs Γ.length []
+  checkRegs maxRegs Γ.length []
   command pureC effectC maxRegs [] Γ.length ι (indices Γ) d
 
 def compileIn (enc : Encoding V) (pureC : PureCompiler (L := L) enc ops)
-    (effectC : EffectCompiler enc rt lib) (input : Input enc Γ) (ι : Thin X [A]) (d : Command L X Γ)
+    (effectC : EffectCompiler enc rt lib) (input : Input enc Γ) (ι : Thin X [A]) (d : Command L Γ X)
     (maxRegs : Option Nat := none) :
     Checked (Backend.ProgramIn.{s,p,e,v,r,err,q} regMachine rt ops input.read (enc.val A) ι d) := do
   let x ← lowerIn enc pureC effectC ι d maxRegs
   return finishIn input x
 
-def finish (input : Input enc Γ) {d : Command L [A] Γ}
+def finish (input : Input enc Γ) {d : Command L Γ [A]}
     (x : Cmd.{s,p,e,v,r,err,q} enc rt ops lib Γ.length (indices Γ) d) :
     Backend.Program.{s,p,e,v,r,err,q} regMachine rt ops input.read (enc.val A) d :=
   finishIn input x
 
 def lower (enc : Encoding V) (pureC : PureCompiler (L := L) enc ops)
-    (effectC : EffectCompiler enc rt lib) (d : Command L [A] Γ) (maxRegs : Option Nat) :
+    (effectC : EffectCompiler enc rt lib) (d : Command L Γ [A]) (maxRegs : Option Nat) :
     Checked (Cmd.{s,p,e,v,r,err,q} enc rt ops lib Γ.length (indices Γ) d) :=
   lowerIn enc pureC effectC (.id _) d maxRegs
 
 def compile (enc : Encoding V) (pureC : PureCompiler (L := L) enc ops)
-    (effectC : EffectCompiler enc rt lib) (input : Input enc Γ) (d : Command L [A] Γ)
+    (effectC : EffectCompiler enc rt lib) (input : Input enc Γ) (d : Command L Γ [A])
     (maxRegs : Option Nat := none) :
     Checked (Backend.Program.{s,p,e,v,r,err,q} regMachine rt ops input.read (enc.val A) d) :=
   compileIn enc pureC effectC input (.id _) d maxRegs

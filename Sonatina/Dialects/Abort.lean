@@ -21,9 +21,9 @@ abbrev sig (Base : Type s) : Sig := ⟨Base, fun _ _ => Empty, Abort⟩
 
 variable {Base : Type s} {V : Base → Type v} {R : Type r} {E : Type e} (stop : E)
 
-def machine : Container.Machine (Eff (sig Base) V) R E := fun _ => .inl stop
+def machine : Container.Machine (Eff Base Abort V) R E := fun _ => .inl stop
 
-def spec : DepPoly.{_,_,q,q} ((Eff (sig Base) V).runtime R E) where
+def spec : DepPoly.{_,_,q,q} ((Eff Base Abort V).runtime R E) where
   Pre _ := PUnit
   Post _ _ out := ULift (PLift (out = .inl stop))
 

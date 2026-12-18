@@ -7,13 +7,13 @@ universe u p e r err b q
 namespace Sonatina.Typed.Lower
 open Prelude Sonatina.Binding Sonatina.Sequent
 
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D X Y Z : Ctx L.Base} {ι : Thin X D}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Γ₁ Θ Δ X Y Z : Ctx L.Base} {ι : Thin X Δ}
   {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
   {code : List Opcode} {cd : CallData} {pc stop n m g h : Nat} {b : Option Nat}
   {allowed : Access → Prop} {st midSt dst : World} {s t F : List Nat}
-variable {watch : E → Prop} {ex : Exits h D}
+variable {watch : E → Prop} {ex : Exits h Δ}
 
-def receive {d : Command L X (A :: Γ)} (x : LoweredIn rt ops ex ι d watch) :
+def receive {d : Command L (A :: Γ) X} (x : LoweredIn rt ops ex ι d watch) :
     TakenIn rt ops ex ι (.muTilde d) watch :=
   ⟨x.block, by
     intro F hf ρ a sent Q tot v
@@ -24,46 +24,73 @@ def receive {d : Command L X (A :: Γ)} (x : LoweredIn rt ops ex ι d watch) :
       rw [cat] at sim
       exact @sim⟩
 
-private theorem heightAppend {S : Type u} (h : Nat) (Δ Γ : Ctx S) :
-    height (height h Γ) Δ = height h (Δ ++ Γ) := by
-  induction Δ with
+private theorem heightAppend {S : Type u} (h : Nat) (Γ₁ Γ : Ctx S) :
+    height (height h Γ) Γ₁ = height h (Γ₁ ++ Γ) := by
+  induction Γ₁ with
   | nil => rfl
-  | cons A Δ ih => exact congrArg (· + width A) ih
+  | cons A Γ₁ ih => exact congrArg (· + width A) ih
 
-private theorem stackAppend {S : Type u} {Δ Γ : Ctx S} (τ : Env V Δ) (ρ : Env V Γ) :
+private theorem stackAppend {S : Type u} {Γ₁ Γ : Ctx S} (τ : Env V Γ₁) (ρ : Env V Γ) :
     stack (All.append τ ρ) = stack τ ++ stack ρ := by
-  induction Δ with
+  induction Γ₁ with
   | nil => rfl
-  | cons A Δ ih =>
+  | cons A Γ₁ ih =>
     change enc A τ.1 ++ stack (All.append τ.2 ρ) = (enc A τ.1 ++ stack τ.2) ++ _
     rw [ih, cat]
+
+/-- The three tensor binders use a common physical projection. A fourth,
+empty projection consumes the pair via a regular drop. -/
+def fieldsBinder (mask : Thin Γ₁ [A,B]) (d : Command L (Γ₁ ++ Γ) X) : Consumer L (.tensor A B) Γ X :=
+  match mask with
+  | .keep (.keep .nil) => .splitBoth d
+  | .keep (.skip .nil) => .splitFst d
+  | .skip (.keep .nil) => .splitSnd d
+  | .skip (.skip .nil) => .drop d
+
+theorem fieldsEval (M : ElgotModel L) (mask : Thin Γ₁ [A,B]) (d : Command L (Γ₁ ++ Γ) X)
+    (ρ : Env M.ValBase Γ) (a : Val M.ValBase (.tensor A B)) :
+    (fieldsBinder mask d).evalIn M ι ρ a =
+      d.evalIn M ι (All.append (mask.select (a.1,a.2,⟨⟩)) ρ) := by
+  cases mask <;> rename_i t <;> cases t <;> rename_i h <;> cases h <;> rfl
+
+theorem fieldsDepth (mask : Thin Γ₁ [A,B]) (d : Command L (Γ₁ ++ Γ) X) :
+    bodyDepth (fieldsBinder (Γ := Γ) mask d) = loopDepth d := by
+  cases mask <;> rename_i t <;> cases t <;> rename_i h <;> cases h <;> rfl
+
+def fieldsProof {ρ : Env V Γ} {a : Val V (.tensor A B)} {sent : R} {tot : Bool}
+    {Q : Relational.Out R E (ExitVal V Δ) → Type q} (mask : Thin Γ₁ [A,B])
+    {d : Command L (Γ₁ ++ Γ) X}
+    (v : Consumer.VerifyIn ops rt.spec tot ι Q (fieldsBinder mask d) ρ a sent) :
+    Command.VerifyIn ops rt.spec tot ι Q d (All.append (mask.select (a.1,a.2,⟨⟩)) ρ) sent := by
+  cases mask <;> rename_i t <;> cases t <;> rename_i h <;> cases h <;>
+    cases v <;> assumption
 
 /-- A pair is already laid out as two consecutive fields. Apply the same
 support projection as for a case arm, pinning the entire outer environment.
 Keeping both fields costs zero instructions. -/
-def unpack (mask : Thin Δ [A, B]) {d : Command L X (Δ ++ Γ)} (x : LoweredIn rt ops ex ι d watch) :
-    Option (TakenIn rt ops ex ι (.split mask d) watch) := do
+def unpack (mask : Thin Γ₁ [A, B]) {d : Command L (Γ₁ ++ Γ) X} (x : LoweredIn rt ops ex ι d watch) :
+    Option (TakenIn rt ops ex ι (fieldsBinder (Γ := Γ) mask d) watch) := do
   let project ← trimCtx mask (height h Γ) 0
   have i : height (height h Γ) [A, B] = height h Γ + width (.tensor A B) := by
     change height h Γ + width B + width A = height h Γ + (width A + width B)
     rw [Nat.add_assoc, Nat.add_comm (width B)]
-  let o := heightAppend h Δ Γ
+  let o := heightAppend h Γ₁ Γ
   let code := cast (congr (congrArg Closed i) o) project.code
   return ⟨x.block.before code project.gas, by
     intro F hf ρ a sent Q tot v
-    cases v with
-    | split sub =>
-      apply Implements.prepend (x.sound hf _ sub)
-      intro cd
-      have run : Runs _ cd _ _ _ :=
-        project.sound cd (p := []) (heightLen hf ρ) rfl ⟨a.1, a.2, ⟨⟩⟩
-      rw [stackAppend, cat]
-      change Runs _ _ ((enc A a.1 ++ enc B a.2) ++ _) _ _
-      dsimp only [stack, List.nil_append] at run
-      rw [nilR (enc B _)] at run
-      exact Runs.reindex run i o⟩
+    have sub := fieldsProof (rt := rt) mask v
+    rw [fieldsEval, fieldsEval, fieldsDepth]
+    apply Implements.prepend (x.sound hf _ sub)
+    intro cd
+    have run : Runs _ cd _ _ _ :=
+      project.sound cd (p := []) (heightLen hf ρ) rfl ⟨a.1, a.2, ⟨⟩⟩
+    rw [stackAppend, cat]
+    change Runs _ _ ((enc A a.1 ++ enc B a.2) ++ _) _ _
+    dsimp only [stack, List.nil_append] at run
+    rw [nilR (enc B _)] at run
+    exact Runs.reindex run i o⟩
 
-def discard {d : Command L X Γ} (x : LoweredIn rt ops ex ι d watch) :
+def discard {d : Command L Γ X} (x : LoweredIn rt ops ex ι d watch) :
     Option (TakenIn rt ops ex ι (.drop (A := A) d) watch) := do
   let pop ← release (height h Γ) 0 (width A)
   return ⟨x.block.before pop.code pop.gas, by
@@ -73,11 +100,11 @@ def discard {d : Command L X Γ} (x : LoweredIn rt ops ex ι d watch) :
       exact Implements.prepend (x.sound hf ρ sub)
         (fun cd => pop.sound cd (s := []) rfl (encLength _ _) (heightLen hf ρ))⟩
 
-abbrev Arm (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (ι : Thin X D)
-    (k : Consumer L A X Γ) (i : Thin Γ Θ) (n : Nat) (watch : E → Prop) :=
+abbrev Arm (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h Δ) (ι : Thin X Δ)
+    (k : Consumer L A Γ X) (i : Thin Γ Θ) (n : Nat) (watch : E → Prop) :=
   Chunk (height h Θ + n) fun x =>
     ∀ {F : List Nat}, F.length = h → ∀ (ρ : Env V Θ) (a : Val V A) {sent}
-      {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
+      {Q : Relational.Out R E (ExitVal V Δ) → Type q} {tot : Bool},
       Consumer.VerifyIn ops rt.spec tot ι Q k (i.select ρ) a sent →
       Implements rt ex F x (zeros (n - width A) ++ (enc A a ++ (stack ρ ++ F))) sent
         (k.evalIn (ElgotModel.rel rt.machine ops) ι (i.select ρ) a)
@@ -85,7 +112,7 @@ abbrev Arm (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (ι : Thin X
 
 /-- Project the case support once, after removing only the padding of
 this arm. Shared captures remain beneath the argument in either branch. -/
-def arm {k : Consumer L A X Γ} (x : TakenIn rt ops ex ι k watch)
+def arm {k : Consumer L A Γ X} (x : TakenIn rt ops ex ι k watch)
     (i : Thin Γ Θ) (n : Nat) (fits : width A ≤ n) : Option (Arm rt ops ex ι k i n watch) := do
   let project ← trimCtx i h (width A)
   let pop ← release (height h Θ + width A) 0 (n - width A)
@@ -100,10 +127,10 @@ def arm {k : Consumer L A X Γ} (x : TakenIn rt ops ex ι k watch)
     exact Runs.reindex (pop.sound cd (s := []) rfl (zlen _)
       (pushed (encLength A a) (heightLen hf ρ))) e rfl⟩
 
-def choice (path : Trail) {l : Consumer L A Y Γ} {r : Consumer L B Z Δ}
+def choice (path : Trail) {l : Consumer L A Γ Y} {r : Consumer L B Γ₁ Z}
     (u : Cover Y Z X) (w : Fin 32)
-    (x : TakenIn rt ops ex (u.thinLeft.comp ι) l watch) (c : Cover Γ Δ Θ) (y : TakenIn rt ops ex (u.thinRight.comp ι) r watch) :
-    Checked (TakenIn rt ops ex ι (.caseSum l u c r) watch) := do
+    (x : TakenIn rt ops ex (u.thinLeft.comp ι) l watch) (c : Cover Γ Γ₁ Θ) (y : TakenIn rt ops ex (u.thinRight.comp ι) r watch) :
+    Checked (TakenIn rt ops ex ι (.caseSum l c u r) watch) := do
   let a ← checked (.caseLeft :: path) .stackReach (arm x c.thinLeft _ (maxL _ (width B)))
   let b ← checked (.caseRight :: path) .stackReach (arm y c.thinRight _ (maxR (width A) _))
   let u ← checked path .exitHeightMismatch (unite a.block.live b.block.live)

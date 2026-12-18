@@ -447,10 +447,10 @@ private def compiler : Lower.PureCompiler (L := L) semantics
 
 /-- A single reference to an adjacent handler needs neither a jump nor
 a destination marker. The unused calldata flag is consumed explicitly. -/
-private def adjacent : Command L [T] [T, .sum .one .one] :=
+private def adjacent : Command L [T, .sum .one .one] [T] :=
   .join (.cut .var (.right (.left .nil))
       (.drop (.cut .var (.left .nil) .covar)))
-    (.right .nil) (.left (.left .nil)) (.muTilde (.cut (.prim .isz .var) (.left .nil) .covar))
+    (.left (.left .nil)) (.right .nil) (.muTilde (.cut (.prim .isz .var) (.left .nil) .covar))
 
 theorem straightLine :
     (Lower.compile (L := L) (ops := semantics) compiler w adjacent ⟨trivial, trivial⟩).bind
@@ -472,9 +472,9 @@ theorem sharedDepth (cd : CallData) (st : Nat → Nat) (x y : Nat) :
 
 /-- The flag is both the discriminant and the right arm's argument.
 Only the left arm needs the word. -/
-private def select : Command L [T] [T, .sum .one .one] :=
+private def select : Command L [T, .sum .one .one] [T] :=
   .cut .var (.right (.both .nil))
-    (.caseSum (.drop (.cut .var (.left .nil) .covar)) (.both .nil) (.left (.right .nil))
+    (.caseSum (.drop (.cut .var (.left .nil) .covar)) (.left (.right .nil)) (.both .nil)
       (.drop (.cut (.prim .flagZero .var) (.left .nil) .covar)))
 
 private def generated :=
@@ -586,7 +586,7 @@ private inductive Event : Ty Unit → Ty Unit → Type where
 private abbrev L : Sig := ⟨Unit, fun _ _ => Empty, Event⟩
 private abbrev V (_ : Unit) := Nat
 private def ops : PureOp L V := fun op => nomatch op
-private def machine : Container.Machine (Eff L V) Unit Unit
+private def machine : Container.Machine (Eff L.Base L.Eff V) Unit Unit
   | (⟨.read, x⟩, _) => .inr (.inl x, ())
 private def rt : Lower.Runtime L Unit Unit where
   machine := machine
@@ -673,7 +673,7 @@ private def effect : Lower.EffectCompiler diagnostic
       exact ⟨_, Nat.add_le_add_left (memoryGasCap world.activeWords 1) 5,
         (len.trans zero).ends endRun⟩)⟩
 
-private def emit {D} (ι : Thin D [.one]) (d : Command L D []) :=
+private def emit {Δ} (ι : Thin Δ [.one]) (d : Command L [] Δ) :=
   (Lower.compileToExceptIn.{_,_,_,_,_,0} (ops := ops) (fun op => nomatch op) effect w .empty ι d .unit).toOption.bind
     fun p => assemble p.fragment
 

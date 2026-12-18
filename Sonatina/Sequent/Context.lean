@@ -19,94 +19,102 @@ variable {L : Sig.{s,p,e}}
 
 /-- The judgments that can contain commands or consumers. -/
 inductive Judgment (L : Sig) where
-  | cmd (D : Ctx L.Base)
-  | cns (A : Ty L.Base) (D : Ctx L.Base)
+  | cmd (Δ : Ctx L.Base)
+  | cns (A : Ty L.Base) (Δ : Ctx L.Base)
 
 @[reducible] def Judgment.Form : Judgment L → Ctx L.Base → Ctx L.Base → Type (max s p e)
   | .cmd _ => Command L
   | .cns A _ => Consumer L A
 
 @[reducible] def Judgment.exits : Judgment L → Ctx L.Base
-  | .cmd D | .cns _ D => D
+  | .cmd Δ | .cns _ Δ => Δ
 
-abbrev Judgment.Term (I : Judgment L) := I.Form I.exits
-abbrev Judgment.Small (I : Judgment L) := BiThinned I.Form I.exits
+abbrev Judgment.Term (I : Judgment L) (Γ : Ctx L.Base) := I.Form Γ I.exits
+abbrev Judgment.Small (I : Judgment L) (Γ : Ctx L.Base) := BiThinned I.Form Γ I.exits
 
 /-- Inner judgment and support first, then the judgment and support of the parent. -/
 inductive Frame (L : Sig.{s,p,e}) : Judgment L → Ctx L.Base → Judgment L → Ctx L.Base → Type (max s p e) where
-  | cut {A D Γ Δ Θ} : Producer L A Γ → Cover Γ Δ Θ → Frame L (.cns A D) Δ (.cmd D) Θ
-  | perform {A B D Γ Δ Θ} : L.Eff A B → Producer L A Γ → Cover Γ Δ Θ →
-      Frame L (.cns B D) Δ (.cmd D) Θ
-  | joinLeft {A D E F Γ Δ Θ} : Cover D E F → Cover Γ Δ Θ → Consumer L A E Δ →
-      Frame L (.cmd (A :: D)) Γ (.cmd F) Θ
-  | joinRight {A D E F Γ Δ Θ} : Command L (A :: D) Γ → Cover D E F → Cover Γ Δ Θ →
-      Frame L (.cns A E) Δ (.cmd F) Θ
-  | loop {A D Γ Δ Θ} : Producer L A Γ → Cover Γ Δ Θ →
-      Frame L (.cns A (A :: D)) Δ (.cmd D) Θ
-  | muTilde {A D Γ} : Frame L (.cmd D) (A :: Γ) (.cns A D) Γ
-  | drop {A D Γ} : Frame L (.cmd D) Γ (.cns A D) Γ
-  | split {A B D Γ P} : Thin P [A, B] →
-      Frame L (.cmd D) (P ++ Γ) (.cns (.tensor A B) D) Γ
-  | caseLeft {A B D E F Γ Δ Θ} : Cover D E F → Cover Γ Δ Θ → Consumer L B E Δ →
-      Frame L (.cns A D) Γ (.cns (.sum A B) F) Θ
-  | caseRight {A B D E F Γ Δ Θ} : Consumer L A D Γ → Cover D E F → Cover Γ Δ Θ →
-      Frame L (.cns B E) Δ (.cns (.sum A B) F) Θ
+  | cut {A Γ Γ₁ Θ Δ} : Producer L A Γ → Cover Γ Γ₁ Θ → Frame L (.cns A Δ) Γ₁ (.cmd Δ) Θ
+  | perform {A B Γ Γ₁ Θ Δ} : L.Eff A B → Producer L A Γ → Cover Γ Γ₁ Θ →
+      Frame L (.cns B Δ) Γ₁ (.cmd Δ) Θ
+  | joinLeft {A Γ Γ₁ Θ Δ Ω Ε} : Cover Γ Γ₁ Θ → Cover Δ Ω Ε → Consumer L A Γ₁ Ω →
+      Frame L (.cmd (A :: Δ)) Γ (.cmd Ε) Θ
+  | joinRight {A Γ Γ₁ Θ Δ Ω Ε} : Command L Γ (A :: Δ) → Cover Γ Γ₁ Θ → Cover Δ Ω Ε →
+      Frame L (.cns A Ω) Γ₁ (.cmd Ε) Θ
+  | loop {A Γ Δ} : Frame L (.cns A (A :: Δ)) Γ (.cns A Δ) Γ
+  | muTilde {A Γ Δ} : Frame L (.cmd Δ) (A :: Γ) (.cns A Δ) Γ
+  | drop {A Γ Δ} : Frame L (.cmd Δ) Γ (.cns A Δ) Γ
+  | splitBoth {A B Γ Δ} : Frame L (.cmd Δ) (A :: B :: Γ) (.cns (.tensor A B) Δ) Γ
+  | splitFst {A B Γ Δ} : Frame L (.cmd Δ) (A :: Γ) (.cns (.tensor A B) Δ) Γ
+  | splitSnd {A B Γ Δ} : Frame L (.cmd Δ) (B :: Γ) (.cns (.tensor A B) Δ) Γ
+  | caseLeft {A B Γ Γ₁ Θ Δ Ω Ε} : Cover Γ Γ₁ Θ → Cover Δ Ω Ε → Consumer L B Γ₁ Ω →
+      Frame L (.cns A Δ) Γ (.cns (.sum A B) Ε) Θ
+  | caseRight {A B Γ Γ₁ Θ Δ Ω Ε} : Consumer L A Γ Δ → Cover Γ Γ₁ Θ → Cover Δ Ω Ε →
+      Frame L (.cns B Ω) Γ₁ (.cns (.sum A B) Ε) Θ
 
-variable {I J K : Judgment L} {Γ Δ Θ : Ctx L.Base}
+variable {I J K : Judgment L} {Γ Γ₁ Θ : Ctx L.Base}
 
-def Frame.plug : Frame L I Γ J Δ → I.Term Γ → J.Term Δ
+def Frame.plug : Frame L I Γ J Γ₁ → I.Term Γ → J.Term Γ₁
   | .cut p w, k => Command.cut p w k
   | .perform op p w, k => Command.perform op p w k
-  | .joinLeft u w k, d => Command.join d u w k
-  | .joinRight d u w, k => Command.join d u w k
-  | .loop p w, k => Command.loop p w k
+  | .joinLeft w u k, d => Command.join d w u k
+  | .joinRight d w u, k => Command.join d w u k
+  | .loop, k => Consumer.loop k
   | .muTilde, d => Consumer.muTilde d
   | .drop, d => Consumer.drop d
-  | .split m, d => Consumer.split m d
-  | .caseLeft u w r, l => Consumer.caseSum l u w r
-  | .caseRight l u w, r => Consumer.caseSum l u w r
+  | .splitBoth, d => Consumer.splitBoth d
+  | .splitFst, d => Consumer.splitFst d
+  | .splitSnd, d => Consumer.splitSnd d
+  | .caseLeft w u r, l => Consumer.caseSum l w u r
+  | .caseRight l w u, r => Consumer.caseSum l w u r
 
-def Frame.plugThinned : Frame L I Γ J Δ → I.Small Γ → J.Small Δ
+def Frame.plugThinned : Frame L I Γ J Γ₁ → I.Small Γ → J.Small Γ₁
   | .cut p w, k =>
-    let a := w.thinR k.thinG
-    ⟨_, k.thinD, _, a.2.1, Command.cut p a.2.2 k.term⟩
+    let a := w.thinR k.thinΓ
+    ⟨_, a.2.1, _, k.thinΔ, Command.cut p a.2.2 k.term⟩
   | .perform op p w, k =>
-    let a := w.thinR k.thinG
-    ⟨_, k.thinD, _, a.2.1, Command.perform op p a.2.2 k.term⟩
-  | .joinLeft u w k, d => rejoin u w k d
-  | .joinRight d u w, k =>
-    let a := w.thinR k.thinG
-    let b := u.thinR k.thinD
-    ⟨_, b.2.1, _, a.2.1, Command.join d b.2.2 a.2.2 k.term⟩
-  | .loop p w, k => reloop p w k
+    let a := w.thinR k.thinΓ
+    ⟨_, a.2.1, _, k.thinΔ, Command.perform op p a.2.2 k.term⟩
+  | .joinLeft w u k, d => rejoin u w k d
+  | .joinRight d w u, k =>
+    let a := w.thinR k.thinΓ
+    let b := u.thinR k.thinΔ
+    ⟨_, a.2.1, _, b.2.1, Command.join d a.2.2 b.2.2 k.term⟩
+  | .loop, k => reloop k
   | .muTilde, d =>
     let a := bindOne d.inputs
-    ⟨_, d.thinD, _, a.thin, a.term⟩
-  | .drop, d => ⟨_, d.thinD, _, d.thinG, Consumer.drop d.term⟩
-  | .split m, d =>
-    let a := bindPair m d.inputs
-    ⟨_, d.thinD, _, a.thin, a.term⟩
-  | .caseLeft u w r, l =>
-    let a := w.thinL l.thinG
-    let b := u.thinL l.thinD
-    ⟨_, b.2.1, _, a.2.1, Consumer.caseSum l.term b.2.2 a.2.2 r⟩
-  | .caseRight l u w, r =>
-    let a := w.thinR r.thinG
-    let b := u.thinR r.thinD
-    ⟨_, b.2.1, _, a.2.1, Consumer.caseSum l b.2.2 a.2.2 r.term⟩
+    ⟨_, a.thin, _, d.thinΔ, a.term⟩
+  | .drop, d => ⟨_, d.thinΓ, _, d.thinΔ, Consumer.drop d.term⟩
+  | .splitBoth, d =>
+    let a := bindPair d.inputs
+    ⟨_, a.thin, _, d.thinΔ, a.term⟩
+  | .splitFst, d =>
+    let a := bindFst d.inputs
+    ⟨_, a.thin, _, d.thinΔ, a.term⟩
+  | .splitSnd, d =>
+    let a := bindSnd d.inputs
+    ⟨_, a.thin, _, d.thinΔ, a.term⟩
+  | .caseLeft w u r, l =>
+    let a := w.thinL l.thinΓ
+    let b := u.thinL l.thinΔ
+    ⟨_, a.2.1, _, b.2.1, Consumer.caseSum l.term a.2.2 b.2.2 r⟩
+  | .caseRight l w u, r =>
+    let a := w.thinR r.thinΓ
+    let b := u.thinR r.thinΔ
+    ⟨_, a.2.1, _, b.2.1, Consumer.caseSum l a.2.2 b.2.2 r.term⟩
 
 /-- Compare on every environment and, for consumers, every incoming value.
 The target runs on the restriction to its surviving support. -/
 def Judgment.Agrees (M : LawfulElgotModel.{s,p,e,v,c} L) :
     (I : Judgment L) → I.Term Γ → I.Small Γ → Prop
   | .cmd _, d, t => ∀ ρ,
-      M.Rel (d.eval M.toElgotModel ρ) (t.term.evalIn M.toElgotModel t.thinD (t.thinG.select ρ))
+      M.Rel (d.eval M.toElgotModel ρ) (t.term.evalIn M.toElgotModel t.thinΔ (t.thinΓ.select ρ))
   | .cns _ _, k, t => ∀ ρ x,
-      M.Rel (k.eval M.toElgotModel ρ x) (t.term.evalIn M.toElgotModel t.thinD (t.thinG.select ρ) x)
+      M.Rel (k.eval M.toElgotModel ρ x) (t.term.evalIn M.toElgotModel t.thinΔ (t.thinΓ.select ρ) x)
 
 variable (M : LawfulElgotModel.{s,p,e,v,c} L)
 
-theorem Frame.plugThinnedCongr (f : Frame L I Γ J Δ) {x : I.Term Γ} {y : I.Small Γ}
+theorem Frame.plugThinnedCongr (f : Frame L I Γ J Γ₁) {x : I.Term Γ} {y : I.Small Γ}
     (h : I.Agrees M x y) : J.Agrees M (f.plug x) (f.plugThinned y) := by
   cases f with
   | cut p w =>
@@ -119,26 +127,36 @@ theorem Frame.plugThinnedCongr (f : Frame L I Γ J Δ) {x : I.Term Γ} {y : I.Sm
     dsimp only [plug, plugThinned, Command.eval, Command.evalIn]
     rw [Cover.selectThinR]
     exact M.effOpCongr _ _ (h _)
-  | joinLeft u w k => exact rejoin_sound M (d := x) u w k y h
-  | joinRight d u w =>
+  | joinLeft w u k => exact rejoin_sound M (d := x) u w k y h
+  | joinRight d w u =>
     intro ρ
     dsimp only [plug, plugThinned, Command.eval, Command.evalIn]
     rw [Cover.selectThinR]
     simp only [Cover.thinR, Thin.compId, Thin.coprodLeft, Thin.coprodRight]
     exact resumeCongr M.toLawfulModel (M.refl _) (Consumer.agreesIn M (k := x) (y := y) h _ _)
-  | loop p w => exact reloop_sound M (k := x) p w y h
+  | loop => exact reloop_sound M (k := x) y h
   | muTilde =>
     intro ρ a
     dsimp only [plug, plugThinned, Consumer.eval, Consumer.evalIn]
     rw [bindOne_soundIn]
     exact h _
   | drop => exact fun ρ _ => h ρ
-  | split m =>
+  | splitBoth =>
     intro ρ ⟨a, b⟩
     dsimp only [plug, plugThinned, Consumer.eval, Consumer.evalIn]
     rw [bindPair_soundIn]
     exact h _
-  | caseLeft u w r =>
+  | splitFst =>
+    intro ρ ⟨a, b⟩
+    dsimp only [plug, plugThinned, Consumer.eval, Consumer.evalIn]
+    rw [bindFst_soundIn]
+    exact h _
+  | splitSnd =>
+    intro ρ ⟨a, b⟩
+    dsimp only [plug, plugThinned, Consumer.eval, Consumer.evalIn]
+    rw [bindSnd_soundIn]
+    exact h _
+  | caseLeft w u r =>
     intro ρ a
     dsimp only [plug, plugThinned, Consumer.eval, Consumer.evalIn]
     rw [Cover.selectThinL]
@@ -146,7 +164,7 @@ theorem Frame.plugThinnedCongr (f : Frame L I Γ J Δ) {x : I.Term Γ} {y : I.Sm
     cases a with
     | inl x => exact Consumer.agreesIn M (k := _) (y := y) h _ _ x
     | inr _ => exact M.refl _
-  | caseRight l u w =>
+  | caseRight l w u =>
     intro ρ a
     dsimp only [plug, plugThinned, Consumer.eval, Consumer.evalIn]
     rw [Cover.selectThinR]
@@ -157,22 +175,12 @@ theorem Frame.plugThinnedCongr (f : Frame L I Γ J Δ) {x : I.Term Γ} {y : I.Sm
 
 /-- Exact plugs use the original routing witnesses. The more general
 operation recovers precisely those witnesses on an unchanged support. -/
-theorem Frame.plugThinned_full (f : Frame L I Γ J Δ) (x : I.Term Γ) :
+theorem Frame.plugThinned_full (f : Frame L I Γ J Γ₁) (x : I.Term Γ) :
     f.plugThinned (.full x) = .full (f.plug x) := by
   cases f with
-  | muTilde | drop => rfl
-  | split m =>
-    cases m with
-    | keep t =>
-      cases t with
-      | keep t => cases t; rfl
-      | skip t => cases t; rfl
-    | skip t =>
-      cases t with
-      | keep t => cases t; rfl
-      | skip t => cases t; rfl
+  | muTilde | drop | splitBoth | splitFst | splitSnd | loop => rfl
   | _ =>
-    simp only [plugThinned, BiThinned.full, rejoin, rejoin.go, reloop, reloop.go,
+    simp only [plugThinned, BiThinned.full, rejoin, rejoin.go,
       Judgment.exits, Thin.id, Cover.thinL, Cover.thinR, plug]
     repeat rw [Thin.idComp, Cover.coprod]
 
@@ -180,38 +188,38 @@ theorem Frame.plugThinned_full (f : Frame L I Γ J Δ) (x : I.Term Γ) :
 inductive Context (L : Sig.{s,p,e}) (I : Judgment L) (Γ : Ctx L.Base) :
     Judgment L → Ctx L.Base → Type (max s p e) where
   | hole : Context L I Γ I Γ
-  | push {J Δ K Θ} : Context L I Γ J Δ → Frame L J Δ K Θ → Context L I Γ K Θ
+  | push {J Γ₁ K Θ} : Context L I Γ J Γ₁ → Frame L J Γ₁ K Θ → Context L I Γ K Θ
 
 namespace Context
 
-def comp (inner : Context L I Γ J Δ) : {K : Judgment L} → {Θ : Ctx L.Base} →
-    Context L J Δ K Θ → Context L I Γ K Θ
+def comp (inner : Context L I Γ J Γ₁) : {K : Judgment L} → {Θ : Ctx L.Base} →
+    Context L J Γ₁ K Θ → Context L I Γ K Θ
   | _, _, .hole => inner
   | _, _, .push k f => .push (inner.comp k) f
 
-def plug {J : Judgment L} {Δ : Ctx L.Base} (k : Context L I Γ J Δ) (x : I.Term Γ) : J.Term Δ :=
+def plug {J : Judgment L} {Γ₁ : Ctx L.Base} (k : Context L I Γ J Γ₁) (x : I.Term Γ) : J.Term Γ₁ :=
   match k with
   | .hole => x
   | .push k f => f.plug (k.plug x)
 
-def plugThinned {J : Judgment L} {Δ : Ctx L.Base} (k : Context L I Γ J Δ) (x : I.Small Γ) : J.Small Δ :=
+def plugThinned {J : Judgment L} {Γ₁ : Ctx L.Base} (k : Context L I Γ J Γ₁) (x : I.Small Γ) : J.Small Γ₁ :=
   match k with
   | .hole => x
   | .push k f => f.plugThinned (k.plugThinned x)
 
-theorem plug_comp (inner : Context L I Γ J Δ) (outer : Context L J Δ K Θ) (x : I.Term Γ) :
+theorem plug_comp (inner : Context L I Γ J Γ₁) (outer : Context L J Γ₁ K Θ) (x : I.Term Γ) :
     (inner.comp outer).plug x = outer.plug (inner.plug x) := by
   induction outer with
   | hole => rfl
   | push _ f ih => exact congrArg f.plug ih
 
-theorem plugThinned_full (k : Context L I Γ J Δ) (x : I.Term Γ) :
+theorem plugThinned_full (k : Context L I Γ J Γ₁) (x : I.Term Γ) :
     k.plugThinned (.full x) = .full (k.plug x) := by
   induction k with
   | hole => rfl
   | push _ f ih => exact (congrArg f.plugThinned ih).trans (f.plugThinned_full _)
 
-theorem plugThinnedCongr (k : Context L I Γ J Δ) {x : I.Term Γ} {y : I.Small Γ}
+theorem plugThinnedCongr (k : Context L I Γ J Γ₁) {x : I.Term Γ} {y : I.Small Γ}
     (h : I.Agrees M x y) : J.Agrees M (k.plug x) (k.plugThinned y) := by
   induction k with
   | hole => exact h
@@ -233,7 +241,7 @@ private theorem agrees_full {x y : I.Term Γ} :
 
 /-- Any law valid at all inputs of a command or consumer is valid in
 every enclosing stack of syntactic frames in the same model. -/
-theorem Context.plugCongr (k : Context L I Γ J Δ) {x y : I.Term Γ}
+theorem Context.plugCongr (k : Context L I Γ J Γ₁) {x y : I.Term Γ}
     (h : I.Equivalent M x y) : J.Equivalent M (k.plug x) (k.plug y) := by
   have r := k.plugThinnedCongr M ((agrees_full M).mpr h)
   rw [k.plugThinned_full] at r

@@ -15,7 +15,7 @@ namespace Sonatina.Typed.Lower
 open Prelude Binding Sequent
 
 variable {L : Sig.{u,p,e}} {ops : PureOp L V} {A B : Ty L.Base}
-  {Γ Δ Θ : Ctx L.Base} {h : Nat}
+  {Γ Γ₁ Θ : Ctx L.Base} {h : Nat}
 
 structure MixedRead (ops : PureOp L V) (p : Producer L A Γ) (pl : Placement Γ) (h : Nat) where
   code : Closed h (h + width A)
@@ -82,8 +82,8 @@ private theorem reheight {g : Option Nat} {m n : Nat} {f : Closed h m}
   cases e
   exact r
 
-private def MixedRead.pair {pl : Placement Θ} {p : Producer L A Γ} {q : Producer L B Δ}
-    {v : Cover Γ Δ Θ} (x : MixedRead ops p (v.split pl).1 (h + width B))
+private def MixedRead.pair {pl : Placement Θ} {p : Producer L A Γ} {q : Producer L B Γ₁}
+    {v : Cover Γ Γ₁ Θ} (x : MixedRead ops p (v.split pl).1 (h + width B))
     (y : MixedRead ops q (v.split pl).2 h) : MixedRead ops (.pair p v q) pl h :=
   let e : h + width B + width A = h + width (.tensor A B) :=
     (Nat.add_right_comm _ _ _).trans (Nat.add_assoc _ _ _)

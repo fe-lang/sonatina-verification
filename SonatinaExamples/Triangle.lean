@@ -30,7 +30,7 @@ inductive Abort : Ty Unit → Ty Unit → Type where
 
 abbrev L : Sig := ⟨Unit, Arithmetic, Abort⟩
 abbrev V (_ : Unit) := Nat
-abbrev Term := Command L [Word] [Word,Flag]
+abbrev Term := Command L [Word,Flag] [Word]
 abbrev Out := Relational.Out Unit Unit (ExitVal V [Word])
 
 def test (n : Nat) : Val V Flag :=
@@ -44,7 +44,7 @@ def ops : PureOp L V
   | _, _, .dec, n => dec n
   | _, _, .add, p => wrap256 (Nat.add p.1 p.2)
 
-def machine : Container.Machine (Eff L V) Unit Unit := fun _ => .inl ()
+def machine : Container.Machine (Eff L.Base L.Eff V) Unit Unit := fun _ => .inl ()
 abbrev model := ElgotModel.rel machine ops
 
 private def start : Producer L State [Word] :=
@@ -55,10 +55,10 @@ private def operands : Producer L State [Word, Word] :=
 
 /-- Split the two-word state, test the counter, return the accumulator at
 zero, and otherwise send both updated fields back to the head exit. -/
-def step : Consumer L State [State, Word] [] :=
+def step : Consumer L State [] [State, Word] :=
   .splitBoth (.cut (.prim .test .var) (.both (.right .nil))
-    (.caseSum (.drop (.cut .var (.left .nil) .covar)) (.right (.left .nil))
-      (.right (.both .nil))
+    (.caseSum (.drop (.cut .var (.left .nil) .covar)) (.right (.both .nil))
+      (.right (.left .nil))
       (.drop (.cut (.pair (.prim .dec .var) (.both (.right .nil)) (.prim .add operands))
         (.left (.left .nil)) .covar))))
 
@@ -68,8 +68,8 @@ def guardCtx : Context L (.cmd [Word]) [Word] (.cmd [Word]) [Word,Flag] :=
     (.caseLeft (.left .nil) (.left .nil) (.drop (.perform .revert .unit .nil .absurd))))
     (.cut .var (.right (.left .nil)))
 
-def original : Term := guardCtx.plug (.loop start (.left .nil) step)
-def unrolled : Term := guardCtx.plug (.loop start (.left .nil) step.twice)
+def original : Term := guardCtx.plug (.cut start (.left .nil) step.loop)
+def unrolled : Term := guardCtx.plug (.cut start (.left .nil) step.twice.loop)
 
 theorem unrollCorrect (M : LawfulElgotModel L) (ρ : Env M.ValBase [Word,Flag]) :
     M.Rel (original.eval M.toElgotModel ρ) (unrolled.eval M.toElgotModel ρ) :=
@@ -85,7 +85,7 @@ def triangle (n : Nat) := sumTo n 0
 private theorem testSucc {n : Nat} (h : n+1 < wordMod) : test (n+1) = .inr () :=
   if_neg (fun eq : wrap256 (n+1) = 0 => nomatch (wrap256_of_lt h).symm.trans eq)
 
-def spec : DepPoly ((Eff L V).runtime Unit Unit) where
+def spec : DepPoly ((Eff L.Base L.Eff V).runtime Unit Unit) where
   Pre _ := Unit
   Post _ _ _ := Unit
 
@@ -115,11 +115,11 @@ def verify (n : Nat) (flag : Val V Flag) (hn : n < wordMod) :
   | inr => exact .inr (.drop (.perform () (fun _ _ => ⟨rfl⟩) (fun x => PEmpty.elim x)))
   | inl =>
     let inv := fun (m : Nat) (a : Val V State) (_ : Unit) => PLift (a.1 = m) × Progress n m a.2
-    refine .inl (.drop (.loopCount inv n ⟨⟨rfl⟩,0,hn,rfl,rfl⟩ ?_))
+    refine .inl (.drop (.cut (.loopCount inv n ⟨⟨rfl⟩,0,hn,rfl,rfl⟩ ?_)))
     rintro m ⟨left,acc⟩ s ⟨⟨eq⟩,progress⟩
     change left = m at eq
     subst m
-    refine .split (.cut ?_)
+    refine .splitBoth (.cut ?_)
     cases left with
     | zero => exact .inl (.drop (.cut (.covar ⟨⟨rfl⟩, progress⟩)))
     | succ m =>
@@ -215,7 +215,7 @@ def lower (d : Term) :=
 def emit (d : Term) : Option (List Opcode) :=
   (lower d).toOption.bind fun p => assemble p.fragment
 
-def tests := Contextual.Tests.ofModel (D := [Word]) (Γ := [Word,Flag])
+def tests := Contextual.Tests.ofExactModel (Δ := [Word]) (Γ := [Word,Flag])
   (LawfulElgotModel.rel machine ops)
 
 def alternative : Candidate tests original :=

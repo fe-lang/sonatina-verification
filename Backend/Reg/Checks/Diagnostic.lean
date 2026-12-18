@@ -11,7 +11,7 @@ private abbrev L := WordArith.sig ()
 private abbrev W : Ty Unit := .base ()
 private abbrev ops : PureOp L numeral := WordArith.nat (V := numeral) (w := ()) rfl
 private abbrev rt := silent L numeral
-private abbrev tests := Contextual.Tests.ofModel (D := [W]) (Γ := [W])
+private abbrev tests := Contextual.Tests.ofExactModel (Δ := [W]) (Γ := [W])
   (LawfulElgotModel.rel rt.machine ops)
 
 private def direct : Command L [W] [W] := .cut .var (.left .nil) .covar

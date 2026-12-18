@@ -38,15 +38,15 @@ abbrev Stop := Unit ⊕ Unit
 private def ops : PureOp L V :=
   PureOp.sum (P₂ := (Abort.sig Asset).Pure) (WordArith.nat (w := .word) (V := V) rfl) (fun op => nomatch op)
 
-private def machine : Machine (Eff L V) Mem Stop :=
+private def machine : Machine (Eff L.Base L.Eff V) Mem Stop :=
   Sig.sumMachine ((KVStorage.machine id id).mapStop Sum.inl) (Abort.machine (.inr ()))
 
-private def spec : DepPoly.{_,_,0,0} ((Eff L V).runtime Mem Stop) :=
+private def spec : DepPoly.{_,_,0,0} ((Eff L.Base L.Eff V).runtime Mem Stop) :=
   Sig.sumSpec ((KVStorage.spec id id).mapStop Sum.inl) (Abort.spec (.inr ()))
 
 private def evidence : Evidence spec machine :=
   Sig.sumEvidence
-    ((KVStorage.evidence (P := P) (V := V) (k := .addr) (v := .amount) id id).mapStop Sum.inl)
+    ((KVStorage.evidence (V := V) (k := .addr) (v := .amount) id id).mapStop Sum.inl)
     (Abort.evidence (V := V) (R := Mem) (.inr () : Stop))
 
 private def Bad : Stop → Type
@@ -56,14 +56,14 @@ private def Bad : Stop → Type
 private def locality : machine.Local Bad :=
   Sig.sumLocal
     (Machine.Local.mapStop (Bad' := Bad) Sum.inl (fun _ _ => ())
-      (KVStorage.localMachine (P := P) (V := V) (k := .addr) (v := .amount) id id))
+      (KVStorage.localMachine (V := V) (k := .addr) (v := .amount) id id))
     (Abort.localMachine (V := V) (R := Mem) (.inr ()) Bad)
 
 /-- A zero word permits a store and a read of the very same address.
 A nonzero word invokes the other provider before any heap access. -/
-def guarded : Command L [.base .amount] [.base .word, .base .addr, .base .amount] :=
+def guarded : Command L [.base .word, .base .addr, .base .amount] [.base .amount] :=
   .cut (.prim (.inl .iszero) .var) (.left (.right (.right .nil)))
-    (.caseSum (.drop (.perform (.inr .revert) .unit .nil .absurd)) (.right .nil) (.right (.right .nil))
+    (.caseSum (.drop (.perform (.inr .revert) .unit .nil .absurd)) (.right (.right .nil)) (.right .nil)
       (.drop (.perform (.inl .store) (.pair .var (.left (.right .nil)) .var)
         (.both (.left .nil)) (.drop (.perform (.inl .load) .var (.left .nil) .covar)))))
 
@@ -143,10 +143,33 @@ namespace Calls
 /-- One unary callee in each layer of the call graph. -/
 abbrev types (_ : Unit) : Ty Asset × Ty Asset := (.base .word, .base .word)
 
-private def earlier : CallTable.{0,0,0,0,0,0,0,0,0,0} types ops spec where
-  body _ := .cut (.prim (.inl .pred) .var) (.left .nil) .covar
-  post _ x s out := PLift (out = .inr (WordArith.prev x,s))
-  verify _ _ _ := .cut (.covar ⟨rfl⟩)
+private def earlier : CallTable.{0,0,0,0,0,0,0,0,0,0,0} types ops spec where
+  body _ := .full (.cut (.prim (.inl .pred) .var) (.left .nil) .covar)
+  pre _ _ _ := PUnit
+  post _ x s _ out := PLift (out = .inr (WordArith.prev x,s))
+  verify _ _ _ _ := .cut (.covar ⟨rfl⟩)
+
+/-- Input and output supports need not fill the declared ABI. One callee
+ignores the argument, and the other also lacks a return occurrence. -/
+private def sparse : CallTable.{0,0,0,0,0,0,0,0,0,0,0} (fun _ : Bool => types ()) ops spec where
+  body
+    | false => ⟨[], .skip .nil, _, .keep .nil, .cut (.const (.inl .one)) .nil .covar⟩
+    | true => ⟨[], .skip .nil, [], .skip .nil, .perform (.inr .revert) .unit .nil .absurd⟩
+  pre _ _ _ := PUnit
+  post f _ s _ out := PLift (out = if f then .inl (.inr ()) else .inr ((1 : Nat),s))
+  verify := by
+    rintro (_ | _) x s _
+    · exact .cut (.covar ⟨rfl⟩)
+    · refine .perform ⟨⟩ ?_ (fun x => PEmpty.elim x)
+      intro e p
+      cases Sum.inl.inj p.down.down
+      exact ⟨rfl⟩
+
+theorem sparseRuns (x : Nat) (s : Mem) :
+    let run := sparse.acyclicMachine machine (fun f => by cases f <;> exact trivial)
+    run (⟨.call false,x⟩,s) = .inr ((1 : Nat),s) ∧
+    run (⟨.call true,x⟩,s) = .inl (.inr ()) :=
+  ⟨rfl,rfl⟩
 
 private abbrev C := CallOp.sig types
 private abbrev Extended := Sig.sum L.Pure L.Eff C.Pure C.Eff
@@ -154,31 +177,34 @@ private abbrev Extended := Sig.sum L.Pure L.Eff C.Pure C.Eff
 private def composedOps : PureOp Extended V :=
   PureOp.sum (P₂ := C.Pure) ops (fun op => nomatch op)
 
-private def composedSpec : DepPoly.{_,_,0,0} ((Eff Extended V).runtime Mem Stop) :=
+private def composedSpec : DepPoly.{_,_,0,0} ((Eff Extended.Base Extended.Eff V).runtime Mem Stop) :=
   Sig.sumSpec spec earlier.spec
 
-private def composedMachine : Machine (Eff Extended V) Mem Stop :=
-  Sig.sumMachine machine (earlier.machine evidence)
+private def first := earlier.total evidence (fun _ _ _ => ⟨⟩)
+
+private def composedMachine : Machine (Eff Extended.Base Extended.Eff V) Mem Stop :=
+  Sig.sumMachine machine first.machine
 
 private def composedEvidence : Evidence composedSpec composedMachine :=
-  Sig.sumEvidence evidence (earlier.evidence (L := L) (P := C.Pure) evidence)
+  Sig.sumEvidence evidence (first.evidence evidence)
 
 private def classify : ∀ e, Bad e ⊕ PLift (Bad e → False)
   | .inl _ => .inl ()
   | .inr _ => .inr ⟨Empty.elim⟩
 
 private def composedLocal : composedMachine.Local Bad :=
-  Sig.sumLocal locality (earlier.localMachine (L := L) (P := C.Pure) evidence locality classify)
+  Sig.sumLocal locality (first.localMachine locality classify)
 
 /-- The second layer invokes the first twice. Both admissions come from the
 same coproduct specification as ordinary storage requests and clean stops. -/
-private def later : CallTable.{0,0,0,0,0,0,1,0,0,0} (fun _ : PUnit.{2} => types ())
+private def later : CallTable.{0,0,0,0,0,0,1,0,0,0,0} (fun _ : PUnit.{2} => types ())
     composedOps composedSpec where
-  body _ := .perform (.inr (.call ())) .var (.left .nil) (.muTilde
-    (.perform (.inr (.call ())) .var (.left .nil) .covar))
-  post _ x s out := PLift (out = .inr (WordArith.prev (WordArith.prev x),s))
+  body _ := .full (.perform (.inr (.call ())) .var (.left .nil) (.muTilde
+    (.perform (.inr (.call ())) .var (.left .nil) .covar)))
+  pre _ _ _ := PUnit
+  post _ x s _ out := PLift (out = .inr (WordArith.prev (WordArith.prev x),s))
   verify := by
-    intro _ x s
+    intro _ x s _
     refine .perform ⟨⟩ ?_ ?_
     · intro e stop; cases stop.down
     intro y t first
@@ -189,13 +215,15 @@ private def later : CallTable.{0,0,0,0,0,0,1,0,0,0} (fun _ : PUnit.{2} => types 
     cases second.down
     exact .covar ⟨rfl⟩
 
-theorem nested (x : Nat) (s : Mem) :
-    later.machine (L := Extended) (P := C.Pure) composedEvidence (⟨.call PUnit.unit,x⟩,s) =
-      .inr (WordArith.prev (WordArith.prev x),s) :=
-  (later.evidence (L := Extended) (P := C.Pure) composedEvidence (⟨.call PUnit.unit,x⟩,s) ⟨⟩).down
+private def second := later.total composedEvidence (fun _ _ _ => ⟨⟩)
 
-def nestedLocal : (later.machine (L := Extended) (P := C.Pure) composedEvidence).Local Bad :=
-  later.localMachine (L := Extended) composedEvidence composedLocal classify
+theorem nested (x : Nat) (s : Mem) :
+    second.machine (⟨.call PUnit.unit,x⟩,s) =
+      .inr (WordArith.prev (WordArith.prev x),s) :=
+  (second.evidence composedEvidence (⟨.call PUnit.unit,x⟩,s) ⟨⟩).down
+
+def nestedLocal : second.machine.Local Bad :=
+  second.localMachine composedLocal classify
 
 end Calls
 

@@ -11,10 +11,10 @@ namespace SonatinaExamples.Stele.Reuse
 open Sonatina Sonatina.Sequent Sonatina.Binding _root_.Frontend.Stele
 open Sonatina.Typed.Lower (callFields)
 
-def routine : Command L [W] [W] :=
+def routine : Sonatina.Frontend.TCmd L [W] [W] :=
   (elaborateRoutine reuse "f").toOption.get (by decide +kernel)
 
-def main : Command Lc [Pair] [] :=
+def main : Command Lc [] [Pair] :=
   ((elaborateShared reuse "f").toOption.bind returning).get (by decide +kernel)
 
 theorem affineFits (v : Nat) : 2 * v + 1 < wordMod ↔ v < 2^255 := by
@@ -40,8 +40,8 @@ theorem correct (v : Nat) (h : v < 2^255) :
   rw [Nat.mul_comm, wrap256_of_lt (Nat.lt_of_succ_lt fit),wrap256_of_lt fit]
 
 def verifyRoutine (v : Nat) (s : State) :
-    Command.Verify ops spec true (fun y => PLift (invokeF v s = CallTable.reply y))
-      routine (v,⟨⟩) s := by
+    Command.VerifyIn ops spec true routine.thinΔ (fun y => PLift (invokeF v s = CallTable.reply y))
+      routine.term (routine.thinΓ.select (v,⟨⟩)) s := by
   refine readField (.muTilde (.cut (checked (P := wrap256 s.fields.callvalue = 0)
     (fun hv => .drop ?_) (fun hv => .drop ?_))))
   · refine .cut (checked (P := wrap256 v < 2^255) (fun ok => .drop ?_) (fun bad => .drop ?_))
@@ -52,12 +52,15 @@ def verifyRoutine (v : Nat) (s : State) :
   · exact .perform ⟨⟩ (fun _ _ => ⟨by rw [invokeF, if_neg hv]; rfl⟩) (fun b => nomatch b)
 
 def table : Table where
-  body _ := routine
-  post _ v s out := PLift (invokeF v s = out)
-  verify _ := verifyRoutine
+  calls := {
+    body _ := routine
+    pre _ _ _ := PUnit
+    post _ v s _ out := PLift (invokeF v s = out)
+    verify _ x s _ := verifyRoutine x s }
+  all _ _ _ := ⟨⟩
 
 theorem stable : Stable table := by
-  intro v s y t post
+  intro v s _ y t post
   have h : invokeF v s = .inr (y,t) := post.down
   unfold invokeF at h
   split at h

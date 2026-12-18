@@ -19,14 +19,14 @@ universe u p e r err q
 namespace Sonatina.Typed.Lower
 open Prelude Binding Sequent
 
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D X Y Z : Ctx L.Base} {ι : Thin X D}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Γ₁ Θ Δ X Y Z : Ctx L.Base} {ι : Thin X Δ}
     {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
-    {ex : Exits 0 D} {n : Nat}
+    {ex : Exits 0 Δ} {n : Nat}
 
 namespace Spill
 
-private def cut {pl : Slots Θ} {p : Producer L A Γ} (c : Cover Γ Δ Θ)
-    {k : Consumer L A X Δ} (safe : SpillSafe rt 64) (arg : Read ops p (c.split pl).1 0)
+private def cut {pl : Slots Θ} {p : Producer L A Γ} (c : Cover Γ Γ₁ Θ)
+    {k : Consumer L A Γ₁ X} (safe : SpillSafe rt 64) (arg : Read ops p (c.split pl).1 0)
     (tail : Take rt ops ex ι n (c.split pl).2 k) : Cmd rt ops ex ι n pl (.cut p c k) :=
   ⟨tail.slots,tail.block.before arg.code arg.gas,by
     intro ρ sent Q tot v
@@ -37,8 +37,8 @@ set_option backward.match.sparseCases false in
 mutual
   def consumer {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops)
       (effects : EffectCompiler (rt.protect 64)) (safe : SpillSafe rt 64) (w : Fin 32) (limit : Nat) :
-      {A : Ty L.Base} → {X Γ D : Ctx L.Base} → (ex : Exits 0 D) → (ι : Thin X D) → (n : Nat) →
-      (pl : Slots Γ) → (k : Consumer L A X Γ) → Bool →
+      {A : Ty L.Base} → {X Γ Δ : Ctx L.Base} → (ex : Exits 0 Δ) → (ι : Thin X Δ) → (n : Nat) →
+      (pl : Slots Γ) → (k : Consumer L A Γ X) → Bool →
       (Take.{u,p,e,r,err,q} rt ops ex ι n pl k → Search α) → Search α
     | _, _, _, _, ex, ι, n, _, .covar, adj, done =>
       resume path .stackReach (fun x => done ⟨n,x.block,by
@@ -53,9 +53,18 @@ mutual
     | _, _, _, _, _, _, n, _, .absurd, _, done =>
       .more fun _ => done ⟨n,⟨[],none,revertCode,some 4⟩,by
         intro ρ a; exact PEmpty.elim a⟩
-    | .tensor A B, _, _, _, ex, ι, n, pl, .split mask d, adj, done => .more fun _ =>
-      command (.split :: path) compiler effects safe w limit ex ι (n + width (.tensor A B)) (fields n mask pl) d adj
-        fun x => resume path .spillLimit done (unpack safe mask x)
+    | _, _, _, _, ex, ι, n, pl, .loop k, _, done => .more fun _ =>
+      consumer (.loop :: path) compiler effects safe w limit (ex.pin pl) (.keep ι) n pl k false fun x =>
+        resume path .exitHeightMismatch done (iterate x)
+    | .tensor A B, _, Γ, _, ex, ι, n, pl, .splitBoth d, adj, done => .more fun _ =>
+      command (.split :: path) compiler effects safe w limit ex ι (n + width (.tensor A B)) (fields (A := A) (B := B) n (.keep (.keep .nil)) pl) d adj
+        fun x => resume path .spillLimit done (unpack (A := A) (B := B) safe (.keep (.keep .nil)) x)
+    | .tensor A B, _, Γ, _, ex, ι, n, pl, .splitFst d, adj, done => .more fun _ =>
+      command (.split :: path) compiler effects safe w limit ex ι (n + width (.tensor A B)) (fields (A := A) (B := B) n (.keep (.skip .nil)) pl) d adj
+        fun x => resume path .spillLimit done (unpack (A := A) (B := B) safe (.keep (.skip .nil)) x)
+    | .tensor A B, _, Γ, _, ex, ι, n, pl, .splitSnd d, adj, done => .more fun _ =>
+      command (.split :: path) compiler effects safe w limit ex ι (n + width (.tensor A B)) (fields (A := A) (B := B) n (.skip (.keep .nil)) pl) d adj
+        fun x => resume path .spillLimit done (unpack (A := A) (B := B) safe (.skip (.keep .nil)) x)
     | A, _, Γ, _, ex, ι, n, pl, .muTilde d, adj, done => .more fun _ =>
       let fallback := fun (_ : Unit) => command (.muTilde :: path) compiler effects safe w limit (Γ := A :: Γ)
         ex ι (n + width A) (n,pl) d adj fun x => resume path .spillLimit done (receive safe x)
@@ -67,21 +76,27 @@ mutual
       else fallback ()
     | _, _, _, _, ex, ι, n, pl, .drop d, adj, done => .more fun _ =>
       command (.drop :: path) compiler effects safe w limit ex ι n pl d adj fun x => resume path .stackReach done (discard x)
-    | _, _, _, _, ex, ι, n, pl, .caseSum l u c r, adj, done => .more fun _ =>
+    | _, _, _, _, ex, ι, n, pl, .caseSum l c u r, adj, done => .more fun _ =>
       consumer (.caseLeft :: path) compiler effects safe w limit ex (u.thinLeft.comp ι) n (c.split pl).1 l false fun x => .more fun _ =>
         consumer (.caseRight :: path) compiler effects safe w limit ex (u.thinRight.comp ι) n (c.split pl).2 r adj fun y =>
           resumeChecked done (choice path u w c x y)
 
   def command {α : Type} (path : Trail) (compiler : PureCompiler (L := L) ops)
       (effects : EffectCompiler (rt.protect 64)) (safe : SpillSafe rt 64) (w : Fin 32) (limit : Nat) :
-      {X Γ D : Ctx L.Base} → (ex : Exits 0 D) → (ι : Thin X D) → (n : Nat) → (pl : Slots Γ) →
-      (d : Command L X Γ) → Bool →
+      {X Γ Δ : Ctx L.Base} → (ex : Exits 0 Δ) → (ι : Thin X Δ) → (n : Nat) → (pl : Slots Γ) →
+      (d : Command L Γ X) → Bool →
       (Cmd.{u,p,e,r,err,q} rt ops ex ι n pl d → Search α) → Search α
-    | _, _, _, ex, ι, n, pl, .cut .var c (.split mask d), adj, done => .more fun _ =>
-      command (.split :: .cut :: path) compiler effects safe w limit ex ι n (fields (c.split pl).1.1 mask (c.split pl).2) d adj
-        fun x => .more fun _ => done (aliasSplit c mask x)
-    | _, _, _, ex, ι, n, pl, .cut (A := A) (Δ := Δ) .var c (.muTilde d), adj, done => .more fun _ =>
-      command (.muTilde :: .cut :: path) compiler effects safe w limit (Γ := A :: Δ) ex ι n ((c.split pl).1.1,(c.split pl).2) d adj
+    | _, _, _, ex, ι, n, pl, .cut (A := .tensor A B) .var c (.splitBoth d), adj, done => .more fun _ =>
+      command (.split :: .cut :: path) compiler effects safe w limit ex ι n (fields (A := A) (B := B) (c.split pl).1.1 (.keep (.keep .nil)) (c.split pl).2) d adj
+        fun x => .more fun _ => done (aliasSplit c (.keep (.keep .nil)) x)
+    | _, _, _, ex, ι, n, pl, .cut (A := .tensor A B) .var c (.splitFst d), adj, done => .more fun _ =>
+      command (.split :: .cut :: path) compiler effects safe w limit ex ι n (fields (A := A) (B := B) (c.split pl).1.1 (.keep (.skip .nil)) (c.split pl).2) d adj
+        fun x => .more fun _ => done (aliasSplit c (.keep (.skip .nil)) x)
+    | _, _, _, ex, ι, n, pl, .cut (A := .tensor A B) .var c (.splitSnd d), adj, done => .more fun _ =>
+      command (.split :: .cut :: path) compiler effects safe w limit ex ι n (fields (A := A) (B := B) (c.split pl).1.1 (.skip (.keep .nil)) (c.split pl).2) d adj
+        fun x => .more fun _ => done (aliasSplit c (.skip (.keep .nil)) x)
+    | _, _, _, ex, ι, n, pl, .cut (A := A) (Γ₂ := Γ₁) .var c (.muTilde d), adj, done => .more fun _ =>
+      command (.muTilde :: .cut :: path) compiler effects safe w limit (Γ := A :: Γ₁) ex ι n ((c.split pl).1.1,(c.split pl).2) d adj
         fun x => .more fun _ => done (aliasLet c x)
     | _, _, _, ex, ι, n, pl, .cut .var c (.drop d), adj, done => .more fun _ =>
       command (.drop :: .cut :: path) compiler effects safe w limit ex ι n (c.split pl).2 d adj
@@ -89,15 +104,11 @@ mutual
     | _, _, _, ex, ι, n, pl, .cut p c k, adj, done => .more fun _ =>
       consumer (.cut :: path) compiler effects safe w limit ex ι n (c.split pl).2 k adj fun target => .more fun _ =>
         readProducer path compiler p (c.split pl).1 0 fun x => .more fun _ => done (cut c safe x target)
-    | _, _, _, ex, ι, n, pl, .join d u c k, adj, done => .more fun _ =>
+    | _, _, _, ex, ι, n, pl, .join d c u k, adj, done => .more fun _ =>
       command (.joinLeft :: path) compiler effects safe w limit (ex.pin (c.split pl).2)
           (.keep (u.thinLeft.comp ι)) n (c.split pl).1 d true fun x => .more fun _ =>
         consumer (.joinRight :: path) compiler effects safe w limit ex (u.thinRight.comp ι) n (c.split pl).2 k adj
           fun y => resume path .exitHeightMismatch done (joinCut u c x y)
-    | _, _, _, ex, ι, n, pl, .loop p c k, _, done => .more fun _ =>
-      consumer (.loop :: path) compiler effects safe w limit (ex.pin (c.split pl).2) (.keep ι) n (c.split pl).2 k false fun x =>
-        .more fun _ => readProducer path compiler p (c.split pl).1 0 fun arg =>
-          resume path .exitHeightMismatch done (iterate (c := c) safe arg x)
     | _, _, _, ex, ι, n, pl, .perform op p c k, adj, done =>
       match effects op 0 with
       | none => reject path .unsupportedEffectOp
@@ -105,7 +116,7 @@ mutual
         request (c := c) safe arg u (consumer (.perform :: path) compiler effects safe w limit ex ι n (c.split pl).2 k adj) done
 end
 
-private def resident {pl : Slots Γ} {d : Command L X Γ} (x : Cmd rt ops ex ι n pl d) :
+private def resident {pl : Slots Γ} {d : Command L Γ X} (x : Cmd rt ops ex ι n pl d) :
     Mixed rt ops ex ι n 0 (Slots.place pl) d :=
   ⟨x.slots,x.block,by
     intro ρ sent Q tot v s hs
@@ -116,7 +127,7 @@ private def resident {pl : Slots Γ} {d : Command L X Γ} (x : Cmd rt ops ex ι 
     · intro cd st k timeout ref held
       exact (x.sound _ v).progress timeout ref held.slots⟩
 
-private def close {ι : Thin X [A]} {d : Command L X Γ} (safe : SpillSafe rt 64)
+private def close {ι : Thin X [A]} {d : Command L Γ X} (safe : SpillSafe rt 64)
     (input : Input Γ) (rc : ReturnCode A)
     (entry : Window Γ)
     (x : Mixed.{u,p,e,r,err,q} rt ops (.last rc) ι entry.slots entry.height entry.pl d) :
@@ -176,7 +187,7 @@ private def close {ι : Thin X [A]} {d : Command L X Γ} (safe : SpillSafe rt 64
 
 def lower (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler (rt.protect 64))
     (safe : SpillSafe rt 64) (limit : Nat) (w : Fin 32) (input : Input Γ)
-    (ι : Thin X [A]) (d : Command L X Γ) (rc : ReturnCode A) :
+    (ι : Thin X [A]) (d : Command L Γ X) (rc : ReturnCode A) :
     Checked ((slots : Nat) ×
       StateProgramIn.{u,p,e,r,err,q} (rt.protect (addr slots)) ops input ι d rc.encode) := do
   let fallback := fun (_ : Unit) => do
@@ -210,7 +221,7 @@ protected runtime's Change projection to recover the pointwise frame
 above the last reserved byte, including in the stack-only case. -/
 def compilePlacedExceptIn (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler (rt.protect 64))
     (safe : SpillSafe rt 64) (stackLimit : Nat) (w : Fin 32) (input : Input Γ)
-    (ι : Thin X [A]) (d : Command L X Γ) (rc : ReturnCode A) :
+    (ι : Thin X [A]) (d : Command L Γ X) (rc : ReturnCode A) :
     Checked ((slots : Nat) ×
       StateProgramIn.{u,p,e,r,err,q} (rt.protect (addr slots)) ops input ι d rc.encode) :=
   let spilled := fun (_ : Unit) => Spill.lower compiler effects safe (min stackLimit 16) w input ι d rc
@@ -220,14 +231,14 @@ def compilePlacedExceptIn (compiler : PureCompiler (L := L) ops) (effects : Effe
 
 def compilePlacedExcept (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler (rt.protect 64))
     (safe : SpillSafe rt 64) (stackLimit : Nat) (w : Fin 32) (input : Input Γ)
-    (d : Command L [A] Γ) (rc : ReturnCode A) :
+    (d : Command L Γ [A]) (rc : ReturnCode A) :
     Checked ((slots : Nat) ×
       StateProgram.{u,p,e,r,err,q} (rt.protect (addr slots)) ops input d rc.encode) :=
   compilePlacedExceptIn compiler effects safe stackLimit w input (.id _) d rc
 
 def compilePlaced (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler (rt.protect 64))
     (safe : SpillSafe rt 64) (stackLimit : Nat) (w : Fin 32) (input : Input Γ)
-    (d : Command L [A] Γ) (rc : ReturnCode A) :
+    (d : Command L Γ [A]) (rc : ReturnCode A) :
     Option ((slots : Nat) ×
       StateProgram.{u,p,e,r,err,q} (rt.protect (addr slots)) ops input d rc.encode) :=
   (compilePlacedExcept compiler effects safe stackLimit w input d rc).toOption
@@ -236,7 +247,7 @@ def compilePlaced (compiler : PureCompiler (L := L) ops) (effects : EffectCompil
 when the client needs only the original runtime's framing theorem. -/
 def compileSpillingExcept (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler (rt.protect 64))
     (safe : SpillSafe rt 64) (stackLimit : Nat) (w : Fin 32) (input : Input Γ)
-    {a : L.Base} (d : Command L [.base a] Γ) :
+    {a : L.Base} (d : Command L Γ [.base a]) :
     Checked (StateProgram.{u,p,e,r,err,q} rt ops input d) := do
   let ⟨slots,p⟩ ← compilePlacedExcept compiler effects safe stackLimit w input d .word
   return ⟨p.fragment,p.gas,slots,by
@@ -246,7 +257,7 @@ def compileSpillingExcept (compiler : PureCompiler (L := L) ops) (effects : Effe
 
 def compileSpilling (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler (rt.protect 64))
     (safe : SpillSafe rt 64) (stackLimit : Nat) (w : Fin 32) (input : Input Γ)
-    {a : L.Base} (d : Command L [.base a] Γ) :
+    {a : L.Base} (d : Command L Γ [.base a]) :
     Option (StateProgram.{u,p,e,r,err,q} rt ops input d) :=
   (compileSpillingExcept compiler effects safe stackLimit w input d).toOption
 

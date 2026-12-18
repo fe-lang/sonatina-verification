@@ -19,7 +19,7 @@ variable {L : Sig.{s,p,e}} {V : L.Base → Type v} {A : Ty L.Base} {Γ : Ctx L.B
 
 structure Compiler (M : TargetMachine) (rt : Runtime M L V R E) (ops : PureOp L V)
     (read : M.Env → Env V Γ) (encode : Val V A → M.Ret) (Metrics : Type g) where
-  target : Driver.Target.{_,_,_,lower,fail} (Command L [A] Γ) M.Code Metrics
+  target : Driver.Target.{_,_,_,lower,fail} (Command L Γ [A]) M.Code Metrics
   bound : Metrics → Option Nat
   certify : ∀ a : Driver.Artifact target,
     Nonempty {p : Program.{s,p,e,v,r,err,q} M rt ops read encode a.source //
@@ -34,7 +34,7 @@ variable (C : Compiler.{s,p,e,v,r,err,q,g} M rt ops read encode Metrics)
   {base : Driver.Artifact C.target}
 
 abbrev Eligible (base : Driver.Artifact C.target) :=
-  Driver.Eligible (.ofModel (LawfulElgotModel.rel rt.machine ops)) base
+  Driver.Eligible (.ofExactModel (LawfulElgotModel.rel rt.machine ops)) base
 
 variable {Q Q' : Out R E (ExitVal V [A]) → Type q} {tot : Bool}
 

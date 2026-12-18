@@ -166,10 +166,10 @@ def grant {A B : Sequent.Ty Unit} (s : State) : L.Eff A B → Val V A → Type
   | .inr (.inr .log), _ => PLift (s.logs = true)
   | .inr (.inr (.extra _)), _ => PLift (s.aux.enabled = true)
 
-def machine : Container.Machine (Eff L V) State Unit :=
+def machine : Container.Machine (Eff L.Base L.Eff V) State Unit :=
   fun q => step q.2 q.1.op q.1.arg
 
-def spec : Container.DepPoly ((Eff L V).runtime State Unit) where
+def spec : Container.DepPoly ((Eff L.Base L.Eff V).runtime State Unit) where
   Pre q := grant q.2 q.1.op q.1.arg
   Post q _ out := PLift (machine q = out)
 

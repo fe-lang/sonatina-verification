@@ -42,8 +42,8 @@ def Allows (s : Mem) : Access → Prop
   | .load k | .store k => s k ≠ none
 
 variable {L : Sig} {carrier : L.Base → Type v}
-    {m : Container.Machine (Eff L carrier) Mem E}
-    {specification : Container.DepPoly.{_,_,h,z} ((Eff L carrier).runtime Mem E)}
+    {m : Container.Machine (Eff L.Base L.Eff carrier) Mem E}
+    {specification : Container.DepPoly.{_,_,h,z} ((Eff L.Base L.Eff carrier).runtime Mem E)}
 
 def runtime (ev : Container.Evidence specification m) (clean : E → Nat → Prop) :
     Runtime regMachine L carrier Mem E where
@@ -64,7 +64,7 @@ def runtime (ev : Container.Evidence specification m) (clean : E → Nat → Pro
 
 def framing {ev : Container.Evidence specification m} {clean : E → Nat → Prop}
     {bad : E → Type b} (loc : m.Local bad) (safe : ∀ e n, clean e n → bad e → False) :
-    Framing (runtime ev clean) bad where
+    Framing (runtime (L := L) ev clean) bad where
   revertsSafe := safe
   locality := loc
   restrict := by
@@ -104,13 +104,13 @@ abbrev KV (P : Ty Kind → Ty Kind → Type p₁) : Sig := ⟨Kind,P,KVStorage K
 /-- Both singleton-footprint and exact provider contracts compile with
 the same instructions. A successful provider step implies ownership. -/
 def compileKV {P : Ty Kind → Ty Kind → Type p₁}
-    {m : Container.Machine (Eff (KV P) Value) Mem E}
-    {r : Container.DepPoly.{_,_,h,z} ((Eff (KV P) Value).runtime Mem E)}
+    {m : Container.Machine (Eff (KV P).Base (KV P).Eff Value) Mem E}
+    {r : Container.DepPoly.{_,_,h,z} ((Eff (KV P).Base (KV P).Eff Value).runtime Mem E)}
     (ev : Container.Evidence r m) (clean : E → Nat → Prop) (fault : Unit → E)
     (provider : ∀ req, m req = Sum.map fault id
-      (KVStorage.machine (V := Value) (P := P) (k := .nat) (v := .nat) id id req))
+      (KVStorage.machine (V := Value) (k := .nat) (v := .nat) id id req))
     (distinct : ∀ n, clean (fault ()) n → False) :
-    EffectCompiler tags (runtime ev clean) lib
+    EffectCompiler tags (runtime (L := KV P) ev clean) lib
   | _, _, .load => some ⟨.load, (by
       intro cd k sent y t w pre h ref
       change m (⟨.load,k⟩,sent) = .inr (y,t) at h
@@ -120,7 +120,7 @@ def compileKV {P : Ty Kind → Ty Kind → Type p₁}
       | some x =>
         rw [own] at h
         cases h
-        refine ⟨1,w,ref,(runtime ev clean).refl,?_⟩
+        refine ⟨1,w,ref,(runtime (L := KV P) ev clean).refl,?_⟩
         change Invoke _ _ _ (.nat k) w 1 (.ret 0 (.nat x) w)
         rw [← ref _ _ own]
         exact .load (fun free => nomatch own.symm.trans free)), (by
@@ -152,7 +152,7 @@ def law : Framing provider Bad :=
 def compileEffects : EffectCompiler tags provider lib :=
   EffectCompiler.sum provider
     (compileKV (P := Scalar) (m := (KVStorage.machine id id).mapStop Sum.inl)
-      ((KVStorage.evidence (P := Scalar) (V := Value) (k := .nat) (v := .nat) id id).mapStop Sum.inl)
+      ((KVStorage.evidence (V := Value) (k := .nat) (v := .nat) id id).mapStop Sum.inl)
       clean Sum.inl (fun _ => rfl) (fun _ h => nomatch h.1))
     (compileAbort (provider.restrict (P₁ := fun _ _ => Empty) (E₁ := Abort) Sum.inr) 1 (fun _ _ h => h.2))
 

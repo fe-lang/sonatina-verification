@@ -15,7 +15,7 @@ variable {L : Sig.{s,p,e}} {V : L.Base → Type v} {A : Ty L.Base} {Γ : Ctx L.B
 source path needs a verification derivation to justify its requests.
 Only stops interpreted by the runtime give a target abort. -/
 structure ProgramIn {X : Ctx L.Base} (M : TargetMachine) (rt : Runtime M L V R E) (ops : PureOp L V)
-    (read : M.Env → Env V Γ) (encode : Val V A → M.Ret) (ι : Thin X [A]) (d : Command L X Γ) where
+    (read : M.Env → Env V Γ) (encode : Val V A → M.Ret) (ι : Thin X [A]) (d : Command L Γ X) where
   code : M.Code
   bound : Option Nat
   sound : ∀ cd {sent z sent' w}
@@ -34,11 +34,11 @@ structure ProgramIn {X : Ctx L.Base} (M : TargetMachine) (rt : Runtime M L V R E
     ∃ g, Within bound g ∧ M.EndsIn cd code (rt.Allowed sent) w g (M.aborted data)
 
 abbrev Program (M : TargetMachine) (rt : Runtime M L V R E) (ops : PureOp L V)
-    (read : M.Env → Env V Γ) (encode : Val V A → M.Ret) (d : Command L [A] Γ) :=
+    (read : M.Env → Env V Γ) (encode : Val V A → M.Ret) (d : Command L Γ [A]) :=
   ProgramIn.{s,p,e,v,r,err,q} M rt ops read encode (.id _) d
 
 variable {M : TargetMachine} {rt : Runtime M L V R E} {ops : PureOp L V}
-    {read : M.Env → Env V Γ} {d : Command L [A] Γ} {encode : Val V A → M.Ret}
+    {read : M.Env → Env V Γ} {d : Command L Γ [A]} {encode : Val V A → M.Ret}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool}
 
 theorem Program.soundFree (p : Program.{s,p,e,v,r,err,q} M rt ops read encode d)
@@ -53,7 +53,7 @@ theorem Program.soundFree (p : Program.{s,p,e,v,r,err,q} M rt ops read encode d)
   exact p.sound cd verify path ref
 
 section
-variable {X : Ctx L.Base} {ι : Thin X [A]} {d : Command L X Γ}
+variable {X : Ctx L.Base} {ι : Thin X [A]} {d : Command L Γ X}
 
 theorem ProgramIn.framed [PRSA R] {Bad : E → Type b}
     (p : ProgramIn.{s,p,e,v,r,err,q} M rt ops read encode ι d) (law : Framing rt Bad)
@@ -158,7 +158,7 @@ theorem Observed.map {cd sent w bound out} {ends more : Nat → M.Outcome → Pr
     exact ⟨cost,dst,ok,f hit,ref,ch⟩
 
 def FramedExecution [PRSA R] (rt : Runtime M L V R E) (ops : PureOp L V)
-    (read : M.Env → Env V Γ) (encode : Val V A → M.Ret) (d : Command L [A] Γ)
+    (read : M.Env → Env V Γ) (encode : Val V A → M.Ret) (d : Command L Γ [A])
     (cd : M.Env) (sent frame whole : R) (w : M.World) (code : M.Code) (bound : Option Nat) :
     Out R E (ExitVal V [A]) → Prop
   | .inl e => ∃ data, rt.Reverts e data ∧

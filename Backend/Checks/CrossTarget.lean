@@ -38,18 +38,18 @@ abbrev reply (x : Nat) : Relational.Out Unit Unit (ExitVal values [W]) :=
   .inr (.inl (answer x),())
 abbrev post (x : Nat) (y : Relational.Out Unit Unit (ExitVal values [W])) := PLift (y = reply x)
 
-abbrev provider : Prelude.Container.Machine (Eff L values) Unit Unit := fun _ => .inl ()
+abbrev provider : Prelude.Container.Machine (Eff L.Base L.Eff values) Unit Unit := fun _ => .inl ()
 abbrev model := LawfulElgotModel.rel provider ops
-abbrev tests := Contextual.Tests.ofModel (D := [W]) (Γ := [W]) model
+abbrev tests := Contextual.Tests.ofExactModel (Δ := [W]) (Γ := [W]) model
 def sites : List (Discover.Site tests) :=
-  [Discover.scan model (Discover.Rule.inlineCut model (fun n => n == 1))]
+  [Discover.scanExact model (Discover.Rule.inlineCut model (fun n => n == 1))]
 
 def moves := Discover.joint tests source sites
 
 theorem discovered : moves.length = 1 := by decide +kernel
 
 def verify (ρ : Env values [W]) :
-    Command.Verify ops (Prelude.Container.DepPoly.trivial.{_,_,0,0} ((Eff L values).runtime Unit Unit))
+    Command.Verify ops (Prelude.Container.DepPoly.trivial.{_,_,0,0} ((Eff L.Base L.Eff values).runtime Unit Unit))
       true (post ρ.1) source ρ () :=
   .cut (.muTilde (.cut (.covar ⟨rfl⟩)))
 

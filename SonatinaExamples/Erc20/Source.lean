@@ -61,74 +61,74 @@ def lit (n : Nat) : Producer L W [] := .const (.literal n)
 def duo : Producer L Pair [W,W] := .pair .var (.left (.right .nil)) .var
 
 def reject : Consumer L .one [] [] := .drop (.perform .revert .unit .nil .absurd)
-def notify : Command L Notify [] := .cut .unit .nil .covar
+def notify : Command L [] Notify := .cut .unit .nil .covar
 
 /-- (credited balance, recipient slot, sender balance, sender slot, amount). -/
-def writes : Command L Notify [W,W,W,W,W] :=
+def writes : Command L [W,W,W,W,W] Notify :=
   .perform .store (.pair .var (.right (.left (.right .nil))) (.prim .sub duo))
     (.right (.right (.left (.left (.left .nil)))))
     (.drop (.perform .store (.pair .var (.right (.left .nil)) .var)
       (.left (.left .nil)) (.drop notify)))
 
 /-- Reject a wrapped sum below the original recipient balance. -/
-def credit : Command L Notify [W,W,W,W,W] :=
+def credit : Command L [W,W,W,W,W] Notify :=
   .cut (.prim .add duo) (.both (.right (.right (.right (.both .nil)))))
     (.muTilde (.cut (.prim .lt duo) (.both (.left (.right (.right (.right (.right .nil))))))
-      (.caseSum (.drop writes) (.left .nil) (.left (.left (.left (.left (.left .nil))))) reject)))
+      (.caseSum (.drop writes) (.left (.left (.left (.left (.left .nil))))) (.left .nil) reject)))
 
-def recipient : Command L Notify [W,W,W,W] :=
+def recipient : Command L [W,W,W,W] Notify :=
   .perform .slot .var (.right (.right (.left (.right .nil))))
     (.muTilde (.perform .load .var (.both (.right (.right (.right .nil)))) (.muTilde credit)))
 
 /-- (sender balance, sender slot, sender, recipient, amount). -/
-def debit : Command L Notify [W,W,W,W,W] :=
+def debit : Command L [W,W,W,W,W] Notify :=
   .cut (.prim .lt duo) (.both (.right (.right (.right (.both .nil)))))
     (.caseSum (.drop (.cut (.prim .eq duo)
       (.right (.right (.left (.both (.right .nil)))))
-      (.caseSum (.drop recipient) (.both .nil) (.left (.left (.left (.left .nil)))) (.drop notify))))
-      (.left .nil) (.left (.left (.left (.left (.left .nil))))) reject)
+      (.caseSum (.drop recipient) (.left (.left (.left (.left .nil)))) (.both .nil) (.drop notify))))
+      (.left (.left (.left (.left (.left .nil))))) (.left .nil) reject)
 
-def balances : Command L Notify [W,W,W] :=
+def balances : Command L [W,W,W] Notify :=
   .perform .slot .var (.both (.right (.right .nil)))
     (.muTilde (.perform .load .var (.both (.right (.right (.right .nil)))) (.muTilde debit)))
 
 /-- LOG3 uses a fixed 32-byte payload in the first scratch word. -/
-def emitOnly : Command L Done [W,W,W] :=
+def emitOnly : Command L [W,W,W] Done :=
   .perform .log3
     (.pair .var (.right (.right (.left .nil)))
       (.pair (lit 0) (.right (.right .nil)) (.pair (lit topic) (.right (.right .nil)) duo)))
     (.left (.left (.left .nil)))
     (.drop (.cut (lit 1) .nil .covar))
 
-def event : Consumer L .one Done [W,W,W] := .drop emitOnly
+def event : Consumer L .one [W,W,W] Done := .drop emitOnly
 
-def commit : Command L Done [W,W] :=
+def commit : Command L [W,W] Done :=
   .perform .caller .unit (.right (.right .nil)) (.muTilde
-    (.join balances (.right .nil) (.both (.both (.both .nil))) event))
+    (.join balances (.both (.both (.both .nil))) (.right .nil) event))
 
 def below (n : Nat) : Producer L Bit [W] := .prim .lt (.pair .var (.left .nil) (lit n))
 
-def body : Command L Done [] :=
+def body : Command L [] Done :=
   .perform .wordAt (lit 36) .nil (.muTilde
     (.perform .wordAt (lit 4) (.right .nil) (.muTilde
       (.cut (below (2^160)) (.both (.right .nil))
-        (.caseSum reject (.right .nil) (.right (.right .nil)) (.drop commit))))))
+        (.caseSum reject (.right (.right .nil)) (.right .nil) (.drop commit))))))
 
 def dispatch : Producer L Bit [W] :=
   .prim .eq (.pair (.prim .div (.pair .var (.left .nil) (lit (2^224)))) (.left .nil) (lit selector))
 
-def bySelector : Command L Done [] :=
+def bySelector : Command L [] Done :=
   .perform .wordAt (lit 0) .nil (.muTilde
-    (.cut dispatch (.left .nil) (.caseSum reject (.right .nil) .nil (.drop body))))
+    (.cut dispatch (.left .nil) (.caseSum reject .nil (.right .nil) (.drop body))))
 
-def nonpayable : Command L Done [] :=
+def nonpayable : Command L [] Done :=
   .perform .callvalue .unit .nil (.muTilde
     (.cut (.prim .eq (.pair .var (.left .nil) (lit 0))) (.left .nil)
-      (.caseSum reject (.right .nil) .nil (.drop bySelector))))
+      (.caseSum reject .nil (.right .nil) (.drop bySelector))))
 
-def transfer : Command L Done [] :=
+def transfer : Command L [] Done :=
   .perform .size .unit .nil (.muTilde
-    (.cut (below 68) (.left .nil) (.caseSum (.drop nonpayable) (.left .nil) .nil reject)))
+    (.cut (below 68) (.left .nil) (.caseSum (.drop nonpayable) .nil (.left .nil) reject)))
 
 abbrev Cells := Heap Nat Nat
 /-- The exclusive token owns the two scratch words and the current log. -/
@@ -254,7 +254,7 @@ def eventArg (x : Val V EventArgs) : Log :=
   ⟨[x.2.2.1,x.2.2.2.1,x.2.2.2.2],beBytes 32 x.1⟩
 
 set_option backward.match.sparseCases false in
-def route : (q : Request L V) → Service (Val V q.output)
+def route : (q : Request L.Base L.Eff V) → Service (Val V q.output)
   | ⟨.size,_⟩ => service ⟨.env,Field.size⟩
   | ⟨.callvalue,_⟩ => service ⟨.env,Field.value⟩
   | ⟨.caller,_⟩ => service ⟨.env,Field.fromAddr⟩
@@ -270,9 +270,9 @@ def route : (q : Request L V) → Service (Val V q.output)
       run := fun s h => emit.run s {px := h.px.2,sep := h.sep,qx := h.qx} }
   | ⟨.revert,_⟩ => service ⟨.abort,()⟩
 
-def machine : Container.Machine (Eff L V) R Stop := fun q => (route q.1).call q.2
+def machine : Container.Machine (Eff L.Base L.Eff V) R Stop := fun q => (route q.1).call q.2
 
-def basic : DepPoly ((Eff L V).runtime R Stop) where
+def basic : DepPoly ((Eff L.Base L.Eff V).runtime R Stop) where
   Pre q := (route q.1).pre q.2
   Post q := (route q.1).post q.2
 

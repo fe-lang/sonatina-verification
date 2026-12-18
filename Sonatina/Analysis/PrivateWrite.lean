@@ -143,32 +143,33 @@ private theorem preserveSafe {X : Type β} {x y : Unit ⊕ X} (e : x.isLeft = y.
 
 section Residual
 
-variable {L : Sig.{base,pure,eff}} {Δ Φ Ω D' : Ctx L.Base}
+variable {L : Sig.{base,pure,eff}} {Γ₁ Φ Γ₂ Δ' : Ctx L.Base}
 
 set_option backward.match.sparseCases false in
 /-- Draining a unit reply needs no variable when the continuation drops it. -/
-private def unitCut : Consumer L .one D' Φ → Command L D' Φ
+private def unitCut : Consumer L .one Φ Δ' → Command L Φ Δ'
   | .drop d => d
   | k => .cut .unit (Cover.allRight Φ) k
 
-private theorem unitCutAcyclic (k : Consumer L .one D' Φ) (ha : k.isAcyclic) :
+private theorem unitCutAcyclic (k : Consumer L .one Φ Δ') (ha : k.isAcyclic) :
     (unitCut k).isAcyclic := by
   cases k <;> exact ha
 
 /-- Retain exactly the uses of the continuation, including those shared
 with the operands of the eliminated operation. -/
-def residual (w : Cover Δ Φ Ω) (k : Consumer L .one D' Φ)
-    (ha : k.isAcyclic) : Thinned (Acyclic L D') Ω :=
+def residual (w : Cover Γ₁ Φ Γ₂) (k : Consumer L .one Φ Δ')
+    (ha : k.isAcyclic) : Thinned (Acyclic.onInputs L Δ') Γ₂ :=
   ⟨_, w.thinRight, unitCut k, unitCutAcyclic k ha⟩
 
-private theorem evalResidual (M : Model L) {Z} (j : Thin D' Z) (w : Cover Δ Φ Ω) (k : Consumer L .one D' Φ)
-    (ha : k.isAcyclic) (ρ : Env M.ValBase Ω) :
+private theorem evalResidual (M : Model L) {Z} (j : Thin Δ' Z) (w : Cover Γ₁ Φ Γ₂) (k : Consumer L .one Φ Δ')
+    (ha : k.isAcyclic) (ρ : Env M.ValBase Γ₂) :
     (residual w k ha).term.val.evalAcyclicIn M j (residual w k ha).term.property
       ((residual w k ha).thin.select ρ) = k.evalAcyclicIn M j ha (w.split ρ).2 ⟨⟩ := by
   dsimp only [residual]
   rw [w.selectRight]
   cases k with
   | drop => rfl
+  | loop => exact False.elim ha
   | covar | muTilde =>
     dsimp only [unitCut, Command.evalAcyclicIn]
     rw [Cover.splitAllRight]
@@ -177,32 +178,32 @@ private theorem evalResidual (M : Model L) {Z} (j : Thin D' Z) (w : Cover Δ Φ 
 /-- Factor an actual leading unit-returning operation in the free model.
 Both the observed request and the candidate continuation use the original
 cover. Whether the operation may be removed still depends on the observer. -/
-theorem peelIn {Z} (j : Thin D' Z) {B : Ty L.Base} (V : L.Base → Type v) (ops : PureOp L V)
-    (op : L.Eff B .one) (p : Producer L B Δ) (w : Cover Δ Φ Ω)
-    (k : Consumer L .one D' Φ) (ha : k.isAcyclic) (ρ : Env V Ω) :
+theorem peelIn {Z} (j : Thin Δ' Z) {B : Ty L.Base} (V : L.Base → Type v) (ops : PureOp L V)
+    (op : L.Eff B .one) (p : Producer L B Γ₁) (w : Cover Γ₁ Φ Γ₂)
+    (k : Consumer L .one Φ Δ') (ha : k.isAcyclic) (ρ : Env V Γ₂) :
     let rest := residual w k ha
     (Command.perform op p w k).evalFreeIn V ops j ha ρ =
-      Free.request (C := Eff L V) ⟨op, p.evalVal V ops (w.split ρ).1⟩
+      Free.request (C := Eff L.Base L.Eff V) ⟨op, p.evalVal V ops (w.split ρ).1⟩
         (fun _ => rest.term.val.evalFreeIn V ops j rest.term.property (rest.thin.select ρ)) :=
-  congrArg (fun t => Free.request (C := Eff L V)
+  congrArg (fun t => Free.request (C := Eff L.Base L.Eff V)
     ⟨op, p.evalVal V ops (w.split ρ).1⟩ (fun _ => t))
     (evalResidual (Model.free L V ops) j w k ha ρ).symm
 
 theorem peel {B : Ty L.Base} (V : L.Base → Type v) (ops : PureOp L V)
-    (op : L.Eff B .one) (p : Producer L B Δ) (w : Cover Δ Φ Ω)
-    (k : Consumer L .one D' Φ) (ha : k.isAcyclic) (ρ : Env V Ω) :
+    (op : L.Eff B .one) (p : Producer L B Γ₁) (w : Cover Γ₁ Φ Γ₂)
+    (k : Consumer L .one Φ Δ') (ha : k.isAcyclic) (ρ : Env V Γ₂) :
     let rest := residual w k ha
     (Command.perform op p w k).evalFree V ops ha ρ =
-      Free.request (C := Eff L V) ⟨op, p.evalVal V ops (w.split ρ).1⟩
+      Free.request (C := Eff L.Base L.Eff V) ⟨op, p.evalVal V ops (w.split ρ).1⟩
         (fun _ => rest.term.val.evalFree V ops rest.term.property (rest.thin.select ρ)) :=
   peelIn (.id _) V ops op p w k ha ρ
 
 end Residual
 
 variable {L : Sig.{base,pure,eff}} {V : L.Base → Type v} {ops : PureOp L V}
-    {C : Type α} {D Γ Ξ Θ : Ctx L.Base} {A : Ty L.Base}
+    {C : Type α} {Δ Γ Ξ Θ : Ctx L.Base} {A : Ty L.Base}
 
-abbrev Code (L : Sig) (D : Ctx L.Base) := Thinned (Acyclic L D)
+abbrev Code (L : Sig) (Γ Δ : Ctx L.Base) := Thinned (Acyclic.onInputs L Δ) Γ
 
 /-- Recognizers propose an operation and recover its runtime key and cell.
 Discovery only inspects syntax. Certification separately checks the request semantics. -/
@@ -221,43 +222,43 @@ variable {scan : Recognizer L V C}
 
 structure Lowering (scan : Recognizer L V C) where
   Result : Type v → Type β
-  run : {X : Type v} → Free (Eff L V) X → Free (Heap.container Nat C) (Result X)
+  run : {X : Type v} → Free (Eff L.Base L.Eff V) X → Free (Heap.container Nat C) (Result X)
   store : ∀ {B : Ty L.Base} (op : L.Eff B .one) f, scan op = some f →
-    ∀ {X : Type v} (x : Val V B) (k : Val V .one → Free (Eff L V) X),
-      run (.request (C := Eff L V) ⟨op,x⟩ k) =
+    ∀ {X : Type v} (x : Val V B) (k : Val V .one → Free (Eff L.Base L.Eff V) X),
+      run (.request (C := Eff L.Base L.Eff V) ⟨op,x⟩ k) =
         .request (C := Heap.container Nat C) (.store (f x).1 (f x).2) (fun _ => run (k ⟨⟩))
 
 /-- A store rule receives the operation, its operands, cover and unit continuation. -/
 abbrev StoreRule (L : Sig) :=
-  {A : Ty L.Base} → L.Eff A .one → {Γ Ξ Θ D : Ctx L.Base} → Producer L A Γ →
-    Cover Γ Ξ Θ → (k : Consumer L .one D Ξ) → k.isAcyclic → Code L D Θ
+  {A : Ty L.Base} → L.Eff A .one → {Γ Ξ Θ Δ : Ctx L.Base} → Producer L A Γ →
+    Cover Γ Ξ Θ → (k : Consumer L .one Ξ Δ) → k.isAcyclic → Code L Θ Δ
 
 def write : StoreRule L := fun op _ _ _ _ p w k ha => .full ⟨.perform op p w k, ha⟩
 
 def skip : StoreRule L := fun _ _ _ _ _ _ w k ha => residual w k ha
 
-def treeIn {Z} (j : Thin D Z) (V : L.Base → Type v) (ops : PureOp L V) (d : Code L D Γ) (ρ : Env V Γ) :=
+def treeIn {Z} (j : Thin Δ Z) (V : L.Base → Type v) (ops : PureOp L V) (d : Code L Γ Δ) (ρ : Env V Γ) :=
   d.term.val.evalFreeIn V ops j d.term.property (d.thin.select ρ)
 
-abbrev tree (V : L.Base → Type v) (ops : PureOp L V) (d : Code L D Γ) (ρ : Env V Γ) :=
+abbrev tree (V : L.Base → Type v) (ops : PureOp L V) (d : Code L Γ Δ) (ρ : Env V Γ) :=
   treeIn (.id _) V ops d ρ
 
 /-- Deleting a store leaves its exact residual request tree, including
 any enclosing handlers. -/
-structure Site (scan : Recognizer L V C) (ops : PureOp L V) (d : Code L D Γ) where
-  plug : StoreRule L → Code L D Γ
+structure Site (scan : Recognizer L V C) (ops : PureOp L V) (d : Code L Γ Δ) where
+  plug : StoreRule L → Code L Γ Δ
   rebuild : plug write = d
   operands : Env V Γ → Nat × C
-  starts : ∀ {Z} (j : Thin D Z) ρ, ∃ (B : Ty L.Base) (op : L.Eff B .one) (f : Val V B → Nat × C) (x : Val V B),
+  starts : ∀ {Z} (j : Thin Δ Z) ρ, ∃ (B : Ty L.Base) (op : L.Eff B .one) (f : Val V B → Nat × C) (x : Val V B),
     scan op = some f ∧ operands ρ = f x ∧
-    treeIn j V ops d ρ = Free.request (C := Eff L V) ⟨op,x⟩ (fun _ => treeIn j V ops (plug skip) ρ)
+    treeIn j V ops d ρ = Free.request (C := Eff L.Base L.Eff V) ⟨op,x⟩ (fun _ => treeIn j V ops (plug skip) ρ)
 
-variable {d : Code L D Γ}
+variable {d : Code L Γ Δ}
 
 def Site.replacement (s : Site scan ops d) := s.plug skip
 
 private def root (op : L.Eff A .one) (f) (ok : scan op = some f) (p : Producer L A Γ)
-    (w : Cover Γ Ξ Θ) (k : Consumer L .one D Ξ) (ha : k.isAcyclic) :
+    (w : Cover Γ Ξ Θ) (k : Consumer L .one Ξ Δ) (ha : k.isAcyclic) :
     Site scan ops (.full ⟨.perform op p w k, ha⟩) where
   plug := fun rule => rule op p w k ha
   rebuild := rfl
@@ -268,19 +269,19 @@ private def root (op : L.Eff A .one) (f) (ok : scan op = some f) (p : Producer L
     rw [Thin.selectId]
     exact peelIn j V ops op p w k ha ρ
 
-variable {D₁ D₂ : Ctx L.Base}
+variable {Δ₁ Δ₂ : Ctx L.Base}
 
 /-- Propagate support loss only along the path to the focused store. An
 input still used by the enclosing handler remains live. -/
-private def rejoinCode (u : Cover D₁ D₂ D) (w : Cover Γ Ξ Θ) (k : Consumer L A D₂ Ξ) (hk : k.isAcyclic)
-    (x : Code L (A :: D₁) Γ) : Code L D Θ :=
+private def rejoinCode (u : Cover Δ₁ Δ₂ Δ) (w : Cover Γ Ξ Θ) (k : Consumer L A Ξ Δ₂) (hk : k.isAcyclic)
+    (x : Code L Γ (A :: Δ₁)) : Code L Θ Δ :=
   let v := w.thinL x.thin
-  ⟨v.1, v.2.1, .join x.term.val u v.2.2 k, x.term.property, hk⟩
+  ⟨v.1, v.2.1, .join x.term.val v.2.2 u k, x.term.property, hk⟩
 
-private def underJoin {body : Command L (A :: D₁) Γ}
-    (u : Cover D₁ D₂ D) (w : Cover Γ Ξ Θ) (k : Consumer L A D₂ Ξ) (hk : k.isAcyclic)
+private def underJoin {body : Command L Γ (A :: Δ₁)}
+    (u : Cover Δ₁ Δ₂ Δ) (w : Cover Γ Ξ Θ) (k : Consumer L A Ξ Δ₂) (hk : k.isAcyclic)
     {ha : body.isAcyclic} (s : Site scan ops (.full ⟨body, ha⟩)) :
-    Site scan ops (.full ⟨.join body u w k, ha, hk⟩) where
+    Site scan ops (.full ⟨.join body w u k, ha, hk⟩) where
   plug := fun rule => rejoinCode u w k hk (s.plug rule)
   rebuild := by
     rw [s.rebuild]
@@ -297,20 +298,20 @@ private def underJoin {body : Command L (A :: D₁) Γ}
     exact congrArg (fun x => resume (Model.free L V ops) x (k.evalAcyclicIn (Model.free L V ops) (u.thinRight.comp j) hk (w.split ρ).2)) h
 
 set_option backward.match.sparseCases false in
-private def leading (scan : Recognizer L V C) (ops : PureOp L V) : {D Γ : Ctx L.Base} → (d : Command L D Γ) →
+private def leading (scan : Recognizer L V C) (ops : PureOp L V) : {Γ Δ : Ctx L.Base} → (d : Command L Γ Δ) →
     (ha : d.isAcyclic) → Option (Site scan ops (.full ⟨d, ha⟩))
   | _, _, .perform (B := .one) op p w k, ha =>
     match eq : scan op with
     | some f => some (root op f eq p w k ha)
     | none => none
-  | _, _, .join body u w k, ha => (leading scan ops body ha.1).map (underJoin u w k ha.2)
+  | _, _, .join body w u k, ha => (leading scan ops body ha.1).map (underJoin u w k ha.2)
   | _, _, _, _ => none
 
-private def embed (t : Thin Γ Θ) (x : Code L D Γ) : Code L D Θ :=
+private def embed (t : Thin Γ Θ) (x : Code L Γ Δ) : Code L Θ Δ :=
   ⟨_, x.thin.comp t, x.term⟩
 
-private def Site.weaken {body : Acyclic L D Γ} (s : Site scan ops (.full body)) (t : Thin Γ Θ) :
-    Site scan ops (D := D) ⟨Γ, t, body⟩ where
+private def Site.weaken {body : Acyclic L Γ Δ} (s : Site scan ops (.full body)) (t : Thin Γ Θ) :
+    Site scan ops (Δ := Δ) ⟨Γ, t, body⟩ where
   plug := fun rule => embed t (s.plug rule)
   rebuild := by
     rw [s.rebuild]
@@ -328,12 +329,12 @@ private def Site.weaken {body : Acyclic L D Γ} (s : Site scan ops (.full body))
 
 /-- Follow enclosing joins to a leading store. The search can resume
 after a previous rewrite has already removed inputs. -/
-def find (scan : Recognizer L V C) (ops : PureOp L V) (d : Code L D Γ) : Option (Site scan ops d) :=
+def find (scan : Recognizer L V C) (ops : PureOp L V) (d : Code L Γ Δ) : Option (Site scan ops d) :=
   (leading scan ops d.term.val d.term.property).map (fun s => s.weaken d.thin)
 
 variable {low : Lowering scan}
 
-def Lowering.eval (low : Lowering scan) (ops : PureOp L V) (d : Code L D Γ) (ρ : Env V Γ) :=
+def Lowering.eval (low : Lowering scan) (ops : PureOp L V) (d : Code L Γ Δ) (ρ : Env V Γ) :=
   low.run (tree V ops d ρ)
 
 theorem Site.lower (s : Site scan ops d) (low : Lowering scan) (ρ : Env V Γ) :
@@ -345,8 +346,8 @@ theorem Site.lower (s : Site scan ops d) (low : Lowering scan) (ρ : Env V Γ) :
   rw [t,eq]
   exact low.store op _ ok x _
 
-abbrev Out (low : Lowering scan) (D : Ctx L.Base) :=
-  Unit ⊕ (low.Result (ExitVal V D) × Heap Nat C)
+abbrev Out (low : Lowering scan) (Δ : Ctx L.Base) :=
+  Unit ⊕ (low.Result (ExitVal V Δ) × Heap Nat C)
 
 structure Input {S : Type base} (V : S → Type v) (C : Type α) (Γ : Ctx S) where
   env : Env V Γ
@@ -355,27 +356,27 @@ structure Input {S : Type base} (V : S → Type v) (C : Type α) (Γ : Ctx S) wh
   whole : Heap Nat C
   split : PRSA.Sep sent frame whole
 
-def Safe (low : Lowering scan) (ops : PureOp L V) (input : I → Input V C Γ) (d : Code L D Γ) : Prop :=
+def Safe (low : Lowering scan) (ops : PureOp L V) (input : I → Input V C Γ) (d : Code L Γ Δ) : Prop :=
   ∀ i, Heap.machine.run (low.eval ops d (input i).env) (input i).sent ≠ .inl ()
 
-abbrev Program (low : Lowering scan) (ops : PureOp L V) (D : Ctx L.Base) (input : I → Input V C Γ) :=
-  {d : Code L D Γ // Safe low ops input d}
+abbrev Program (low : Lowering scan) (ops : PureOp L V) (Δ : Ctx L.Base) (input : I → Input V C Γ) :=
+  {d : Code L Γ Δ // Safe low ops input d}
 
 def tests (low : Lowering scan) (ops : PureOp L V) (input : I → Input V C Γ)
-    (observe : Out low D → O) : Contextual.Tests (Program low ops D input) O :=
+    (observe : Out low Δ → O) : Contextual.Tests (Program low ops Δ input) O :=
   .ofEq I fun i p => observe (Heap.machine.run (low.eval ops p.val (input i).env) (input i).whole)
 
-variable {input : I → Input V C Γ} {observe : Out low D → O} {p : Program low ops D input}
+variable {input : I → Input V C Γ} {observe : Out low Δ → O} {p : Program low ops Δ input}
 
 /-- The whole heap determines the observations. Sent-heap success of the
 replacement is a separate obligation, since a changed read can redirect an access. -/
-def Site.Need (s : Site scan ops d) (low : Lowering scan) (input : I → Input V C Γ) (observe : Out low D → O) : Prop :=
+def Site.Need (s : Site scan ops d) (low : Lowering scan) (input : I → Input V C Γ) (observe : Out low Δ → O) : Prop :=
   Safe low ops input s.replacement ∧ ∀ i,
     let x := input i
     let v := s.operands x.env
     PrivateWrite.Need observe v.1 v.2 (low.eval ops s.replacement x.env) x.whole
 
-theorem Site.exactNeed (s : Site scan ops d) (low : Lowering scan) (input : I → Input V C Γ) (observe : Out low D → O) :
+theorem Site.exactNeed (s : Site scan ops d) (low : Lowering scan) (input : I → Input V C Γ) (observe : Out low Δ → O) :
     s.Need low input observe ↔ Safe low ops input s.replacement ∧ ∀ i,
       let x := input i
       observe (Heap.machine.run (low.eval ops d x.env) x.whole) =
@@ -417,7 +418,7 @@ def Site.certify (s : Site scan ops p.val) (h : s.Need low input observe) :
   ⟨⟨s.replacement, h.1⟩, (s.exactNeed low input observe).mp h |>.2⟩
 
 section Selection
-variable (low : Lowering scan) (input : I → Input V C Γ) (observe : Out low D → O)
+variable (low : Lowering scan) (input : I → Input V C Γ) (observe : Out low Δ → O)
 
 def obligation : Option (Site scan ops d) → Prop
   | none => True
@@ -425,21 +426,21 @@ def obligation : Option (Site scan ops d) → Prop
 
 /-- Discovery is independent of permission. A refutation or an unknown
 answer preserves the original as the only choice. -/
-def alternatives (p : Program low ops D input) :
+def alternatives (p : Program low ops Δ input) :
     (found : Option (Site scan ops p.val)) → Option (Decidable (obligation low input observe found)) →
       List (Candidate (tests low ops input observe) p)
   | none, _ | some _, none | some _, some (.isFalse _) => []
   | some s, some (.isTrue h) => [s.certify (p := p) h]
 
-def select (p : Program low ops D input) (found : Option (Site scan ops p.val))
+def select (p : Program low ops Δ input) (found : Option (Site scan ops p.val))
     (check : Option (Decidable (obligation low input observe found)))
-    (cost : Code L D Γ → Nat) :=
+    (cost : Code L Γ Δ → Nat) :=
   Candidate.choose (fun c => cost c.val) (alternatives low input observe p found check)
 
 end Selection
 
 /-- The exact same caller frame is present on return. -/
-def rejoin (p : Program low ops D input) (i : I) :
+def rejoin (p : Program low ops Δ input) (i : I) :
     let x := input i
     let code := low.eval ops p.val x.env
     (r : {r // Heap.machine.run code x.sent = .inr r}) ×
@@ -455,12 +456,12 @@ def rejoin (p : Program low ops D input) (i : I) :
 
 /-- Check every intermediate load and store, including those whose result
 is dropped. -/
-@[inline] def access (p : Program low ops D input) (i : I) :
+@[inline] def access (p : Program low ops Δ input) (i : I) :
     FreeDep (FixedProvider.along (Heap.outside (input i).frame) Heap.machine)
       (fun _ => Unit) ((low.eval ops p.val (input i).env).thread (input i).whole) :=
   Heap.avoids _ (input i).split (rejoin p i).1.property
 
-variable (cost : Code L D Γ → Nat) (pool : List (Candidate (tests low ops input observe) p))
+variable (cost : Code L Γ Δ → Nat) (pool : List (Candidate (tests low ops input observe) p))
   (i : I) (Q : O → Type q) (receipt : Q ((tests low ops input observe).observe i p))
 
 /-- Install the transported receipt at the end of the winner's own access proof. -/

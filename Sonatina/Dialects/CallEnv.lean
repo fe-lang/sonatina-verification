@@ -38,7 +38,7 @@ def read (f : Fields (V w)) {A B : Ty Base} : CallEnv w A B → Val V A → Val 
   | .calldataload, x => f.calldataload x
 
 /-- The machine's graph specification records the read and unchanged state. -/
-def machine (fields : R → Fields (V w)) : Container.Machine (Eff (sig w) V) R E :=
+def machine (fields : R → Fields (V w)) : Container.Machine (Eff Base (CallEnv w) V) R E :=
   fun q => .inr (read (fields q.2) q.1.op q.1.arg, q.2)
 
 /-- Pointwise stability suffices, including for function-valued calldata. -/

@@ -52,21 +52,21 @@ abbrev Lang := Sig.sum Scalar (KVStorage .nat .nat) (fun _ _ => Empty) Abort
 def ops : PureOp Lang Value :=
   PureOp.sum Scalar.ops (fun op => Empty.elim op)
 
-def machine : Machine (Eff Lang Value) Mem Stop :=
+def machine : Machine (Eff Lang.Base Lang.Eff Value) Mem Stop :=
   Sig.sumMachine ((KVStorage.machine id id).mapStop Sum.inl) (Abort.machine (.inr ()))
 
-def spec : DepPoly.{_,_,0,0} ((Eff Lang Value).runtime Mem Stop) :=
+def spec : DepPoly.{_,_,0,0} ((Eff Lang.Base Lang.Eff Value).runtime Mem Stop) :=
   Sig.sumSpec ((KVStorage.spec id id).mapStop Sum.inl) (Abort.spec (.inr ()))
 
 def evidence : Evidence spec machine :=
   Sig.sumEvidence
-    ((KVStorage.evidence (P := Scalar) (V := Value) (k := .nat) (v := .nat) id id).mapStop Sum.inl)
+    ((KVStorage.evidence (V := Value) (k := .nat) (v := .nat) id id).mapStop Sum.inl)
     (Abort.evidence (V := Value) (R := Mem) (.inr () : Stop))
 
 def localMachine : machine.Local Bad :=
   Sig.sumLocal
     (Machine.Local.mapStop (Bad' := Bad) Sum.inl (fun _ _ => ())
-      (KVStorage.localMachine (P := Scalar) (V := Value) (k := .nat) (v := .nat) id id))
+      (KVStorage.localMachine (V := Value) (k := .nat) (v := .nat) id id))
     (Abort.localMachine (V := Value) (R := Mem) (.inr () : Stop) Bad)
 
 end Cells

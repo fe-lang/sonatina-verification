@@ -22,19 +22,19 @@ def types {B : Type u} (Id : Type i) (a : B) (_ : Id) := (Ty.base a, Ty.base a)
 def pureOps {B : Type u} (sig : Id → Ty B × Ty B) : PureOp (CallOp.sig sig) V :=
   fun op => nomatch op
 
-def runtimeWith (P : Ty L.Base → Ty L.Base → Type p') (rt : Runtime L R E) (T : CallTable (L := L) sig (@ops) rt.spec) :
+def runtimeWith (P : Ty L.Base → Ty L.Base → Type p') (rt : Runtime L R E) (T : CallTable.{u,p,e,0,r,err,i,_,_,q,_} (L := L) sig (@ops) rt.spec) (run : T.Provider rt.machine) :
     Runtime ⟨L.Base,P,CallOp sig⟩ R E :=
-  Backend.Runtime.ofCallsWith P rt T
+  Backend.Runtime.ofCallsWith P rt T run
 
-abbrev runtime (rt : Runtime L R E) (T : CallTable (L := L) sig (@ops) rt.spec) :
+abbrev runtime (rt : Runtime L R E) (T : CallTable.{u,p,e,0,r,err,i,_,_,q,_} (L := L) sig (@ops) rt.spec) (run : T.Provider rt.machine) :
     Runtime (CallOp.sig sig) R E :=
-  Backend.Runtime.ofCalls rt T
+  Backend.Runtime.ofCalls rt T run
 
-def framing (rt : Runtime L R E) (T : CallTable (L := L) sig (@ops) rt.spec)
+def framing (rt : Runtime L R E) (T : CallTable.{u,p,e,0,r,err,i,_,_,q,_} (L := L) sig (@ops) rt.spec) (run : T.Provider rt.machine)
     [PRSA R] {Bad : E → Type b} (law : Framing rt Bad)
     (classify : ∀ e, Bad e ⊕ PLift (Bad e → False)) :
-    Framing (runtime rt T) Bad :=
-  Backend.Framing.ofCalls rt T law classify
+    Framing (runtime rt T run) Bad :=
+  Backend.Framing.ofCalls rt T run law classify
 
 def twice {B : Type u} (a : B) (f : Id) :
     Command (CallOp.sig (types Id a)) [.base a] [.base a] :=
@@ -54,7 +54,7 @@ structure Routine (rt : Runtime L R E) (op : L.Eff A B) (n : Nat) where
   body : Fragment (n+1+width A) none ⟨[],[]⟩
   sound : ∀ {code pc stop}, Placed body code pc stop ⟨⟩ →
     ∀ (ret : Nat) (suffix : List Nat), suffix.length = n →
-    ∀ (x : Val V A) {cd sent w data out},
+    ∀ (x : Val V A) {cd sent w data out}, rt.spec.Pre (⟨op,x⟩,sent) →
     rt.machine (⟨op,x⟩,sent) = out → rt.Refines sent cd w → good rt data out →
     ∃ dst, changes rt cd sent w dst out ∧
       Finishes cd code (rt.Allowed sent) ⟨pc,enc A x ++ ret :: suffix,w⟩ none
@@ -62,16 +62,17 @@ structure Routine (rt : Runtime L R E) (op : L.Eff A B) (n : Nat) where
 
 /-- The caller's pure vocabulary does not enter the callee. -/
 def retag {P : Ty L.Base → Ty L.Base → Type p'} {f : Id}
-    {T : CallTable (L := L) sig (@ops) rt.spec}
-    (x : Routine (runtime rt T) (.call f) n) :
-    Routine (runtimeWith P rt T) (.call f) n :=
+    {T : CallTable.{u,p,e,0,r,err,i,_,_,q,_} (L := L) sig (@ops) rt.spec} {run : T.Provider rt.machine}
+    (x : Routine (runtime rt T run) (.call f) n) :
+    Routine (runtimeWith P rt T run) (.call f) n :=
   ⟨x.body, by
-    intro code pc stop p ret suffix h a cd sent w data out eq ref ok
-    exact x.sound p ret suffix h a eq ref ok⟩
+    intro code pc stop p ret suffix h a cd sent w data out pre eq ref ok
+    exact x.sound p ret suffix h a pre eq ref ok⟩
 
-def finishRoutine (rt : Runtime L R E) (T : CallTable (L := L) sig (@ops) rt.spec) (f : Id) (n : Nat)
-    (l : Lowered rt ops (.subroutine n) (T.body f)) :
-    Checked (Routine (runtime rt T) (.call f) n) := by
+def finishRoutine (rt : Runtime L R E) (T : CallTable.{u,p,e,0,r,err,i,_,_,q,_} (L := L) sig (@ops) rt.spec) (run : T.Provider rt.machine) (f : Id) (n : Nat)
+    (l : TakenIn.{u,p,e,r,err,q} rt ops (.subroutine n) (T.body f).thinΔ
+      (CallTable.bindArg (T.body f).thinΓ (T.body f).term)) :
+    Checked (Routine (runtime rt T run) (.call f) n) := by
   rcases l with ⟨⟨live,fall,body,gas⟩,sound⟩
   cases live with
   | cons => exact .error ⟨[],.danglingImport⟩
@@ -80,25 +81,26 @@ def finishRoutine (rt : Runtime L R E) (T : CallTable (L := L) sig (@ops) rt.spe
     | some => exact .error ⟨[],.exitHeightMismatch⟩
     | none =>
       refine .ok ⟨body,?_⟩
-      intro code pc stop p ret suffix len x cd sent w data out eq ref clean
-      have path := T.path (L := L) (P := (CallOp.sig sig).Pure) rt.ev f x sent
-      change T.machine (L := L) (P := (CallOp.sig sig).Pure) rt.ev (⟨.call f,x⟩,sent) = out at eq
+      intro code pc stop p ret suffix len x cd sent w data out pre eq ref clean
+      have path := CallTable.enterPath (L := L) (m := rt.machine) (ops := @ops) (x := x)
+        (T.body f).thinΓ (run.path f x sent)
+      change run.machine (⟨.call f,x⟩,sent) = out at eq
       rw [eq] at path
-      have sim := @sound (ret :: suffix) (congrArg Nat.succ len) (x,⟨⟩) sent _ true (T.verify f x sent)
-      change Implements _ _ _ _ ((enc (sig f).1 x ++ []) ++ _) _ _ _ _ _ at sim
-      rw [nilR] at sim
+      have sim := @sound (ret :: suffix) (congrArg Nat.succ len) ⟨⟩ x sent _ true
+        (CallTable.enter (L := L) (ops := @ops) (r := rt.spec) (x := x) (T.body f).thinΓ (T.verify f x sent pre))
       obtain ⟨dst,change,done⟩ := sim.run (data := data) path ref (by cases out <;> exact clean)
       refine ⟨dst,by cases out <;> exact change,?_⟩
       have res := done (fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl))
       cases out <;> exact res.weaken (fun _ => True.intro)
 
 /-- Compile with the return address and the caller's suffix pinned. -/
-def compile (rt : Runtime L R E) (T : CallTable (L := L) sig (@ops) rt.spec)
+def compile (rt : Runtime L R E) (T : CallTable.{u,p,e,0,r,err,i,_,_,q,_} (L := L) sig (@ops) rt.spec) (run : T.Provider rt.machine)
     (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler rt)
     (w : Fin 32) (f : Id) (n : Nat) :
-    Checked (Routine (runtime rt T) (.call f) n) :=
-  (command [] compiler effects w (.subroutine n) (T.body f) false
-    (fun x => .done (finishRoutine rt T f n x))).run
+    Checked (Routine (runtime rt T run) (.call f) n) :=
+  (consumerWatching [] compiler (EffectCompiler.unwatched effects) w (.subroutine n)
+    (T.body f).thinΔ (CallTable.bindArg (T.body f).thinΓ (T.body f).term) false
+    (fun x => .done (finishRoutine rt T run f n x))).run
 
 /-- A caller may reuse a body at another ambient height only if the two
 emissions coincide at every byte offset and the relative peak covers it. -/
@@ -146,7 +148,7 @@ theorem runSite {op : L.Eff A B} {h : Nat} {w : Fin 32} {base : Routine rt op 0}
     {s suffix : List Nat} (hs : s.length = h) (hn : suffix.length = n)
     {x : Val V A} {cost : Nat}
     (eval : ∀ ret, Runs arg cd (ret :: s) (enc A x ++ ret :: suffix) cost)
-    {sent st data out} (eq : rt.machine (⟨op,x⟩,sent) = out)
+    {sent st data out} (pre : rt.spec.Pre (⟨op,x⟩,sent)) (eq : rt.machine (⟨op,x⟩,sent) = out)
     (ref : rt.Refines sent cd st) (clean : good rt data out) :
     ∃ dst, changes rt cd sent st dst out ∧
       Finishes cd code (rt.Allowed sent) ⟨pc,s,st⟩ none (arrival (B := B) stop suffix data out) dst := by
@@ -156,7 +158,7 @@ theorem runSite {op : L.Eff A B} {h : Nat} {w : Fin 32} {base : Routine rt op 0}
   obtain ⟨_,feed,jmp⟩ := rest.before
   have j := atJump (addr := addr) jmp
   have here' := callee.changeHeight fits.same (Nat.le_trans fits.peak j.callPeak)
-  obtain ⟨dst,change,done⟩ := body.sound here' ret suffix hn x eq ref clean
+  obtain ⟨dst,change,done⟩ := body.sound here' ret suffix hn x pre eq ref clean
   have lenA := pushed (encLength A x) (show (ret :: suffix).length = n+1 from congrArg Nat.succ hn)
   have into := (push.runPushLabel (a := ret) (allowed := rt.Allowed sent) hs cd st).trans
     (((eval ret st feed).mono (fun _ z => z.elim)).trans
@@ -169,7 +171,7 @@ theorem runSite {op : L.Eff A B} {h : Nat} {w : Fin 32} {base : Routine rt op 0}
     exact ⟨g+1,True.intro,(run k target).trans
       (runDest here (Nat.le_trans (Nat.le_of_eq (pushed (encLength _ _) hn)) after.entry) cd dst)⟩
 
-variable {Γ Δ Θ : Ctx L.Base} {I J : List Nat} {Z : Ty L.Base} {rc : ReturnCode Z}
+variable {Γ Γ₁ Θ : Ctx L.Base} {I J : List Nat} {Z : Ty L.Base} {rc : ReturnCode Z}
 
 /-- Open code carries the semantic obligations for its label environment.
 Two same-height labels can require different implementations. -/
@@ -191,7 +193,7 @@ structure Executes (rt : Runtime L R E) (rc : ReturnCode Z) (code : List Opcode)
     Spends cd code (rt.Allowed sent) ⟨pc,s,st⟩ k
 
 abbrev Main (rt : Runtime L R E) (ops : PureOp L V) (rc : ReturnCode Z)
-    (d : Command L [Z] Γ) (I : List Nat) :=
+    (d : Command L Γ [Z]) (I : List Nat) :=
   Object (ctxWidth Γ) I fun code pc =>
     ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V [Z]) → Type q} {tot : Bool},
       Command.Verify ops rt.spec tot Q d ρ sent →
@@ -199,16 +201,16 @@ abbrev Main (rt : Runtime L R E) (ops : PureOp L V) (rc : ReturnCode Z)
         (d.eval (ElgotModel.fuel rt.machine ops) ρ) (loopDepth d)
 
 abbrev Tail (rt : Runtime L R E) (ops : PureOp L V) (rc : ReturnCode Z)
-    (k : Consumer L B [Z] Δ) (I : List Nat) :=
-  Object (ctxWidth Δ + width B) I fun code pc =>
-    ∀ (ρ : Env V Δ) (x : Val V B) {sent} {Q : Relational.Out R E (ExitVal V [Z]) → Type q} {tot : Bool},
+    (k : Consumer L B Γ₁ [Z]) (I : List Nat) :=
+  Object (ctxWidth Γ₁ + width B) I fun code pc =>
+    ∀ (ρ : Env V Γ₁) (x : Val V B) {sent} {Q : Relational.Out R E (ExitVal V [Z]) → Type q} {tot : Bool},
       Consumer.Verify ops rt.spec tot Q k ρ x sent →
       Executes rt rc code pc (enc B x ++ stack ρ) sent (k.eval (ElgotModel.rel rt.machine ops) ρ x)
         (k.eval (ElgotModel.fuel rt.machine ops) ρ x) (bodyDepth k)
 
 
 
-def bind {src : Command L [Z] (B :: Δ)} (main : Main rt ops rc src I) : Tail rt ops rc (.muTilde (Γ := Δ) (A := B) src) I where
+def bind {src : Command L (B :: Γ₁) [Z]} (main : Main rt ops rc src I) : Tail rt ops rc (.muTilde (Γ := Γ₁) (A := B) src) I where
   body := main.body
   needs := main.needs
   sound := by
@@ -216,7 +218,7 @@ def bind {src : Command L [Z] (B :: Δ)} (main : Main rt ops rc src I) : Tail rt
     cases verify with
     | muTilde v => exact main.sound p need (x,ρ) v
 
-variable {d : Command L [Z] Γ} {k : Consumer L B [Z] Δ} {op : L.Eff A B}
+variable {d : Command L Γ [Z]} {k : Consumer L B Γ₁ [Z]} {op : L.Eff A B}
 
 /-- A continuation without call imports comes directly from the ordinary
 lowerer, including all its local control transfers and effects. -/
@@ -245,13 +247,13 @@ def Offers (base : Routine rt op 0) (code : List Opcode) (addr : Nat) :=
 
 /-- The additional one-word occurrence passed to the producer is the
 return address. It belongs entirely to the right support of the cut. -/
-def invoke {p : Producer L A Γ} {c : Cover Γ Δ Θ}
-    {base : Routine rt op 0} {body : Routine rt op (ctxWidth Δ)}
+def invoke {p : Producer L A Γ} {c : Cover Γ Γ₁ Θ}
+    {base : Routine rt op 0} {body : Routine rt op (ctxWidth Γ₁)}
     (w : Fin 32) (fits : Fits base body)
     (arg : Feed ops p (.right (x := .base a) c) 0)
     (next : Tail rt ops rc k I) (wiring : Cover [1+width A] I J) :
     Main rt ops rc (.perform op p c k) J where
-  body := (site w base (ctxWidth Δ) arg.code).seq (.parallel .nil wiring) next.body
+  body := (site w base (ctxWidth Γ₁) arg.code).seq (.parallel .nil wiring) next.body
   needs code i := Offers base code (wiring.split i).1.1 ∧ next.needs code (wiring.split i).2
   sound := by
     rintro code pc stop i placed ⟨⟨entry,dest,hit,mark,callee⟩,req⟩ ρ sent Q tot v
@@ -267,7 +269,7 @@ def invoke {p : Producer L A Γ} {c : Cover Γ Δ Θ}
       refine ⟨?_,?_⟩
       · intro cd out st data run ref ok
         have call := runSite fits first hit mark callee (stack_length ρ)
-          (stack_length (c.split ρ).2) (x := x) (ev (cd := cd)) (sent := sent) (data := data) rfl ref
+          (stack_length (c.split ρ).2) (x := x) (ev (cd := cd)) (sent := sent) (data := data) pre rfl ref
         change Relational.resume (k.eval (ElgotModel.rel rt.machine ops) (c.split ρ).2)
           (rt.machine (⟨op,x⟩,sent)) out at run
         have post := rt.ev (⟨op,x⟩,sent) pre
@@ -294,7 +296,7 @@ def invoke {p : Producer L A Γ} {c : Cover Γ Δ Θ}
           rcases pair with ⟨y,t⟩
           rw [eq] at timeout post
           obtain ⟨_,⟨valid,change⟩,_,_,go⟩ := runSite fits first hit mark callee (stack_length ρ)
-            (stack_length (c.split ρ).2) (x := x) (ev (cd := cd)) (data := []) eq ref True.intro
+            (stack_length (c.split ρ).2) (x := x) (ev (cd := cd)) (data := []) pre eq ref True.intro
           exact Spends.before go (((next.sound last req _ y (further y t post)).progress timeout valid).mono
             (rt.allowedMono change))
 
@@ -338,9 +340,9 @@ def link (main : Main.{u,p,e,r,err,q} rt ops rc d [])
 
 /-- Compile an actual call operand with the same producer traversal used
 by ordinary requests. The import cover chooses a new or shared entry. -/
-def perform {base : Routine rt op 0} {body : Routine rt op (ctxWidth Δ)}
+def perform {base : Routine rt op 0} {body : Routine rt op (ctxWidth Γ₁)}
     (compiler : PureCompiler (L := L) ops) (w : Fin 32) (pcSort : L.Base)
-    (fits : Fits base body) (p : Producer L A Γ) (c : Cover Γ Δ Θ)
+    (fits : Fits base body) (p : Producer L A Γ) (c : Cover Γ Γ₁ Θ)
     (next : Tail rt ops rc k I) (wiring : Cover [1+width A] I J) (path : Trail := []) :
     Checked {x : Main rt ops rc (.perform op p c k) J //
       ∀ code i, Offers base code (wiring.split i).1.1 →
@@ -350,16 +352,16 @@ def perform {base : Routine rt op 0} {body : Routine rt op (ctxWidth Δ)}
 
 /-- The two sites contract their imports. Only the first compilation of
 the table entry produces code. -/
-def program (rt : Runtime L R E) (T : CallTable (L := L) (types Id a) (@ops) rt.spec)
+def program (rt : Runtime L R E) (T : CallTable (L := L) (types Id a) (@ops) rt.spec) (run : T.Provider rt.machine)
     (compiler : PureCompiler (L := L) ops) (effects : EffectCompiler rt)
     (w : Fin 32) (f : Id) :
-    Checked (StateProgram.{u,0,i,r,err,0} (runtime rt T) (pureOps (types Id a))
+    Checked (StateProgram.{u,0,i,r,err,0} (runtime rt T run) (pureOps (types Id a))
       (Input.words a 1) (twice a f)) := do
-  let base ← compile rt T compiler effects w f 0
+  let base ← compile rt T run compiler effects w f 0
   let ops : PureOp (CallOp.sig (types Id a)) V := pureOps _
   let plain : PureCompiler (L := CallOp.sig (types Id a)) (@ops) := fun op => nomatch op
   let final ← (consumer [.perform,.muTilde,.perform] plain
-    (rt := runtime rt T) (fun _ _ => none) w (.last (.word (a := a))) .covar false
+    (rt := runtime rt T run) (fun _ _ => none) w (.last (.word (a := a))) .covar false
     (fun x => .done (tail x))).run
   let second ← perform plain w a (.zero base) .var (.left .nil) final.val (.left .nil) [.muTilde,.perform]
   let first ← perform plain w a (.zero base) .var (.left .nil) (bind second.val) (.both .nil)
@@ -386,7 +388,7 @@ def Routine.closed (body : Routine rt op n) (w : Fin 32) : Closed (n+1) (n+1) :=
 theorem Routine.runClosed (body : Routine rt op n) {w : Fin 32}
     {code pc stop} (placed : Placed (body.closed w) code pc stop ⟨⟩)
     {suffix : List Nat} (hn : suffix.length = n)
-    {x : Nat} {sent st cd data out} (eq : rt.machine (⟨op,x⟩,sent) = out)
+    {x : Nat} {sent st cd data out} (pre : rt.spec.Pre (⟨op,x⟩,sent)) (eq : rt.machine (⟨op,x⟩,sent) = out)
     (ref : rt.Refines sent cd st) (clean : good rt data out) :
     ∃ dst, changes rt cd sent st dst out ∧
       Finishes cd code (rt.Allowed sent) ⟨pc,x :: suffix,st⟩ none
@@ -396,7 +398,7 @@ theorem Routine.runClosed (body : Routine rt op n) {w : Fin 32}
   obtain ⟨_,push,rest⟩ := before.parallel
   obtain ⟨_,swap,jmp⟩ := rest.before
   obtain ⟨entry,addr,hit,mark,jump,callee⟩ := jmp.forward
-  obtain ⟨dst,change,done⟩ := body.sound callee ret suffix hn x eq ref clean
+  obtain ⟨dst,change,done⟩ := body.sound callee ret suffix hn x pre eq ref clean
   have into := (push.runPushLabel (a := ret) (allowed := rt.Allowed sent)
     (s := x :: suffix) (congrArg Nat.succ hn) cd st).trans
     (((Runs.swap (x := ret) (y := x) (cd := cd) hn st swap).mono (fun _ z => z.elim)).trans

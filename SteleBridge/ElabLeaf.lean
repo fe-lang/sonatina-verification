@@ -30,7 +30,7 @@ theorem readSim (w : Context) (op : L.Eff .one W) (ty : Frontend.Stele.Ty)
     (e : Stele.Expr) {n x} (rep : Represents ty n x)
     (step : machineFor w.p (⟨op,⟨⟩⟩,w.st) = .inr (n,w.st))
     (eval : Stele.evalExpr? w.cfg w.fr w.evm e = .ok x) : Sim w (request op ty) e := by
-  intro Γ D s ρ sync k d fuel out ok run
+  intro Γ Δ s ρ sync k d fuel out ok run
   unfold request at ok
   dsimp only at ok
   cases ks : k (.skip (Thin.id _)) (.word ty (var .here)) <;> rw [ks] at ok <;> cases ok
@@ -64,7 +64,7 @@ theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checke
   cases e with
   | extra => exact (basic _ _ rfl).elim
   | intLit n =>
-    intro Γ D s ρ sync k d fuel out el run
+    intro Γ Δ s ρ sync k d fuel out el run
     have lt : n < wordMod := of_decide_eq_true ok
     change (if checked && decide (n ≥ wordMod) then pure fail else
       k (.id _) (.word .uint256 (lit n))) = Except.ok d at el
@@ -75,14 +75,14 @@ theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checke
     · rw [Rep,prod_lit,wrap256_of_lt lt]
       exact ⟨lt,rfl⟩
   | boolLit b =>
-    intro Γ D s ρ sync k d fuel out el run
+    intro Γ Δ s ρ sync k d fuel out el run
     refine .inr ⟨Γ,.id _,.word .bool (lit (if b then 1 else 0)),d,ρ,.bool b,el,
       Thin.selectId _,?_,?_,run⟩
     · rw [srcBool,Stele.evalExpr?]; rfl
     · rw [Rep,prod_lit]
       cases b <;> exact ⟨by decide,rfl⟩
   | var name =>
-    intro Γ D s ρ sync k d fuel out el run
+    intro Γ Δ s ρ sync k d fuel out el run
     change (findVar s name >>= fun v => k (.id _) (.word v.1.ty (var v.2))) = .ok d at el
     cases h : findVar s name <;> rw [h] at el
     · cases el
@@ -102,7 +102,7 @@ theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checke
       exact readSim w (.inl .callvalue) .uint256 _ w.value
         (by cases hp : w.p <;> rfl) (by rw [srcValue,Stele.evalExpr?]; rfl)
   | storage name =>
-    intro Γ D s ρ sync k d fuel out el run
+    intro Γ Δ s ρ sync k d fuel out el run
     change (scalarSlot w.slots name >>= fun v =>
       k (.skip (Thin.id _)) (.word v.ty (var .here)) >>= fun t =>
         Except.ok (call (L := L) (.inr (.inl .load)) (lit v.slot) (unpackSlot v t))) = .ok d at el

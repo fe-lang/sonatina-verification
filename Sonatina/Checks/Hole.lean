@@ -19,8 +19,8 @@ open Structural
 variable {A : Ty Structural.Base} {O : Type o}
 
 /-- Fill the body of a tensor elimination at the existing cut. -/
-def plug (body : Acyclic Structural [.tensor A A] [A, A]) :
-    Acyclic Structural [.tensor A A] [A, A] :=
+def plug (body : Acyclic Structural [A, A] [.tensor A A]) :
+    Acyclic Structural [A, A] [.tensor A A] :=
   ⟨.cut (.pair .var (first A) .var) (connect A) (.splitBoth body.val), body.property⟩
 
 def factor (A : Ty Structural.Base) :
@@ -29,7 +29,7 @@ def factor (A : Ty Structural.Base) :
 
 variable (k : Val valBase A × Val valBase A → O)
 
-def tests {Γ : Ctx Structural.Base} : Tests (Acyclic Structural [.tensor A A] Γ) O :=
+def tests {Γ : Ctx Structural.Base} : Tests (Acyclic Structural Γ [.tensor A A]) O :=
   .ofEq (Env valBase Γ) fun ρ c => k (Structural.run c.val c.property ρ)
 
 /-- Compare a replacement body with the incoming pair under the caller's observer. -/
@@ -74,7 +74,7 @@ theorem empty : (Candidate.choose (Δ := tests (A := Tag) sum)
 
 /-- If the admission guarantees that the two fields agree, the entire
 result pair is preserved, so every observer accepts the exchange. -/
-def equalInputs (S : Container.DepPoly.{_, _, a, b} (interaction valBase [.tensor A A] [A, A]))
+def equalInputs (S : Container.DepPoly.{_, _, a, b} (interaction valBase [A, A] [.tensor A A]))
     (equal : ∀ ρ : Env valBase [A, A], S.Pre ρ → ρ.1 = ρ.2.1)
     (good : Container.Evidence S ((program (first A) (first A)).runPure (L := Structural) valBase pureOp
       trivial)) :
@@ -87,16 +87,16 @@ def equalInputs (S : Container.DepPoly.{_, _, a, b} (interaction valBase [.tenso
 
 /-- Both arms receive the same two inputs. Filling the right arm with
 `first A` makes the arms identical while still consuming the tag. -/
-private def selectOrder (right : Order A) : Consumer Structural Tag [.tensor A A] [A, A] :=
-  .caseSum (.drop (send (first A))) (.both .nil) (.diag _) (.drop (send right))
+private def selectOrder (right : Order A) : Consumer Structural Tag [A, A] [.tensor A A] :=
+  .caseSum (.drop (send (first A))) (.diag _) (.both .nil) (.drop (send right))
 
 private def flagCover (A : Ty Structural.Base) : Binding.Cover [Tag] [A, A] [Tag, A, A] :=
   .left (.right (.right .nil))
 
-def branch (right : Order A) : Acyclic Structural [.tensor A A] [Tag, A, A] :=
+def branch (right : Order A) : Acyclic Structural [Tag, A, A] [.tensor A A] :=
   ⟨.cut .var (flagCover A) (selectOrder right), trivial, trivial⟩
 
-private def run (d : Acyclic Structural [.tensor A A] [Tag, A, A]) :=
+private def run (d : Acyclic Structural [Tag, A, A] [.tensor A A]) :=
   Structural.run d.val d.property
 
 theorem bothArms (x y : Val valBase A) :
@@ -115,7 +115,7 @@ theorem differentFirst (h : Equivalent (tests (A := Tag) Prod.fst)
   firstDistinguishes fun ρ => (h ⟨Sum.inr (), ρ⟩).symm
 
 private def keepFirst (A : Ty Structural.Base) (admit : Env valBase [Tag, A, A] → Type a) :
-    Container.DepPoly (interaction valBase [.tensor A A] [Tag, A, A]) where
+    Container.DepPoly (interaction valBase [Tag, A, A] [.tensor A A]) where
   Pre := admit
   Post ρ _ out := PLift ((ExitVal.get out).1 = ρ.2.1)
 
@@ -190,8 +190,8 @@ theorem equalFields (flag : Val valBase Tag) (x y : Val valBase A) (e : x = y) :
 
 /-- Only the tag exit occurs in this command. -/
 def alwaysLeft : Command Structural [Tag] [Tag] :=
-  let left : Consumer Structural .one [Tag] [] := .drop (.cut (.inl .unit) .nil .covar)
-  .cut .var (.left .nil) (.caseSum left (.both .nil) .nil left)
+  let left : Consumer Structural .one [] [Tag] := .drop (.cut (.inl .unit) .nil .covar)
+  .cut .var (.left .nil) (.caseSum left .nil (.both .nil) left)
 
 def alwaysLeftMeets (A : Ty Structural.Base) :
     Container.Evidence ((flagLens A).demand (keepFirst A (fun _ => Unit))) (Structural.run alwaysLeft ⟨trivial, trivial⟩) :=
@@ -216,14 +216,14 @@ private def straight : Candidate (tests (A := Tag) sum) ⟨program (first Tag) (
 private def reversed : Candidate (tests (A := Tag) sum) ⟨program (first Tag) (first Tag), trivial⟩ :=
   ⟨⟨send (second Tag), trivial⟩, swapped.correct⟩
 
-private def consumerCost {T : Ty Structural.Base} {Δ Γ : Ctx Structural.Base} : Consumer Structural T Δ Γ → Nat
+private def consumerCost {T : Ty Structural.Base} {Γ Δ : Ctx Structural.Base} : Consumer Structural T Γ Δ → Nat
   | .absurd | .covar => 0
-  | .muTilde _ | .drop _ | .caseSum _ _ _ _ | .split _ _ => 1
+  | .muTilde _ | .drop _ | .caseSum _ _ _ _ | .splitBoth _ | .splitFst _ | .splitSnd _ | .loop _ => 1
 
-private def cost {Δ Γ : Ctx Structural.Base} (d : Acyclic Structural Δ Γ) : Nat :=
+private def cost {Γ Δ : Ctx Structural.Base} (d : Acyclic Structural Γ Δ) : Nat :=
   match d.val with
   | .cut _ _ c => consumerCost c
-  | .join _ _ _ _ | .loop _ _ _ => 1
+  | .join _ _ _ _ => 1
   | .perform op _ _ _ => nomatch op
 
 theorem cheaperTie :

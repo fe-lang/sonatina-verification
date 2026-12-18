@@ -20,7 +20,7 @@ abbrev L := Sig.sum (WordArith true) (KVStorage true true) (fun _ _ => Empty) Ab
 abbrev Mem := Heap Nat Nat
 abbrev Stop := Unit ⊕ Unit
 abbrev Result := Relational.Out Mem Stop (ExitVal V [W])
-abbrev Term (n : Nat) := Command L [W] (env n)
+abbrev Term (n : Nat) := Command L (env n) [W]
 
 def ops : PureOp L V :=
   PureOp.sum (WordArith.nat (V := V) (w := true) rfl) (fun op => Empty.elim op)
@@ -29,7 +29,7 @@ def clean (e : Stop) (data : Bytes) := e = .inr () ∧ data = []
 
 def rt : Runtime L Mem Stop :=
   WordStorage.runtime (Sig.sumEvidence
-    ((KVStorage.evidence (P := WordArith true) (V := V) (k := true) (v := true)
+    ((KVStorage.evidence (V := V) (k := true) (v := true)
       wrap256 wrap256).mapStop (Sum.inl : Unit → Stop))
     (Abort.evidence (V := V) (R := Mem) (.inr () : Stop))) False clean
 
@@ -40,7 +40,7 @@ def Bad : Stop → Type
 def framing : Framing rt Bad :=
   WordStorage.framing (Sig.sumLocal
     (Container.Machine.Local.mapStop (Bad' := Bad) Sum.inl (fun _ _ => ())
-      (KVStorage.localMachine (P := WordArith true) (V := V) (k := true) (v := true)
+      (KVStorage.localMachine (V := V) (k := true) (v := true)
         wrap256 wrap256))
     (Abort.localMachine (V := V) (R := Mem) (.inr () : Stop) Bad))
     (by intro err data h; cases h.1; exact fun bad => nomatch bad)
@@ -80,20 +80,20 @@ def amount (ρ : Env V (env 18)) : Nat := (addAll 18).evalVal V ops ρ
 
 abbrev Pair := Ty.tensor W W
 
-def update (src : Producer L W (env 18)) : Command L [Pair] (env 20) :=
+def update (src : Producer L W (env 18)) : Command L (env 20) [Pair] :=
   .cut (.pair (.prim (.inl .pred) .var) (.left (Cover.allRight (env 19)))
       (.prim (.inl .add) (.pair .var (.left (Cover.allRight (env 18))) src)))
     (Cover.allRight (env 20)).flip .covar
 
-def test : Consumer L (.sum .one .one) [Pair,W] (env 20) :=
-  .caseSum (.drop (update (addAll 18))) (.left (.right .nil)) (.left (.both (Cover.allRight (env 18)).flip))
+def test : Consumer L (.sum .one .one) (env 20) [Pair,W] :=
+  .caseSum (.drop (update (addAll 18))) (.left (.both (Cover.allRight (env 18)).flip)) (.left (.right .nil))
     (.drop (.cut .var (.left .nil) .covar))
 
-def step : Consumer L Pair [Pair,W] (env 18) :=
+def step : Consumer L Pair (env 18) [Pair,W] :=
   .splitBoth (.cut (.prim (.inl .iszero) .var) (.both (Cover.allRight (env 19))) test)
 
 def loop : Term 19 :=
-  .loop (.pair .var (.left .nil) (.const (.inl .zero))) (.left (Cover.allRight (env 18))) step
+  .cut (.pair .var (.left .nil) (.const (.inl .zero))) (.left (Cover.allRight (env 18))) (.loop step)
 
 def accumulate (x : Nat) : Nat → Nat → Nat
   | 0, acc => acc
@@ -122,12 +122,12 @@ def verifyLoop (s : Mem) (n : Nat) (bound : n < wordMod) (ρ : Env V (env 18)) :
       loop ⟨n, ρ⟩ s := by
   let inv := fun (m : Nat) (a : Val V Pair) (t : Mem) => PLift
     (a.1 = m ∧ m < wordMod ∧ accumulate (amount ρ) m a.2 = accumulate (amount ρ) n 0 ∧ t = s)
-  refine .loopCount inv n ⟨rfl, bound, rfl, rfl⟩ ?_
+  refine .cut (.loopCount inv n ⟨rfl, bound, rfl, rfl⟩ ?_)
   rintro m ⟨k,acc⟩ t ⟨eq,lt,res,h⟩
   change Nat at acc
   change k = m at eq
   subst k
-  refine .split (.cut ?_)
+  refine .splitBoth (.cut ?_)
   cases m with
   | zero => exact .inr (.drop (.cut (.covar ⟨⟨congrArg Sum.inl res⟩,⟨h⟩⟩)))
   | succ m =>

@@ -17,7 +17,7 @@ namespace Sonatina.Sequent
 open Prelude Prelude.Container Sonatina.Binding Relational
 
 variable {L : Sig.{s,p,e}} {V : L.Base → Type v} {R : Type rr} {E : Type err}
-  {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+  {A B : Ty L.Base} {Γ Γ₁ Θ Δ : Ctx L.Base}
 
 /-- Only a transfer to the head exit requires the intermediate contract. -/
 def StepPost {X Y : Type v} (Mid : X → R → Type q) (Q : Out R E Y → Type q) :
@@ -33,92 +33,98 @@ abbrev Prev {X : Type v} (Inv : Nat → X → R → Type q) (n : Nat) (a : X) (s
 
 mutual
   inductive Consumer.VerifyIn (ops : PureOp L V)
-      (r : DepPoly.{_,_,w,z} ((Eff L V).runtime R E)) :
-      Bool → {A : Ty L.Base} → {D Γ Ω : Ctx L.Base} → Thin D Ω → (Out R E (ExitVal V Ω) → Type q) →
-      Consumer L A D Γ → Env V Γ → Val V A → R →
+      (r : DepPoly.{_,_,w,z} ((Eff L.Base L.Eff V).runtime R E)) :
+      Bool → {A : Ty L.Base} → {Γ Δ Ω : Ctx L.Base} → Thin Δ Ω → (Out R E (ExitVal V Ω) → Type q) →
+      Consumer L A Γ Δ → Env V Γ → Val V A → R →
         Type (max s p e v rr err w z (q+1)) where
     | covar {tot A Ω Q x t} {j : Thin [A] Ω} :
         Q (.inr (j.injectExit (.inl x), t)) →
         Consumer.VerifyIn (@ops) r tot j Q .covar ⟨⟩ x t
-    | muTilde {tot A D Γ Ω Q ρ x t} {j : Thin D Ω} {d : Command L D (A :: Γ)} :
+    | muTilde {tot A Γ Δ Ω Q ρ x t} {j : Thin Δ Ω} {d : Command L (A :: Γ) Δ} :
         Command.VerifyIn (@ops) r tot j Q d ⟨x, ρ⟩ t →
         Consumer.VerifyIn (@ops) r tot j Q (.muTilde d) ρ x t
-    | drop {tot A D Γ Ω Q ρ x t} {j : Thin D Ω} {d : Command L D Γ} :
+    | drop {tot A Γ Δ Ω Q ρ x t} {j : Thin Δ Ω} {d : Command L Γ Δ} :
         Command.VerifyIn (@ops) r tot j Q d ρ t →
         Consumer.VerifyIn (@ops) r tot j Q (.drop (A := A) d) ρ x t
-    | split {tot A B D Δ Γ Ω Q ρ x t} {j : Thin D Ω} {mask : Thin Δ [A, B]} {d : Command L D (Δ ++ Γ)} :
-        Command.VerifyIn (@ops) r tot j Q d (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ) t →
-        Consumer.VerifyIn (@ops) r tot j Q (.split mask d) ρ x t
-    | inl {tot A B D D₁ D₂ Γ Δ Θ Ω Q ρ x t} {j : Thin D Ω} {u : Cover D₁ D₂ D}
-        {l : Consumer L A D₁ Γ} {c : Cover Γ Δ Θ}
-        {k : Consumer L B D₂ Δ} :
+    | splitBoth {tot A B Γ Δ Ω Q ρ x t} {j : Thin Δ Ω} {d : Command L (A :: B :: Γ) Δ} :
+        Command.VerifyIn (@ops) r tot j Q d (x.1, x.2, ρ) t →
+        Consumer.VerifyIn (@ops) r tot j Q (.splitBoth (A := A) (B := B) d) ρ x t
+    | splitFst {tot A B Γ Δ Ω Q ρ x t} {j : Thin Δ Ω} {d : Command L (A :: Γ) Δ} :
+        Command.VerifyIn (@ops) r tot j Q d (x.1, ρ) t →
+        Consumer.VerifyIn (@ops) r tot j Q (.splitFst (A := A) (B := B) d) ρ x t
+    | splitSnd {tot A B Γ Δ Ω Q ρ x t} {j : Thin Δ Ω} {d : Command L (B :: Γ) Δ} :
+        Command.VerifyIn (@ops) r tot j Q d (x.2, ρ) t →
+        Consumer.VerifyIn (@ops) r tot j Q (.splitSnd (A := A) (B := B) d) ρ x t
+    | inl {tot A B Γ Γ₁ Θ Δ₁ Δ₂ Δ Ω Q ρ x t} {j : Thin Δ Ω} {u : Cover Δ₁ Δ₂ Δ}
+        {l : Consumer L A Γ Δ₁} {c : Cover Γ Γ₁ Θ}
+        {k : Consumer L B Γ₁ Δ₂} :
         Consumer.VerifyIn (@ops) r tot (u.thinLeft.comp j) Q l (c.split ρ).1 x t →
-        Consumer.VerifyIn (@ops) r tot j Q (.caseSum l u c k) ρ (.inl x) t
-    | inr {tot A B D D₁ D₂ Γ Δ Θ Ω Q ρ y t} {j : Thin D Ω} {u : Cover D₁ D₂ D}
-        {l : Consumer L A D₁ Γ} {c : Cover Γ Δ Θ}
-        {k : Consumer L B D₂ Δ} :
+        Consumer.VerifyIn (@ops) r tot j Q (.caseSum l c u k) ρ (.inl x) t
+    | inr {tot A B Γ Γ₁ Θ Δ₁ Δ₂ Δ Ω Q ρ y t} {j : Thin Δ Ω} {u : Cover Δ₁ Δ₂ Δ}
+        {l : Consumer L A Γ Δ₁} {c : Cover Γ Γ₁ Θ}
+        {k : Consumer L B Γ₁ Δ₂} :
         Consumer.VerifyIn (@ops) r tot (u.thinRight.comp j) Q k (c.split ρ).2 y t →
-        Consumer.VerifyIn (@ops) r tot j Q (.caseSum l u c k) ρ (.inr y) t
+        Consumer.VerifyIn (@ops) r tot j Q (.caseSum l c u k) ρ (.inr y) t
+    | loop {A Γ Δ Ω Q ρ x t} {j : Thin Δ Ω} {k : Consumer L A Γ (A :: Δ)}
+        (Inv : Val V A → R → Type q) (entry : Inv x t)
+        (step : ∀ a t', Inv a t' →
+          Consumer.VerifyIn (@ops) r false (.keep j) (StepPost Inv Q) k ρ a t') :
+        Consumer.VerifyIn (@ops) r false j Q (.loop k) ρ x t
+    | loopCount {tot A Γ Δ Ω Q ρ x t} {j : Thin Δ Ω} {k : Consumer L A Γ (A :: Δ)}
+        (Inv : Nat → Val V A → R → Type q)
+        (n : Nat) (entry : Inv n x t)
+        (step : ∀ m a s, Inv m a s →
+          Consumer.VerifyIn (@ops) r tot (.keep j) (StepPost (Prev Inv m) Q) k ρ a s) :
+        Consumer.VerifyIn (@ops) r tot j Q (.loop k) ρ x t
 
   inductive Command.VerifyIn (ops : PureOp L V)
-      (r : DepPoly.{_,_,w,z} ((Eff L V).runtime R E)) :
-      Bool → {D Γ Ω : Ctx L.Base} → Thin D Ω → (Out R E (ExitVal V Ω) → Type q) →
-      Command L D Γ → Env V Γ → R → Type (max s p e v rr err w z (q+1)) where
-    | cut {tot A D Γ Δ Θ Ω Q ρ t} {j : Thin D Ω} {p : Producer L A Γ} {c : Cover Γ Δ Θ} {k : Consumer L A D Δ} :
+      (r : DepPoly.{_,_,w,z} ((Eff L.Base L.Eff V).runtime R E)) :
+      Bool → {Γ Δ Ω : Ctx L.Base} → Thin Δ Ω → (Out R E (ExitVal V Ω) → Type q) →
+      Command L Γ Δ → Env V Γ → R → Type (max s p e v rr err w z (q+1)) where
+    | cut {tot A Γ Γ₁ Θ Δ Ω Q ρ t} {j : Thin Δ Ω} {p : Producer L A Γ} {c : Cover Γ Γ₁ Θ} {k : Consumer L A Γ₁ Δ} :
         Consumer.VerifyIn (@ops) r tot j Q k (c.split ρ).2 (p.evalVal V ops (c.split ρ).1) t →
         Command.VerifyIn (@ops) r tot j Q (.cut p c k) ρ t
-    | perform {tot A B D Γ Δ Θ Ω Q ρ t} {j : Thin D Ω} {op : L.Eff A B} {p : Producer L A Γ}
-        {c : Cover Γ Δ Θ} {k : Consumer L B D Δ}
+    | perform {tot A B Γ Γ₁ Θ Δ Ω Q ρ t} {j : Thin Δ Ω} {op : L.Eff A B} {p : Producer L A Γ}
+        {c : Cover Γ Γ₁ Θ} {k : Consumer L B Γ₁ Δ}
         (pre : r.Pre (⟨op, p.evalVal V ops (c.split ρ).1⟩, t))
         (stop : ∀ err, r.Post _ pre (.inl err) → Q (.inl err))
         (next : ∀ b t', r.Post _ pre (.inr (b,t')) →
           Consumer.VerifyIn (@ops) r tot j Q k (c.split ρ).2 b t') :
         Command.VerifyIn (@ops) r tot j Q (.perform op p c k) ρ t
-    | join {tot A D D₁ D₂ Γ Δ Θ Ω Q ρ t} {j : Thin D Ω} {u : Cover D₁ D₂ D}
-        {d : Command L (A :: D₁) Γ} {c : Cover Γ Δ Θ}
-        {k : Consumer L A D₂ Δ} (Mid : Val V A → R → Type q)
+    | join {tot A Γ Γ₁ Θ Δ₁ Δ₂ Δ Ω Q ρ t} {j : Thin Δ Ω} {u : Cover Δ₁ Δ₂ Δ}
+        {d : Command L Γ (A :: Δ₁)} {c : Cover Γ Γ₁ Θ}
+        {k : Consumer L A Γ₁ Δ₂} (Mid : Val V A → R → Type q)
         (first : Command.VerifyIn (@ops) r tot (.keep (u.thinLeft.comp j)) (StepPost Mid Q) d (c.split ρ).1 t)
         (next : ∀ a t', Mid a t' → Consumer.VerifyIn (@ops) r tot (u.thinRight.comp j) Q k (c.split ρ).2 a t') :
-        Command.VerifyIn (@ops) r tot j Q (.join d u c k) ρ t
-    | loop {A D Γ Δ Θ Ω Q ρ t} {j : Thin D Ω} {p : Producer L A Γ} {c : Cover Γ Δ Θ} {k : Consumer L A (A :: D) Δ}
-        (Inv : Val V A → R → Type q) (entry : Inv (p.evalVal V ops (c.split ρ).1) t)
-        (step : ∀ a t', Inv a t' →
-          Consumer.VerifyIn (@ops) r false (.keep j) (StepPost Inv Q) k (c.split ρ).2 a t') :
-        Command.VerifyIn (@ops) r false j Q (.loop p c k) ρ t
-    | loopCount {tot A D Γ Δ Θ Ω Q ρ t} {j : Thin D Ω} {p : Producer L A Γ} {c : Cover Γ Δ Θ}
-        {k : Consumer L A (A :: D) Δ} (Inv : Nat → Val V A → R → Type q)
-        (n : Nat) (entry : Inv n (p.evalVal V ops (c.split ρ).1) t)
-        (step : ∀ m a s, Inv m a s →
-          Consumer.VerifyIn (@ops) r tot (.keep j) (StepPost (Prev Inv m) Q) k (c.split ρ).2 a s) :
-        Command.VerifyIn (@ops) r tot j Q (.loop p c k) ρ t
+        Command.VerifyIn (@ops) r tot j Q (.join d c u k) ρ t
 end
 
 /-- The identity exit embedding specializes verification to a term’s own support. -/
-abbrev Consumer.Verify (ops : PureOp L V) (r : DepPoly.{_,_,w,z} ((Eff L V).runtime R E))
-    (tot : Bool) {A : Ty L.Base} {D Γ : Ctx L.Base} (Q : Out R E (ExitVal V D) → Type q)
-    (k : Consumer L A D Γ) (ρ : Env V Γ) (x : Val V A) (t : R) :=
+abbrev Consumer.Verify (ops : PureOp L V) (r : DepPoly.{_,_,w,z} ((Eff L.Base L.Eff V).runtime R E))
+    (tot : Bool) {A : Ty L.Base} {Γ Δ : Ctx L.Base} (Q : Out R E (ExitVal V Δ) → Type q)
+    (k : Consumer L A Γ Δ) (ρ : Env V Γ) (x : Val V A) (t : R) :=
   Consumer.VerifyIn ops r tot (.id _) Q k ρ x t
 
-abbrev Command.Verify (ops : PureOp L V) (r : DepPoly.{_,_,w,z} ((Eff L V).runtime R E))
-    (tot : Bool) {D Γ : Ctx L.Base} (Q : Out R E (ExitVal V D) → Type q)
-    (d : Command L D Γ) (ρ : Env V Γ) (t : R) :=
+abbrev Command.Verify (ops : PureOp L V) (r : DepPoly.{_,_,w,z} ((Eff L.Base L.Eff V).runtime R E))
+    (tot : Bool) {Γ Δ : Ctx L.Base} (Q : Out R E (ExitVal V Δ) → Type q)
+    (d : Command L Γ Δ) (ρ : Env V Γ) (t : R) :=
   Command.VerifyIn ops r tot (.id _) Q d ρ t
 
-variable {tot : Bool} {ops : PureOp L V} {r : DepPoly.{_,_,w,z} ((Eff L V).runtime R E)}
-  {Q : Out R E (ExitVal V D) → Type q} {ρ : Env V Γ} {t : R}
+variable {tot : Bool} {ops : PureOp L V} {r : DepPoly.{_,_,w,z} ((Eff L.Base L.Eff V).runtime R E)}
+  {Q : Out R E (ExitVal V Δ) → Type q} {ρ : Env V Γ} {t : R}
 
 /-- A zero response has no value at which a continuation can be demanded. -/
-def Consumer.VerifyIn.absurd {j : Thin [] D} {x : Val V (.zero : Ty L.Base)} :
+def Consumer.VerifyIn.absurd {j : Thin [] Δ} {x : Val V (.zero : Ty L.Base)} :
     Consumer.VerifyIn ops r tot j Q .absurd ⟨⟩ x t := PEmpty.elim x
 
 /-- Both arms, each under the equation of the scrutinee. -/
-def Consumer.VerifyIn.caseSum {U U₁ U₂ : Ctx L.Base} {j : Thin U D} {u : Cover U₁ U₂ U}
-    {l : Consumer L A U₁ Γ} {c : Cover Γ Δ Θ} {k : Consumer L B U₂ Δ}
+def Consumer.VerifyIn.caseSum {U U₁ U₂ : Ctx L.Base} {j : Thin U Δ} {u : Cover U₁ U₂ U}
+    {l : Consumer L A Γ U₁} {c : Cover Γ Γ₁ Θ} {k : Consumer L B Γ₁ U₂}
     {ρ : Env V Θ} {t : R} :
     (x : Val V (.sum A B)) →
     (∀ a, x = .inl a → Consumer.VerifyIn ops r tot (u.thinLeft.comp j) Q l (c.split ρ).1 a t) →
     (∀ b, x = .inr b → Consumer.VerifyIn ops r tot (u.thinRight.comp j) Q k (c.split ρ).2 b t) →
-    Consumer.VerifyIn ops r tot j Q (.caseSum l u c k) ρ x t
+    Consumer.VerifyIn ops r tot j Q (.caseSum l c u k) ρ x t
   | .inl a, left, _ => .inl (left a rfl)
   | .inr b, _, right => .inr (right b rfl)
 
@@ -132,57 +138,61 @@ private def StepPost.any {X Y : Type v} {Q : Out R E Y → Type q} (give : ∀ o
 
 mutual
   private def Consumer.VerifyIn.any (ops : PureOp L V) :
-      {A : Ty L.Base} → {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) →
+      {A : Ty L.Base} → {Γ Δ Ω : Ctx L.Base} → (j : Thin Δ Ω) →
       {Q : Out R E (ExitVal V Ω) → Type q} →
-      (∀ o, Q o) → (k : Consumer L A D Γ) → (ρ : Env V Γ) → (x : Val V A) → (t : R) →
+      (∀ o, Q o) → (k : Consumer L A Γ Δ) → (ρ : Env V Γ) → (x : Val V A) → (t : R) →
       Consumer.VerifyIn ops (DepPoly.trivial.{_,_,w,z} _) false j Q k ρ x t
     | _, _, _, _, _, _, _, .absurd, _, x, _ => PEmpty.elim x
     | _, _, _, _, _, _, give, .covar, ⟨⟩, _, _ => .covar (give _)
     | _, _, _, _, j, _, give, .muTilde d, ρ, x, t => .muTilde (Command.VerifyIn.any ops j give d ⟨x,ρ⟩ t)
     | _, _, _, _, j, _, give, .drop d, ρ, _, t => .drop (Command.VerifyIn.any ops j give d ρ t)
-    | _, _, _, _, j, _, give, .split mask d, ρ, x, t =>
-      .split (Command.VerifyIn.any ops j give d (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ) t)
-    | _, _, _, _, j, _, give, .caseSum l u c k, ρ, x, t => by
+    | _, _, _, _, j, _, give, .splitBoth d, ρ, x, t =>
+      .splitBoth (Command.VerifyIn.any ops j give d (x.1,x.2,ρ) t)
+    | _, _, _, _, j, _, give, .splitFst d, ρ, x, t =>
+      .splitFst (Command.VerifyIn.any ops j give d (x.1,ρ) t)
+    | _, _, _, _, j, _, give, .splitSnd d, ρ, x, t =>
+      .splitSnd (Command.VerifyIn.any ops j give d (x.2,ρ) t)
+    | _, _, _, _, j, _, give, .caseSum l c u k, ρ, x, t => by
       cases x with
       | inl a => exact .inl (Consumer.VerifyIn.any ops (u.thinLeft.comp j) give l (c.split ρ).1 a t)
       | inr b => exact .inr (Consumer.VerifyIn.any ops (u.thinRight.comp j) give k (c.split ρ).2 b t)
+    | _, _, _, Ω, j, _, give, .loop k, ρ, _, _ =>
+      .loop (fun _ _ => PUnit) ⟨⟩
+        (fun b s _ => Consumer.VerifyIn.any ops (Ω := _ :: Ω) (.keep j) (StepPost.any give) k ρ b s)
 
   private def Command.VerifyIn.any (ops : PureOp L V) :
-      {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) →
+      {Γ Δ Ω : Ctx L.Base} → (j : Thin Δ Ω) →
       {Q : Out R E (ExitVal V Ω) → Type q} → (∀ o, Q o) →
-      (d : Command L D Γ) → (ρ : Env V Γ) → (t : R) →
+      (d : Command L Γ Δ) → (ρ : Env V Γ) → (t : R) →
       Command.VerifyIn ops (DepPoly.trivial.{_,_,w,z} _) false j Q d ρ t
     | _, _, _, j, _, give, .cut p c k, ρ, t =>
       .cut (Consumer.VerifyIn.any ops j give k (c.split ρ).2 (p.evalVal V ops (c.split ρ).1) t)
     | _, _, _, j, _, give, .perform _ _ c k, ρ, _ =>
       .perform ⟨⟩ (fun _ _ => give _)
         (fun b t _ => Consumer.VerifyIn.any ops j give k (c.split ρ).2 b t)
-    | _, _, Ω, j, _, give, .join d u c k, ρ, t =>
+    | _, _, Ω, j, _, give, .join d c u k, ρ, t =>
       .join (fun _ _ => PUnit)
         (Command.VerifyIn.any ops (Ω := _ :: Ω) (.keep (u.thinLeft.comp j)) (StepPost.any give) d (c.split ρ).1 t)
         (fun b s _ => Consumer.VerifyIn.any ops (u.thinRight.comp j) give k (c.split ρ).2 b s)
-    | _, _, Ω, j, _, give, .loop _ c k, ρ, _ =>
-      .loop (fun _ _ => PUnit) ⟨⟩
-        (fun b s _ => Consumer.VerifyIn.any ops (Ω := _ :: Ω) (.keep j) (StepPost.any give) k (c.split ρ).2 b s)
 end
 
 /-- Admit all requests and require no information about any outcome.
 This supplies neither a finite run nor a permission to frame an unsafe stop. -/
-def Command.VerifyIn.trivial (ops : PureOp L V) {Ω : Ctx L.Base} (j : Thin D Ω) (d : Command L D Γ) (ρ : Env V Γ) (t : R) :
-    Command.VerifyIn ops (DepPoly.trivial.{_,_,w,z} ((Eff L V).runtime R E)) false j
+def Command.VerifyIn.trivial (ops : PureOp L V) {Ω : Ctx L.Base} (j : Thin Δ Ω) (d : Command L Γ Δ) (ρ : Env V Γ) (t : R) :
+    Command.VerifyIn ops (DepPoly.trivial.{_,_,w,z} ((Eff L.Base L.Eff V).runtime R E)) false j
       (fun _ => PUnit.{q+1}) d ρ t :=
   Command.VerifyIn.any ops j (fun _ => ⟨⟩) d ρ t
 
-def Command.Verify.trivial (ops : PureOp L V) (d : Command L D Γ) (ρ : Env V Γ) (t : R) :
-    Command.Verify ops (DepPoly.trivial.{_,_,w,z} ((Eff L V).runtime R E)) false
+def Command.Verify.trivial (ops : PureOp L V) (d : Command L Γ Δ) (ρ : Env V Γ) (t : R) :
+    Command.Verify ops (DepPoly.trivial.{_,_,w,z} ((Eff L.Base L.Eff V).runtime R E)) false
       (fun _ => PUnit.{q+1}) d ρ t :=
   Command.VerifyIn.trivial ops (.id _) d ρ t
 
 end Trivial
 
-variable {U : Ctx L.Base} {j : Thin U D} {k : Consumer L A U Γ} {d : Command L U Γ} {x : Val V A}
-  {r' : DepPoly.{_,_,w',z'} ((Eff L V).runtime R E)}
-  {Q' : Out R E (ExitVal V D) → Type q}
+variable {U : Ctx L.Base} {j : Thin U Δ} {k : Consumer L A Γ U} {d : Command L Γ U} {x : Val V A}
+  {r' : DepPoly.{_,_,w',z'} ((Eff L.Base L.Eff V).runtime R E)}
+  {Q' : Out R E (ExitVal V Δ) → Type q}
 
 private def StepPost.bimap {X Y : Type v} {Q : Out R E Y → Type q}
     {T : Out R E Y → Type u} {I : X → R → Type q} {J : X → R → Type u}
@@ -209,22 +219,34 @@ variable (mode : Bool → Bool) (partialOK : mode false = false)
 
 include partialOK up down in
 mutual
-  private def Consumer.VerifyIn.transport {tot : Bool} {A U D Γ} {j : Thin U D} {k : Consumer L A U Γ}
-      {ρ : Env V Γ} {x : Val V A} {t : R} {Q : Out R E (ExitVal V D) → Type q}
-      {T : Out R E (ExitVal V D) → Type u} (h : Consumer.VerifyIn ops r tot j Q k ρ x t)
+  private def Consumer.VerifyIn.transport {tot : Bool} {A Γ U Δ} {j : Thin U Δ} {k : Consumer L A Γ U}
+      {ρ : Env V Γ} {x : Val V A} {t : R} {Q : Out R E (ExitVal V Δ) → Type q}
+      {T : Out R E (ExitVal V Δ) → Type u} (h : Consumer.VerifyIn ops r tot j Q k ρ x t)
       (m : r.Map r') (f : ∀ o, Q o → T o) : Consumer.VerifyIn ops r' (mode tot) j T k ρ x t :=
     match h with
     | .covar receipt => .covar (f _ receipt)
     | .muTilde g => .muTilde (g.transport m f)
     | .drop g => .drop (g.transport m f)
-    | .split g => .split (g.transport m f)
+    | .splitBoth g => .splitBoth (g.transport m f)
+    | .splitFst g => .splitFst (g.transport m f)
+    | .splitSnd g => .splitSnd (g.transport m f)
     | .inl g => .inl (g.transport m f)
     | .inr g => .inr (g.transport m f)
+    | .loop Inv entry step => by
+      rw [partialOK]
+      refine .loop (fun a t => lift (Inv a t)) (up entry) ?_
+      intro a t z
+      exact partialOK ▸ (step a t (down z)).transport m
+        (StepPost.bimap (J := fun a s => lift (Inv a s)) (fun _ _ => up) f)
+    | .loopCount Inv n entry step =>
+      .loopCount (fun i a t => lift (Inv i a t)) n (up entry) fun i a t z =>
+        (step i a t (down z)).transport m
+          (StepPost.bimap (I := Prev Inv i) (fun _ _ y => ⟨y.1, y.2.1, up y.2.2⟩) f)
   termination_by structural h
 
-  private def Command.VerifyIn.transport {tot : Bool} {U D Γ} {j : Thin U D} {d : Command L U Γ}
-      {ρ : Env V Γ} {t : R} {Q : Out R E (ExitVal V D) → Type q}
-      {T : Out R E (ExitVal V D) → Type u} (h : Command.VerifyIn ops r tot j Q d ρ t)
+  private def Command.VerifyIn.transport {tot : Bool} {Γ U Δ} {j : Thin U Δ} {d : Command L Γ U}
+      {ρ : Env V Γ} {t : R} {Q : Out R E (ExitVal V Δ) → Type q}
+      {T : Out R E (ExitVal V Δ) → Type u} (h : Command.VerifyIn ops r tot j Q d ρ t)
       (m : r.Map r') (f : ∀ o, Q o → T o) : Command.VerifyIn ops r' (mode tot) j T d ρ t :=
     match h with
     | .cut g => .cut (g.transport m f)
@@ -236,16 +258,6 @@ mutual
       .join (fun a t => lift (Mid a t))
         (first.transport m (StepPost.bimap (fun _ _ => up) f))
         (fun a t z => (next a t (down z)).transport m f)
-    | .loop Inv entry step => by
-      rw [partialOK]
-      refine .loop (fun a t => lift (Inv a t)) (up entry) ?_
-      intro a t z
-      exact partialOK ▸ (step a t (down z)).transport m
-        (StepPost.bimap (J := fun a s => lift (Inv a s)) (fun _ _ => up) f)
-    | .loopCount Inv n entry step =>
-      .loopCount (fun i a t => lift (Inv i a t)) n (up entry) fun i a t z =>
-        (step i a t (down z)).transport m
-          (StepPost.bimap (I := Prev Inv i) (fun _ _ y => ⟨y.1, y.2.1, up y.2.2⟩) f)
   termination_by structural h
 end
 
@@ -264,7 +276,7 @@ def Command.VerifyIn.weaken (h : Command.VerifyIn ops r true j Q d ρ t) :
   h.transport (fun _ => false) rfl id id id (DepPoly.Map.id r) (fun _ => id)
 
 /-- Raise the universe of the receipt and of every stored contract. -/
-def Command.VerifyIn.raise {T : Out R E (ExitVal V D) → Type (max q u)}
+def Command.VerifyIn.raise {T : Out R E (ExitVal V Δ) → Type (max q u)}
     (h : Command.VerifyIn ops r tot j Q d ρ t) (f : ∀ o, Q o → T o) :
     Command.VerifyIn ops r tot j T d ρ t :=
   h.transport id rfl ULift.{u} ULift.up ULift.down (DepPoly.Map.id r) f
@@ -282,7 +294,7 @@ def Consumer.VerifyIn.weaken (h : Consumer.VerifyIn ops r true j Q k ρ x t) :
   h.transport (fun _ => false) rfl id id id (DepPoly.Map.id r) (fun _ => id)
 
 /-- Raise the universe of the receipt and of every stored contract. -/
-def Consumer.VerifyIn.raise {T : Out R E (ExitVal V D) → Type (max q u)}
+def Consumer.VerifyIn.raise {T : Out R E (ExitVal V Δ) → Type (max q u)}
     (h : Consumer.VerifyIn ops r tot j Q k ρ x t) (f : ∀ o, Q o → T o) :
     Consumer.VerifyIn ops r tot j T k ρ x t :=
   h.transport id rfl ULift.{u} ULift.up ULift.down (DepPoly.Map.id r) f
@@ -293,13 +305,13 @@ section Unroll
 
 /-- Re-embed a derivation using only the receipts at its actual exits.
 The effect specification and the verified syntax stay unchanged. -/
-private structure Routed {Base : Type s} {V : Base → Type v} {U D D' : Ctx Base}
-    (i : Thin U D) (j : Thin U D')
-    (Q : Out R E (ExitVal V D) → Type q) (T : Out R E (ExitVal V D') → Type q) where
+private structure Routed {Base : Type s} {V : Base → Type v} {U Δ Δ' : Ctx Base}
+    (i : Thin U Δ) (j : Thin U Δ')
+    (Q : Out R E (ExitVal V Δ) → Type q) (T : Out R E (ExitVal V Δ') → Type q) where
   stop : ∀ e, Q (.inl e) → T (.inl e)
   send : ∀ z s, Q (.inr (i.injectExit z, s)) → T (.inr (j.injectExit z, s))
 
-variable {D' : Ctx L.Base} {j' : Thin U D'} {T : Out R E (ExitVal V D') → Type q}
+variable {Δ' : Ctx L.Base} {j' : Thin U Δ'} {T : Out R E (ExitVal V Δ') → Type q}
 
 private def Routed.restrict (g : Routed j j' Q T) {U' : Ctx L.Base} (u : Thin U' U) :
     Routed (u.comp j) (u.comp j') Q T where
@@ -317,25 +329,31 @@ private def Routed.lift (g : Routed j j' Q T) (Mid : Val V A → R → Type q) :
     | inr y => exact g.send y
 
 mutual
-  private def Consumer.VerifyIn.route {tot : Bool} {A U D Γ} {j : Thin U D}
-      {k : Consumer L A U Γ} {ρ : Env V Γ}
-      {x : Val V A} {t : R} {Q : Out R E (ExitVal V D) → Type q}
-      (h : Consumer.VerifyIn ops r tot j Q k ρ x t) : ∀ {D'} {j' : Thin U D'}
-      {T : Out R E (ExitVal V D') → Type q}, Routed j j' Q T →
+  private def Consumer.VerifyIn.route {tot : Bool} {A Γ U Δ} {j : Thin U Δ}
+      {k : Consumer L A Γ U} {ρ : Env V Γ}
+      {x : Val V A} {t : R} {Q : Out R E (ExitVal V Δ) → Type q}
+      (h : Consumer.VerifyIn ops r tot j Q k ρ x t) : ∀ {Δ'} {j' : Thin U Δ'}
+      {T : Out R E (ExitVal V Δ') → Type q}, Routed j j' Q T →
       Consumer.VerifyIn ops r tot j' T k ρ x t :=
-    match A, U, Γ, j, k, ρ, x, h with
-    | _, _, _, _, _, _, _, .covar receipt => fun g => .covar (g.send (.inl _) _ receipt)
-    | _, _, _, _, _, _, _, .muTilde b => fun g => .muTilde (b.route g)
-    | _, _, _, _, _, _, _, .drop b => fun g => .drop (b.route g)
-    | _, _, _, _, _, _, _, .split b => fun g => .split (b.route g)
-    | _, _, _, _, _, _, _, .inl (u := u) b => fun g => .inl (b.route (g.restrict u.thinLeft))
-    | _, _, _, _, _, _, _, .inr (u := u) b => fun g => .inr (b.route (g.restrict u.thinRight))
+    match tot, A, U, Γ, j, k, ρ, x, h with
+    | _, _, _, _, _, _, _, _, .covar receipt => fun g => .covar (g.send (.inl _) _ receipt)
+    | _, _, _, _, _, _, _, _, .muTilde b => fun g => .muTilde (b.route g)
+    | _, _, _, _, _, _, _, _, .drop b => fun g => .drop (b.route g)
+    | _, _, _, _, _, _, _, _, .splitBoth b => fun g => .splitBoth (b.route g)
+    | _, _, _, _, _, _, _, _, .splitFst b => fun g => .splitFst (b.route g)
+    | _, _, _, _, _, _, _, _, .splitSnd b => fun g => .splitSnd (b.route g)
+    | _, _, _, _, _, _, _, _, .inl (u := u) b => fun g => .inl (b.route (g.restrict u.thinLeft))
+    | _, _, _, _, _, _, _, _, .inr (u := u) b => fun g => .inr (b.route (g.restrict u.thinRight))
+    | _, _, _, _, _, _, _, _, .loop Inv entry step => fun g =>
+      .loop Inv entry (fun a s z => (step a s z).route (g.lift Inv))
+    | _, _, _, _, _, _, _, _, .loopCount Inv n entry step => fun g =>
+      .loopCount Inv n entry fun i a t z => (step i a t z).route (g.lift (Prev Inv i))
   termination_by structural h
 
-  private def Command.VerifyIn.route {tot : Bool} {U D Γ} {j : Thin U D}
-      {d : Command L U Γ} {ρ : Env V Γ} {t : R}
-      {Q : Out R E (ExitVal V D) → Type q} (h : Command.VerifyIn ops r tot j Q d ρ t) :
-      ∀ {D'} {j' : Thin U D'} {T : Out R E (ExitVal V D') → Type q}, Routed j j' Q T →
+  private def Command.VerifyIn.route {tot : Bool} {Γ U Δ} {j : Thin U Δ}
+      {d : Command L Γ U} {ρ : Env V Γ} {t : R}
+      {Q : Out R E (ExitVal V Δ) → Type q} (h : Command.VerifyIn ops r tot j Q d ρ t) :
+      ∀ {Δ'} {j' : Thin U Δ'} {T : Out R E (ExitVal V Δ') → Type q}, Routed j j' Q T →
       Command.VerifyIn ops r tot j' T d ρ t :=
     match h with
     | .cut b => fun g => .cut (b.route g)
@@ -344,16 +362,12 @@ mutual
     | .join (u := u) Mid first next => fun g =>
       .join Mid (first.route ((g.restrict u.thinLeft).lift Mid))
         (fun a s z => (next a s z).route (g.restrict u.thinRight))
-    | .loop Inv entry step => fun g =>
-      .loop Inv entry (fun a s z => (step a s z).route (g.lift Inv))
-    | .loopCount Inv n entry step => fun g =>
-      .loopCount Inv n entry fun i a t z => (step i a t z).route (g.lift (Prev Inv i))
   termination_by structural h
 end
 
 /-- Reuse the step invariant for two rounds. The first copy's bypass
 exits are embedded one position farther out, with no extra syntax. -/
-def Consumer.VerifyIn.twice {body : Consumer L A (A :: U) Γ}
+def Consumer.VerifyIn.twice {body : Consumer L A Γ (A :: U)}
     {Inv : Val V A → R → Type q}
     (step : ∀ a t, Inv a t → Consumer.VerifyIn ops r tot (.keep j) (StepPost Inv Q) body ρ a t) :
     ∀ a t, Inv a t → Consumer.VerifyIn ops r tot (.keep j) (StepPost Inv Q) body.twice ρ a t :=
@@ -369,7 +383,7 @@ def Consumer.VerifyIn.twice {body : Consumer L A (A :: U) Γ}
       exact step
 
 /-- Fuse two rounds while preserving strict descent on every back edge. -/
-def Consumer.VerifyIn.twiceCount {body : Consumer L A (A :: U) Γ}
+def Consumer.VerifyIn.twiceCount {body : Consumer L A Γ (A :: U)}
     {Inv : Nat → Val V A → R → Type q}
     (step : ∀ n a t, Inv n a t →
       Consumer.VerifyIn ops r tot (.keep j) (StepPost (Prev Inv n) Q) body ρ a t) :
@@ -388,25 +402,25 @@ def Consumer.VerifyIn.twiceCount {body : Consumer L A (A :: U) Γ}
       exact (step i b t inv).mapQ (StepPost.mapHead fun _ _ z =>
         ⟨z.1, ⟨Nat.lt_trans z.2.1.down lt⟩, z.2.2⟩)
 
-abbrev Consumer.Verify.twice {body : Consumer L A (A :: D) Γ}
+abbrev Consumer.Verify.twice {body : Consumer L A Γ (A :: Δ)}
     {Inv : Val V A → R → Type q}
-    (step : ∀ a t, Inv a t → Consumer.Verify ops r tot (D := A :: D) (StepPost Inv Q) body ρ a t) :
-    ∀ a t, Inv a t → Consumer.Verify ops r tot (D := A :: D) (StepPost Inv Q) body.twice ρ a t :=
-  Consumer.VerifyIn.twice (j := Thin.id D) step
+    (step : ∀ a t, Inv a t → Consumer.Verify ops r tot (Δ := A :: Δ) (StepPost Inv Q) body ρ a t) :
+    ∀ a t, Inv a t → Consumer.Verify ops r tot (Δ := A :: Δ) (StepPost Inv Q) body.twice ρ a t :=
+  Consumer.VerifyIn.twice (j := Thin.id Δ) step
 
-abbrev Consumer.Verify.twiceCount {body : Consumer L A (A :: D) Γ}
+abbrev Consumer.Verify.twiceCount {body : Consumer L A Γ (A :: Δ)}
     {Inv : Nat → Val V A → R → Type q}
     (step : ∀ n a t, Inv n a t →
-      Consumer.Verify ops r tot (D := A :: D) (StepPost (Prev Inv n) Q) body ρ a t) :
+      Consumer.Verify ops r tot (Δ := A :: Δ) (StepPost (Prev Inv n) Q) body ρ a t) :
     ∀ n a t, Inv n a t →
-      Consumer.Verify ops r tot (D := A :: D) (StepPost (Prev Inv n) Q) body.twice ρ a t :=
-  Consumer.VerifyIn.twiceCount (j := Thin.id D) step
+      Consumer.Verify ops r tot (Δ := A :: Δ) (StepPost (Prev Inv n) Q) body.twice ρ a t :=
+  Consumer.VerifyIn.twiceCount (j := Thin.id Δ) step
 
 end Unroll
 
 section Run
 
-variable {X Y : Type v} {m : Machine (Eff L V) R E}
+variable {X Y : Type v} {m : Machine (Eff L.Base L.Eff V) R E}
 
 /-- A stop skips the rest of a computation. The proof follows the actual reply. -/
 private def runRequest {Q : Out R E Y → Type q} {k : X → Comp R E Y}
@@ -439,23 +453,33 @@ private def runLoop {Q : Out R E Y → Type q} {k : X → Comp R E (X ⊕ Y)}
     (fun a b _ run ih h => ih (step a.1 a.2 h (.inr (.inl b.1, b.2)) run)) path
 
 mutual
-  def Consumer.VerifyIn.run {tot : Bool} {A U D Γ} {j : Thin U D} {k : Consumer L A U Γ} {ρ : Env V Γ} {x : Val V A} {t : R}
-      {Q : Out R E (ExitVal V D) → Type q} (h : Consumer.VerifyIn ops r tot j Q k ρ x t)
-      (ev : Evidence r m) {out : Out R E (ExitVal V D)}
+  def Consumer.VerifyIn.run {tot : Bool} {A Γ U Δ} {j : Thin U Δ} {k : Consumer L A Γ U} {ρ : Env V Γ} {x : Val V A} {t : R}
+      {Q : Out R E (ExitVal V Δ) → Type q} (h : Consumer.VerifyIn ops r tot j Q k ρ x t)
+      (ev : Evidence r m) {out : Out R E (ExitVal V Δ)}
       (path : k.evalIn (ElgotModel.rel m ops) j ρ x t out) : Q out :=
     match h with
     | .covar receipt => path.down.down ▸ receipt
     | .muTilde g => g.run ev path
     | .drop g => g.run ev path
-    | .split g => g.run ev path
+    | .splitBoth g => g.run ev path
+    | .splitFst g => g.run ev path
+    | .splitSnd g => g.run ev path
     | .inl g => g.run ev path
     | .inr g => g.run ev path
+    | .loop (k := k) Inv entry step =>
+      runLoop (k := k.evalIn (ElgotModel.rel m ops) (.keep j) ρ) (Inv := Inv)
+        (fun a s z _ run => (step a s z).run ev run) path entry
+    | .loopCount (k := k) Inv n entry step =>
+      runLoop (k := k.evalIn (ElgotModel.rel m ops) (.keep j) ρ) (Q := Q)
+        (Inv := fun a s => (i : Nat) × Inv i a s)
+        (fun a s z o run => StepPost.mapHead (I := Prev Inv z.1) (Q := Q)
+          (fun _ _ v => ⟨v.1, v.2.2⟩) o ((step z.1 a s z.2).run ev run)) path ⟨n,entry⟩
   termination_by structural h
 
   /-- Execute a derivation at a finite run of the given provider. -/
-  def Command.VerifyIn.run {tot : Bool} {U D Γ} {j : Thin U D} {d : Command L U Γ} {ρ : Env V Γ} {t : R}
-      {Q : Out R E (ExitVal V D) → Type q} (h : Command.VerifyIn ops r tot j Q d ρ t)
-      (ev : Evidence r m) {out : Out R E (ExitVal V D)}
+  def Command.VerifyIn.run {tot : Bool} {Γ U Δ} {j : Thin U Δ} {d : Command L Γ U} {ρ : Env V Γ} {t : R}
+      {Q : Out R E (ExitVal V Δ) → Type q} (h : Command.VerifyIn ops r tot j Q d ρ t)
+      (ev : Evidence r m) {out : Out R E (ExitVal V Δ)}
       (path : d.evalIn (ElgotModel.rel m ops) j ρ t out) : Q out :=
     match h with
     | .cut g => g.run ev path
@@ -463,18 +487,10 @@ mutual
       runRequest (k := k.evalIn (ElgotModel.rel m ops) j (c.split ρ).2)
         (P := r.Post _ pre) stop (fun b s z _ run => (next b s z).run ev run)
         _ (ev _ pre) _ path
-    | .join (u := u) (k := k) (c := c) Mid first next =>
+    | .join (u := u) (c := c) (k := k) Mid first next =>
       runJoin (k := k.evalIn (ElgotModel.rel m ops) (u.thinRight.comp j) (c.split ρ).2)
         (Mid := Mid) (fun a s z _ run => (next a s z).run ev run)
         path.1 (first.run ev path.2.1) out path.2.2
-    | .loop (k := k) (c := c) Inv entry step =>
-      runLoop (k := k.evalIn (ElgotModel.rel m ops) (.keep j) (c.split ρ).2) (Inv := Inv)
-        (fun a s z _ run => (step a s z).run ev run) path entry
-    | .loopCount (k := k) (c := c) Inv n entry step =>
-      runLoop (k := k.evalIn (ElgotModel.rel m ops) (.keep j) (c.split ρ).2) (Q := Q)
-        (Inv := fun a s => (i : Nat) × Inv i a s)
-        (fun a s z o run => StepPost.mapHead (I := Prev Inv z.1) (Q := Q)
-          (fun _ _ v => ⟨v.1, v.2.2⟩) o ((step z.1 a s z.2).run ev run)) path ⟨n,entry⟩
   termination_by structural h
 end
 
@@ -514,48 +530,50 @@ private def totalLoop {Q : Out R E Y → Type q} {k : X → Comp R E (X ⊕ Y)}
         ⟨r.1, .next (a' := (x',t)) run r.2.1, r.2.2⟩
 
 mutual
-  private def Consumer.VerifyIn.runTotal {tot : Bool} {A U D Γ} {j : Thin U D} {k : Consumer L A U Γ}
+  private def Consumer.VerifyIn.runTotal {tot : Bool} {A Γ U Δ} {j : Thin U Δ} {k : Consumer L A Γ U}
       {ρ : Env V Γ} {x : Val V A} {t : R}
-      {Q : Out R E (ExitVal V D) → Type q} (h : Consumer.VerifyIn ops r tot j Q k ρ x t)
+      {Q : Out R E (ExitVal V Δ) → Type q} (h : Consumer.VerifyIn ops r tot j Q k ρ x t)
       (yes : tot = true) (ev : Evidence r m) :
-      (out : Out R E (ExitVal V D)) × k.evalIn (ElgotModel.rel m ops) j ρ x t out × Q out :=
+      (out : Out R E (ExitVal V Δ)) × k.evalIn (ElgotModel.rel m ops) j ρ x t out × Q out :=
     match h with
     | .covar receipt => ⟨_, ⟨⟨rfl⟩⟩, receipt⟩
     | .muTilde g => g.runTotal yes ev
     | .drop g => g.runTotal yes ev
-    | .split g => g.runTotal yes ev
+    | .splitBoth g => g.runTotal yes ev
+    | .splitFst g => g.runTotal yes ev
+    | .splitSnd g => g.runTotal yes ev
     | .inl g => g.runTotal yes ev
     | .inr g => g.runTotal yes ev
+    | .loop _ _ _ => nomatch yes
+    | .loopCount (k := k) Inv n entry step =>
+      totalLoop (k := k.evalIn (ElgotModel.rel m ops) (.keep j) ρ) (Inv := Inv)
+        (fun n a s z => (step n a s z).runTotal yes ev) n n (Nat.le_refl n) _ _ entry
   termination_by structural h
 
-  private def Command.VerifyIn.runTotal {tot : Bool} {U D Γ} {j : Thin U D} {d : Command L U Γ} {ρ : Env V Γ} {t : R}
-      {Q : Out R E (ExitVal V D) → Type q} (h : Command.VerifyIn ops r tot j Q d ρ t)
+  private def Command.VerifyIn.runTotal {tot : Bool} {Γ U Δ} {j : Thin U Δ} {d : Command L Γ U} {ρ : Env V Γ} {t : R}
+      {Q : Out R E (ExitVal V Δ) → Type q} (h : Command.VerifyIn ops r tot j Q d ρ t)
       (yes : tot = true) (ev : Evidence r m) :
-      (out : Out R E (ExitVal V D)) × d.evalIn (ElgotModel.rel m ops) j ρ t out × Q out :=
+      (out : Out R E (ExitVal V Δ)) × d.evalIn (ElgotModel.rel m ops) j ρ t out × Q out :=
     match h with
     | .cut g => g.runTotal yes ev
     | .perform (k := k) (c := c) pre stop next =>
       totalRequest (k := k.evalIn (ElgotModel.rel m ops) j (c.split ρ).2)
         (P := r.Post _ pre) stop (fun b s z => (next b s z).runTotal yes ev) _ (ev _ pre)
-    | .join (u := u) (k := k) (c := c) Mid first next =>
+    | .join (u := u) (c := c) (k := k) Mid first next =>
       let a := first.runTotal yes ev
       let b := totalJoin (k := k.evalIn (ElgotModel.rel m ops) (u.thinRight.comp j) (c.split ρ).2) (Mid := Mid)
         (fun a s z => (next a s z).runTotal yes ev) a.1 a.2.2
       ⟨b.1, ⟨a.1, a.2.1, b.2.1⟩, b.2.2⟩
-    | .loop _ _ _ => nomatch yes
-    | .loopCount (k := k) (c := c) Inv n entry step =>
-      totalLoop (k := k.evalIn (ElgotModel.rel m ops) (.keep j) (c.split ρ).2) (Inv := Inv)
-        (fun n a s z => (step n a s z).runTotal yes ev) n n (Nat.le_refl n) _ _ entry
   termination_by structural h
 end
 
 def Consumer.VerifyIn.total (h : Consumer.VerifyIn ops r true j Q k ρ x t) (ev : Evidence r m) :
-    (out : Out R E (ExitVal V D)) × k.evalIn (ElgotModel.rel m ops) j ρ x t out × Q out :=
+    (out : Out R E (ExitVal V Δ)) × k.evalIn (ElgotModel.rel m ops) j ρ x t out × Q out :=
   h.runTotal rfl ev
 
 /-- Compute a finite run and its receipt from a total derivation. -/
 def Command.VerifyIn.total (h : Command.VerifyIn ops r true j Q d ρ t) (ev : Evidence r m) :
-    (out : Out R E (ExitVal V D)) × d.evalIn (ElgotModel.rel m ops) j ρ t out × Q out :=
+    (out : Out R E (ExitVal V Δ)) × d.evalIn (ElgotModel.rel m ops) j ρ t out × Q out :=
   h.runTotal rfl ev
 
 end Run
@@ -579,25 +597,36 @@ private def frameStep {X Y : Type v} {Q : Out R E Y → Type q}
   | .inr (.inr y, t), h => give (.inr (y,t)) h
 
 mutual
-  private def Consumer.VerifyIn.frameTo {tot : Bool} {A U D Γ} {j : Thin U D} {k : Consumer L A U Γ} {ρ : Env V Γ}
-      {x : Val V A} {t : R} {Q : Out R E (ExitVal V D) → Type q}
+  private def Consumer.VerifyIn.frameTo {tot : Bool} {A Γ U Δ} {j : Thin U Δ} {k : Consumer L A Γ U} {ρ : Env V Γ}
+      {x : Val V A} {t : R} {Q : Out R E (ExitVal V Δ) → Type q}
       (h : Consumer.VerifyIn ops r tot j Q k ρ x t)
       {frame whole : R} (σ : PRSA.Sep t frame whole) (f : F frame)
-      {T : Out R E (ExitVal V D) → Type (max rr q)} (give : ∀ o, Framed Q frame o → T o) :
+      {T : Out R E (ExitVal V Δ) → Type (max rr q)} (give : ∀ o, Framed Q frame o → T o) :
       Consumer.VerifyIn ops (r.frame F) tot j T k ρ x whole :=
     match h with
     | .covar receipt => .covar (give _ ⟨_, σ, receipt⟩)
     | .muTilde g => .muTilde (g.frameTo σ f give)
     | .drop g => .drop (g.frameTo σ f give)
-    | .split g => .split (g.frameTo σ f give)
+    | .splitBoth g => .splitBoth (g.frameTo σ f give)
+    | .splitFst g => .splitFst (g.frameTo σ f give)
+    | .splitSnd g => .splitSnd (g.frameTo σ f give)
     | .inl g => .inl (g.frameTo σ f give)
     | .inr g => .inr (g.frameTo σ f give)
+    | .loop Inv entry step =>
+      .loop (held Inv frame) ⟨t, σ, entry⟩ fun a _ z =>
+        (step a z.1 z.2.2).frameTo z.2.1 f (frameStep Inv give)
+    | .loopCount Inv n entry step =>
+      .loopCount (fun i => held (Inv i) frame) n ⟨t, σ, entry⟩ fun i a _ z =>
+        (step i a z.1 z.2.2).frameTo z.2.1 f fun o receipt =>
+          StepPost.mapHead (I := held (Prev Inv i) frame) (Q := T)
+            (fun _ _ y => ⟨y.2.2.1, y.2.2.2.1, y.1, y.2.1, y.2.2.2.2⟩)
+            o (frameStep (Prev Inv i) give o receipt)
   termination_by structural h
 
-  private def Command.VerifyIn.frameTo {tot : Bool} {U D Γ} {j : Thin U D} {d : Command L U Γ} {ρ : Env V Γ} {t : R}
-      {Q : Out R E (ExitVal V D) → Type q} (h : Command.VerifyIn ops r tot j Q d ρ t)
+  private def Command.VerifyIn.frameTo {tot : Bool} {Γ U Δ} {j : Thin U Δ} {d : Command L Γ U} {ρ : Env V Γ} {t : R}
+      {Q : Out R E (ExitVal V Δ) → Type q} (h : Command.VerifyIn ops r tot j Q d ρ t)
       {frame whole : R} (σ : PRSA.Sep t frame whole) (f : F frame)
-      {T : Out R E (ExitVal V D) → Type (max rr q)} (give : ∀ o, Framed Q frame o → T o) :
+      {T : Out R E (ExitVal V Δ) → Type (max rr q)} (give : ∀ o, Framed Q frame o → T o) :
       Command.VerifyIn ops (r.frame F) tot j T d ρ whole :=
     match h with
     | .cut g => .cut (g.frameTo σ f give)
@@ -608,15 +637,6 @@ mutual
     | .join Mid first next =>
       .join (held Mid frame) (first.frameTo σ f (frameStep Mid give))
         (fun a _ z => (next a z.1 z.2.2).frameTo z.2.1 f give)
-    | .loop Inv entry step =>
-      .loop (held Inv frame) ⟨t, σ, entry⟩ fun a _ z =>
-        (step a z.1 z.2.2).frameTo z.2.1 f (frameStep Inv give)
-    | .loopCount Inv n entry step =>
-      .loopCount (fun i => held (Inv i) frame) n ⟨t, σ, entry⟩ fun i a _ z =>
-        (step i a z.1 z.2.2).frameTo z.2.1 f fun o receipt =>
-          StepPost.mapHead (I := held (Prev Inv i) frame) (Q := T)
-            (fun _ _ y => ⟨y.2.2.1, y.2.2.2.1, y.1, y.2.1, y.2.2.2.2⟩)
-            o (frameStep (Prev Inv i) give o receipt)
   termination_by structural h
 end
 
@@ -717,9 +737,9 @@ section Embed
 
 mutual
   def Consumer.VerifyIn.ofFreeDep (ops : PureOp L V) :
-      {A : Ty L.Base} → {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) →
+      {A : Ty L.Base} → {Γ Δ Ω : Ctx L.Base} → (j : Thin Δ Ω) →
       {Q : Out R E (ExitVal V Ω) → Type (max s e v rr err w z q)} →
-      (k : Consumer L A D Γ) → (ha : k.isAcyclic) → (ρ : Env V Γ) → (x : Val V A) → (t : R) →
+      (k : Consumer L A Γ Δ) → (ha : k.isAcyclic) → (ρ : Env V Γ) → (x : Val V A) → (t : R) →
       FreeDep r Q ((k.evalFreeIn V ops j ha ρ x).thread t) → Consumer.VerifyIn ops r true j Q k ρ x t
     | _, _, _, _, _, _, .absurd, _, _, x, _, _ => PEmpty.elim x
     | _, _, _, _, _, _, .covar, _, ⟨⟩, _, _, h => .covar h.result
@@ -727,41 +747,45 @@ mutual
       .muTilde (Command.VerifyIn.ofFreeDep ops j d ha ⟨x,ρ⟩ t h)
     | _, _, _, _, j, _, .drop d, ha, ρ, _, t, h =>
       .drop (Command.VerifyIn.ofFreeDep ops j d ha ρ t h)
-    | _, _, _, _, j, _, .split mask d, ha, ρ, x, t, h =>
-      .split (Command.VerifyIn.ofFreeDep ops j d ha (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ) t h)
-    | _, _, _, _, j, _, .caseSum l u c r, ha, ρ, x, t, h => by
+    | _, _, _, _, j, _, .splitBoth d, ha, ρ, x, t, h =>
+      .splitBoth (Command.VerifyIn.ofFreeDep ops j d ha (x.1,x.2,ρ) t h)
+    | _, _, _, _, j, _, .splitFst d, ha, ρ, x, t, h =>
+      .splitFst (Command.VerifyIn.ofFreeDep ops j d ha (x.1,ρ) t h)
+    | _, _, _, _, j, _, .splitSnd d, ha, ρ, x, t, h =>
+      .splitSnd (Command.VerifyIn.ofFreeDep ops j d ha (x.2,ρ) t h)
+    | _, _, _, _, j, _, .caseSum l c u r, ha, ρ, x, t, h => by
       cases x with
       | inl a => exact .inl (Consumer.VerifyIn.ofFreeDep ops (u.thinLeft.comp j) l ha.1 (c.split ρ).1 a t h)
       | inr b => exact .inr (Consumer.VerifyIn.ofFreeDep ops (u.thinRight.comp j) r ha.2 (c.split ρ).2 b t h)
+    | _, _, _, _, _, _, .loop _, ha, _, _, _, _ => False.elim ha
 
   /-- Embed an acyclic verification. A join contract may carry the entire
   verified continuation, so the result universe must accommodate that evidence. -/
   def Command.VerifyIn.ofFreeDep (ops : PureOp L V) :
-      {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) →
+      {Γ Δ Ω : Ctx L.Base} → (j : Thin Δ Ω) →
       {Q : Out R E (ExitVal V Ω) → Type (max s e v rr err w z q)} →
-      (d : Command L D Γ) → (ha : d.isAcyclic) → (ρ : Env V Γ) → (t : R) →
+      (d : Command L Γ Δ) → (ha : d.isAcyclic) → (ρ : Env V Γ) → (t : R) →
       FreeDep r Q ((d.evalFreeIn V ops j ha ρ).thread t) → Command.VerifyIn ops r true j Q d ρ t
     | _, _, _, j, _, .cut p c k, ha, ρ, t, h =>
       .cut (Consumer.VerifyIn.ofFreeDep ops j k ha (c.split ρ).2 (p.evalVal V ops (c.split ρ).1) t h)
     | _, _, _, j, _, .perform _ _ c k, ha, ρ, _, h =>
       .perform h.parts.1 (fun e post => (h.parts.2 (.inl e) post).result)
         (fun b u post => Consumer.VerifyIn.ofFreeDep ops j k ha (c.split ρ).2 b u (h.parts.2 (.inr (b,u)) post))
-    | _, _, _, j, Q, .join d u c k, ha, ρ, t, h =>
+    | _, _, _, j, Q, .join d c u k, ha, ρ, t, h =>
       let f := k.evalFreeIn V ops (u.thinRight.comp j) ha.2 (c.split ρ).2
       let x := d.evalFreeIn V ops (.keep (u.thinLeft.comp j)) ha.1 (c.split ρ).1
       .join (need r Q f)
         (Command.VerifyIn.ofFreeDep ops (.keep (u.thinLeft.comp j)) d ha.1 (c.split ρ).1 t
           (splitTree.{max s e v,v,v,rr,err,w,z,q} f x t h))
         (fun a v p => Consumer.VerifyIn.ofFreeDep ops (u.thinRight.comp j) k ha.2 (c.split ρ).2 a v p)
-    | _, _, _, _, _, .loop _ _ _, ha, _, _, _ => False.elim ha
 end
 
 section
-variable {X Y : Type v} {m : Machine (Eff L V) R E}
+variable {X Y : Type v} {m : Machine (Eff L.Base L.Eff V) R E}
   {Q : Out R E Y → Type (max s e v rr err w z q)}
   {k : X → Comp R E Y}
 
-private theorem requestReceipt {Q : Out R E Y → Type q} (ev : Evidence r m) (f : X → Free (Eff L V) Y)
+private theorem requestReceipt {Q : Out R E Y → Type q} (ev : Evidence r m) (f : X → Free (Eff L.Base L.Eff V) Y)
     {P : Out R E X → Type z} (g : ∀ o, P o → FreeDep r Q (Free.resume f o))
     (next : ∀ a t, P (.inr (a,t)) → ∀ out, k a t out → Q out)
     (ih : ∀ a t post out path,
@@ -774,7 +798,7 @@ private theorem requestReceipt {Q : Out R E Y → Type q} (ev : Evidence r m) (f
   | inl e => cases path.down.down; rfl
   | inr u => exact ih u.1 u.2 post out path
 
-private theorem joinReceipt (ev : Evidence r m) (f : X → Free (Eff L V) Y)
+private theorem joinReceipt (ev : Evidence r m) (f : X → Free (Eff L.Base L.Eff V) Y)
     (next : ∀ a t, need r Q f a t → ∀ out, k a t out → Q out)
     (ih : ∀ a t post out path,
       (⟨out, next a t post out path⟩ : Sigma Q) = ⟨_, post.run ev⟩)
@@ -789,13 +813,13 @@ private theorem joinReceipt (ev : Evidence r m) (f : X → Free (Eff L V) Y)
 
 end
 
-variable {m : Machine (Eff L V) R E}
+variable {m : Machine (Eff L.Base L.Eff V) R E}
 
 mutual
   private theorem Consumer.VerifyIn.receipt (ops : PureOp L V) (ev : Evidence r m) :
-      {A : Ty L.Base} → {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) →
+      {A : Ty L.Base} → {Γ Δ Ω : Ctx L.Base} → (j : Thin Δ Ω) →
       {Q : Out R E (ExitVal V Ω) → Type (max s e v rr err w z q)} →
-      (k : Consumer L A D Γ) → (ha : k.isAcyclic) → (ρ : Env V Γ) → (x : Val V A) → (t : R) →
+      (k : Consumer L A Γ Δ) → (ha : k.isAcyclic) → (ρ : Env V Γ) → (x : Val V A) → (t : R) →
       (h : FreeDep r Q ((k.evalFreeIn V ops j ha ρ x).thread t)) →
       (out : Out R E (ExitVal V Ω)) → (path : k.evalIn (ElgotModel.rel m ops) j ρ x t out) →
       (⟨out, (Consumer.VerifyIn.ofFreeDep.{s,p,e,v,rr,err,w,z,q} ops j k ha ρ x t h).run ev path⟩ :
@@ -806,17 +830,22 @@ mutual
       Command.VerifyIn.receipt ops ev j d ha ⟨x,ρ⟩ t h out path
     | _, _, _, _, j, _, .drop d, ha, ρ, _, t, h, out, path =>
       Command.VerifyIn.receipt ops ev j d ha ρ t h out path
-    | _, _, _, _, j, _, .split mask d, ha, ρ, x, t, h, out, path =>
-      Command.VerifyIn.receipt ops ev j d ha (All.append (mask.select (x.1, x.2, ⟨⟩)) ρ) t h out path
-    | _, _, _, _, j, _, .caseSum l u c r, ha, ρ, x, t, h, out, path => by
+    | _, _, _, _, j, _, .splitBoth d, ha, ρ, x, t, h, out, path =>
+      Command.VerifyIn.receipt ops ev j d ha (x.1,x.2,ρ) t h out path
+    | _, _, _, _, j, _, .splitFst d, ha, ρ, x, t, h, out, path =>
+      Command.VerifyIn.receipt ops ev j d ha (x.1,ρ) t h out path
+    | _, _, _, _, j, _, .splitSnd d, ha, ρ, x, t, h, out, path =>
+      Command.VerifyIn.receipt ops ev j d ha (x.2,ρ) t h out path
+    | _, _, _, _, j, _, .caseSum l c u r, ha, ρ, x, t, h, out, path => by
       cases x with
       | inl a => exact Consumer.VerifyIn.receipt ops ev (u.thinLeft.comp j) l ha.1 (c.split ρ).1 a t h out path
       | inr b => exact Consumer.VerifyIn.receipt ops ev (u.thinRight.comp j) r ha.2 (c.split ρ).2 b t h out path
+    | _, _, _, _, _, _, .loop _, ha, _, _, _, _, _, _ => False.elim ha
 
   private theorem Command.VerifyIn.receipt (ops : PureOp L V) (ev : Evidence r m) :
-      {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) →
+      {Γ Δ Ω : Ctx L.Base} → (j : Thin Δ Ω) →
       {Q : Out R E (ExitVal V Ω) → Type (max s e v rr err w z q)} →
-      (d : Command L D Γ) → (ha : d.isAcyclic) → (ρ : Env V Γ) → (t : R) →
+      (d : Command L Γ Δ) → (ha : d.isAcyclic) → (ρ : Env V Γ) → (t : R) →
       (h : FreeDep r Q ((d.evalFreeIn V ops j ha ρ).thread t)) →
       (out : Out R E (ExitVal V Ω)) → (path : d.evalIn (ElgotModel.rel m ops) j ρ t out) →
       (⟨out, (Command.VerifyIn.ofFreeDep.{s,p,e,v,rr,err,w,z,q} ops j d ha ρ t h).run ev path⟩ :
@@ -832,7 +861,7 @@ mutual
             (h.parts.2 (.inr (b,u)) post)).run ev run)
         (fun b u post => Consumer.VerifyIn.receipt ops ev j k ha (c.split ρ).2 b u (h.parts.2 (.inr (b,u)) post))
         _ (ev _ h.parts.1) out path
-    | _, _, _, j, Q, .join d u c k, ha, ρ, t, h, out, path => by
+    | _, _, _, j, Q, .join d c u k, ha, ρ, t, h, out, path => by
       let f := k.evalFreeIn V ops (u.thinRight.comp j) ha.2 (c.split ρ).2
       let x := d.evalFreeIn V ops (.keep (u.thinLeft.comp j)) ha.1 (c.split ρ).1
       have first := Command.VerifyIn.receipt ops ev (.keep (u.thinLeft.comp j)) d ha.1 (c.split ρ).1 t
@@ -845,27 +874,26 @@ mutual
         path.1 _ out path.2.2).trans
         ((congrArg (finish.{max s e v,v,v,rr,err,w,z,q} (Q := Q) ev f) first).trans
           (finishSplitTree.{max s e v,v,v,rr,err,w,z,q} ev f x t h))
-    | _, _, _, _, _, .loop _ _ _, ha, _, _, _, _, _ => False.elim ha
 end
 
-def Consumer.Verify.ofFreeDep (ops : PureOp L V) {A : Ty L.Base} {D Γ : Ctx L.Base}
-    {Q : Out R E (ExitVal V D) → Type (max s e v rr err w z q)}
-    (k : Consumer L A D Γ) (ha : k.isAcyclic) (ρ : Env V Γ) (x : Val V A) (t : R)
+def Consumer.Verify.ofFreeDep (ops : PureOp L V) {A : Ty L.Base} {Γ Δ : Ctx L.Base}
+    {Q : Out R E (ExitVal V Δ) → Type (max s e v rr err w z q)}
+    (k : Consumer L A Γ Δ) (ha : k.isAcyclic) (ρ : Env V Γ) (x : Val V A) (t : R)
     (h : FreeDep r Q ((k.evalFree V ops ha ρ x).thread t)) :
     Consumer.Verify ops r true Q k ρ x t :=
   Consumer.VerifyIn.ofFreeDep.{s,p,e,v,rr,err,w,z,q} ops (.id _) k ha ρ x t h
 
-def Command.Verify.ofFreeDep (ops : PureOp L V) {D Γ : Ctx L.Base}
-    {Q : Out R E (ExitVal V D) → Type (max s e v rr err w z q)}
-    (d : Command L D Γ) (ha : d.isAcyclic) (ρ : Env V Γ) (t : R)
+def Command.Verify.ofFreeDep (ops : PureOp L V) {Γ Δ : Ctx L.Base}
+    {Q : Out R E (ExitVal V Δ) → Type (max s e v rr err w z q)}
+    (d : Command L Γ Δ) (ha : d.isAcyclic) (ρ : Env V Γ) (t : R)
     (h : FreeDep r Q ((d.evalFree V ops ha ρ).thread t)) :
     Command.Verify ops r true Q d ρ t :=
   Command.VerifyIn.ofFreeDep.{s,p,e,v,rr,err,w,z,q} ops (.id _) d ha ρ t h
 
 /-- Running the embedding recovers exactly the original dependent receipt. -/
-theorem Command.Verify.run_ofFreeDep (ops : PureOp L V) {D Γ : Ctx L.Base}
-    {Q : Out R E (ExitVal V D) → Type (max s e v rr err w z q)}
-    (d : Command L D Γ) (ha : d.isAcyclic) (ρ : Env V Γ) (t : R)
+theorem Command.Verify.run_ofFreeDep (ops : PureOp L V) {Γ Δ : Ctx L.Base}
+    {Q : Out R E (ExitVal V Δ) → Type (max s e v rr err w z q)}
+    (d : Command L Γ Δ) (ha : d.isAcyclic) (ρ : Env V Γ) (t : R)
     (h : FreeDep r Q ((d.evalFree V ops ha ρ).thread t)) (ev : Evidence r m)
     (path : d.eval (ElgotModel.rel m ops) ρ t (m.run (d.evalFree V ops ha ρ) t)) :
     (Command.Verify.ofFreeDep.{s,p,e,v,rr,err,w,z,q} ops d ha ρ t h).run ev path = h.run ev :=
@@ -873,18 +901,18 @@ theorem Command.Verify.run_ofFreeDep (ops : PureOp L V) {D Γ : Ctx L.Base}
 
 /-- Embed a receipt of arbitrary size. Only the tree boundary needs a lift
 when the receipt itself is too small to store a verified join continuation. -/
-def Command.Verify.ofFreeDepLift (ops : PureOp L V) {D Γ : Ctx L.Base}
-    {Q : Out R E (ExitVal V D) → Type q}
-    (d : Command L D Γ) (ha : d.isAcyclic) (ρ : Env V Γ) (t : R)
+def Command.Verify.ofFreeDepLift (ops : PureOp L V) {Γ Δ : Ctx L.Base}
+    {Q : Out R E (ExitVal V Δ) → Type q}
+    (d : Command L Γ Δ) (ha : d.isAcyclic) (ρ : Env V Γ) (t : R)
     (h : FreeDep r Q ((d.evalFree V ops ha ρ).thread t)) :
     Command.Verify ops r true (fun o => ULift.{max s e v rr err w z} (Q o)) d ρ t :=
   Command.Verify.ofFreeDep.{s,p,e,v,rr,err,w,z,q} ops d ha ρ t
     (FreeDep.mapQ (fun _ => ULift.up) _ h)
 
 /-- Lowering the universe of the recovered receipt returns the original data. -/
-theorem Command.Verify.run_ofFreeDepLift (ops : PureOp L V) {D Γ : Ctx L.Base}
-    {Q : Out R E (ExitVal V D) → Type q}
-    (d : Command L D Γ) (ha : d.isAcyclic) (ρ : Env V Γ) (t : R)
+theorem Command.Verify.run_ofFreeDepLift (ops : PureOp L V) {Γ Δ : Ctx L.Base}
+    {Q : Out R E (ExitVal V Δ) → Type q}
+    (d : Command L Γ Δ) (ha : d.isAcyclic) (ρ : Env V Γ) (t : R)
     (h : FreeDep r Q ((d.evalFree V ops ha ρ).thread t)) (ev : Evidence r m)
     (path : d.eval (ElgotModel.rel m ops) ρ t (m.run (d.evalFree V ops ha ρ) t)) :
     ((Command.Verify.ofFreeDepLift ops d ha ρ t h).run ev path).down = h.run ev := by
@@ -895,25 +923,31 @@ theorem Command.Verify.run_ofFreeDepLift (ops : PureOp L V) {D Γ : Ctx L.Base}
 
 /-- Acyclic evaluation computes a finite relational path at the exact free
 result. The provider's graph supplies both evidence and the result equation. -/
-def Command.freePath (m : Machine (Eff L V) R E) (ops : PureOp L V)
-    (d : Command L D Γ) (ha : d.isAcyclic) (ρ : Env V Γ) (t : R) :
-    d.eval (ElgotModel.rel m ops) ρ t (m.run (d.evalFree V ops ha ρ) t) :=
-  let h := Command.Verify.ofFreeDepLift ops d ha ρ t
-    (FreeDep.graph m ((d.evalFree V ops ha ρ).thread t))
+def Command.freePathIn (m : Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V)
+    {Ω : Ctx L.Base} (j : Thin Δ Ω) (d : Command L Γ Δ) (ha : d.isAcyclic) (ρ : Env V Γ) (t : R) :
+    d.evalIn (ElgotModel.rel m ops) j ρ t (m.run (d.evalFreeIn V ops j ha ρ) t) :=
+  let h := Command.VerifyIn.ofFreeDep ops j d ha ρ t
+    (FreeDep.mapQ (fun _ => ULift.up.{max s e v rr err}) _
+      (FreeDep.graph m ((d.evalFreeIn V ops j ha ρ).thread t)))
   let p := h.total (Section.graphEvidence m)
-  Eq.rec (motive := fun out _ => d.eval (ElgotModel.rel m ops) ρ t out)
+  Eq.rec (motive := fun out _ => d.evalIn (ElgotModel.rel m ops) j ρ t out)
     p.2.1 p.2.2.down.down.symm
+
+def Command.freePath (m : Machine (Eff L.Base L.Eff V) R E) (ops : PureOp L V)
+    (d : Command L Γ Δ) (ha : d.isAcyclic) (ρ : Env V Γ) (t : R) :
+    d.eval (ElgotModel.rel m ops) ρ t (m.run (d.evalFree V ops ha ρ) t) :=
+  d.freePathIn m ops (.id _) ha ρ t
 
 end Embed
 
 section Project
 
-variable {m : Machine (Eff L V) R E} {X Y : Type v}
+variable {m : Machine (Eff L.Base L.Eff V) R E} {X Y : Type v}
 
 /-- At the head exit, splice the handler's derivation into the threaded
 tree. At all other leaves the postcondition is already available. -/
 private def joinLeaf {Q : Out R E Y → Type q} {Mid : X → R → Type q}
-    (f : X → Free (Eff L V) Y)
+    (f : X → Free (Eff L.Base L.Eff V) Y)
     (next : ∀ a t, Mid a t → FreeDep r Q ((f a).thread t)) :
     (o : Out R E (X ⊕ Y)) → StepPost Mid Q o →
       FreeDep r Q (Free.resume (Sum.elim f Free.pure) o)
@@ -922,7 +956,7 @@ private def joinLeaf {Q : Out R E Y → Type q} {Mid : X → R → Type q}
   | .inr (.inr _, _), h => .pure h
 
 private def requestLeaf {Q : Out R E Y → Type q} {P : Out R E X → Type z}
-    (f : X → Free (Eff L V) Y)
+    (f : X → Free (Eff L.Base L.Eff V) Y)
     (stop : ∀ e, P (.inl e) → Q (.inl e))
     (next : ∀ a t, P (.inr (a,t)) → FreeDep r Q ((f a).thread t)) :
     (o : Out R E X) → P o → FreeDep r Q (Free.resume f o)
@@ -930,35 +964,37 @@ private def requestLeaf {Q : Out R E Y → Type q} {P : Out R E X → Type z}
   | .inr (a,t), h => next a t h
 
 mutual
-  def Consumer.VerifyIn.toFreeDep {tot : Bool} {A U D Γ} {j : Thin U D} {k : Consumer L A U Γ}
-      {ρ : Env V Γ} {x : Val V A} {t : R} {Q : Out R E (ExitVal V D) → Type q}
+  def Consumer.VerifyIn.toFreeDep {tot : Bool} {A Γ U Δ} {j : Thin U Δ} {k : Consumer L A Γ U}
+      {ρ : Env V Γ} {x : Val V A} {t : R} {Q : Out R E (ExitVal V Δ) → Type q}
       (h : Consumer.VerifyIn ops r tot j Q k ρ x t) : (ha : k.isAcyclic) →
       FreeDep r Q ((k.evalFreeIn V ops j ha ρ x).thread t) :=
     match h with
     | .covar receipt => fun _ => .pure receipt
     | .muTilde g => fun ha => g.toFreeDep ha
     | .drop g => fun ha => g.toFreeDep ha
-    | .split g => fun ha => g.toFreeDep ha
+    | .splitBoth g => fun ha => g.toFreeDep ha
+    | .splitFst g => fun ha => g.toFreeDep ha
+    | .splitSnd g => fun ha => g.toFreeDep ha
     | .inl g => fun ha => g.toFreeDep ha.1
     | .inr g => fun ha => g.toFreeDep ha.2
+    | .loop _ _ _ => fun ha => False.elim ha
+    | .loopCount _ _ _ _ => fun ha => False.elim ha
   termination_by structural h
 
   /-- Erase the intermediate contracts of an acyclic derivation, preserving
   the admission and the dependent evidence at each request. -/
-  def Command.VerifyIn.toFreeDep {tot : Bool} {U D Γ} {j : Thin U D} {d : Command L U Γ} {ρ : Env V Γ} {t : R}
-      {Q : Out R E (ExitVal V D) → Type q} (h : Command.VerifyIn ops r tot j Q d ρ t) :
+  def Command.VerifyIn.toFreeDep {tot : Bool} {Γ U Δ} {j : Thin U Δ} {d : Command L Γ U} {ρ : Env V Γ} {t : R}
+      {Q : Out R E (ExitVal V Δ) → Type q} (h : Command.VerifyIn ops r tot j Q d ρ t) :
       (ha : d.isAcyclic) → FreeDep r Q ((d.evalFreeIn V ops j ha ρ).thread t) :=
     match h with
     | .cut g => fun ha => g.toFreeDep ha
     | .perform (k := k) (c := c) pre stop next => fun ha =>
       .request pre (requestLeaf (k.evalFreeIn V ops j ha (c.split ρ).2)
         (P := r.Post _ pre) stop (fun a t z => (next a t z).toFreeDep ha))
-    | .join (u := u) (k := k) (c := c) Mid first next => fun ha =>
+    | .join (u := u) (c := c) (k := k) Mid first next => fun ha =>
       FreeDep.threadBind (first.toFreeDep ha.1)
         (joinLeaf (k.evalFreeIn V ops (u.thinRight.comp j) ha.2 (c.split ρ).2) (Mid := Mid)
           (fun a t z => (next a t z).toFreeDep ha.2))
-    | .loop _ _ _ => fun ha => False.elim ha
-    | .loopCount _ _ _ _ => fun ha => False.elim ha
   termination_by structural h
 end
 
@@ -988,7 +1024,7 @@ private theorem runThreadBind {C : Container.{s,p}} {m : Machine C R E}
 
 private theorem runJoinLeaf {Q : Out R E Y → Type q}
     {Mid : X → R → Type q} {k : X → Comp R E Y}
-    (ev : Evidence r m) (f : X → Free (Eff L V) Y)
+    (ev : Evidence r m) (f : X → Free (Eff L.Base L.Eff V) Y)
     (leaf : ∀ a t, Mid a t → FreeDep r Q ((f a).thread t))
     (next : ∀ a t, Mid a t → ∀ out, k a t out → Q out)
     (ih : ∀ a t z out path, (⟨out, next a t z out path⟩ : Sigma Q) = ⟨_, (leaf a t z).run ev⟩)
@@ -1002,26 +1038,30 @@ private theorem runJoinLeaf {Q : Out R E Y → Type q}
   | .inr (.inr _, _) => cases path.down.down; rfl
 
 mutual
-  private theorem Consumer.VerifyIn.project {tot : Bool} {A U D Γ} {j : Thin U D} {k : Consumer L A U Γ}
-      {ρ : Env V Γ} {x : Val V A} {t : R} {Q : Out R E (ExitVal V D) → Type q}
+  private theorem Consumer.VerifyIn.project {tot : Bool} {A Γ U Δ} {j : Thin U Δ} {k : Consumer L A Γ U}
+      {ρ : Env V Γ} {x : Val V A} {t : R} {Q : Out R E (ExitVal V Δ) → Type q}
       (h : Consumer.VerifyIn ops r tot j Q k ρ x t) :
       (ha : k.isAcyclic) → (ev : Evidence r m) →
-      (out : Out R E (ExitVal V D)) → (path : k.evalIn (ElgotModel.rel m ops) j ρ x t out) →
+      (out : Out R E (ExitVal V Δ)) → (path : k.evalIn (ElgotModel.rel m ops) j ρ x t out) →
       (⟨out, h.run ev path⟩ : Sigma Q) = ⟨_, (h.toFreeDep ha).run ev⟩ :=
     match h with
     | .covar _ => fun ha ev out path => by cases path.down.down; rfl
     | .muTilde g => fun ha ev out path => g.project ha ev out path
     | .drop g => fun ha ev out path => g.project ha ev out path
-    | .split g => fun ha ev out path => g.project ha ev out path
+    | .splitBoth g => fun ha ev out path => g.project ha ev out path
+    | .splitFst g => fun ha ev out path => g.project ha ev out path
+    | .splitSnd g => fun ha ev out path => g.project ha ev out path
     | .inl g => fun ha ev out path => g.project ha.1 ev out path
     | .inr g => fun ha ev out path => g.project ha.2 ev out path
+    | .loop _ _ _ => fun ha _ _ _ => False.elim ha
+    | .loopCount _ _ _ _ => fun ha _ _ _ => False.elim ha
   termination_by structural h
 
-  private theorem Command.VerifyIn.project {tot : Bool} {U D Γ} {j : Thin U D} {d : Command L U Γ}
-      {ρ : Env V Γ} {t : R} {Q : Out R E (ExitVal V D) → Type q}
+  private theorem Command.VerifyIn.project {tot : Bool} {Γ U Δ} {j : Thin U Δ} {d : Command L Γ U}
+      {ρ : Env V Γ} {t : R} {Q : Out R E (ExitVal V Δ) → Type q}
       (h : Command.VerifyIn ops r tot j Q d ρ t) :
       (ha : d.isAcyclic) → (ev : Evidence r m) →
-      (out : Out R E (ExitVal V D)) → (path : d.evalIn (ElgotModel.rel m ops) j ρ t out) →
+      (out : Out R E (ExitVal V Δ)) → (path : d.evalIn (ElgotModel.rel m ops) j ρ t out) →
       (⟨out, h.run ev path⟩ : Sigma Q) = ⟨_, (h.toFreeDep ha).run ev⟩ :=
     match h with
     | .cut g => fun ha ev out path => g.project ha ev out path
@@ -1033,7 +1073,7 @@ mutual
         (fun b u post _ run => (next b u post).run ev run)
         (fun b u post => (next b u post).project ha ev)
         _ (ev _ pre) out path
-    | .join (u := u) (k := k) (c := c) (d := d) Mid first next => fun ha ev out path => by
+    | .join (u := u) (c := c) (k := k) (d := d) Mid first next => fun ha ev out path => by
       let f := k.evalFreeIn V ops (u.thinRight.comp j) ha.2 (c.split ρ).2
       let x := d.evalFreeIn V ops (.keep (u.thinLeft.comp j)) ha.1 (c.split ρ).1
       let leaf := fun a u z => (next a u z).toFreeDep ha.2
@@ -1046,12 +1086,10 @@ mutual
         path.1 _ out path.2.2).trans
         ((congrArg finish (first.project ha.1 ev path.1 path.2.1)).trans
           (runThreadBind ev (joinLeaf (Mid := Mid) f leaf) x t (first.toFreeDep ha.1)).symm)
-    | .loop _ _ _ => fun ha _ _ _ => False.elim ha
-    | .loopCount _ _ _ _ => fun ha _ _ _ => False.elim ha
   termination_by structural h
 end
 
-theorem Consumer.VerifyIn.run_toFreeDep {k : Consumer L A U Γ} {x : Val V A}
+theorem Consumer.VerifyIn.run_toFreeDep {k : Consumer L A Γ U} {x : Val V A}
     (h : Consumer.VerifyIn ops r tot j Q k ρ x t) (ha : k.isAcyclic) (ev : Evidence r m)
     (path : k.evalIn (ElgotModel.rel m ops) j ρ x t (m.run (k.evalFreeIn V ops j ha ρ x) t)) :
     (h.toFreeDep ha).run ev = h.run ev path :=
@@ -1059,7 +1097,7 @@ theorem Consumer.VerifyIn.run_toFreeDep {k : Consumer L A U Γ} {x : Val V A}
 
 /-- The projected proof computes the same dependent receipt on every
 path to the free interpreter's outcome, even for a partial derivation. -/
-theorem Command.VerifyIn.run_toFreeDep {d : Command L U Γ}
+theorem Command.VerifyIn.run_toFreeDep {d : Command L Γ U}
     (h : Command.VerifyIn ops r tot j Q d ρ t) (ha : d.isAcyclic) (ev : Evidence r m)
     (path : d.evalIn (ElgotModel.rel m ops) j ρ t (m.run (d.evalFreeIn V ops j ha ρ) t)) :
     (h.toFreeDep ha).run ev = h.run ev path :=

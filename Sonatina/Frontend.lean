@@ -48,10 +48,10 @@ def lookup [DecidableEq Base] (scope : Scope Base Γ) (name : String) (A : Ty Ba
 end Scope
 
 abbrev TProd (L : Sig.{s,p,e}) (A : Ty L.Base) := Thinned (Producer L A)
-abbrev TCons (L : Sig.{s,p,e}) (A : Ty L.Base) (D : Ctx L.Base) := BiThinned (Consumer L A) D
-abbrev TCmd (L : Sig.{s,p,e}) (D : Ctx L.Base) := BiThinned (Command L) D
+abbrev TCons (L : Sig.{s,p,e}) (A : Ty L.Base) := BiThinned (Consumer L A)
+abbrev TCmd (L : Sig.{s,p,e}) := BiThinned (Command L)
 
-variable {L : Sig.{s,p,e}} {A B : Ty L.Base} {Γ D : Ctx L.Base}
+variable {L : Sig.{s,p,e}} {A B : Ty L.Base} {Γ Δ : Ctx L.Base}
 
 def rename {S : Type s} {P : List S → Type u} {X Y : List S}
     (t : Thin X Y) (d : Thinned P X) : Thinned P Y :=
@@ -94,75 +94,75 @@ def inl (p : TProd L A Γ) : TProd L (.sum A B) Γ := ⟨_, p.thin, .inl p.term�
 def inr (p : TProd L B Γ) : TProd L (.sum A B) Γ := ⟨_, p.thin, .inr p.term⟩
 
 /-- Transport the input support without touching the exit positions. -/
-def renameInputs {S : Type s} {P : List S → List S → Type u} {D X Y : List S}
-    (t : Thin X Y) (d : BiThinned P D X) : BiThinned P D Y :=
-  ⟨_, d.thinD, _, d.thinG.comp t, d.term⟩
+def renameInputs {S : Type s} {P : List S → List S → Type u} {Δ X Y : List S}
+    (t : Thin X Y) (d : BiThinned P X Δ) : BiThinned P Y Δ :=
+  ⟨_, d.thinΓ.comp t, _, d.thinΔ, d.term⟩
 
 /-- Renaming exits composes thinnings and leaves the command tree intact. -/
 def renameExits {S : Type s} {P : List S → List S → Type u} {X Y Γ : List S}
-    (t : Thin X Y) (d : BiThinned P X Γ) : BiThinned P Y Γ :=
-  ⟨_, d.thinD.comp t, _, d.thinG, d.term⟩
+    (t : Thin X Y) (d : BiThinned P Γ X) : BiThinned P Γ Y :=
+  ⟨_, d.thinΓ, _, d.thinΔ.comp t, d.term⟩
 
-def covar (i : Elem A D) : TCons L A D Γ :=
-  ⟨[A], singleton i, [], thinEmpty Γ, .covar⟩
+def covar (i : Elem A Δ) : TCons L A Γ Δ :=
+  ⟨[], thinEmpty Γ, [A], singleton i, .covar⟩
 
-def absurd : TCons L .zero D Γ :=
-  ⟨[], thinEmpty D, [], thinEmpty Γ, .absurd⟩
+def absurd : TCons L .zero Γ Δ :=
+  ⟨[], thinEmpty Γ, [], thinEmpty Δ, .absurd⟩
 
-def bind (d : TCmd L D (A :: Γ)) : TCons L A D Γ :=
-  let k := bindOne ⟨_, d.thinG, d.term⟩
-  ⟨_, d.thinD, _, k.thin, k.term⟩
+def bind (d : TCmd L (A :: Γ) Δ) : TCons L A Γ Δ :=
+  let k := bindOne ⟨_, d.thinΓ, d.term⟩
+  ⟨_, k.thin, _, d.thinΔ, k.term⟩
 
-def drop (d : TCmd L D Γ) : TCons L A D Γ :=
-  ⟨_, d.thinD, _, d.thinG, .drop d.term⟩
+def drop (d : TCmd L Γ Δ) : TCons L A Γ Δ :=
+  ⟨_, d.thinΓ, _, d.thinΔ, .drop d.term⟩
 
-def splitPair (d : TCmd L D (A :: B :: Γ)) : TCons L (.tensor A B) D Γ :=
-  let k := bindPair (.id [A,B]) ⟨_, d.thinG, d.term⟩
-  ⟨_, d.thinD, _, k.thin, k.term⟩
+def splitPair (d : TCmd L (A :: B :: Γ) Δ) : TCons L (.tensor A B) Γ Δ :=
+  let k := bindPair ⟨_, d.thinΓ, d.term⟩
+  ⟨_, k.thin, _, d.thinΔ, k.term⟩
 
-def caseSum (l : TCons L A D Γ) (r : TCons L B D Γ) : TCons L (.sum A B) D Γ :=
-  let e := l.thinD.coprod r.thinD
-  let g := l.thinG.coprod r.thinG
-  ⟨_, e.2.1, _, g.2.1, .caseSum l.term e.2.2 g.2.2 r.term⟩
+def caseSum (l : TCons L A Γ Δ) (r : TCons L B Γ Δ) : TCons L (.sum A B) Γ Δ :=
+  let e := l.thinΔ.coprod r.thinΔ
+  let g := l.thinΓ.coprod r.thinΓ
+  ⟨_, g.2.1, _, e.2.1, .caseSum l.term g.2.2 e.2.2 r.term⟩
 
-def cut (p : TProd L A Γ) (k : TCons L A D Γ) : TCmd L D Γ :=
-  let g := p.thin.coprod k.thinG
-  ⟨_, k.thinD, _, g.2.1, .cut p.term g.2.2 k.term⟩
+def cut (p : TProd L A Γ) (k : TCons L A Γ Δ) : TCmd L Γ Δ :=
+  let g := p.thin.coprod k.thinΓ
+  ⟨_, g.2.1, _, k.thinΔ, .cut p.term g.2.2 k.term⟩
 
-def letBind (p : TProd L A Γ) (d : TCmd L D (A :: Γ)) : TCmd L D Γ :=
-  cut p (bind d)
+/-- A dead local releases its pure initializer and all private inputs. -/
+def letBind (p : TProd L A Γ) : TCmd L (A :: Γ) Δ → TCmd L Γ Δ
+  | ⟨_, .skip g, _, t, d⟩ => ⟨_, g, _, t, d⟩
+  | ⟨_, .keep g, _, t, d⟩ => cut p ⟨_, g, _, t, .muTilde d⟩
 
-def perform (op : L.Eff A B) (p : TProd L A Γ) (k : TCons L B D Γ) : TCmd L D Γ :=
-  let g := p.thin.coprod k.thinG
-  ⟨_, k.thinD, _, g.2.1, .perform op p.term g.2.2 k.term⟩
+def perform (op : L.Eff A B) (p : TProd L A Γ) (k : TCons L B Γ Δ) : TCmd L Γ Δ :=
+  let g := p.thin.coprod k.thinΓ
+  ⟨_, g.2.1, _, k.thinΔ, .perform op p.term g.2.2 k.term⟩
 
 /-- A skipped head excludes the handler and its inputs in constant time. -/
-def join : TCmd L (A :: D) Γ → TCons L A D Γ → TCmd L D Γ
-  | ⟨_, .skip t, _, g, d⟩, _ => ⟨_, t, _, g, d⟩
-  | ⟨_, .keep t, _, g, d⟩, k =>
-    let e := t.coprod k.thinD
-    let u := g.coprod k.thinG
-    ⟨_, e.2.1, _, u.2.1, .join d e.2.2 u.2.2 k.term⟩
+def join : TCmd L Γ (A :: Δ) → TCons L A Γ Δ → TCmd L Γ Δ
+  | ⟨_, g, _, .skip t, d⟩, _ => ⟨_, g, _, t, d⟩
+  | ⟨_, g, _, .keep t, d⟩, k =>
+    let e := t.coprod k.thinΔ
+    let u := g.coprod k.thinΓ
+    ⟨_, u.2.1, _, e.2.1, .join d u.2.2 e.2.2 k.term⟩
 
 /-- A body with no back-edge executes once as a cut. -/
-def loop (p : TProd L A Γ) : TCons L A (A :: D) Γ → TCmd L D Γ
-  | ⟨_, .skip t, _, g, k⟩ => cut p ⟨_, t, _, g, k⟩
-  | ⟨_, .keep t, _, g, k⟩ =>
-    let u := p.thin.coprod g
-    ⟨_, t, _, u.2.1, .loop p.term u.2.2 k⟩
+def loop (p : TProd L A Γ) : TCons L A Γ (A :: Δ) → TCmd L Γ Δ
+  | ⟨_, g, _, .skip t, k⟩ => cut p ⟨_, g, _, t, k⟩
+  | ⟨_, g, _, .keep t, k⟩ => cut p ⟨_, g, _, t, .loop k⟩
 
-def returnVal (p : TProd L A Γ) : TCmd L (A :: D) Γ := cut p (covar .here)
+def returnVal (p : TProd L A Γ) : TCmd L Γ (A :: Δ) := cut p (covar .here)
 
 /-- Closing the inputs keeps the exact exits, including an empty return
 support for a dispatcher that always aborts. -/
-def TCmd.closed : TCmd L D [] → ScopedCmd L D []
-  | ⟨_, e, _, .nil, d⟩ => ⟨_, e, d⟩
+def TCmd.closed : TCmd L [] Δ → ScopedCmd L [] Δ
+  | ⟨_, .nil, _, e, d⟩ => ⟨_, e, d⟩
 
 /-- Extend the environment just for the continuation. The support of its
 result determines whether the bound value needs a slot. -/
 def Scope.letBind (scope : Scope L.Base Γ) (name : String) (p : TProd L A Γ)
-    (body : Scope L.Base (A :: Γ) → Except ScopeError (TCmd L D (A :: Γ))) :
-    Except ScopeError (TCmd L D Γ) :=
+    (body : Scope L.Base (A :: Γ) → Except ScopeError (TCmd L (A :: Γ) Δ)) :
+    Except ScopeError (TCmd L Γ Δ) :=
   match body (scope.push name A) with
   | .error e => .error e
   | .ok d => .ok (Frontend.letBind p d)
@@ -170,37 +170,37 @@ def Scope.letBind (scope : Scope L.Base Γ) (name : String) (p : TProd L A Γ)
 /-- Reassignment requires a binding of the same type. Lookup of the right
 side uses the old scope, lookup in the continuation sees the new version. -/
 def Scope.setVar [DecidableEq L.Base] (scope : Scope L.Base Γ) (name : String) (p : TProd L A Γ)
-    (body : Scope L.Base (A :: Γ) → Except ScopeError (TCmd L D (A :: Γ))) :
-    Except ScopeError (TCmd L D Γ) :=
+    (body : Scope L.Base (A :: Γ) → Except ScopeError (TCmd L (A :: Γ) Δ)) :
+    Except ScopeError (TCmd L Γ Δ) :=
   match scope.lookup name A with
   | .error e => .error e
   | .ok _ => scope.letBind name p body
 
 /-- Boolean conditions use the right injection for true. -/
-def branch (test : TProd L (.sum .one .one) Γ) (yes no : TCmd L D Γ) : TCmd L D Γ :=
+def branch (test : TProd L (.sum .one .one) Γ) (yes no : TCmd L Γ Δ) : TCmd L Γ Δ :=
   cut test (caseSum (drop no) (drop yes))
 
 /-- Both arms can send their updated local frame to one continuation,
 or leave by an outer exit. The frame can be a heterogeneous product. -/
-def ifThenElse (test : TProd L (.sum .one .one) Γ) (yes no : TCmd L (A :: D) Γ)
-    (next : TCons L A D Γ) : TCmd L D Γ :=
+def ifThenElse (test : TProd L (.sum .one .one) Γ) (yes no : TCmd L Γ (A :: Δ))
+    (next : TCons L A Γ Δ) : TCmd L Γ Δ :=
   join (branch test yes no) next
 
 /-- Only the changing frame travels around the back-edge. Read-only locals
 remain in Γ and become captures exactly where the test or body uses them.
 Exit zero continues and exit one resumes the shared continuation. -/
 def whileLoop (init : TProd L A Γ) (test : TProd L (.sum .one .one) (A :: Γ))
-    (body : TCmd L (A :: A :: D) (A :: Γ)) (next : TCons L A D Γ) : TCmd L D Γ :=
+    (body : TCmd L (A :: Γ) (A :: A :: Δ)) (next : TCons L A Γ Δ) : TCmd L Γ Δ :=
   join (loop init (bind (branch test body (cut (var .here) (covar (.there .here)))))) next
 
 /-- A false guard invokes the chosen dialect's abort operation. -/
 def require (abort : L.Eff .one .zero) (test : TProd L (.sum .one .one) Γ)
-    (next : TCmd L D Γ) : TCmd L D Γ :=
+    (next : TCmd L Γ Δ) : TCmd L Γ Δ :=
   branch test next (perform abort unit absurd)
 
 /-- Bind the result of a call in a continuation. The operation may be
 injected into any composite dialect. -/
-def call (op : L.Eff A B) (p : TProd L A Γ) (body : TCmd L D (B :: Γ)) : TCmd L D Γ :=
+def call (op : L.Eff A B) (p : TProd L A Γ) (body : TCmd L (B :: Γ) Δ) : TCmd L Γ Δ :=
   perform op p (bind body)
 
 end Sonatina.Frontend

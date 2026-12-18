@@ -13,24 +13,26 @@ universe u p e r err q
 namespace Sonatina.Typed.Lower
 open Prelude Sonatina.Binding Sonatina.Sequent
 
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Γ₁ Θ Δ : Ctx L.Base}
   {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
   {code : List Opcode} {cd : CallData} {n i j k g h : Nat}
   {allowed more : Access → Prop} {m t : Machine}
 
 mutual
-  def loopDepth : {D Γ : Ctx L.Base} → Command L D Γ → Nat
+  def loopDepth : {Δ Γ : Ctx L.Base} → Command L Γ Δ → Nat
     | _, _, .cut _ _ k => bodyDepth k
     | _, _, .perform _ _ _ k => bodyDepth k
     | _, _, .join d _ _ k => maxNat (loopDepth d) (bodyDepth k)
-    | _, _, .loop _ _ k => bodyDepth k + 1
 
-  def bodyDepth : {A : Ty L.Base} → {D Γ : Ctx L.Base} → Consumer L A D Γ → Nat
+  def bodyDepth : {A : Ty L.Base} → {Δ Γ : Ctx L.Base} → Consumer L A Γ Δ → Nat
     | _, _, _, .covar => 0
     | _, _, _, .absurd => 0
     | _, _, _, .muTilde d => loopDepth d
     | _, _, _, .drop d => loopDepth d
-    | _, _, _, .split _ d => loopDepth d
+    | _, _, _, .splitBoth d => loopDepth d
+    | _, _, _, .splitFst d => loopDepth d
+    | _, _, _, .splitSnd d => loopDepth d
+    | _, _, _, .loop k => bodyDepth k + 1
     | _, _, _, .caseSum l _ _ r => maxNat (bodyDepth l) (bodyDepth r)
 end
 

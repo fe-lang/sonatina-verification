@@ -10,11 +10,11 @@ An IR program is a [`Command`](Sonatina/Sequent.lean) over a [`Sig`](Sonatina/Se
 ⟨(x,y) | κ⟩             ⟨(y,x) | κ⟩
 ```
 
-Both have judgment `Command L [A ⊗ A] [A, A]` for signature L. The environment supplies the two inputs of type A. The [cover at the pair](docs/architecture/sequents.md#how-a-split-routes-occurrences) determines which occurrence supplies each field. The interpreter follows the cover to distribute the environment. Substitution follows it to distribute replacements. These decisions are available to an optimizer directly from the syntax.
+Both have judgment `Command L [A, A] [A ⊗ A]` for signature L. Gentzen order places inputs Γ before exits Δ in `Command L Γ Δ` and `Consumer L A Γ Δ`. The environment supplies the two inputs of type A. The [cover at the pair](docs/architecture/sequents.md#how-a-split-routes-occurrences) determines which occurrence supplies each field. The interpreter follows the cover to distribute the environment. Substitution follows it to distribute replacements. These decisions are available to an optimizer directly from the syntax.
 
 Formation checks types, binding and exact input and exit supports. For a pure, acyclic command, [satisfaction](docs/architecture/sequents.md#what-does-a-pure-caller-verify) \(c \models S\) requires the specified result in every admitted environment. The [pure cut rule](docs/architecture/verification.md#verifying-a-pure-cut) composes a producer proof with a consumer obligation at the same cover as the term. For commands with requests, loops or stops, [`Command.Verify`](Sonatina/Sequent/Verify.lean) follows the syntax to establish a [dependent receipt for each finite run](docs/architecture/verification.md#verifying-loops-and-aborts) on a conforming machine. A [total derivation](docs/architecture/verification.md#what-does-a-finite-run-recover) also constructs the run from a decreasing measure at each loop. Inferring the required join contracts and loop invariants remains open.
 
-A producer contains only data operations. A command can also issue an effect, bind an exit or [iterate a consumer](docs/architecture/sequents.md#how-does-a-loop-bind-its-back-edge). A loop splits its input environment between an initializer and a body. The body sees the same captured inputs every time. Its head exit carries the next state and its other exits leave the loop. [`Command.relIffFuel`](Sonatina/Sequent/Fuel.lean) relates finite runs to executable outcomes. Pure, acyclic commands admit direct evaluation. For acyclic commands with requests, [`Command.evalFold`](Sonatina/Sequent.lean) identifies evaluation with folding a free tree in the model’s relation.
+A producer contains only data operations. A command can also issue an effect, bind an exit or [iterate a consumer](docs/architecture/sequents.md#how-does-a-loop-bind-its-back-edge). A cut splits its input environment between an initializer and the looping consumer. The body sees the same captured inputs every time. Its head exit carries the next state and its other exits leave the loop. [`Command.relIffFuel`](Sonatina/Sequent/Fuel.lean) relates finite runs to executable outcomes. Pure, acyclic commands admit direct evaluation. For acyclic commands with requests, [`Command.evalFold`](Sonatina/Sequent.lean) identifies evaluation with folding a free tree in the model’s relation.
 
 The [runnable examples](README.md#run-the-proof-of-concept) start from sequent terms. [`Lower.compileTo`](Backend/Evm/Lower/Compile.lean) builds a typed fragment with a specified return convention. For the [EVM target](Backend/Evm/Driver.lean), [`Driver.Target.prepare`](Sonatina/Driver.lean) lowers and [assembles](Backend/Evm/Typed.lean) a source term, recording its code, size, peak stack and gas information. When comparing alternatives, [`Driver.Target.admit`](Sonatina/Driver.lean) connects the source equivalence proof to the assembled artifact. Only successful alternatives reach [`Candidate.choose`](Sonatina/Core/Choice.lean).
 
@@ -34,13 +34,13 @@ The calculus expresses two sharing choices directly. Cartesian co-de Bruijn bind
 
 ## Contextual equivalence
 
-A test family ([`Tests`](Sonatina/Core/Contextual.lean)) \(\Delta\) specifies the admitted ways to close a fragment and observe it. Two terms are [`Equivalent`](Sonatina/Core/Contextual.lean) when every test relates their observations by the family’s equivalence relation. [`Tests.ofEq`](Sonatina/Core/Contextual.lean) compares results by equality. [`Tests.ofModel`](Sonatina/Sequent/Rel.lean) uses the model’s own relation. For a finite-run model, the test compares which outcomes are reachable at each initial state. A term with no finite result still has a well-defined observation.
+A test family ([`Tests`](Sonatina/Core/Contextual.lean)) \(T\) specifies the admitted ways to close a fragment and observe it. Two terms are [`Equivalent`](Sonatina/Core/Contextual.lean) when every test relates their observations by the family’s equivalence relation. [`Tests.ofEq`](Sonatina/Core/Contextual.lean) compares results by equality. [`Tests.ofModel`](Sonatina/Sequent/Rel.lean) uses the model’s own relation. For a finite-run model, the test compares which outcomes are reachable at each initial state. A term with no finite result still has a well-defined observation.
 
 $$
-d \simeq_\Delta e
+d \simeq_T e
 \;:=\;
-\prod_{t:\Delta.\mathrm{Test}}
-  \Delta.\mathrm{Rel}\big(\Delta.\mathrm{observe}(t,d),\Delta.\mathrm{observe}(t,e)\big).
+\prod_{t:T.\mathrm{Test}}
+  T.\mathrm{Rel}\big(T.\mathrm{observe}(t,d),T.\mathrm{observe}(t,e)\big).
 $$
 
 An optimizer [`Candidate`](Sonatina/Core/Choice.lean) pairs a proposed replacement with evidence of this equivalence to the original. Satisfying the same specification can be weaker. Suppose the specification permits either ordering of the input pair. Both commands above satisfy it, yet a caller projecting the first field can tell them apart on distinct inputs.
@@ -55,12 +55,12 @@ For effectful languages the observation policy must account for visible state, p
 
 ### Pulling observations back through a context
 
-Given a command \(d\), a factorization ([`Factor`](Sonatina/Core/Hole.lean)) at a chosen context \(K\) supplies a filler \(x_0\) and a witness that \(K(x_0)=d\). In the tensor example ([`plug`](Sonatina/Checks/Hole.lean)) the hole is the body of `split`. The surrounding cut fixes the producer, the cover and the order of the two bound occurrences.
+Given a command \(d\), a factorization ([`Factor`](Sonatina/Core/Hole.lean)) at a chosen context \(K\) supplies a filler \(x_0\) and a witness that \(K(x_0)=d\). In the tensor example ([`plug`](Sonatina/Checks/Hole.lean)) the hole is the body of `splitBoth`. The surrounding cut fixes the producer, the cover and the order of the two bound occurrences.
 
 [`Tests.pull`](Sonatina/Core/Contextual.lean) tests a replacement by plugging it into \(K\). After rewriting by [`Factor.rebuild`](Sonatina/Core/Hole.lean), agreement on those tests is definitionally the same proposition as agreement of the two complete commands. [`Factor.refill`](Sonatina/Core/Hole.lean) and [`Factor.necessary`](Sonatina/Core/Hole.lean) transport the proof in either direction.
 
 $$
-x_0\simeq_{K^*\Delta}x \quad\Longleftrightarrow\quad d\simeq_\Delta K(x).
+x_0\simeq_{K^*T}x \quad\Longleftrightarrow\quad d\simeq_T K(x).
 $$
 
 A [syntactic context](docs/architecture/sequents.md#rewriting-under-a-binder) supplies such a plug function from its frames. A model law valid for every input lifts through that context. [`Admissible`](Sonatina/Core/Contextual.lean) also allows a pass to supply its own inner tests if agreement at the chosen inner test implies agreement at the corresponding outer test for every pair of occupants.
@@ -100,7 +100,7 @@ A frontend must give source semantics, a representation of inputs and exits, and
 
 [`Frontend.Scope.lookup`](Sonatina/Frontend.lean) checks the nearest binding and returns its typed occurrence. A type mismatch stops lookup even if an older binding would match. [`Frontend.Scope.setVar`](Sonatina/Frontend.lean) accepts a right side built in the old scope and extends the continuation with a fresh version. [`Builder.nearest`](Sonatina/Checks/Frontend.lean) and [`Builder.rebind`](Sonatina/Checks/Frontend.lean) check both decisions.
 
-[`Frontend.TProd`](Sonatina/Frontend.lean), [`Frontend.TCons`](Sonatina/Frontend.lean) and [`Frontend.TCmd`](Sonatina/Frontend.lean) pair each sequent judgment with its support inside an ambient context. A [doubly thinned term](docs/architecture/sequents.md#how-does-a-join-bind-an-exit) tracks the exits and inputs independently. [`Thin.coprod`](Sonatina/Binding.lean) computes the union by occurrence, so a repeated read shares one input. [`Frontend.bind`](Sonatina/Frontend.lean) chooses a binding or a drop, and [`Frontend.splitPair`](Sonatina/Frontend.lean) computes the two-field mask. This follows [McBride, *Everybody’s Got To Be Somewhere*, MSFP 2018, §§5–7](CITATIONS.md#sources-for-the-proposal).
+[`Frontend.TProd`](Sonatina/Frontend.lean), [`Frontend.TCons`](Sonatina/Frontend.lean) and [`Frontend.TCmd`](Sonatina/Frontend.lean) pair each sequent judgment with its support inside an ambient context. A [doubly thinned term](docs/architecture/sequents.md#how-does-a-join-bind-an-exit) tracks inputs and exits independently. [`Thin.coprod`](Sonatina/Binding.lean) computes the union by occurrence, so a repeated read shares one input. [`Frontend.bind`](Sonatina/Frontend.lean) chooses a binding or a drop. [`Frontend.letBind`](Sonatina/Frontend.lean) discards an unused pure initializer immediately. [`Frontend.splitPair`](Sonatina/Frontend.lean) chooses the appropriate projection, two-field binder or drop. This follows [McBride, *Everybody’s Got To Be Somewhere*, MSFP 2018, §§5–7](CITATIONS.md#sources-for-the-proposal).
 
 [`Frontend.ifThenElse`](Sonatina/Frontend.lean) routes each arm’s updated frame to one join. [`Frontend.whileLoop`](Sonatina/Frontend.lean) carries the mutable frame around the back edge and captures read-only locals. The caller chooses the frame type and dialect. [`Universes.scopedRequest`](Sonatina/Checks/Universes.lean) checks a pure conversion feeding an effect with independent sort, operation and value levels.
 
