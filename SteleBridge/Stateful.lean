@@ -15,7 +15,8 @@ open Sonatina Sonatina.Sequent Sonatina.Typed Sonatina.Typed.Lower
 open Frontend.Stele SonatinaExamples.Stele EvmBridge
 
 variable {x : Tx} {c : Stele.ContractDecl} {imms : Stele.Store}
-  {cfg : Stele.Config} {code : List Opcode} {a : Compiled}
+  {cfg : Stele.Config} {code : List Opcode} {fs : List Frontend.Stele.Entry}
+  {a : Sonatina.Typed.Driver.Artifact (Static.target fs)}
 
 private theorem sizeOfImage (small : (encode code).length < wordMod) (cd : CallData) :
     (encode (resolveCode cd code)).length < wordMod := by
@@ -64,17 +65,17 @@ private theorem storedRevert {g} (h : (frame x code imms).Ready)
 /-- The permission tag belongs to the initial provider state. Both cases,
 including timeouts, use the same lowered and assembled monitored fragment. -/
 theorem storedRun (small : (encode a.code).length < wordMod)
-    (sim : Stored cfg c a.source imms) :
+    (sim : Stored cfg c a.source imms fs) :
     Stele.runtimeRefinement cfg (runtimeCodeOf a.code imms) c imms := by
   constructor
   intro σ σ₀ gas A I bytes size
   let x : Tx := ⟨σ,σ₀,gas,A,I⟩
-  let s := (x.I.perm,initial x imms)
+  let s := (x.I.perm,initial x imms fs)
   let cd := inputs x imms
   let budget := wordMod * x.gas.toNat + 1
   have h := ready (x := x) (imms := imms) small bytes
-  have ref : Static.runtime.Refines s cd (entryWorld x) :=
-    ⟨⟨rfl,rfl,rfl,rfl,fun _ => ⟨fun _ => rfl,rfl,rfl⟩⟩,rfl,_,rfl,rfl,rfl,rfl⟩
+  have ref : (Static.runtime fs).Refines s cd (entryWorld x) :=
+    ⟨⟨rfl,rfl,rfl,rfl,(fun _ => ⟨fun _ => rfl,rfl,rfl⟩),rfl⟩,rfl,_,rfl,rfl,rfl,rfl⟩
   have ok := Command.VerifyIn.trivial (E := Bool) ops a.source.thin a.source.term ⟨⟩ s
   obtain ⟨p,_,asm,_,_,_⟩ := a.assembled
   cases eq : a.source.eval (ElgotModel.fuel Static.monitor ops) ⟨⟩ s (budget + loopDepth a.source.term) with
@@ -96,7 +97,7 @@ theorem storedRun (small : (encode a.code).length < wordMod)
     · obtain ⟨g,w,_,run,last,_⟩ := p.sound asm cd ok path ref
       apply storedReturn (z := z) (t := t) (g := g) (logs := w.logs) h obs
       have hs : t.store = w.storage := last.1.2.1
-      have ht : t.aux.transient = w.transient := (last.1.2.2.2.2 last.2.1).2.1
+      have ht : t.aux.transient = w.transient := (last.1.2.2.2.2.1 last.2.1).2.1
       obtain ⟨u,active,_,_,token⟩ := last.2.2
       have snap : some t.aux.token = w.snapshot := by
         rw [World.snapshot,active,token]; rfl

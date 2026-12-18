@@ -15,7 +15,7 @@ open Frontend.Stele Frontend.Stele.Internal
 
 def ExprSound (u : Site) : Prop :=
   ∀ {y}, Admission.checkedIn u.b y = true →
-    Reads u (expr u.slots y false) (source y)
+    Reads u (expr u.tables y false) (source y)
 
 variable {u : Site} {fs : Admission.Facts}
 
@@ -33,7 +33,7 @@ private theorem guarded_ok {y} (h : Admission.guardedIn u.b fs y = true) :
 
 private theorem read_ok (exp : ExprSound u) {x y} (ing : Ingest.exprIn u.b x = .ok y)
     (adm : Admission.expressionIn u.b y fs = .ok ()) :
-    Reads u (expr u.slots y false) x (Holds u fs) := by
+    Reads u (expr u.tables y false) x (Holds u fs) := by
   rw [shape ing]
   intro l e t h valid
   unfold Admission.expressionIn at adm
@@ -54,7 +54,7 @@ private theorem both {a b : Except String Unit} (h : (do a; b) = .ok ()) :
 private theorem args_ok (exp : ExprSound u) {xs ys}
     (ing : List.mapM (Ingest.exprIn u.b) xs = .ok ys)
     (adm : Admission.argumentsIn u.b fs ys = .ok ()) :
-    List.Forall₂ (fun x y => Reads u (expr u.slots y false) x (Holds u fs)) xs ys := by
+    List.Forall₂ (fun x y => Reads u (expr u.tables y false) x (Holds u fs)) xs ys := by
   induction xs generalizing ys with
   | nil => cases ing; exact .nil
   | cons x xs ih =>
@@ -96,47 +96,46 @@ private theorem noData {d : Stele.Expr} (h : Ingest.noData d = .ok ()) :
   · contradiction
 
 private theorem method_ok {n m} (h : Ingest.method u.b n = .ok m) :
-    m.name = n ∧ MatchesABI u.cfg m := by
+    m.name = n ∧ u.b.external.find? (·.name == n) = some m ∧ MatchesABI u.cfg m := by
   unfold Ingest.method at h
   split at h
   · rename_i a found
     cases h
     have same := List.find?_some found
-    exact ⟨beq_iff_eq.mp same,u.agree.2.2.1.2 _ (u.methods _ (List.mem_of_find?_eq_some found))⟩
+    exact ⟨beq_iff_eq.mp same,found,u.agree.2.2.1.2 _ (u.methods _ (List.mem_of_find?_eq_some found))⟩
   · cases h
 
 section
-variable {recv pay : Stele.Expr} {kind : CallKind} {a b : Expr} {ret : String} {names : List String}
+variable {recv pay : Stele.Expr} {kind : CallKind} {a b : Expr}
     {perm : Bool} {m : External} {args : List Stele.Expr} {ys : List Expr}
 
 private theorem call_ok (exp : ExprSound u) (r : Ingest.exprIn u.b recv = .ok a)
     (e : Ingest.exprIn u.b pay = .ok b)
-    (adm : Admission.callIn u.b fs kind a b (ret :: names) = .ok ()) :
-    secret ret = false ∧ SentFrom u (Holds u fs) (rawFormat kind) recv pay
-      (expr u.slots a false) (expr u.slots b false) [] [] := by
+    (adm : Admission.callIn u.b fs kind a b = .ok ()) :
+    SentFrom u (Holds u fs) (rawFormat kind) recv pay
+      (expr u.tables a false) (expr u.tables b false) [] [] := by
   unfold Admission.callIn at adm
-  cases chan : Admission.channel kind b (ret :: names) <;> rw [chan] at adm
+  cases chan : Admission.channel kind b <;> rw [chan] at adm
   · cases adm
   have ok : (do Admission.expressionIn u.b a fs; Admission.expressionIn u.b b fs) = Except.ok () := adm
   obtain ⟨p,q⟩ := both ok
-  simp only [Admission.channel,List.all_cons,Bool.and_eq_true,Bool.not_eq_true',
-    Bool.or_eq_true,beq_iff_eq,decide_eq_true_eq] at chan
-  refine ⟨chan.1.1,read_ok exp r p,read_ok exp e q,.nil,?_,by exact (by decide : 0 + 0 * 32 < Sonatina.wordMod)⟩
-  exact chan.2.imp_right fun z => (shape e).trans (by rw [z]; rfl)
+  simp only [Admission.channel,Bool.or_eq_true,beq_iff_eq,decide_eq_true_eq] at chan
+  refine ⟨read_ok exp r p,read_ok exp e q,.nil,?_,by exact (by decide : 0 + 0 * 32 < Sonatina.wordMod)⟩
+  exact chan.imp_right fun z => (shape e).trans (by rw [z]; rfl)
 
 private theorem typed_ok (exp : ExprSound u) (r : Ingest.exprIn u.b recv = .ok a)
     (e : Ingest.exprIn u.b pay = .ok b)
     (argsOk : args.mapM (Ingest.exprIn u.b) = .ok ys)
-    (adm : Admission.typedIn u.b fs perm a b (ret :: names) m ys = .ok ()) :
-    secret ret = false ∧ SentFrom u (Holds u fs) (typedFormat perm m) recv pay
-      (expr u.slots a false) (expr u.slots b false) args ys := by
+    (adm : Admission.typedIn u.b fs perm a b m ys = .ok ()) :
+    SentFrom u (Holds u fs) (typedFormat perm m) recv pay
+      (expr u.tables a false) (expr u.tables b false) args ys := by
   unfold Admission.typedIn at adm
   by_cases small : m.selector < Nat.pow 2 32 ∧ 4 + m.params.length * 32 < Sonatina.wordMod
   · rw [if_pos small] at adm
-    obtain ⟨q,h⟩ := both (a := Admission.callIn u.b fs (.ofPerm perm) a b (ret :: names))
+    obtain ⟨q,h⟩ := both (a := Admission.callIn u.b fs (.ofPerm perm) a b)
       (b := Admission.argumentsIn u.b fs ys) adm
-    obtain ⟨pub,sent⟩ := call_ok exp r e q
-    exact ⟨pub,sent.receive,sent.send,args_ok exp argsOk h,sent.payable,small.2⟩
+    have sent := call_ok exp r e q
+    exact ⟨sent.receive,sent.send,args_ok exp argsOk h,sent.payable,small.2⟩
   · rw [if_neg small] at adm; cases adm
 
 end
@@ -148,7 +147,7 @@ private theorem fresh {b : Block} {xs : List Stele.Stmt}
 mutual
   private theorem scan_ok {fs : Admission.Facts} (exp : ExprSound u) (lib : Invoke.Ready u) (xs : List Stele.Stmt) {ys}
       (ing : Ingest.blockIn u.b xs = .ok ys) (adm : Admission.scanIn u.b fs ys = .ok ()) :
-      Correct u (stmts u.slots ys) (Seq u xs) (Holds u fs) := by
+      Correct u (stmts u.tables ys) (Seq u xs) (Holds u fs) := by
     cases xs with
     | nil => cases ing; exact emptyBlock
     | cons x xs =>
@@ -164,8 +163,8 @@ mutual
 
   private theorem statement_ok {fs : Admission.Facts} (exp : ExprSound u) (lib : Invoke.Ready u) (x : Stele.Stmt) {y}
       (ing : Ingest.stmtIn u.b x = .ok y) (adm : Admission.statementIn u.b fs y = .ok ()) :
-      Correct u (stmt u.slots y) (S u x) (Holds u fs) ∧
-      NextFacts u (stmt u.slots y) x (Holds u fs) (Holds u (Admission.advance fs y)) := by
+      Correct u (stmt u.tables y) (S u x) (Holds u fs) ∧
+      NextFacts u (stmt u.tables y) x (Holds u fs) (Holds u (Admission.advance fs y)) := by
     cases x <;> try contradiction
     case lowLevelCall recv pay data ok bytes perm =>
       conv at ing => lhs; whnf
@@ -174,8 +173,8 @@ mutual
       obtain ⟨_,e,ing⟩ := Ingest.bind_ok ing
       cases ing
       cases noData empty
-      obtain ⟨pub,sent⟩ := call_ok exp r e (fs := fs) (kind := .ofPerm perm) (ret := ok) (names := [bytes]) adm
-      cases perm <;> exact ⟨raw_ok pub sent,clearFacts⟩
+      have sent := call_ok exp r e (fs := fs) (kind := .ofPerm perm) adm
+      cases perm <;> exact ⟨raw_ok sent,clearFacts⟩
     case delegateCall recv data ok bytes =>
       conv at ing => lhs; whnf
       obtain ⟨_,empty,ing⟩ := Ingest.bind_ok ing
@@ -183,18 +182,22 @@ mutual
       cases ing
       cases noData empty
       have e : Ingest.exprIn u.b (.intLit 0) = .ok (.intLit 0) := rfl
-      obtain ⟨pub,sent⟩ := call_ok exp r e (fs := fs) (kind := .delegatecall) (ret := ok) (names := [bytes]) adm
-      exact ⟨raw_ok pub sent,clearFacts⟩
+      have sent := call_ok exp r e (fs := fs) (kind := .delegatecall) adm
+      exact ⟨raw_ok sent,clearFacts⟩
     case externalCall recv name pay args ret perm =>
       conv at ing => lhs; whnf
-      obtain ⟨_,r,ing⟩ := Ingest.bind_ok ing
-      obtain ⟨_,e,ing⟩ := Ingest.bind_ok ing
+      obtain ⟨a,r,ing⟩ := Ingest.bind_ok ing
+      obtain ⟨b,e,ing⟩ := Ingest.bind_ok ing
       obtain ⟨m,query,ing⟩ := Ingest.bind_ok ing
-      obtain ⟨_,params,ing⟩ := Ingest.bind_ok ing
+      obtain ⟨ys,params,ing⟩ := Ingest.bind_ok ing
       cases ing
-      obtain ⟨rfl,abi⟩ := method_ok query
-      obtain ⟨pub,sent⟩ := typed_ok exp r e params (fs := fs) (perm := perm) (ret := ret) (names := []) (m := m) adm
-      exact ⟨external_ok pub abi sent,clearFacts⟩
+      obtain ⟨rfl,lookup,abi⟩ := method_ok query
+      conv in (stmt _ _) => whnf
+      simp only [BindingSite.tables,lookup]
+      change (do Admission.typedIn u.b fs perm a b (← Ingest.method u.b m.name) ys) = Except.ok () at adm
+      rw [query] at adm
+      have sent := typed_ok exp r e params (fs := fs) (perm := perm) (m := m) adm
+      exact ⟨external_ok abi sent,clearFacts⟩
     case checkedCall recv name pay args ret ts err es perm =>
       conv at ing => lhs; whnf
       obtain ⟨a,r,ing⟩ := Ingest.bind_ok ing
@@ -204,37 +207,34 @@ mutual
       obtain ⟨left,y,ing⟩ := Ingest.bind_ok ing
       obtain ⟨right,n,ing⟩ := Ingest.bind_ok ing
       cases ing
-      obtain ⟨rfl,abi⟩ := method_ok query
-      obtain ⟨h,rest⟩ := both (a := Admission.typedIn u.b fs perm a b [ret,err] m ys)
+      obtain ⟨rfl,lookup,abi⟩ := method_ok query
+      conv in (stmt _ _) => whnf
+      simp only [BindingSite.tables,lookup]
+      change (do
+        Admission.typedIn u.b fs perm a b (← Ingest.method u.b m.name) ys
+        Admission.scanIn u.b [] left
+        Admission.scanIn u.b [] right) = Except.ok () at adm
+      rw [query] at adm
+      obtain ⟨h,rest⟩ := both (a := Admission.typedIn u.b fs perm a b m ys)
         (b := do Admission.scanIn u.b [] left; Admission.scanIn u.b [] right) adm
       obtain ⟨hy,hn⟩ := both rest
-      obtain ⟨pub,sent⟩ := typed_ok exp r e params h
-      exact ⟨checked_ok pub abi sent (fresh (scan_ok exp lib ts y hy))
+      have sent := typed_ok exp r e params h
+      exact ⟨checked_ok abi sent (fresh (scan_ok exp lib ts y hy))
         (fresh (scan_ok exp lib es n hn)),clearFacts⟩
     case letGas n =>
       cases ing
-      have pub : secret n = false := by
-        cases hp : secret n
-        · rfl
-        · change (if secret n then Except.error "reserved name" else .ok ()) = .ok () at adm
-          rw [hp] at adm; cases adm
-      exact ⟨gas_ok n pub,clearFacts⟩
+      exact ⟨gas_ok n,clearFacts⟩
     case letDecl n a v =>
-      change (do
-        if secret n then throw "reserved name"
-        return .letDecl n (← a.mapM Ingest.abi) (← Ingest.exprIn u.b v)) = Except.ok y at ing
-      cases pub : secret n <;> rw [pub] at ing
-      case true => cases ing
       change (do return .letDecl n (← a.mapM Ingest.abi) (← Ingest.exprIn u.b v)) = Except.ok y at ing
       cases ty : a.mapM Ingest.abi <;> rw [ty] at ing
       · cases ing
       cases e : Ingest.exprIn u.b v <;> rw [e] at ing <;> cases ing
-      exact ⟨let_ok (read_ok exp e adm) n _ a pub,retainFacts⟩
+      exact ⟨let_ok (read_ok exp e adm) n _ a,retainFacts⟩
     case assign loc r v =>
       rcases r with ⟨n,xs⟩
       cases loc with
       | transient =>
-        change (do return .tstore (← Ingest.transientSlot u.b n) (← Ingest.keysIn u.b xs) (← Ingest.exprIn u.b v)) = Except.ok y at ing
+        change (do return .tstore (← Ingest.transientSlot u.b n).name (← Ingest.keysIn u.b xs) (← Ingest.exprIn u.b v)) = Except.ok y at ing
         cases ent : Ingest.transientSlot u.b n <;> rw [ent] at ing
         · cases ing
         cases ks : Ingest.keysIn u.b xs <;> rw [ks] at ing
@@ -249,37 +249,25 @@ mutual
           simp only [beq_iff_eq] at name
           subst n
           obtain ⟨hx,hk⟩ := both (a := Admission.expressionIn u.b rhs fs)
-            (b := do unless Admission.member entry u.b.transient && Admission.checkedKeysIn u.b keys do
+            (b := do unless (u.b.transient.find? (fun (v : Frontend.Stele.StorageDecl) => v.name == entry.name)).isSome && Admission.checkedKeysIn u.b keys do
               throw "invalid transient slot") adm
           split at hk <;> try contradiction
           rename_i good
-          obtain ⟨m,c⟩ := Bool.and_eq_true_iff.mp good
-          exact ⟨temp_ok (Admission.mem m) (read_ok exp e hx) ks c,clearFacts⟩
+          obtain ⟨_,c⟩ := Bool.and_eq_true_iff.mp good
+          conv in (stmt _ _) => whnf
+          simp only [BindingSite.tables,h]
+          exact ⟨temp_ok (List.mem_of_find?_eq_some h) (read_ok exp e hx) ks c,clearFacts⟩
         · contradiction
       | localVar =>
         cases xs with
-        | cons =>
-          change (do
-            if secret n then throw "reserved name"
-            throw "non-scalar reference") = Except.ok y at ing
-          cases pub : secret n <;> rw [pub] at ing <;> cases ing
+        | cons => cases ing
         | nil =>
-          change (do
-            if secret n then throw "reserved name"
-            return .assign .localVar n (← Ingest.exprIn u.b v)) = Except.ok y at ing
-          cases pub : secret n <;> rw [pub] at ing
-          case true => cases ing
           change (do return .assign .localVar n (← Ingest.exprIn u.b v)) = Except.ok y at ing
           cases e : Ingest.exprIn u.b v <;> rw [e] at ing <;> cases ing
-          exact ⟨assign_ok (read_ok exp e adm) n pub,retainFacts⟩
+          exact ⟨assign_ok (read_ok exp e adm) n,retainFacts⟩
       | storage =>
         cases xs with
         | nil =>
-          change (do
-            if secret n then throw "reserved name"
-            return .assign .storage n (← Ingest.exprIn u.b v)) = Except.ok y at ing
-          cases pub : secret n <;> rw [pub] at ing
-          case true => cases ing
           change (do return .assign .storage n (← Ingest.exprIn u.b v)) = Except.ok y at ing
           cases e : Ingest.exprIn u.b v <;> rw [e] at ing <;> cases ing
           exact ⟨slot_ok (read_ok exp e adm) n,retainFacts⟩
@@ -306,6 +294,8 @@ mutual
       have name := List.find?_some h
       simp only [beq_iff_eq] at name
       subst n
+      conv in (occs := *) (stmt _ _) => whnf
+      simp only [BindingSite.tables,h,ctor,if_true]
       exact ⟨setImmutable_ok (List.mem_of_find?_eq_some h) ctor (read_ok exp e adm),retainFacts⟩
     case emit n args =>
       change (do return .emit n (← args.mapM (Ingest.exprIn u.b))) = Except.ok y at ing
@@ -366,16 +356,21 @@ mutual
       exact ⟨Correct.restrict (loop_ok (fun al _ => read_ok exp e g al noFacts)
         (fresh (scan_ok exp lib xs a hx))),clearFacts⟩
     case internalCall n args dest =>
-      change (do Ingest.resolve u.b n (← args.mapM (Ingest.exprIn u.b)) dest) = Except.ok y at ing
+      change (do return .internalCall n (← args.mapM (Ingest.exprIn u.b)) dest) = Except.ok y at ing
       obtain ⟨values,e,ing⟩ := Ingest.bind_ok ing
-      change Ingest.resolve u.b n values dest = .ok y at ing
-      unfold Ingest.resolve at ing
-      cases lookup : u.b.procedures.find? (·.name == n) <;> rw [lookup] at ing
-      · cases ing; cases adm
+      cases ing
       rcases values with _|⟨a,_|_⟩ <;> try contradiction
-      cases pub : secret dest <;> rw [pub] at ing <;> cases ing
+      change (match u.b.procedures.find? (·.name == n) with
+        | some _ => Admission.expressionIn u.b a fs
+        | none => .error "unknown internal procedure") = Except.ok () at adm
+      cases lookup : u.b.procedures.find? (·.name == n) <;> rw [lookup] at adm
+      · contradiction
       obtain ⟨x,rfl,hx⟩ := singleton e
-      exact ⟨Invoke.invoke_ok lib lookup (read_ok exp hx adm) dest pub,clearFacts⟩
+      obtain ⟨idx,atName,atIndex⟩ := Invoke.indexed lookup
+      have guard := (lib lookup).1
+      conv in (stmt _ _) => whnf
+      simp only [BindingSite.tables,atName,guard,Bool.false_eq_true,if_false]
+      exact ⟨Invoke.callEntry_ok lib lookup atIndex (read_ok exp hx adm) dest,clearFacts⟩
     case «return» args =>
       rcases args with _ | ⟨v,_|_⟩
       · cases ing; exact ⟨void_ok,clearFacts⟩
@@ -389,7 +384,7 @@ end
 
 theorem statements_ok (exp : ExprSound u) (xs : List Stele.Stmt) {ys}
     (ing : Ingest.blockIn u.b xs = .ok ys) (adm : Admission.statementsIn u.b ys = .ok ()) :
-    Correct u (stmts u.slots ys) (Seq u xs) :=
+    Correct u (stmts u.tables ys) (Seq u xs) :=
   by
     have lib : Invoke.Ready u := by
       apply Invoke.ready

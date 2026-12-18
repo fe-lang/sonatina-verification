@@ -61,8 +61,8 @@ theorem inputs_entry (x : Tx) (imms : Stele.Store) :
       (entryWorld x).storage (entryWorld x).transient x.σ :=
   ExactAccount.entry _ _
 
-noncomputable def initial (x : Tx) (imms : Stele.Store) : State :=
-  { Static.input (inputs x imms) (entryWorld x).storage (entryWorld x).transient true with
+noncomputable def initial (x : Tx) (imms : Stele.Store) (fs : List Frontend.Stele.Entry) : State :=
+  { Static.input (inputs x imms) (entryWorld x).storage (entryWorld x).transient true fs with
     aux.host := sourceHost (session x).host, aux.token := encodeToken x.σ }
 
 /-- The exact persistent and transient maps include the absence of a code owner. -/
@@ -80,13 +80,14 @@ def Watched (x : Tx) (cfg : Stele.Config) (c : Stele.ContractDecl)
   | .inl false => Observes x cfg c imms (.inl ())
   | .inr p => Observes x cfg c imms (.inr p)
 
-def Stored (cfg : Stele.Config) (c : Stele.ContractDecl) (d : Scalar) (imms : Stele.Store) : Prop :=
+def Stored (cfg : Stele.Config) (c : Stele.ContractDecl) (d : Scalar) (imms : Stele.Store)
+    (fs : List Frontend.Stele.Entry) : Prop :=
   ∀ x : Tx, x.I.calldata.size < Ethereum.UInt256.size →
     if x.I.perm then
-      ∀ k out, d.eval (ElgotModel.fuel machine ops) ⟨⟩ (initial x imms) k = some out →
+      ∀ k out, d.eval (ElgotModel.fuel machine ops) ⟨⟩ (initial x imms fs) k = some out →
         Observes x cfg c imms out
     else ∀ k out,
-      d.eval (ElgotModel.fuel Static.machine ops) ⟨⟩ (initial x imms) k = some out →
+      d.eval (ElgotModel.fuel Static.machine ops) ⟨⟩ (initial x imms fs) k = some out →
         Watched x cfg c imms out
 
 /-- The monitor exposes one additional kind of stop, reachable only in a
@@ -97,22 +98,22 @@ def Observation (x : Tx) (cfg : Stele.Config) (c : Stele.ContractDecl) (imms : S
   | .inl false => Observes x cfg c imms (.inl ())
   | .inr (z,_,t) => Observes x cfg c imms (.inr (z,t))
 
-theorem Stored.observation {cfg c d imms} (sim : Stored cfg c d imms)
+theorem Stored.observation {cfg c d imms fs} (sim : Stored cfg c d imms fs)
     (x : Tx) (size : x.I.calldata.size < Ethereum.UInt256.size) {k out}
-    (finite : d.eval (ElgotModel.fuel Static.monitor ops) ⟨⟩ (x.I.perm,initial x imms) k =
+    (finite : d.eval (ElgotModel.fuel Static.monitor ops) ⟨⟩ (x.I.perm,initial x imms fs) k =
       some out) : Observation x cfg c imms out := by
   have ok := sim x size
   split at ok
   · next enabled =>
       rw [enabled] at finite
-      have lifted := (Static.mutable.command d.thin d.term ⟨⟩ (initial x imms) k).symm.trans finite
+      have lifted := (Static.mutable.command d.thin d.term ⟨⟩ (initial x imms fs) k).symm.trans finite
       obtain ⟨b,eq,rfl⟩ := Option.map_eq_some_iff.mp lifted
       have obs := ok k b eq
       rcases b with ⟨⟨⟩⟩ | ⟨z,t⟩ <;> exact obs
   · next disabled =>
       have h := Bool.eq_false_iff.mpr disabled
       rw [h] at finite
-      have lifted := (Static.watching.command d.thin d.term ⟨⟩ (initial x imms) k).symm.trans finite
+      have lifted := (Static.watching.command d.thin d.term ⟨⟩ (initial x imms fs) k).symm.trans finite
       obtain ⟨b,eq,rfl⟩ := Option.map_eq_some_iff.mp lifted
       have obs := ok k b eq
       rcases b with (_|_) | ⟨z,t⟩

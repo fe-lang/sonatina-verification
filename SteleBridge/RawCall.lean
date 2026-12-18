@@ -16,7 +16,7 @@ def rawFormat (kind : CallKind) : Format := ⟨kind,none,[]⟩
 
 theorem Aligned.bytes (h : Aligned u l e t) (name : String) (bs : ByteArray) :
     Aligned u (l.insert name (.bytes bs)) e t := by
-  refine ⟨?_,h.env,h.fields,h.hash,h.store,h.immutable,h.readImm,h.input⟩
+  refine ⟨?_,h.env,h.fields,h.hash,h.store,h.immutable,h.readImm,h.input,h.procedures⟩
   intro a er b
   simp only [Data.insert]
   rw [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert]
@@ -33,16 +33,12 @@ theorem frameHide (h : Sync s ρ l) (name : String) (bs : ByteArray) :
   intro b mem
   obtain ⟨has,neq⟩ := List.mem_filter.mp mem
   obtain ⟨x,hx,rep⟩ := h b has
-  have ne : b.1.name ≠ name := by simpa using neq
-  refine ⟨_,?_,rep⟩
-  simpa [Data.get?,Data.insert,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert,
-    Ne.symm ne] using hx
+  have ne : b.1.name ≠ .localVar name := by simpa using neq
+  exact ⟨_,(Data.get?_insert ne).trans hx,rep⟩
 
-theorem rest_insert {writes : List String} {name : String} {v} (h : name ∈ writes) :
-    Rest writes l (l.insert name v) := by
-  intro j skip
-  have ne : name ≠ j := fun eq => skip (eq ▸ h)
-  simp [Data.get?,Data.insert,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert,ne]
+theorem rest_insert {writes : List BindingName} {name : String} {v} (h : .localVar name ∈ writes) :
+    Rest writes l (l.insert name v) :=
+  fun _ skip => Data.get?_insert (fun eq => skip (eq.symm ▸ h))
 
 private theorem raw_empty (u : Site) (l : Data) (e : EVM.State) :
     Stele.evalExpr? u.cfg (u.fr l) e (.newBytes (.intLit 0)) = .ok (.bytes ByteArray.empty) := by
@@ -56,9 +52,9 @@ def rawStmt (kind : CallKind) (recv pay : Stele.Expr) (ok data : String) :=
   | .staticcall => Stele.Stmt.lowLevelCall recv pay empty ok data false
   | .delegatecall => Stele.Stmt.delegateCall recv empty ok data
 
-theorem raw_ok (pub : secret ok = false)
+theorem raw_ok
     (call : SentFrom u pre (rawFormat kind) recv pay target eth [] []) :
-    Correct u (rawBlock u.slots kind target eth ok data)
+    Correct u (rawBlock u.tables kind target eth ok data)
       (S u (rawStmt kind recv pay ok data)) pre := by
   intro l e t align valid Γ Δ s ρ sync exit ctrl k d fuel out hc run
   have emp := raw_empty u l e
@@ -96,15 +92,15 @@ theorem raw_ok (pub : secret ok = false)
       · exact .delegateCallFailure a emp via
       · exact .delegateCallSuccess a emp via
     have linked := (aligned.insert (boolRep success) ok).bytes data bs
-    have rest : Rest [ok,data] l result := by
+    have rest : Rest [.localVar ok,.localVar data] l result := by
       intro name skip
       exact (rest_insert (l := l.insert ok (.bool success)) (v := .bytes bs)
-        (by simp : data ∈ [ok,data]) name skip).trans
-        (rest_insert (v := .bool success) (by simp : ok ∈ [ok,data]) name skip)
+        (name := data) (writes := [.localVar ok,.localVar data]) (by simp) name skip).trans
+        (rest_insert (v := .bool success) (name := ok) (writes := [.localVar ok,.localVar data]) (by simp) name skip)
     have reply := frameReply (v := resultWords success bs) fs
-    have live := frameHide (reply.pushVar ⟨ok,.bool⟩ (boolRep success) pub) data bs
+    have live := frameHide (reply.pushVar ⟨ok,.bool⟩ (boolRep success)) data bs
     dsimp only [rawReply] at body
-    cases tail : k (hideBytes data (pushVar ⟨ok,.bool⟩ (replyScope sc))) <;> rw [tail] at body <;> cases body
+    cases tail : k (hideBytes data (pushVar ⟨.localVar ok,.bool⟩ (replyScope sc))) <;> rw [tail] at body <;> cases body
     rw [Builder.cmd_letBind,Builder.prod_var] at path
     exact ⟨_,exec,.normal linked rest live tail path⟩
 

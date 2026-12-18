@@ -14,11 +14,11 @@ variable {u : Site} {pre : Assume} {l : Data} {e : EVM.State} {t : State}
     {args : List Stele.Expr} {ys : List Expr} {ts : List RTy}
 
 def Arguments (u : Site) (pre : Assume) :=
-  List.Forall₂ (fun x y => Reads u (expr u.slots y false) x pre)
+  List.Forall₂ (fun x y => Reads u (expr u.tables y false) x pre)
 
 private theorem args_run (es : Arguments u pre args ys) (align : Aligned u l e t)
     (valid : pre l e) (sync : Sync s ρ l) (k : MsgCont Γ Δ ts.length)
-    (el : messageArgs u.slots ts ys s k = .ok d)
+    (el : messageArgs u.tables ts ys s k = .ok d)
     (run : cmd (machineFor u.p) d ρ t fuel = some out) :
     (Stele.evalExprs? u.cfg (u.fr l) e args = .revert ∧ out = .inl (revert u.p)) ∨
     ∃ (Γ₁ : Internal.Ctx) (i : Thin Γ Γ₁) (p : Sonatina.Frontend.TProd L (Args ts.length) Γ₁) (d' : C Γ₁ Δ) (ρ' : Env V Γ₁) (vs : List Stele.Value),
@@ -36,7 +36,7 @@ private theorem args_run (es : Arguments u pre args ys) (align : Aligned u l e t
     rename_i a ts
     rcases word_ok read align valid sync (Δ := Δ) (fun j b p => do
       Internal.check a b
-      messageArgs u.slots ts ys (Internal.shift j s) fun m rest =>
+      messageArgs u.tables ts ys (Internal.shift j s) fun m rest =>
         k (j.comp m) (Sonatina.Frontend.pair (Sonatina.Frontend.rename m p) rest)) el run with
       ⟨rev,rfl⟩ | ⟨Γ₁,j,b,p,d',ρ',x',ok,sel,ev,rep,path⟩
     · exact .inl ⟨by rw [Stele.evalExprs?, rev]; rfl,rfl⟩
@@ -249,7 +249,7 @@ abbrev Packet (f : Format) (s : Locals Γ) (a b : P Γ) (k : Handle Δ) :
 
 theorem send_ok (call : SentFrom u pre fmt recv pay target eth args ys)
     (align : Aligned u l e t) (valid : pre l e) (sync : Sync s ρ l)
-    (el : send u.slots fmt.kind target eth fmt.selector fmt.params ys s k = .ok d)
+    (el : send u.tables fmt.kind target eth fmt.selector fmt.params ys s k = .ok d)
     (run : cmd (machineFor u.p) d ρ t fuel = some out) :
     Sent u l e fmt recv pay args k fuel out := by
   rcases word_ok call.receive align valid sync (Δ := Δ) (fun i b a => do
@@ -258,7 +258,7 @@ theorem send_ok (call : SentFrom u pre fmt recv pay target eth args ys)
       Internal.check .uint256 t
       let mj := m.comp j
       let sc := Internal.shift mj (Internal.shift i s)
-      messageArgs u.slots fmt.params ys sc (Packet fmt sc (Sonatina.Frontend.rename mj a) amt k))
+      messageArgs u.tables fmt.params ys sc (Packet fmt sc (Sonatina.Frontend.rename mj a) amt k))
     el run with
     ⟨rev,rfl⟩ | ⟨Γ₁,j,b,a,d',ρ',x,ok,sel,addr,rep,path⟩
   · exact .receiver rev
@@ -271,7 +271,7 @@ theorem send_ok (call : SentFrom u pre fmt recv pay target eth args ys)
   rcases word_ok call.send align valid (sync.shift j sel) (Δ := Δ) (fun m t amt => do
     Internal.check .uint256 t
     let sc := Internal.shift m (Internal.shift j s)
-    messageArgs u.slots fmt.params ys sc (Packet fmt sc (Sonatina.Frontend.rename m a) amt k))
+    messageArgs u.tables fmt.params ys sc (Packet fmt sc (Sonatina.Frontend.rename m a) amt k))
     ok path with
     ⟨rev,rfl⟩ | ⟨Θ,m,b,amt,d'',ρ'',x,ok2,sel2,val,rep2,path2⟩
   · exact .payment addr rev

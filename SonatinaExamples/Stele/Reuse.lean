@@ -11,16 +11,20 @@ namespace SonatinaExamples.Stele.Reuse
 open Sonatina Sonatina.Sequent Sonatina.Binding _root_.Frontend.Stele
 open Sonatina.Typed.Lower (callFields)
 
-def routine : Sonatina.Frontend.TCmd L [W] [W] :=
-  (elaborateRoutine reuse "f").toOption.get (by decide +kernel)
+def contract := (prepareContract reuse).toOption.get (by decide +kernel)
+
+def entries := contract.procedures
+
+def routine := entries.get ⟨0,by decide +kernel⟩
 
 set_option backward.match.sparseCases false in
-private def both : ScopedCmd Lc [] ABIExits → Option (Command Lc [] ABIExits)
+private def both : ScopedCmd L [] ABIExits → Option (Command L [] ABIExits)
   | ⟨_,.keep (.keep .nil),d⟩ => some d
   | _ => none
 
-def main : Command Lc [] ABIExits :=
-  ((elaborateShared reuse "f").toOption.bind both).get (by decide +kernel)
+def dispatcherOf (c : ExtendedDecl) := (elaborateExtended c).toOption.bind both
+
+def main : Command L [] ABIExits := (dispatcherOf contract).get (by decide +kernel)
 
 theorem affineFits (v : Nat) : 2 * v + 1 < wordMod ↔ v < 2^255 := by
   constructor
@@ -44,36 +48,7 @@ theorem correct (v : Nat) (h : v < 2^255) :
   have fit := (affineFits _).mpr h
   rw [Nat.mul_comm, wrap256_of_lt (Nat.lt_of_succ_lt fit),wrap256_of_lt fit]
 
-def verifyRoutine (v : Nat) (s : State) :
-    Command.VerifyIn ops spec true routine.thinΔ (fun y => PLift (invokeF v s = CallTable.reply y))
-      routine.term (routine.thinΓ.select (v,⟨⟩)) s := by
-  refine readField (.muTilde (.cut (checked (P := wrap256 s.fields.callvalue = 0)
-    (fun hv => .drop ?_) (fun hv => .drop ?_))))
-  · refine .cut (checked (P := wrap256 v < 2^255) (fun ok => .drop ?_) (fun bad => .drop ?_))
-    · refine .cut (.covar ⟨?_⟩)
-      rw [invokeF, if_pos hv, if_pos ok]
-      rfl
-    · exact .perform ⟨⟩ (fun _ _ => ⟨by rw [invokeF, if_pos hv, if_neg bad]; rfl⟩) (fun b => nomatch b)
-  · exact .perform ⟨⟩ (fun _ _ => ⟨by rw [invokeF, if_neg hv]; rfl⟩) (fun b => nomatch b)
-
-def table : Table where
-  calls := {
-    body _ := routine
-    pre _ _ _ := PUnit
-    post _ v s _ out := PLift (invokeF v s = out)
-    verify _ x s _ := verifyRoutine x s }
-  all _ _ _ := ⟨⟩
-
-theorem writesPreserved {v s y t} (post : table.calls.post () v s ⟨⟩ (.inr (y,t))) :
-    s.writes = t.writes := by
-  have h : invokeF v s = .inr (y,t) := post.down
-  unfold invokeF at h
-  split at h
-  · split at h <;> cases h
-    rfl
-  · cases h
-
-def compiler := sharedCompiler table
+def compiler := compilerFor (Δ := ABIExits) abiReturns entries (fixed := true)
 
 def artifact : {a : Driver.Artifact compiler.target // a.source = main} :=
   (compiler.target.prepare main).toOption.get (by decide +kernel)

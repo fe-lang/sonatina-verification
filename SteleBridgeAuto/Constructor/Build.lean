@@ -17,7 +17,7 @@ open Reasoning.Immutables Elab
 
 def resultParam (imms : List Param) (slot : Nat × Nat × String) : Param :=
   let key := slot.2.2
-  ⟨privateName key, ((imms.find? (·.name == key)).map Param.ty).getD .uint256⟩
+  ⟨key, ((imms.find? (·.name == key)).map Param.ty).getD .uint256⟩
 
 def outputs (imms : List Param) (code : List Opcode) : List Param :=
   (Template.sites 0 code).map (resultParam imms)
@@ -54,16 +54,15 @@ private theorem wordValue {ty n v} (r : Represents ty n v) :
     · contradiction
 
 private theorem unpackField {imms site l x}
-    (h : Field (resultParam imms site) l x) : x = (wordsOf l.imms site.2.2).toNat := by
+    (h : Field (.ofImm (resultParam imms site)) l x) : x = (wordsOf l.imms site.2.2).toNat := by
   obtain ⟨v,look,rep⟩ := h
-  change l.get? (privateName site.2.2) = _ at look
-  rw [Data.private_get] at look
+  change l.imms.get? site.2.2 = _ at look
   rw [wordsOf_of_get look (wordValue rep)]
   exact (wrap256_of_lt rep.1).symm
 
 private theorem encodeFrame (sites : List (Nat × Nat × String)) {imms l x}
-    (h : Packed (sites.map (resultParam imms)) l x) :
-    enc (frame (sites.map (resultParam imms))) x =
+    (h : Packed ((sites.map (resultParam imms)).map Var.ofImm) l x) :
+    enc (frame ((sites.map (resultParam imms)).map Var.ofImm)) x =
       sites.map (fun p => (wordsOf l.imms p.2.2).toNat) := by
   induction sites with
   | nil => rfl
@@ -71,13 +70,13 @@ private theorem encodeFrame (sites : List (Nat × Nat × String)) {imms l x}
     cases sites with
     | nil => exact congrArg (fun n => [n]) (unpackField h)
     | cons q sites =>
-      change Field (resultParam imms p) l x.1 ∧ Packed ((q::sites).map (resultParam imms)) l x.2 at h
+      change Field (.ofImm (resultParam imms p)) l x.1 ∧ Packed (((q::sites).map (resultParam imms)).map Var.ofImm) l x.2 at h
       exact congrArg₂ List.cons (unpackField h.1) (ih h.2)
 
 theorem publishes {imms code l x}
-    (h : Packed (outputs imms code) l x) :
+    (h : Packed ((outputs imms code).map Var.ofImm) l x) :
     ∃ words : List (Nat × Ethereum.UInt256), offsets code = words.map Prod.fst ∧
-      enc (frame (outputs imms code)) x = words.map (fun p => p.2.toNat) ∧
+      enc (frame ((outputs imms code).map Var.ofImm)) x = words.map (fun p => p.2.toNat) ∧
       Reasoning.Theory.writeCascade (Template.image code) words = runtimeCodeOf code l.imms := by
   refine ⟨(Template.relocations code).writes (wordsOf l.imms),?_,?_,?_⟩
   · simp [Reasoning.Immutables.Layout.writes,Template.relocations,offsets,List.map_map,Function.comp_def]
@@ -111,7 +110,7 @@ def Output.initcode (a : Output) : ByteArray :=
 def context (src : ExtendedDecl) : Ingest.Bindings := { bindings src with ctor := true }
 
 def decl (src : ExtendedDecl) (ps : List Param) (body : List Stmt) : Decl :=
-  ⟨ps,src.immutables.map privatize,src.storage,body⟩
+  ⟨ps,src.storage,body,context src⟩
 
 abbrev Term (src : ExtendedDecl) (ps : List Param) (body : List Stmt) (code : List Opcode) :=
   Constructor.Term (decl src ps body) (outputs src.immutables code)
@@ -144,11 +143,11 @@ def declared (c : Stele.ContractDecl) (info : Template.Summary) : Bool :=
 private def link (src : ExtendedDecl) (c : Stele.ContractDecl) (code : List Opcode)
     (info : Template.Summary) : Except String Output := do
   let ps ← c.ctor.params.mapM readParam
-  if ps.all (fun p => !secret p.name) && declared c info then
+  if declared c info then
     let body ← Ingest.blockIn (context src) c.ctor.body
     Admission.statementsIn (context src) body
     finish src ps body code info
-  else throw "reserved constructor parameter or undeclared relocation"
+  else throw "undeclared relocation"
 
 /-- Link the initializer against a separately checked runtime. -/
 def buildWith (layout : Layout) (c : Stele.ContractDecl) (r : Template.Ready) :
@@ -185,7 +184,6 @@ structure PreparedCtor.Valid (p : PreparedCtor) (layout : Layout) (c : Stele.Con
   ing : Ingest.extended layout c = .ok p.src
   adm : admitExtended p.src = .ok ()
   params : c.ctor.params.mapM readParam = .ok p.params
-  publicParams : p.params.all (fun q => !secret q.name)
   parsed : Ingest.blockIn (context p.src) c.ctor.body = .ok p.body
   safe : Admission.statementsIn (context p.src) p.body = .ok ()
   el : elaborate (decl p.src p.params p.body) (outputs p.src.immutables p.code) = .ok p.program
@@ -199,7 +197,7 @@ theorem build_ok (ok : build layout c = .ok o) :
   unfold link at ok
   obtain ⟨ps,parsed,ok⟩ := Ingest.bind_ok ok
   split at ok
-  · rename_i pub
+  · rename_i sites
     obtain ⟨body,parsedBody,ok⟩ := Ingest.bind_ok ok
     obtain ⟨⟨⟩,adm,ok⟩ := Ingest.bind_ok ok
     have rc : compile layout c = .ok a.code := by
@@ -220,9 +218,8 @@ theorem build_ok (ok : build layout c = .ok o) :
     · contradiction
     next img _ =>
       cases ok
-      obtain ⟨publicNames,sites⟩ := (Bool.and_eq_true _ _ |>.mp pub)
       exact ⟨⟨src,ps,body,a.code,d,img⟩,
-        ⟨ing,good,parsed,publicNames,parsedBody,adm,el⟩,
+        ⟨ing,good,parsed,parsedBody,adm,el⟩,
         rc,sites,rfl⟩
   · contradiction
 

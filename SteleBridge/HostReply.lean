@@ -70,7 +70,7 @@ theorem Aligned.resume (h : Aligned u l e t) {dst : EVM.State} {ok : Bool} {bs :
     Aligned u l dst (t.next (response (reply e.executionEnv.codeOwner dst.accountMap ok bs))) := by
   rw [h.env]
   refine ⟨h.clean,env.trans h.env,h.fields,h.hash,?_,h.immutable,h.readImm,
-    ⟨orig.trans h.input.1,h.input.2.1,?_⟩⟩
+    ⟨orig.trans h.input.1,h.input.2.1,?_⟩,h.procedures⟩
   · unfold Site.memory
     simp only [State.next,response,reply,decode_encodeToken]
     exact ExactAccount.entry _ _

@@ -40,11 +40,11 @@ private def Writes (x : Tx) : Prop :=
   x.I.weiValue.toNat = 0 ∧ 2 * (frameData x.I).word 4 + 1 < wordMod
 
 private theorem commit (x : Tx) (code : x.I.code = EvmBridge.codeBytes artifact.val.code)
-    (owner : ownerPresent x.σ x.I) {g : Nat} (cost : g ≤ 22378)
+    (owner : ownerPresent x.σ x.I) {g : Nat} (cost : g ≤ 22367)
     (writes : Writes x)
     (path : Machine.EndsIn (frameData x.I) artifact.val.code (allowed (frameData x.I))
       ⟨0,[],seed⟩ g (.returned [] (Machine.store seed.storage 0 (2 * (frameData x.I).word 4 + 1)) seed.logs)) :
-    x.Bounded cConfig cContract 22378 := by
+    x.Bounded cConfig cContract 22367 := by
   obtain ⟨hit,args,free,fits⟩ := writes
   let n := (frameData x.I).word 4
   obtain ⟨acc, present⟩ := owner
@@ -72,12 +72,12 @@ private theorem commit (x : Tx) (code : x.I.code = EvmBridge.codeBytes artifact.
 
 private theorem checked (x : Tx) (code : x.I.code = EvmBridge.codeBytes artifact.val.code)
     (len : x.I.calldata.size < UInt256.size) (owner : ownerPresent x.σ x.I) :
-    x.Bounded cConfig cContract 22378 := by
+    x.Bounded cConfig cContract 22367 := by
   obtain ⟨g,path⟩ := runABI _ seed (x.size len)
   obtain ⟨cost,cheap⟩ := reuseGas path
   have revertPath (eq : answer (frameData x.I) seed = .reverted [])
       (ok : ∀ gas, x.result = .ok (.revert gas ⟨#[]⟩) → x.Matched cConfig cContract) :
-      x.Bounded cConfig cContract 22378 := by
+      x.Bounded cConfig cContract 22367 := by
     have pure := noStores (onlyZero _) path (cheap eq)
     rw [eq] at pure
     exact Tx.passive small code pure cost (by rintro ⟨gas,done,_⟩; exact ok gas done)
@@ -163,7 +163,7 @@ theorem refines : runtimeRefinementWithWF ownerPresent noGasBound cConfig
 
 theorem sufficientGas (σ σ₀ : AccountMap) (g : UInt256) (A : Substate) (I : ExecutionEnv)
     (code : I.code = EvmBridge.codeBytes artifact.val.code) (size : I.calldata.size < UInt256.size)
-    (owner : ownerPresent σ I) (gas : 22378 ≤ g.toNat) :
+    (owner : ownerPresent σ I) (gas : 22367 ≤ g.toNat) :
     Tx.Matched ⟨σ,σ₀,g,A,I⟩ cConfig cContract ∧
       Ethereum.EVM.Ξ σ σ₀ g A I ≠ .error .OutOfGass :=
   (checked ⟨σ,σ₀,g,A,I⟩ code size owner).enough gas

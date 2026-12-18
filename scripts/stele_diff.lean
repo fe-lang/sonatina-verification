@@ -412,11 +412,11 @@ end SteleBridge.Extended
 Measure assembled bytes so the regression includes the actual jump layout. -/
 private def checkedBytes (count : Nat) : Option Nat := do
   let request := Frontend.Stele.Stmt.checked true (.env .caller) (.intLit 0)
-    ⟨"quote",42,[]⟩ [] "x" "e" [] []
-  let d ← (Frontend.Stele.elaborateABI {name := "Linear",transitions := [{
+    "quote" [] "x" "e" [] []
+  let d ← (Frontend.Stele.elaborateExtended {name := "Linear", external := [⟨"quote",42,[]⟩],transitions := [{
     name := "main", selector := 777, params := [], returnType := some .uint256
     body := List.replicate count request ++ [.return [.intLit 7]]}]}).toOption
-  let a ← (SteleBridge.Static.target.prepare d).toOption
+  let a ← ((SteleBridge.Static.target []).prepare d).toOption
   return (encode a.val.code).length
 
 def main : IO Unit := do

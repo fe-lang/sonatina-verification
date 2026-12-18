@@ -149,14 +149,13 @@ inductive Rows (b : Bindings) : List Stele.TransitionDecl → List Nat → List 
       (ing : transitionIn b t ft.selector = .ok (ft : TransitionDecl))
       (sel : ft.selector < 2^32)
       (len : 4 + 32 * ft.params.length < 2^255 + 4)
-      (pub : ∀ p ∈ ft.params, secret p.name = false)
       (ok : Admission.statementsIn b ft.body = .ok ())
       (tail : Rows b ts ids fs) : Rows b (t :: ts) (ft.selector :: ids) (ft :: fs)
 
 theorem Rows.bounds {b} {ts ids fs} (h : Rows b ts ids fs) : ∀ i ∈ ids, i < 2^32 := by
   induction h with
   | nil => simp
-  | cons _ sel _ _ _ _ ih =>
+  | cons _ sel _ _ _ ih =>
     intro i m
     rcases List.mem_cons.mp m with rfl|mi
     · exact sel
@@ -181,10 +180,10 @@ private theorem rowsAux {b} {ts : List Stele.TransitionDecl} {ids : List Nat} {f
       have eq := (transition_ok ht).1
       subst sel
       simp only [Admission.transitionsIn,pure_bind,throw_bind] at adm
-      iterate 4 (split at adm <;> try contradiction)
-      rename_i hi _ lo pub
+      iterate 3 (split at adm <;> try contradiction)
+      rename_i hi _ lo
       obtain ⟨_,ok,tail⟩ := bind_ok adm
-      exact .cons ht hi lo (by simpa [List.all_eq_true] using pub) ok (ih (Nat.succ.inj len) hs tail)
+      exact .cons ht hi lo ok (ih (Nat.succ.inj len) hs tail)
 
 theorem rows (ing : extended layout c = .ok src) (adm : admitExtended src = .ok ()) :
     Rows (bindings src) c.transitions layout.selectors src.transitions :=

@@ -15,7 +15,7 @@ def allowed (cd : CallData) : Access → Prop
   | .sload _ | .log | .tload _ | .tstore _ | .selfbalance | .external _ | .query => False
 
 def state (cd : CallData) (w : World) : State :=
-  { entry cd w with writes := fun i => decide (readBE 4 cd.bytes = gId ∧ i = 0) }
+  { entry cd w with aux.procedures := entries, writes := fun i => decide (readBE 4 cd.bytes = gId ∧ i = 0) }
 
 theorem permission (cd : CallData) (w : World) :
     sel (state cd w) = gId → (state cd w).writes 0 = true :=
@@ -31,7 +31,7 @@ private theorem execute (a : Driver.Artifact compiler.target) (src : a.source = 
       (observe w (expected (state cd w))) := by
   let s := state cd w
   have v : CV (Receipt (expected s)) a.source ⟨⟩ s :=
-    src.symm ▸ verify s (permission cd w)
+    src.symm ▸ verify s rfl (permission cd w)
   have incl : ∀ a, permits s a → allowed cd a := by
     intro q h
     cases q with
@@ -41,7 +41,7 @@ private theorem execute (a : Driver.Artifact compiler.target) (src : a.source = 
   obtain ⟨⟨p,code,bound⟩⟩ := compiler.certify a
   change p.bound = a.metrics.gas at bound
   rw [← code,← bound]
-  have run := p.ofTotal cd (w := w) ⟨rfl,rfl,rfl,rfl,fun h => Bool.noConfusion h⟩ v (fun _ _ => ⟨[],rfl⟩)
+  have run := p.ofTotal cd (w := w) ⟨rfl,rfl,rfl,rfl,(fun h => Bool.noConfusion h),rfl⟩ v (fun _ _ => ⟨[],rfl⟩)
   change ∃ g, _ ∧ Machine.EndsIn _ _ _ _ g (observe w (expected s))
   rcases run with ⟨e | ⟨z,t⟩,_,receipt,done⟩
   · obtain ⟨data,clean,g,le,ends⟩ := done

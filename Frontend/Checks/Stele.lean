@@ -77,9 +77,39 @@ theorem staticExits :
     let void := (elaborateABI {name := "Simple", transitions := [
       { name := "done", selector := 1, params := [], returnType := none, body := [] }]}).toOption.get
         (by decide +kernel)
-    let init := (Constructor.elaborate ⟨[],[],[],[]⟩ []).toOption.get (by decide +kernel)
+    let init := (Constructor.elaborate ⟨[],[],[],{}⟩ []).toOption.get (by decide +kernel)
     scalar.thin = .skip (.keep .nil) ∧ void.thin = .keep (.skip .nil) ∧
       init.thinΔ = .keep .nil := ⟨rfl,rfl,rfl⟩
+
+private def taggedCtor : Constructor.Decl :=
+  { params := [⟨"#x", .uint256⟩]
+    declarations := { immutables := [⟨"x", .uint256⟩] }
+    slots := []
+    body := [.setImmutable "x" (.var "#x"),
+      .letDecl "#x" none (.intLit 7),
+      .setImmutable "x" (.binary .add (.extra (.ctorLocal "x") .nil) (.var "#x"))] }
+
+/-- A local named "#x" and immutable "x" can both be read after rebinding. -/
+theorem taggedNames :
+    let prog := (Constructor.elaborate taggedCtor taggedCtor.imms).toOption.get (by decide +kernel)
+    let inputs := Constructor.initial (fun _ => 5) taggedCtor.inputs
+    let result := prog.term.evalIn (ElgotModel.fuel machine ops) prog.thinΔ
+      (prog.thinΓ.select inputs) (state 0) 1
+    result.map (Sum.elim (fun _ => (0 : Nat)) (fun z => ExitVal.get (V := V) (A := W) z.1)) = some 12 := by
+  decide +kernel
+
+private def ctorError (d : Constructor.Decl) (outs : List Param) : Option SteleError :=
+  match Constructor.elaborate d outs with
+  | .error e => some e
+  | .ok _ => none
+
+theorem constructorChecks :
+    ctorError {taggedCtor with body := [.setImmutable "x" (.extra (.immutable "x") .nil)]} [] =
+      some (.unsupported "runtime immutable reference in constructor") ∧
+    ctorError taggedCtor [⟨"other",.bool⟩] = some (.unknownSlot "other") ∧
+    ctorError taggedCtor [⟨"x",.bool⟩] = some (.expected .uint256 .bool) ∧
+    ctorError { taggedCtor with slots := [⟨⟨"s",.uint256⟩,Sonatina.wordMod,[],.full⟩] } [] =
+      some (.invalidSlot Sonatina.wordMod) := by decide +kernel
 
 private def locals : ContractDecl := fixture .bool [
   .letDecl "z" none (.intLit 2),
@@ -153,14 +183,14 @@ private def packedResult : Option (Nat × Nat × Nat) := do
     .assign .storage "a" (.env .caller),
     .assign .storage "flag" (.boolLit false),
     .require (.binary .eq (.storage "a") (.env .caller)),
-    .tstore upper .nil (.var "x"),
-    .return [.extra (.transient upper) .nil]] with storage := [low,middle]}
-  let d ← (elaborate src).toOption
+    .tstore upper.name .nil (.var "x"),
+    .return [.extra (.transient upper.name) .nil]] with storage := [low,middle]}
+  let d ← (elaborateExtended { toContractDecl := src, transient := [upper] }).toOption
   let initial := {state 0x123456 with
     store := fun _ => Sonatina.wordMod - 1
     aux.transient := fun _ => Sonatina.wordMod - 1 }
-  let .inr (r,t) ← d.eval (ElgotModel.fuel machine ops) ⟨⟩ initial 2 | none
-  return (ExitVal.get (V := V) (A := W) r, t.store 0, t.aux.transient 0)
+  let .inr (.inr (.inl r),t) ← d.eval (ElgotModel.fuel machine ops) ⟨⟩ initial 2 | none
+  return (r, t.store 0, t.aux.transient 0)
 
 theorem packedNeighbors :
     packedResult = some (0x3456,
@@ -171,25 +201,77 @@ theorem rejectOverlap :
     localError {storage with storage := [low, { middle with range := ⟨⟨0,by decide⟩,⟨20,by decide⟩,by decide⟩ }]} =
       some (.duplicate "flag") := by decide +kernel
 
-/-- Only g is public. Both the declaration resolver and the forwarding
-dispatcher must find f in the internal table. -/
+/-- A private scalar function is callable from its public client. -/
 private def internalOnly : ContractDecl :=
   { reuse with functions := [fTransition.toFunctionDecl], transitions := [gTransition] }
 
 theorem internalEntry :
-    (elaborateRoutine internalOnly "f").toOption.isSome = true ∧
-    (elaborateShared internalOnly "f").toOption.isSome = true := by decide +kernel
+    (elaborateABI internalOnly).toOption.isSome = true ∧
+    ((prepareContract internalOnly).toOption.map (·.procedures.length)) = some 1 := by decide +kernel
 
-theorem noHoistPastDistinctGuard :
-    let g := {gTransition with body := .require (.boolLit false) :: gTransition.body}
-    (elaborateShared {reuse with transitions := [fTransition,g]} "f").toOption.isSome = false :=
+theorem rejectCollidingNames :
+    localError {reuse with functions := [fTransition.toFunctionDecl]} = some (.duplicate "f") :=
   by decide +kernel
+
+private def guarded : Option Bool := do
+  let g := {gTransition with body := .require (.boolLit false) :: gTransition.body}
+  let c ← (prepareContract {reuse with transitions := [fTransition,g]}).toOption
+  let d ← (elaborateExtended c).toOption
+  let s := {state 1 with
+    aux.procedures := c.procedures
+    fields := ⟨7,0,36,fun i => if i == 0 then g.selector * 2^224 else 1⟩}
+  let out ← d.eval (ElgotModel.fuel machine ops) ⟨⟩ s 2
+  return out.isLeft
+
+theorem noHoistPastDistinctGuard : guarded = some true := by decide +kernel
+
+private def extError (c : ExtendedDecl) : Option SteleError :=
+  match elaborateExtended c with
+  | .error e => some e
+  | .ok _ => none
 
 private def quote : External := ⟨"quote",0x12345678,[.uint256,.address]⟩
 
+private def query (body : List Stmt) : ExtendedDecl :=
+  { toContractDecl := fixture .uint256 body, external := [quote] }
+
+/-- A private entry cannot shadow a public transition of the same name.
+A public entry may be used by its own ABI arm and by other procedures. -/
+theorem procedureNamespace :
+    let table := (prepareContract internalOnly).toOption.get (by decide +kernel)
+    let collision := {table with transitions := [fTransition]}
+    let two := {table with procedures := table.procedures ++ table.procedures}
+    (extError collision, extError two, extError ((prepareContract reuse).toOption.get (by decide +kernel))) =
+      (some (.duplicate "f"), some (.duplicate "f"), none) := by decide +kernel
+
+/-- The declarations are checked even when their slots and methods are unused. -/
+theorem rejectInvalidTables :
+    extError { query [] with transient := [{upper with slot := Sonatina.wordMod}] } =
+      some (.invalidSlot Sonatina.wordMod) ∧
+    extError { query [] with external := [{quote with selector := 2^32}] } =
+      some (.invalidSelector (2^32)) ∧
+    extError { query [] with external := [quote,quote] } = some (.duplicate quote.name) ∧
+    extError { query [] with immutables := [⟨"v",.uint256⟩,⟨"v",.bool⟩] } = some (.duplicate "v") :=
+  by decide +kernel
+
+theorem rejectUndeclaredBindings :
+    extError (query [.return [.extra (.transient "t") .nil]]) = some (.unknownSlot "t") ∧
+    extError (query [.tstore "t" .nil (.intLit 1)]) = some (.unknownSlot "t") ∧
+    extError (query [.return [.extra (.immutable "x") .nil]]) = some (.unknownSlot "x") ∧
+    ctorError { taggedCtor with body := [.setImmutable "other" (.intLit 1)] } [] =
+      some (.unknownSlot "other") := by decide +kernel
+
+theorem rejectUndeclaredCalls :
+    extError (query [.external true (.env .caller) (.intLit 0) "absent" [] "v"]) =
+      some (.unknownCallable "absent") ∧
+    extError (query [.checked true (.env .caller) (.intLit 0) "absent" [] "v" "err" [] []]) =
+      some (.unknownCallable "absent") ∧
+    extError (query [.internalCall quote.name [.var "x"] "v"]) = some (.unknownCallable quote.name) :=
+  by decide +kernel
+
 theorem rejectExternalArity :
-    localError (fixture .uint256 [
-      .external true (.env .caller) (.intLit 0) quote [.var "x"] "r", .return [.var "r"]]) =
+    extError (query [
+      .external true (.env .caller) (.intLit 0) quote.name [.var "x"] "r", .return [.var "r"]]) =
       some (.unsupported "external argument count") := by decide +kernel
 
 /-- Raw data must shadow the argument even when it is outside the scalar fragment. -/
@@ -198,18 +280,22 @@ theorem rejectShadowedRaw :
       .raw .delegatecall (.env .caller) (.intLit 0) "ok" "x", .return [.var "x"]]) =
       some (.unknownLocal "x") := by decide +kernel
 
+set_option backward.match.sparseCases false in
 /-- Check the ordered input words, both continuations, and the distinction
 between a failed callee and a successful callee with malformed output. -/
 private def tryQuote (ok : Bool) (len : Nat) : Option (Option Nat) := do
-  let d ← (elaborate (fixture .uint256 [
-    .checked true (.env .caller) (.intLit 0) quote [.var "x",.env .caller] "answer" "error"
+  let d ← (elaborateExtended (query [
+    .checked true (.env .caller) (.intLit 0) quote.name [.var "x",.env .caller] "answer" "error"
       [.return [.var "answer"]] [.return [.intLit 19]]])).toOption
   let host : Host := {send := fun _ kind target amount sel args _ =>
     if kind == .call && target == 7 && amount == 0 && sel == some quote.selector && args == [5,7]
     then {success := ok,size := len,word := 35}
     else {success := true,size := 0}}
   let v ← d.eval (ElgotModel.fuel machine ops) ⟨⟩ {state 5 with aux.host := host} 2
-  return Sum.elim (fun _ => none) (fun r => some (ExitVal.get (V := V) (A := W) r.1)) v
+  match v with
+  | .inl _ => return none
+  | .inr (.inr (.inl n),_) => return some n
+  | _ => none
 
 theorem checkedReplies :
     (tryQuote true 33,tryQuote false 0,tryQuote true 31) =
@@ -221,13 +307,13 @@ private def hideData : Stmt :=
   .raw .delegatecall (.env .caller) (.intLit 0) "ok" "x"
 
 private def hideError : Stmt :=
-  .checked true (.env .caller) (.intLit 0) ⟨"quote",42,[]⟩ [] "value" "x" [] []
+  .checked true (.env .caller) (.intLit 0) quote.name [.intLit 1,.env .caller] "value" "x" [] []
 
 theorem omitByteBindings :
     let finish := Stmt.return [.intLit 7]
     (localError (fixture .uint256 [.ite (.boolLit true) [hideData] [],finish]),
-     localError (fixture .uint256 [.while (.boolLit false) [hideError],finish]),
-     localError (fixture .uint256 [.ite (.boolLit true) [hideError] [],.return [.var "x"]])) =
+     extError (query [.while (.boolLit false) [hideError],finish]),
+     extError (query [.ite (.boolLit true) [hideError] [],.return [.var "x"]])) =
       (none,none,some (.unknownLocal "x")) := by decide +kernel
 
 set_option backward.match.sparseCases false in
@@ -236,8 +322,8 @@ private def onlyFirst : {A : Sonatina.Sequent.Ty Unit} → {Γ Δ : Ctx Unit} �
   | _, _, _, _ => false
 
 private def projectsHead : Bool :=
-  let x : Param := ⟨"x",.uint256⟩
-  let slots := [x,⟨"y",.uint256⟩,⟨"z",.uint256⟩]
+  let x : Internal.Var := ⟨.localVar "x",.uint256⟩
+  let slots := [x,⟨.localVar "y",.uint256⟩,⟨.localVar "z",.uint256⟩]
   match Internal.unpack (Internal.resume [x] .here) (Γ := []) (Δ := [W]) slots [] with
   | .ok k => onlyFirst k.term
   | .error _ => false
@@ -246,13 +332,13 @@ private def projectsHead : Bool :=
 theorem deadFrameTail : projectsHead = true := by decide +kernel
 
 theorem scalarWrites :
-    (Internal.stmt [] hideData).writes = ["ok"] ∧
-    (Internal.stmt [] hideError).writes = ["value"] := by decide +kernel
+    (Internal.stmt {} hideData).writes = [.localVar "ok"] ∧
+    (Internal.stmt {external := [quote]} hideError).writes = [.localVar "value"] := by decide +kernel
 
 /-- A private leaf may ignore its parameter and omit its normal exit. -/
 theorem ignoredArgument :
     let arg : Param := ⟨"x",.uint256⟩
-    (Internal.procedure [] arg .uint256 [.return [.intLit 3]]).toOption.isSome = true ∧
+    (Internal.procedure {} arg .uint256 [.return [.intLit 3]]).toOption.isSome = true ∧
     (Procedure.extract Internal.fail).isSome = true :=
   by decide +kernel
 

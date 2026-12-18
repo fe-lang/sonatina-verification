@@ -15,7 +15,7 @@ open Builder (cmd cons prod)
 variable {u : Site} {b : Block} {f : Eval} {x : Stele.Expr} {xs : List Stele.Stmt}
   {Δ Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ} {l : Data}
 
-theorem resumed {vs : List Param} {i : Elem (frame vs) Δ} {d : C Γ Δ}
+theorem resumed {vs : List Var} {i : Elem (frame vs) Δ} {d : C Γ Δ}
     {t fuel} {out : Obs u Δ} (sync : Sync s ρ l)
     (ok : Internal.resume vs i s = .ok d)
     (run : cmd (machineFor u.p) d ρ t fuel = some out) :
@@ -70,7 +70,7 @@ abbrev LoopRules (u : Site) (x : Stele.Expr) (src loop : Runs) : Prop :=
     (∀ {fr e}, Stele.evalExpr? u.cfg fr e x = .ok (.bool true) →
       src fr e .staticViolation → loop fr e .staticViolation)
 
-private def nextStep (test : Eval) (body : Block) (vs : List Param)
+private def nextStep (test : Eval) (body : Block) (vs : List Var)
     (exit : Exit Δ) : Tail (frame vs :: frame vs :: Δ) :=
   fun t => asCond test t fun j cond => do
     let scope := Internal.shift j t
@@ -90,7 +90,7 @@ private structure LoopSpec (f : Eval) (b : Block) (s : Locals Γ) (Δ : Internal
 
 /-- The current packed values and unchanged outer frame jointly
 represent the source locals at an iteration boundary. -/
-private def LoopState (u : Site) (writes : List String) (s : Locals Γ) (l l' : Data)
+private def LoopState (u : Site) (writes : List BindingName) (s : Locals Γ) (l l' : Data)
     (e : EVM.State) (t : State) (v : Val V (frame (locals writes s))) : Prop :=
   Aligned u l' e t ∧ FrameUpdate s writes l l' v
 

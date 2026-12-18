@@ -41,7 +41,7 @@ def sendTo : (dest : Exit Δ) → Val V (ReturnShape dest) → ExitVal V Δ
   | .none, x => x.elim
   | .result _ i, x => ExitVal.inject i x
 
-inductive Post (u : Site) (l : Data) (writes : List String)
+inductive Post (u : Site) (l : Data) (writes : List BindingName)
     (exit : Exit Δ) (k : Tail Δ) (fuel : Nat) :
     Control Δ → Stele.ExecResult → Obs u Δ → Prop
   | normal {ctrl} {Γ₁ : Internal.Ctx} {l' e' t' out} {s : Locals Γ₁} {ρ : Env V Γ₁} {d}
@@ -80,7 +80,7 @@ variable {pre post : Assume}
 theorem Correct.restrict (p : Correct u a (S u x)) : Correct u a (S u x) pre :=
   fun h _ => p h True.intro
 
-theorem emptyBlock : Correct u (stmts u.slots []) (Seq u []) pre := by
+theorem emptyBlock : Correct u (stmts u.tables []) (Seq u []) pre := by
   intro l e t align _ _ _ _ _ sync exit ctrl k d fuel out hc run
   exact ⟨_,.nil,.normal align (fun _ _ => rfl) sync hc run⟩
 

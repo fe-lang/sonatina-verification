@@ -17,7 +17,7 @@ open Frontend.Stele Frontend.Stele.Internal Builder
 
 private def Sound (w : Context) (e : Expr) : Prop :=
   Admission.checkedIn w.b e = true → ∀ mode : Bool, (mode = true → scalarLeaf e = true) →
-    Sim w (expr w.slots e mode) (source e)
+    Sim w (expr w.tables e mode) (source e)
 
 private theorem plain {w : Context} {o : BinaryOp} {x y : Expr}
     (h : Admission.checkedIn w.b (.binary o x y) = true) :
@@ -91,7 +91,7 @@ private theorem structural (w : Context) (a : Expr) : Sound w a := by
       intro Γ Δ
       rcases Classical.em (∃ d, o = .transient d) with t | t
       · obtain ⟨d,rfl⟩ := t
-        exact tempRead w d (Admission.mem (Bool.and_eq_true_iff.mp ok).1) hs mode
+        exact tempRead w d (Bool.and_eq_true_iff.mp ok).1 hs mode
       exact extraSim w o ok hs mode (fun d h => t ⟨d,h⟩)
     | intLit => exact leafSim _ _ _ ok (.inl ok) (by intro _ _ h; cases h) (by intro _ _ h; cases h) (by intro _ _ h; cases h)
     | boolLit b => exact leafSim _ _ _ ok (.inr ⟨b,rfl⟩) (by intro _ _ h; cases h) (by intro _ _ h; cases h) (by intro _ _ h; cases h)
@@ -122,10 +122,10 @@ theorem keySim (w : Context) (xs : Keys) (ok : Admission.checkedKeysIn w.b xs = 
   keysBelow w xs (sizeOf xs + 1) (fun e _ => structural w e) (Nat.lt_succ_self _) ok
 
 theorem exprSourceSim (w : Context) {a : Expr} (ok : Admission.checkedIn w.b a = true) :
-    Sim w (expr w.slots a false) (source a) := structural w a ok false (by nofun)
+    Sim w (expr w.tables a false) (source a) := structural w a ok false (by nofun)
 
 theorem exprSim (w : Context) {e : Stele.Expr} {a : Expr} (ing : Ingest.exprIn w.b e = .ok a)
-    (ok : Admission.checkedIn w.b a = true) : Sim w (expr w.slots a false) e := by
+    (ok : Admission.checkedIn w.b a = true) : Sim w (expr w.tables a false) e := by
   rw [shape ing]
   exact structural w a ok false (by nofun)
 

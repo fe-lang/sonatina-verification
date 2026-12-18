@@ -111,12 +111,12 @@ private theorem mathEq (o : ArithOp) (x y : Eval) (s : Locals Γ) (k : Next Γ �
 
 private theorem mathSim (o : ArithOp)
     (ok : Admission.extraSafe (.binary o) (.cons x (.cons y .nil)) = true)
-    (l : Sim w (expr w.slots x false) (source x))
-    (r : Sim w (expr w.slots y false) (source y)) :
-    Sim w (math o (expr w.slots x false) (expr w.slots y false)) (mathSource o (source x) (source y)) := by
+    (l : Sim w (expr w.tables x false) (source x))
+    (r : Sim w (expr w.tables y false) (source y)) :
+    Sim w (math o (expr w.tables x false) (expr w.tables y false)) (mathSource o (source x) (source y)) := by
   intro Γ Δ s ρ sync k d fuel out h run
-  change math o (expr w.slots x false) (expr w.slots y false) s k = .ok d at h
-  rw [mathEq o (expr w.slots x false) (expr w.slots y false) s k] at h
+  change math o (expr w.tables x false) (expr w.tables y false) s k = .ok d at h
+  rw [mathEq o (expr w.tables x false) (expr w.tables y false) s k] at h
   rcases l s ρ sync _ d fuel out h run with ⟨err,stop⟩ | ⟨A,i,v,_,ρ₁,X,kx,sx,ex,hx,rx⟩
   · exact .inl ⟨mathFail o (.inl err),stop⟩
   dsimp only at kx
@@ -150,9 +150,9 @@ private theorem modOk {z : Stele.Expr} {n : Int}
 
 private theorem wrapSim {o : BinaryOp}
     (allowed : o = .add ∨ o = .sub ∨ o = .mul)
-    (l : Sim w (expr w.slots x false) (source x))
-    (r : Sim w (expr w.slots y false) (source y)) :
-    Sim w (strictOp o false (expr w.slots x false) (expr w.slots y false))
+    (l : Sim w (expr w.tables x false) (source x))
+    (r : Sim w (expr w.tables y false) (source y)) :
+    Sim w (strictOp o false (expr w.tables x false) (expr w.tables y false))
       (modular (.binary (bin o) (source x) (source y))) := by
   have na : bin o ≠ .and := by rcases allowed with rfl|rfl|rfl <;> decide
   have nr : bin o ≠ .or := by rcases allowed with rfl|rfl|rfl <;> decide
@@ -234,11 +234,11 @@ private theorem queryOk (q : Query) {a : Nat} {v : Stele.Value} {e : Stele.Expr}
   · have eq := (same.extCodeHash h).2
     rw [ha] at eq; exact castHash eq
 
-private theorem querySim (mode : Bool) (q : Query) (h : Sim w (expr w.slots x false) (source x)) :
-    Sim w (expr w.slots (.extra (.query q) (.cons x .nil)) mode)
+private theorem querySim (mode : Bool) (q : Query) (h : Sim w (expr w.tables x false) (source x)) :
+    Sim w (expr w.tables (.extra (.query q) (.cons x .nil)) mode)
       (source (.extra (.query q) (.cons x .nil))) := by
   intro Γ Δ s ρ sync k d fuel out ok run
-  change expr w.slots x false s (fun i v => asWord v fun j t p => do
+  change expr w.tables x false s (fun i v => asWord v fun j t p => do
     check q.input t
     return call (.inr (.inr (.extra (.query q)))) p
       (← k (.skip (i.comp j)) (.word .uint256 (var .here)))) = .ok d at ok
@@ -264,11 +264,11 @@ private theorem querySim (mode : Bool) (q : Query) (h : Sim w (expr w.slots x fa
   · cases w.p <;> rfl
   · rw [compSkipId]; exact he
 
-private theorem notSim (mode : Bool) (h : Sim w (expr w.slots x false) (source x)) :
-    Sim w (expr w.slots (.extra .bitNot (.cons x .nil)) mode)
+private theorem notSim (mode : Bool) (h : Sim w (expr w.tables x false) (source x)) :
+    Sim w (expr w.tables (.extra .bitNot (.cons x .nil)) mode)
       (source (.extra .bitNot (.cons x .nil))) := by
   intro Γ Δ s ρ sync k d fuel out ok run
-  change expr w.slots x false s (fun i v => asWord v fun j t p => do
+  change expr w.tables x false s (fun i v => asWord v fun j t p => do
     check .uint256 t
     return call (.inr (.inr (.extra .bitNot))) p
       (← k (.skip (i.comp j)) (.word .uint256 (var .here)))) = .ok d at ok
@@ -308,11 +308,11 @@ private theorem castInt (a : Ethereum.AccountAddress) :
       if a.toNat < EVM.twoPow 256 then some (.int (Int.ofNat a.toNat)) else none := rfl
 
 private theorem castSim (mode : Bool) (target : Frontend.Stele.Ty)
-    (h : Sim w (expr w.slots x false) (source x)) :
-    Sim w (expr w.slots (.extra (.cast target) (.cons x .nil)) mode)
+    (h : Sim w (expr w.tables x false) (source x)) :
+    Sim w (expr w.tables (.extra (.cast target) (.cons x .nil)) mode)
       (source (.extra (.cast target) (.cons x .nil))) := by
   intro Γ Δ s ρ sync k d fuel out ok run
-  change castWord target (expr w.slots x false) s k = .ok d at ok
+  change castWord target (expr w.tables x false) s k = .ok d at ok
   unfold castWord at ok
   rw [srcCast,Stele.evalExpr?]
   rcases h s ρ sync _ d fuel out ok run with ⟨err,stop⟩ | ⟨A,i,v,_,ρ₁,X,kx,sx,ex,hx,rx⟩
@@ -351,7 +351,7 @@ private theorem castSim (mode : Bool) (target : Frontend.Stele.Ty)
     exact .inr ⟨B,i.comp j,.word .uint256 p,z,ρ₂,.int n,ky,si,rfl,⟨hp.1,rfl⟩,ry⟩
 
 private theorem envSim (w : Context) (f : Frontend.Stele.Field) (mode : Bool) :
-    Sim w (expr w.slots (.extra (.env f) .nil) mode) (source (.extra (.env f) .nil)) := by
+    Sim w (expr w.tables (.extra (.env f) .nil) mode) (source (.extra (.env f) .nil)) := by
   have h := w.extra.2.2.2 f
   have rep : Represents (addressField f) (wrap256 (w.st.aux.read f))
       (Stele.envValue w.evm (fieldName f)) := by cases f <;> exact h
@@ -362,43 +362,46 @@ private theorem envSim (w : Context) (f : Frontend.Stele.Field) (mode : Bool) :
 theorem extraSim (w : Context) (o : ExtraOp) {ks : Keys}
     (ok : Admission.checkedIn w.b (.extra o ks) = true)
     (hs : KeySound w ks) (mode : Bool) (nt : ∀ d, o ≠ .transient d) :
-    Sim w (expr w.slots (.extra o ks) mode) (source (.extra o ks)) := by
+    Sim w (expr w.tables (.extra o ks) mode) (source (.extra o ks)) := by
   cases o with
   | transient d => exact (nt d rfl).elim
   | env f =>
     cases ks with
     | nil => exact envSim w f mode
     | cons => intro Γ Δ s ρ sync k d fuel out bad; cases bad
-  | ctorLocal name binding =>
+  | ctorLocal name =>
     cases ks with
     | cons => intro Γ Δ s ρ sync k d fuel out bad; cases bad
     | nil =>
-      obtain ⟨_,id⟩ := Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1
-      have eq := of_decide_eq_true id
-      subst binding
       intro Γ Δ s ρ sync k d fuel out el run
-      change (findVar s (privateName name) >>= fun v => k (.id _) (.word v.1.ty (var v.2))) = .ok d at el
-      cases h : findVar s (privateName name) <;> rw [h] at el
+      change (findVar s (.immutable name) >>= fun v => k (.id _) (.word v.1.ty (var v.2))) = .ok d at el
+      cases h : findVar s (.immutable name) <;> rw [h] at el
       · cases el
       next a =>
         obtain ⟨x,found,rep⟩ := sync.find h
-        rw [Data.private_get] at found
         refine .inr ⟨Γ,.id _,.word a.1.ty (var a.2),d,ρ,x,el,Thin.selectId _,?_,?_,run⟩
         · change Stele.evalExpr? w.cfg w.fr w.evm (.immutable name) = .ok x
           change w.fr.immutables.get? name = some x at found
           rw [Stele.evalExpr?,found]; rfl
         · rw [Rep,prod_var]; exact rep
-  | immutable d =>
+  | immutable name =>
     cases ks with
     | cons => intro Γ Δ s ρ sync k d fuel out bad; cases bad
     | nil =>
-      have h := Bool.and_eq_true_iff.mp (show ((!w.b.ctor && Admission.member d w.b.immutables) &&
-        Admission.checkedKeysIn w.b .nil) = true from ok)
+      have h := Bool.and_eq_true_iff.mp ok
       obtain ⟨ctor,mem⟩ := Bool.and_eq_true_iff.mp h.1
-      obtain ⟨v,eq,rep⟩ := w.extra.1 (by simpa using ctor) d (Admission.mem mem)
-      intro Γ Δ s ρ
+      obtain ⟨d,found⟩ := Option.isSome_iff_exists.mp mem
+      obtain ⟨v,eq,rep⟩ := w.extra.1 (by simpa using ctor) d (List.mem_of_find?_eq_some found)
+      have nm := List.find?_some found
+      simp only [beq_iff_eq] at nm
+      subst name
+      intro Γ Δ s ρ sync k z fuel out el run
+      have runTime : w.b.ctor = false := by simpa using ctor
+      conv at el => lhs; whnf
+      simp only [Evaluation.tables,found,pure_bind] at el
+      rw [runTime] at el
       exact readSim w (.inr (.inr (.extra (.immutable d.name)))) d.ty _ rep
-        (by cases w.p <;> rfl) (by rw [srcImm,Stele.evalExpr?,eq]; rfl) s ρ
+        (by cases w.p <;> rfl) (by rw [srcImm,Stele.evalExpr?,eq]; rfl) s ρ sync k z fuel out el run
   | cast t =>
     rcases ks with _|⟨x,_|⟨_,_⟩⟩
     · intro Γ Δ s ρ sync k d fuel out bad; cases bad

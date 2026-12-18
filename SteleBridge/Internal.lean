@@ -1,6 +1,5 @@
 import SteleBridge.Basic
 import SteleBridge.Ingested
-import SteleBridge.ElabExpr
 
 /-! # Verified scalar procedure boundaries
 
@@ -88,24 +87,22 @@ theorem outcome (p : Bool) (s : State) (f : Procedure) (x : Nat) :
 variable {u : Site} {f : Entry} {name : String}
 
 private theorem proc_ok {q : Stele.FunctionDecl} (h : Ingest.procedure q = .ok f) :
-    f.name = q.name ∧ (∃ t, q.params = [⟨f.arg.name,t⟩]) ∧ secret f.arg.name = false ∧
+    f.name = q.name ∧ f.nonpayable = false ∧ (∃ t, q.params = [⟨f.arg.name,t⟩]) ∧
     ∃ xs, Ingest.block q.body = .ok xs ∧ Admission.statements xs = .ok () ∧
-      Internal.procedure [] f.arg f.ret xs = .ok f.code := by
+      Internal.procedure {} f.arg f.ret xs = .ok f.code := by
   unfold Ingest.procedure at h
   generalize hp : q.params = ps at h
   rcases ps with _|⟨param,_|_⟩ <;> try contradiction
   generalize ht : q.returnType = ts at h
   rcases ts with _|⟨ty,_|_⟩ <;> try contradiction
   dsimp only at h
-  cases pub : secret param.name <;> rw [pub] at h
-  case true => cases h
   change (do
     let arg ← Ingest.localType param.ty
     let ret ← Ingest.localType ty
     let body ← Ingest.block q.body
     Admission.statements body
-    match Internal.procedure [] ⟨param.name,arg⟩ ret body with
-    | .ok p => return ⟨q.name,⟨param.name,arg⟩,ret,p⟩
+    match Internal.procedure {} ⟨param.name,arg⟩ ret body with
+    | .ok p => return ⟨q.name,⟨param.name,arg⟩,ret,p,false,none⟩
     | .error _ => throw "cannot verify internal procedure") = Except.ok f at h
   obtain ⟨arg,_,h⟩ := Ingest.bind_ok h
   obtain ⟨ret,_,h⟩ := Ingest.bind_ok h
@@ -114,7 +111,7 @@ private theorem proc_ok {q : Stele.FunctionDecl} (h : Ingest.procedure q = .ok f
   split at h <;> try contradiction
   rename_i p ok
   cases h
-  exact ⟨rfl,⟨param.ty,rfl⟩,pub,xs,hx,ha,ok⟩
+  exact ⟨rfl,rfl,⟨param.ty,rfl⟩,xs,hx,ha,ok⟩
 
 private theorem find {qs : List Stele.FunctionDecl} {fs : List Entry}
     (h : qs.mapM Ingest.procedure = .ok fs) (m : fs.find? (·.name == name) = some f) :
@@ -140,12 +137,12 @@ private theorem find {qs : List Stele.FunctionDecl} {fs : List Entry}
 private abbrev finish (ret : RTy) : Exit [W] := .result (.word ret) .here
 
 private theorem elaborated {arg : Param} {ret : RTy} {xs : List Stmt} {p : Procedure}
-    (h : Internal.procedure [] arg ret xs = .ok p) :
-    (stmts [] xs).run (pushVar arg (Γ := []) []) (finish ret) .outside (done (finish ret)) =
+    (h : Internal.procedure {} arg ret xs = .ok p) :
+    (stmts {} xs).run (pushVar (.ofLocal arg) (Γ := []) []) (finish ret) .outside (done (finish ret)) =
       .ok p.lifted := by
-  change ((stmts [] xs).run (pushVar arg (Γ := []) []) (finish ret) .outside (done (finish ret))
+  change ((stmts {} xs).run (pushVar (.ofLocal arg) (Γ := []) []) (finish ret) .outside (done (finish ret))
     >>= Internal.procedure.ofTerm) = _ at h
-  cases hd : (stmts [] xs).run (pushVar arg (Γ := []) []) (finish ret) .outside
+  cases hd : (stmts {} xs).run (pushVar (.ofLocal arg) (Γ := []) []) (finish ret) .outside
       (done (finish ret)) <;> rw [hd] at h
   · cases h
   rename_i d
@@ -169,7 +166,7 @@ noncomputable def localSite (u : Site) : Site :=
 
 def Ready (u : Site) : Prop :=
   ∀ {name f}, u.b.procedures.find? (·.name == name) = some f →
-    ∃ target, Stele.lookupCallable? u.c name = some target ∧
+    f.nonpayable = false ∧ ∃ target, Stele.lookupCallable? u.c name = some target ∧
       ∀ {l e t x v}, Aligned u l e t → Represents f.arg.ty x v →
         ∃ locals, Stele.bindParams? target.params [v] = some locals ∧
           let exec := Stele.ExecFuncBody u.cfg { u.fr l with locals } e target.body
@@ -180,25 +177,25 @@ def Ready (u : Site) : Prop :=
 
 private theorem enter {l e t} (a : Aligned u l e t) :
     Aligned (localSite u) ⟨∅,l.imms⟩ e t := by
-  refine ⟨?_,a.env,a.fields,a.hash,a.store,(by intro h; cases h),?_,a.input⟩
+  refine ⟨?_,a.env,a.fields,a.hash,a.store,(by intro h; cases h),?_,a.input,fun ne => (ne rfl).elim⟩
   · intro n r v; simp
   · intro _ d h; cases h
 
 private theorem restore {l e t l' e'} (a : Aligned u l e t) (b : Aligned (localSite u) l' e' t) :
     Aligned u l e' t :=
-  ⟨a.clean,b.env,a.fields,a.hash,b.store,a.immutable,a.readImm,b.input⟩
+  ⟨a.clean,b.env,a.fields,a.hash,b.store,a.immutable,a.readImm,b.input,a.procedures⟩
 
 def LocalBodies (u : Site) : Prop :=
   ∀ xs {ys}, Ingest.block xs = .ok ys → Admission.statements ys = .ok () →
-    Correct (localSite u) (stmts [] ys) (Seq (localSite u) xs)
+    Correct (localSite u) (stmts {} ys) (Seq (localSite u) xs)
 
 theorem ready (bodies : LocalBodies u) : Ready u := by
   intro n p lookup
   have h : u.b.procedures ≠ [] := by
     intro h; rw [h] at lookup; cases lookup
   obtain ⟨q,ing,sel⟩ := find (u.procedures h) lookup
-  obtain ⟨_,⟨ty,params⟩,pub,xs,hx,adm,ok⟩ := proc_ok ing
-  refine ⟨q.toCallable,?_,?_⟩
+  obtain ⟨_,pay,⟨ty,params⟩,xs,hx,adm,ok⟩ := proc_ok ing
+  refine ⟨pay,q.toCallable,?_,?_⟩
   · rw [Stele.lookupCallable?,sel]
   intro l e t x v align rep
   let empty : Data := ⟨∅,l.imms⟩
@@ -210,14 +207,14 @@ theorem ready (bodies : LocalBodies u) : Ready u := by
   have sync : Sync (Γ := []) [] ⟨⟩ empty := by intro _ m; cases m
   obtain ⟨k,run⟩ := outcome u.p t p.code x
   obtain ⟨r,ex,post⟩ := bodies q.body hx adm loc True.intro
-    (sync.pushVar p.arg rep pub)
+    (sync.pushVar p.arg rep)
     (finish p.ret) .outside (done (finish p.ret)) (elaborated ok)
     (out := CallTable.exit (p.code.respond x (revert u.p) t)) (fuel := k) run
   unfold Procedure.respond at post
   cases result : p.code.result x with
   | inl z =>
     rw [result] at post
-    change Post (localSite u) callee (stmts [] xs).changes (finish p.ret) (done (finish p.ret)) k .outside r (.inl (revert (localSite u).p)) at post
+    change Post (localSite u) callee (stmts {} xs).changes (finish p.ret) (done (finish p.ret)) k .outside r (.inl (revert (localSite u).p)) at post
     generalize eq : revert (localSite u).p = stopped at post
     cases post with
     | normal _ _ _ tail => cases tail
@@ -237,15 +234,33 @@ theorem ready (bodies : LocalBodies u) : Ready u := by
       obtain ⟨z,rfl,rep'⟩ := delivered
       exact ⟨_,_,z,Stele.ExecFuncBody.execBlockRet ex,restore align b,rep'⟩
 
-theorem invoke_ok {pre : Assume} {arg : Eval} {e : Stele.Expr}
+theorem indexed {fs : List Entry} (lookup : fs.find? (·.name == name) = some f) :
+    ∃ i, findEntry name fs = some (i,f) ∧ fs.get i = f := by
+  induction fs with
+  | nil => cases lookup
+  | cons x xs ih =>
+    rw [List.find?_cons] at lookup
+    rw [findEntry]
+    split at lookup
+    · rename_i h
+      rw [if_pos h]
+      cases lookup
+      exact ⟨_,rfl,rfl⟩
+    · rename_i h
+      obtain ⟨i,e,k⟩ := ih lookup
+      rw [if_neg (by simp [h]),e]
+      exact ⟨i.succ,rfl,k⟩
+
+theorem callEntry_ok {pre : Assume} {arg : Eval} {e : Stele.Expr}
     (lib : Ready u) (lookup : u.b.procedures.find? (·.name == name) = some f)
-    (read : Reads u arg e pre) (dest : String) (pub : secret dest = false) :
-    Correct u (invoke f arg dest) (S u (.internalCall name [e] dest)) pre := by
+    {idx : Fin u.b.procedures.length} (atIndex : u.b.procedures.get idx = f)
+    (read : Reads u arg e pre) (dest : String) :
+    Correct u (callEntry idx f arg dest) (S u (.internalCall name [e] dest)) pre := by
   intro l world t align valid Γ Δ s ρ sync exit ctrl k d fuel out hc run
   rcases word_ok read align valid sync (Δ := Δ) (fun j b a => do
       Internal.check f.arg.ty b
-      let body ← k (pushVar ⟨dest,f.ret⟩ (Internal.shift j s))
-      return Sonatina.Frontend.call (.inr (.inr (.extra (.invoke f.code)))) a body)
+      let body ← k (pushVar ⟨.localVar dest,f.ret⟩ (Internal.shift j s))
+      return Sonatina.Frontend.call (.inr (.inr (.extra (.call (.call idx))))) a body)
     hc run with
     ⟨eq,rfl⟩ | ⟨Γ₁,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩
   · refine ⟨_,.internalCallArgsRevert ?_,.reverted⟩
@@ -253,11 +268,17 @@ theorem invoke_ok {pre : Assume} {arg : Eval} {e : Stele.Expr}
   cases ch : Internal.check f.arg.ty b <;> rw [ch] at ok
   · cases ok
   rw [← goodCheck ch] at rep
-  cases tail : k (pushVar ⟨dest,f.ret⟩ (Internal.shift j s)) <;> rw [tail] at ok <;> cases ok
+  cases tail : k (pushVar ⟨.localVar dest,f.ret⟩ (Internal.shift j s)) <;> rw [tail] at ok <;> cases ok
   rw [Builder.cmd_call] at path
-  have req : machineFor u.p (⟨.inr (.inr (.extra (.invoke f.code))),prod a ρ'⟩,t) =
-      f.code.respond (prod a ρ') (revert u.p) t := by cases u.p <;> rfl
-  obtain ⟨target,call,exec⟩ := lib lookup
+  have req : machineFor u.p (⟨.inr (.inr (.extra (.call (.call idx)))),prod a ρ'⟩,t) =
+      f.code.respond (prod a ρ') (revert u.p) t := by
+    have existsEntry : u.b.procedures ≠ [] := by intro hn; rw [hn] at lookup; cases lookup
+    have resp {E : Type} (stop : E) :
+        Table.respond t.aux.procedures idx (prod a ρ') stop t =
+          f.code.respond (prod a ρ') stop t := by
+      rw [align.procedures existsEntry,Table.respond,dif_pos idx.isLt,atIndex]
+    cases u.p <;> exact resp _
+  obtain ⟨_,target,call,exec⟩ := lib lookup
   obtain ⟨locals,params,h⟩ := exec align rep
   have args : Stele.evalExprs? u.cfg (u.fr l) world [e] = .ok [x] := by
     simp only [Stele.evalExprs?,eq,Stele.EvalResult.bind,bind,pure]
@@ -273,7 +294,7 @@ theorem invoke_ok {pre : Assume} {arg : Eval} {e : Stele.Expr}
     simp only [Fuel.request,req,Procedure.respond,result,Fuel.resume] at path
     exact ⟨_,.internalCallReturn (value := some [v]) args call params body,
       .normal (after.insert rep' dest) (local_frame l dest v)
-        ((sync.shift j sel).pushVar ⟨dest,f.ret⟩ rep' pub) tail path⟩
+        ((sync.shift j sel).pushVar ⟨dest,f.ret⟩ rep') tail path⟩
 
 end Invoke
 end SteleBridge.Elab

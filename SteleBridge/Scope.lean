@@ -38,6 +38,9 @@ noncomputable abbrev Site := BindingSite Tx Stele.Config
   (fun x p => p = x.I.perm) Layout.Agrees AtTransient
   (fun layout c slots => ∀ {name v}, slot slots name = .ok v → AtSlot layout c name v)
 
+def BindingSite.tables {Input Config : Type} {perm agrees temp covers}
+    (u : BindingSite Input Config perm agrees temp covers) : Tables := ⟨u.b,u.slots⟩
+
 theorem Site.immTy (u : Site) (d : Param) (h : d ∈ u.b.immutables) :
     ∃ t, Stele.immutableType? u.c d.name = some t ∧ Ingest.scalar t = .ok d.ty :=
   u.declaration d h
@@ -60,7 +63,8 @@ def Aligned (u : Site) (l : Data) (e : EVM.State) (t : State) : Prop :=
   t.hash = SonatinaExamples.Stele.hashPair (frameData u.x.I) ∧
   u.memory t e.accountMap ∧
   (u.b.ctor = true → Stele.immutablesFit u.c l.imms) ∧
-  ImmutableReads u.b l.imms t.aux.imm ∧ Channel u.x e.σ₀ t.aux.host t.aux.token t.aux.read
+  ImmutableReads u.b l.imms t.aux.imm ∧ Channel u.x e.σ₀ t.aux.host t.aux.token t.aux.read ∧
+  (u.b.procedures ≠ [] → t.aux.procedures = u.b.procedures)
 
 variable {u : Site} {l : Data} {e : EVM.State} {t : State}
 
@@ -75,10 +79,12 @@ theorem Aligned.immutable (h : Aligned u l e t) (ctor : u.b.ctor = true) :
 theorem Aligned.readImm (h : Aligned u l e t) : ImmutableReads u.b l.imms t.aux.imm :=
   h.2.2.2.2.2.2.1
 theorem Aligned.input (h : Aligned u l e t) :
-    Channel u.x e.σ₀ t.aux.host t.aux.token t.aux.read := h.2.2.2.2.2.2.2
+    Channel u.x e.σ₀ t.aux.host t.aux.token t.aux.read := h.2.2.2.2.2.2.2.1
+theorem Aligned.procedures (h : Aligned u l e t) :
+    u.b.procedures ≠ [] → t.aux.procedures = u.b.procedures := h.2.2.2.2.2.2.2.2
 theorem Aligned.set (h : Aligned u l e t) (_ctor : u.b.ctor = true) (imms : Stele.Store)
     (fit : Stele.immutablesFit u.c imms) : Aligned u {l with imms := imms} e t :=
-  ⟨h.clean,h.env,h.fields,h.hash,h.store,(fun _ => fit),(fun no => by simp [_ctor] at no),h.input⟩
+  ⟨h.clean,h.env,h.fields,h.hash,h.store,(fun _ => fit),(fun no => by simp [_ctor] at no),h.input,h.procedures⟩
 theorem Aligned.permission (h : Aligned u l e t) : u.p = e.executionEnv.perm := by rw [h.env,u.mode]
 
 theorem Aligned.resolve (h : Aligned u l e t) {name v keys steps} (atSlot : slot u.slots name = .ok v)
@@ -164,7 +170,7 @@ private theorem aux_ok (h : Aligned u l e t) : ExtraReads u.b u.cfg (u.fr l) e t
     all_goals exact uintRep _
 
 theorem Aligned.afterGas (h : Aligned u l e t) : Aligned u l e t.gas.2 :=
-  ⟨h.clean,h.env,h.fields,h.hash,h.store,h.immutable,h.readImm,h.input⟩
+  ⟨h.clean,h.env,h.fields,h.hash,h.store,h.immutable,h.readImm,h.input,h.procedures⟩
 
 private theorem Aligned.query (h : Aligned u l e t) (q : Query) (a : Nat) :
     t.query q a = oracleQuery e q a := by
@@ -235,7 +241,7 @@ noncomputable def Aligned.ctx (h : Aligned u l e t) : Context where
 
 theorem Aligned.insert (h : Aligned u l e t) {ty n v} (rep : Represents ty n v) (name : String) :
     Aligned u (l.insert name v) e t := by
-  refine ⟨?_,h.env,h.fields,h.hash,h.store,h.immutable,h.readImm,h.input⟩
+  refine ⟨?_,h.env,h.fields,h.hash,h.store,h.immutable,h.readImm,h.input,h.procedures⟩
   intro a er b
   simp only [Data.insert]
   rw [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert]
@@ -271,7 +277,7 @@ theorem Aligned.writeMap (h : Aligned u l e t) {name v keys steps} (atSlot : slo
     simp only [Stele.assignStorageRef?,h.resolve atSlot len ev, u.agree.2.1, Stele.solidityStorageBackend,
       Stele.solidityWriteStorage?, loc, write, Stele.EvalResult.ofOption, Stele.EvalResult.bind, bind, pure]
     rfl
-  · refine ⟨h.clean,?_,h.fields,h.hash,?_,h.immutable,h.readImm,?_⟩
+  · refine ⟨h.clean,?_,h.fields,h.hash,?_,h.immutable,h.readImm,?_,h.procedures⟩
     · unfold Stele.EVM.storageStore
       cases e.lookupAccount e.executionEnv.codeOwner <;> exact h.env
     · rw [Site.memory, ← h.env]

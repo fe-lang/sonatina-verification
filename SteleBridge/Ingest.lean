@@ -1,6 +1,6 @@
 import SteleBridge.Same
-import SteleBridge.Names
 import SteleBridge.Selectors
+import Reasoning.Memory
 import Frontend.Stele.Contracts
 
 /-! # Scalar runtime ingestion from EquiVM
@@ -60,12 +60,7 @@ def binary : Stele.BinaryOp → Except String BinaryOp
 def refName (r : Stele.StorageRef) : Except String String :=
   if r.steps.isEmpty then .ok r.base else .error "non-scalar reference"
 
-structure Bindings where
-  immutables : List Param := []
-  transient : List StorageDecl := []
-  ctor : Bool := false
-  procedures : List Entry := []
-  external : List External := []
+abbrev Bindings := Frontend.Stele.Declarations
 
 end Ingest
 
@@ -140,9 +135,9 @@ def source : Expr → Stele.Expr
   | .unary .not x => .unary .not (source x)
   | .binary op x y => .binary (bin op) (source x) (source y)
   | .inRange _ e => .inRange Reuse.uint256Int (source e)
-  | .extra (.immutable d) .nil => .immutable d.name
-  | .extra (.ctorLocal n _) .nil => .immutable n
-  | .extra (.transient d) ks => .transient ⟨d.name,sourceKeys ks⟩
+  | .extra (.immutable d) .nil => .immutable d
+  | .extra (.ctorLocal n) .nil => .immutable n
+  | .extra (.transient d) ks => .transient ⟨d,sourceKeys ks⟩
   | .extra (.env f) .nil => .env (fieldName f)
   | .extra (.cast t) (.cons a .nil) => .cast (source a) (.elem (scalarName t))
   | .extra (.query q) (.cons a .nil) => querySource q (source a)
@@ -226,11 +221,11 @@ def raw (b : Bindings) : Stele.Expr → Except String Expr
   | .env f => return .extra (.env (← environment f)) .nil
   | .storage ⟨n,[]⟩ => .ok (.storage n)
   | .storage ⟨n,x::xs⟩ => .mapped n <$> indices b (x::xs)
-  | .transient ⟨n,xs⟩ => return .extra (.transient (← transientSlot b n)) (← indices b xs)
+  | .transient ⟨n,xs⟩ => return .extra (.transient (← transientSlot b n).name) (← indices b xs)
   | .immutable n => do
     let some v := b.immutables.find? (·.name == n) | throw "unknown immutable"
-    if b.ctor then return .extra (.ctorLocal n (privateName n)) .nil
-    return .extra (.immutable v) .nil
+    if b.ctor then return .extra (.ctorLocal n) .nil
+    return .extra (.immutable v.name) .nil
   | .balanceOf x => return .extra (.query .balance) (.cons (← raw b x) .nil)
   | .extCodeSize x => return .extra (.query .extcodesize) (.cons (← raw b x) .nil)
   | .cast (.extCodeHash x) (.elem (.int _)) =>
@@ -281,15 +276,6 @@ def location : Stele.VarOrigin → Except String Location
   | .transient => .error "transient"
 
 set_option backward.match.sparseCases false in
-def resolve (b : Bindings) (name : String) (args : List Expr) (dest : String) :
-    Except String Stmt :=
-  match b.procedures.find? (·.name == name) with
-  | none => .ok (.internalCall name args dest)
-  | some entry =>
-    match args with
-    | [arg] => if secret dest then .error "reserved name" else .ok (.invoke entry arg dest)
-    | _ => .error "expected one internal argument"
-
 def method (b : Bindings) (name : String) : Except String External :=
   match b.external.find? (·.name == name) with
   | some m => .ok m
@@ -304,14 +290,12 @@ set_option backward.match.sparseCases false in
 mutual
   def stmtIn (b : Bindings) : Stele.Stmt → Except String Stmt
     | .letDecl n t v => do
-      if secret n then throw "reserved name"
       return .letDecl n (← t.mapM abi) (← exprIn b v)
     | .assign .storage ⟨n,x::xs⟩ v => return .storeMap n (← keysIn b (x::xs)) (← exprIn b v)
     | .assign .transient ⟨n,xs⟩ v =>
-      return .tstore (← transientSlot b n) (← keysIn b xs) (← exprIn b v)
+      return .tstore (← transientSlot b n).name (← keysIn b xs) (← exprIn b v)
     | .emit n args => return .emit n (← args.mapM (exprIn b))
     | .assign loc r v => do
-      if secret r.base then throw "reserved name"
       return .assign (← location loc) (← refName r) (← exprIn b v)
     | .require c => .require <$> exprIn b c
     | .ite c y n => return .ite (← exprIn b c) (← blockIn b y) (← blockIn b n)
@@ -321,13 +305,13 @@ mutual
         (← blockIn b post) (← blockIn b body)
     | .break => return .break
     | .continue => return .continue
-    | .internalCall f args dest => do resolve b f (← args.mapM (exprIn b)) dest
+    | .internalCall f args dest => return .internalCall f (← args.mapM (exprIn b)) dest
     | .return [] => .ok (.return [])
     | .return [v] => return .return [← exprIn b v]
     | .return _ => .error "multi-return"
     | .letGas n => return .letGas n
     | .externalCall receiver name eth args ret perm =>
-      return .external perm (← exprIn b receiver) (← exprIn b eth) (← method b name)
+      return .external perm (← exprIn b receiver) (← exprIn b eth) (← method b name).name
         (← args.mapM (exprIn b)) ret
     | .lowLevelCall receiver eth data ok raw perm => do
       noData data
@@ -336,12 +320,12 @@ mutual
       noData data
       return .raw .delegatecall (← exprIn b receiver) (.intLit 0) ok raw
     | .checkedCall receiver name eth args ret y err n perm =>
-      return .checked perm (← exprIn b receiver) (← exprIn b eth) (← method b name)
+      return .checked perm (← exprIn b receiver) (← exprIn b eth) (← method b name).name
         (← args.mapM (exprIn b)) ret err (← blockIn b y) (← blockIn b n)
     | .setImmutable n v => do
       unless b.ctor do throw "immutable write outside constructor"
-      let some d := b.immutables.find? (·.name == n) | throw "unknown immutable"
-      return .letDecl (privateName n) (some d.ty) (← exprIn b v)
+      let some _ := b.immutables.find? (·.name == n) | throw "unknown immutable"
+      return .setImmutable n (← exprIn b v)
     | _ => .error "unsupported scalar statement"
 
   def blockIn (b : Bindings) : List Stele.Stmt → Except String (List Stmt)

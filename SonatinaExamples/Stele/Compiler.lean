@@ -1,4 +1,4 @@
-import SonatinaExamples.Stele.Procedure
+import Frontend.Stele.Table
 import Frontend.Stele.Dialect
 import Backend.Evm
 
@@ -35,10 +35,11 @@ def envData (cd : CallData) : Field → Nat
   | .basefee => cd.basefee
   | .selfbalance => cd.selfbalance
 
-def refines (s : State) (cd : CallData) (w : World) :=
+def refines (fs : List _root_.Frontend.Stele.Entry) (s : State) (cd : CallData) (w : World) :=
   s.fields = callFields cd ∧ s.store = w.storage ∧ s.hash = hashPair cd ∧
   s.aux.present = w.present cd ∧
-  (s.aux.enabled = true → (∀ f, s.aux.read f = envData {cd with selfbalance := w.balance cd} f) ∧ s.aux.transient = w.transient ∧ s.aux.imm = cd.imm)
+  (s.aux.enabled = true → (∀ f, s.aux.read f = envData {cd with selfbalance := w.balance cd} f) ∧ s.aux.transient = w.transient ∧ s.aux.imm = cd.imm) ∧
+  s.aux.procedures = fs
 
 /-- The first two words are scratch. Shared calls that require exact
 non-storage world equality use the stronger frame with `fixed = true`. -/
@@ -66,11 +67,11 @@ theorem changeStore {s t : State} {w dst : World} {fixed : Bool}
   ⟨read,write,log,fun j _ => (congrArg (fun a : World => a.memory j) same).trans rfl,
    ⟨[],(congrArg World.logs same).trans (nilLogs _).symm⟩,aux,tok,fun _ => same⟩
 
-def provider (fixed : Bool) : Runtime L State Unit where
+def provider (fixed : Bool) (fs : List _root_.Frontend.Stele.Entry) : Runtime L State Unit where
   machine := machine
   spec := spec
   ev := evidence
-  Refines := refines
+  Refines := refines fs
   Change := change fixed
   Reverts _ data := data = []
   Allowed := permits
@@ -90,8 +91,7 @@ def provider (fixed : Bool) : Runtime L State Unit where
     · intro yes
       exact (k yes).trans (congrArg (fun w : World => {w with storage := dst.storage}) (f yes))
 
-abbrev rt := provider false
-abbrev closedRt := provider true
+def widthPC : Fin 32 := ⟨1,by decide⟩
 
 /-- ABI offsets and selectors fit shorter immediates. Keep arbitrary words
 on the existing PUSH32 path. The width witness checks the emitted value. -/
@@ -132,122 +132,101 @@ private def effects : EffectCompiler target
 private def words : PureCompiler (L := Leaf) Procedure.ops :=
   fun op h => (pureCode op h).map fun c => ⟨c.code,c.gas,c.sound⟩
 
-abbrev Body (p : Procedure) :=
-  Calls.Routine (Calls.runtime target p.table p.provider) (.call ())
+abbrev Body (fs : List _root_.Frontend.Stele.Entry) (i : Fin fs.length) :=
+  Calls.Routine (Calls.runtime target (Table.calls fs) (Table.provider fs)) (.call i)
 
 variable {R E : Type} {m : Runtime L R E} {watch : E → Prop}
 
-abbrev invoke (p : Procedure) : L.Eff W W := .inr (.inr (.extra (.invoke p)))
+abbrev request {n : Nat} (i : Fin n) : L.Eff W W := .inr (.inr (.extra (.call (.call i))))
 
 /-- A scalar leaf only aborts or returns. It preserves both the caller's
 world and the permission carried by the enclosing machine. -/
-structure Policy (m : Runtime L R E) (watch : E → Prop) where
+structure Policy (m : Runtime L R E) (watch : E → Prop) (fs : List _root_.Frontend.Stele.Entry) where
   stop : E
-  agrees : ∀ p x s, m.machine (⟨invoke p,x⟩,s) = p.respond x stop s
+  agrees : ∀ (i : Fin fs.length) x s {cd w}, m.Refines s cd w →
+    m.machine (⟨request i,x⟩,s) = (fs.get i).code.respond x stop s
   clean : ∀ data, m.Reverts stop data → data = []
   unmarked : ¬ watch stop
 
-def lift (cfg : Policy m watch) (p : Procedure) (body : Body p) :
-    Calls.Routine m (invoke p) watch := by
+variable {fs : List _root_.Frontend.Stele.Entry}
+
+def lift (cfg : Policy m watch fs) (i : Fin fs.length) (body : Body fs i) :
+    Calls.Routine m (request i) watch := by
   refine ⟨body.body,?_,?_⟩
   · intro code pc endPc n atBody ret suffix hn x cd s w data out _ eq ref ok
-    rw [cfg.agrees,Procedure.respond] at eq
-    cases path : p.result x with
+    rw [cfg.agrees i x s ref,Procedure.respond] at eq
+    cases path : (fs.get i).code.result x with
     | inl e =>
       cases e
       rw [path] at eq
       cases eq
       obtain ⟨dst,_,done⟩ := body.sound atBody ret suffix hn x (sent := ()) (w := w)
-        (cd := cd) (data := data) (out := .inl ()) ⟨⟩ path True.intro (cfg.clean data ok)
+        (cd := cd) (data := data) (out := .inl ()) ⟨⟩ ((Table.result fs i x).trans path) True.intro (cfg.clean data ok)
       exact ⟨dst,True.intro,done.mono fun _ h => h.elim⟩
     | inr z =>
       rcases z with ⟨v,⟨⟩⟩
       rw [path] at eq
       cases eq
       obtain ⟨dst,⟨_,ch⟩,done⟩ := body.sound atBody ret suffix hn x (sent := ()) (w := w)
-        (cd := cd) (data := data) (out := .inr (v,())) ⟨⟩ path True.intro True.intro
+        (cd := cd) (data := data) (out := .inr (v,())) ⟨⟩ ((Table.result fs i x).trans path) True.intro True.intro
       change dst = w at ch
       subst dst
       exact ⟨w,⟨ref,m.refl⟩,done.mono fun _ h => h.elim⟩
-  · intro code pc endPc n atBody ret suffix hn x cd s w e _ eq _ mark
-    rw [cfg.agrees,Procedure.respond] at eq
-    cases ep : p.result x <;> rw [ep] at eq <;> cases eq
+  · intro code pc endPc n atBody ret suffix hn x cd s w e _ eq ref mark
+    rw [cfg.agrees i x s ref,Procedure.respond] at eq
+    cases ep : (fs.get i).code.result x <;> rw [ep] at eq <;> cases eq
     exact (cfg.unmarked mark).elim
 
 set_option backward.match.sparseCases false in
-private def lookup (p : Procedure) (r : Calls.Routine m (invoke p) watch)
+private def lookup (i : Fin fs.length) (r : Calls.Routine m (request i) watch)
     (es : List Lower.Entry) : Calls.Resolver m watch (r.entry :: es)
-  | _, _, .inr (.inr (.extra (.invoke q))) =>
-    (Procedure.same p q).map fun (h : PLift (p = q)) => by
-      cases h.down
-      exact ⟨r,.here⟩
+  | _, _, .inr (.inr (.extra (@Feature.call n (.call j)))) =>
+    if h : n = fs.length then by
+      subst n
+      exact if e : j = i then by
+        subst j
+        exact some ⟨r,.here⟩
+      else none
+    else none
   | _, _, _ => none
 
-private def add (cfg : Policy m watch) (p : Procedure) (lib : Calls.Library m watch) :
-    Calls.Library m watch :=
-  match lib.resolve (invoke p) with
-  | some _ => lib
-  | none =>
-    match Calls.compile target p.table p.provider words effects ⟨1,by decide⟩ () with
-    | .error _ => lib
-    | .ok body =>
-      let r := lift cfg p body
-      ⟨r.entry :: lib.entries,fun op =>
-        (lookup p r lib.entries op).orElse fun _ =>
-          (lib.resolve op).map fun t => ⟨t.routine,.there t.index⟩⟩
+private def add (cfg : Policy m watch fs) (i : Fin fs.length) (lib : Calls.Library m watch) :
+    Checked (Calls.Library m watch) := do
+  let body ← Calls.compile target (Table.calls fs) (Table.provider fs) words effects widthPC i
+  let r := lift cfg i body
+  return ⟨r.entry :: lib.entries,fun op =>
+    (lookup i r lib.entries op).orElse fun _ =>
+      (lib.resolve op).map fun t => ⟨t.routine,.there t.index⟩⟩
 
-private abbrev Build (m : Runtime L R E) (watch : E → Prop) :=
-  Calls.Library m watch → Bounce (Calls.Library m watch)
-
-set_option backward.match.sparseCases false in
-mutual
-  private def collectK (cfg : Policy m watch) :
-      {A : Sequent.Ty Unit} → {Γ Δ : Sequent.Ctx Unit} →
-      Consumer L A Γ Δ → Build m watch → Build m watch
-    | _,_,_, .covar, k, acc | _,_,_, .absurd, k, acc => .more fun _ => k acc
-    | _,_,_, .loop b, k, acc => .more fun _ => collectK cfg b k acc
-    | _,_,_, .caseSum l _ _ r, k, acc => .more fun _ =>
-      collectK cfg l (fun acc => .more fun _ => collectK cfg r k acc) acc
-    | _,_,_, .muTilde d, k, acc | _,_,_, .drop d, k, acc
-    | _,_,_, .splitBoth d, k, acc | _,_,_, .splitFst d, k, acc | _,_,_, .splitSnd d, k, acc =>
-      .more fun _ => collect cfg d k acc
-  private def collect (cfg : Policy m watch) :
-      {Γ Δ : Sequent.Ctx Unit} → Command L Γ Δ → Build m watch → Build m watch
-    | _,_, .cut _ _ b, k, acc => .more fun _ => collectK cfg b k acc
-    | _,_, .join d _ _ b, k, acc => .more fun _ =>
-      collect cfg d (fun acc => .more fun _ => collectK cfg b k acc) acc
-    | _,_, .perform (.inr (.inr (.extra (.invoke p)))) _ _ b, k, acc =>
-      .more fun _ => collectK cfg b k (add cfg p acc)
-    | _,_, .perform _ _ _ b, k, acc => .more fun _ => collectK cfg b k acc
-end
-
-/-- Discover the private entries of an arbitrary sequent. Unresolved
-operations are rejected at their source path by the ordinary traversal. -/
-def library (cfg : Policy m watch) {Γ Δ : Sequent.Ctx Unit} (d : Command L Γ Δ) :
-    Calls.Library m watch :=
-  (collect cfg d .done .empty).run
+/-- The finite index identifies a declaration at every call site. Each
+routine is lowered once and only live ports are emitted by Block.attach. -/
+def library (cfg : Policy m watch fs) : Checked (Calls.Library m watch) :=
+  (List.finRange fs.length).foldrM (add cfg) .empty
 
 end LocalCall
 
-def routines {Γ Δ : Sequent.Ctx Unit} (d : Command L Γ Δ) : Calls.Library rt (fun _ => False) :=
-  LocalCall.library ⟨(),fun _ _ _ => rfl,fun _ h => h,fun h => h⟩ d
+def routines (fixed : Bool) (fs : List _root_.Frontend.Stele.Entry) :
+    Checked (Calls.Library (provider fixed fs) (fun _ => False)) :=
+  LocalCall.library (fs := fs) ⟨(),by
+    intro i x s cd w ref
+    change Table.respond s.aux.procedures i x () s = _
+    rw [ref.2.2.2.2.2,Table.respond,dif_pos i.isLt],fun _ h => h,fun h => h⟩
 
-
-private def fields (fixed : Bool) : EffectCompiler
-    ((provider fixed).restrict (P₁ := (CallEnv.sig ()).Pure) (E₁ := CallEnv ()) Sum.inl) :=
+private def fields (fixed : Bool) (fs : List _root_.Frontend.Stele.Entry) : EffectCompiler
+    ((provider fixed fs).restrict (P₁ := (CallEnv.sig ()).Pure) (E₁ := CallEnv ()) Sum.inl) :=
   compileCallEnv _ (by
     intro req s cd w ref
     change Sum.inr (CallEnv.read (V := Lower.V) s.fields req.op req.arg,s) = _
     rw [ref.1])
     (by intro _ _ _ _ bad; cases bad)
 
-def basicEffects (fixed : Bool) : EffectCompiler (provider fixed)
-  | _, _, .inl op, h => (fields fixed op h).map fun p =>
-    ⟨Reply.inject (provider fixed) Sum.inl p.reply⟩
+def basicEffects (fixed : Bool) (fs : List _root_.Frontend.Stele.Entry) : EffectCompiler (provider fixed fs)
+  | _, _, .inl op, h => (fields fixed fs op h).map fun p =>
+    ⟨Reply.inject (provider fixed fs) Sum.inl p.reply⟩
   | _, _, .inr (.inl .load), _ => some ⟨.returning .sload (some 2100) (by
     intro cd x s y t w pre eq ref
     cases eq
-    refine ⟨w,ref,(provider fixed).refl,?_⟩
+    refine ⟨w,ref,(provider fixed fs).refl,?_⟩
     intro l hl
     change RunsWith _ cd _ (x :: l) w (wrap256 (s.store (wrap256 x)) :: l) w _
     rw [ref.2.1]
@@ -396,20 +375,20 @@ theorem envRun (h : Nat) (f : Field) (cd : CallData) (w : World)
     refine Runs.plain _ ?_ ?_ ?_ <;> rfl
 
 set_option backward.match.sparseCases false in
-def effects : EffectCompiler rt
+def effects (fs : List _root_.Frontend.Stele.Entry) : EffectCompiler (provider false fs)
   | _, _, .inr (.inr (.extra (.env f))), h => some ⟨.returning (readCode h f) (some (readGas f)) (by
       intro cd x s y t w pre eq ref
       cases eq
-      refine ⟨w,ref,rt.refl,?_⟩
+      refine ⟨w,ref,(provider false fs).refl,?_⟩
       intro l hl
       change RunsWith _ cd _ l w (wrap256 (s.aux.read f) :: l) w _
-      rw [(ref.2.2.2.2 pre.down).1 f]
+      rw [(ref.2.2.2.2.1 pre.down).1 f]
       exact envRun h f cd w _ pre.down l hl) (fun _ _ _ _ bad => by cases bad)⟩
   | _, _, .inr (.inr (.extra .bitNot)), h => some ⟨.returning (.plain .not) (some 3) (by
       intro cd x s y t w pre eq ref
       change Sum.inr (α := Unit) ((Scalar.lnot (Scalar.ofNat x)).val,s) = Sum.inr (y,t) at eq
       obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Sum.inr.inj eq)
-      refine ⟨w,ref,rt.refl,?_⟩
+      refine ⟨w,ref,(provider false fs).refl,?_⟩
       intro l hl
       subst h
       apply Runs.withWorld
@@ -418,37 +397,37 @@ def effects : EffectCompiler rt
   | _, _, .inr (.inr (.extra (.binary op))), h => some ⟨.returning (mathCode h op) (mathGas op) (by
       rintro cd ⟨x,y⟩ s z t w pre eq ref
       cases eq
-      exact ⟨w,ref,rt.refl,mathRun h op x y cd w _⟩) (fun _ _ _ _ bad => by cases bad)⟩
+      exact ⟨w,ref,(provider false fs).refl,mathRun h op x y cd w _⟩) (fun _ _ _ _ bad => by cases bad)⟩
   | _, _, .inr (.inr (.extra (.immutable name))), h =>
     some ⟨.returning (.pushSymbol name) (some 3) (by
       intro cd x s y t w pre eq ref
       cases eq
-      refine ⟨w,ref,rt.refl,?_⟩
+      refine ⟨w,ref,(provider false fs).refl,?_⟩
       intro l hl
       change RunsWith _ cd _ l w (wrap256 (s.aux.imm name) :: l) w _
-      rw [(ref.2.2.2.2 pre.down).2.2]
+      rw [(ref.2.2.2.2.1 pre.down).2.2]
       exact Runs.withWorld (Runs.pushSymbol name hl) w)
       (fun _ _ _ _ bad => by cases bad)⟩
-  | _, _, .inr (.inr (.extra (.invoke _))), _ => none
+  | _, _, .inr (.inr (.extra (.call _))), _ => none
   | _, _, .inr (.inr (.extra (.message _))), _
   | _, _, .inr (.inr (.extra (.query _))), _
   | _, _, .inr (.inr (.extra .gas)), _ => none
   | _, _, .inr (.inr (.extra .tload)), _ => some ⟨.returning .tload (some 100) (by
       intro cd x s y t w pre eq ref
       cases eq
-      refine ⟨w,ref,rt.refl,?_⟩
+      refine ⟨w,ref,(provider false fs).refl,?_⟩
       intro l hl
       change RunsWith _ cd _ (x :: l) w (wrap256 (s.aux.transient (wrap256 x)) :: l) w _
-      rw [(ref.2.2.2.2 pre.down).2.1]
+      rw [(ref.2.2.2.2.1 pre.down).2.1]
       exact RunsWith.tload hl w pre.down) (fun _ _ _ _ bad => by cases bad)⟩
   | _, _, .inr (.inr (.extra .tstore)), _ => some ⟨.returning .tstore (some 100) (by
       rintro cd ⟨k,x⟩ s y t w pre eq ref
       cases eq
       refine ⟨{w with transient := if w.present cd then Machine.store w.transient k x else w.transient},
-        ⟨ref.1,ref.2.1,ref.2.2.1,ref.2.2.2.1,fun _ => ?_⟩,⟨rfl,rfl,rfl,fun _ _ => rfl,
+        ⟨ref.1,ref.2.1,ref.2.2.1,ref.2.2.2.1,(fun _ => ?_),ref.2.2.2.2.2⟩,⟨rfl,rfl,rfl,fun _ _ => rfl,
           ⟨[],(nilLogs _).symm⟩,rfl,rfl,fun h => nomatch h⟩,
         fun _ hl => RunsWith.tstore hl w pre.down⟩
-      have aux := ref.2.2.2.2 pre.down
+      have aux := ref.2.2.2.2.1 pre.down
       refine ⟨aux.1,?_,aux.2.2⟩
       change (if s.aux.present then Machine.store s.aux.transient k x else s.aux.transient) =
         if w.present cd then Machine.store w.transient k x else w.transient
@@ -468,16 +447,24 @@ def effects : EffectCompiler rt
       exact ⟨eventWorld w,ref,⟨rfl,rfl,rfl,fun _ _ => rfl,
         ⟨[⟨[],[]⟩],rfl⟩,rfl,rfl,fun h => nomatch h⟩,fun _ hs => eventRun w hs pre.down⟩)
       (fun _ _ _ _ bad => by cases bad)⟩
-  | _, _, op, h => basicEffects false op h
+  | _, _, op, h => basicEffects false fs op h
 
 abbrev Term := Command L [] [W]
 
-/-- Choose the ABI result layout independently of scalar elaboration. -/
-def compilerFor {Δ : Sonatina.Sequent.Ctx Unit} (ret : Prelude.All ReturnCode Δ) :
-    Backend.Compiler.{0,0,0,0,0,0,0,0,0,0} (L := L) (Δ := Δ) (Γ := []) evmMachine rt ops
+private def permittedEffects (fs : List _root_.Frontend.Stele.Entry) :
+    (fixed : Bool) → EffectCompiler (provider fixed fs)
+  | true => basicEffects true fs
+  | false => effects fs
+
+/-- Choose the ABI return layout and callee table independently. A fixed
+world restricts primitive effects to environment reads, storage and abort. -/
+def compilerFor {Δ : Sonatina.Sequent.Ctx Unit} (ret : Prelude.All ReturnCode Δ)
+    (fs : List _root_.Frontend.Stele.Entry := []) (fixed : Bool := false) :
+    Backend.Compiler.{0,0,0,0,0,0,0,0,0,0} (L := L) (Δ := Δ) (Γ := []) evmMachine (provider fixed fs) ops
       Input.empty.read (encodeReturns ret) (Typed.Driver.Metrics (Option Nat)) :=
-  Typed.Driver.compiler (L := L) (Δ := Δ) rt ops .empty (encodeReturns ret)
-    (fun d => compileToExcept pureCode effects ⟨1,by decide⟩ .empty d ret (routines d))
+  Typed.Driver.compiler (L := L) (Δ := Δ) (provider fixed fs) ops .empty (encodeReturns ret) fun d => do
+    let lib ← routines fixed fs
+    compileToExcept pureCode (permittedEffects fs fixed) widthPC .empty d ret lib
 
 def compiler := compilerFor (Δ := [W]) (.word,⟨⟩)
 
@@ -501,7 +488,7 @@ theorem execute {d : Term} (a : Artifact d) (cd : CallData) (w : World) (expecte
   obtain ⟨⟨p,code,bound⟩⟩ := compiler.certify a
   change p.bound = a.metrics.gas at bound
   rw [← code,← bound]
-  have run := p.ofTotal cd (w := w) ⟨rfl,rfl,rfl,rfl,fun h => Bool.noConfusion h⟩ v (fun _ _ => ⟨[],rfl⟩)
+  have run := p.ofTotal cd (w := w) ⟨rfl,rfl,rfl,rfl,(fun h => Bool.noConfusion h),rfl⟩ v (fun _ _ => ⟨[],rfl⟩)
   have empty : ∀ z, permits (entry cd w) z → False := by intro z h; cases z <;> cases h
   rcases run with ⟨e | ⟨z,t⟩,_,receipt,done⟩
   · obtain ⟨data,clean,g,le,ends⟩ := done

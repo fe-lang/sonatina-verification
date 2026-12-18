@@ -24,7 +24,7 @@ def step {A B : Sequent.Ty Unit} (write : Bool) (s : State) :
   | .inr (.inr (.extra (.query q))), a => .inr (s.query q a,s)
   | .inr (.inr (.extra (.message c))), x =>
     if write || c.kind != .call || wrap256 x.1.2 == 0 then .inr (s.message c x) else .inl true
-  | .inr (.inr (.extra (.invoke p))), x => p.respond x false s
+  | .inr (.inr (.extra (.call (.call i)))), x => Table.respond s.aux.procedures i x false s
   | .inr (.inr (.extra .tload)), k => .inr (wrap256 (s.aux.transient (wrap256 k)),s)
   | .inr (.inr (.extra .tstore)), x =>
     if write then .inr (⟨⟩,s.putTransient x.1 x.2) else .inl true
@@ -66,10 +66,17 @@ def mutable : Mode Unit where
       | inr op => cases op with
         | extra op =>
           cases op <;> try rfl
-          case invoke p =>
-            change tag true id (p.respond x false s) = tag true _ (p.respond x () s)
-            unfold Procedure.respond
-            cases p.result x <;> rfl
+          case call op =>
+            cases op with
+            | call i =>
+              change tag true id (Table.respond s.aux.procedures i x false s) =
+                tag true _ (Table.respond s.aux.procedures i x () s)
+              unfold Table.respond
+              split
+              · rename_i h
+                unfold Procedure.respond
+                cases (s.aux.procedures.get ⟨i.val,h⟩).code.result x <;> rfl
+              · rfl
         | _ => rfl
 
 namespace Mode

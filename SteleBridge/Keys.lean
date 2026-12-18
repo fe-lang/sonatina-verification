@@ -13,7 +13,7 @@ variable {w : Context} {Γ Δ : Internal.Ctx}
 
 def KeySound (w : Context) : Keys → Prop
   | .nil => True
-  | .cons x xs => Sim w (expr w.slots x false) (source x) ∧ KeySound w xs
+  | .cons x xs => Sim w (expr w.tables x false) (source x) ∧ KeySound w xs
 
 private theorem keyWord {t n v} (rep : Represents t n v) :
     ∃ k, Stele.valueToKey? v = some k ∧ (Stele.keyValueToWord k).toNat = n := by
@@ -67,7 +67,7 @@ set_option backward.match.sparseCases false in
 theorem resolve_ok {Γ : Internal.Ctx} {xs : Keys} (hs : KeySound w xs) (cursor : KeyCursor Γ)
     (valid : cursor.Valid w)
     {k : KeyCont Γ Δ} {d fuel out}
-    (el : resolve w.slots xs cursor.types cursor.locals cursor.addr k = .ok d)
+    (el : resolve w.tables xs cursor.types cursor.locals cursor.addr k = .ok d)
     (run : cmd (machineFor w.p) d cursor.env w.st fuel = some out) :
     (Stele.evalStorageRefSteps w.cfg w.fr w.evm cursor.name cursor.steps (sourceKeys xs) = .revert ∧
       out = .inl (revert w.p)) ∨
@@ -93,11 +93,11 @@ theorem resolve_ok {Γ : Internal.Ctx} {xs : Keys} (hs : KeySound w xs) (cursor 
     | nil => cases el
     | cons t ts =>
       obtain ⟨hx,rest⟩ := hs
-      change expr w.slots x false s (fun i v => asWord v fun j u b => do
+      change expr w.tables x false s (fun i v => asWord v fun j u b => do
         Internal.check t u
         let ij := i.comp j
         return call (.inr (.inr .hash)) (pair b (rename ij a))
-          (← resolve w.slots xs ts (shift (.skip ij) s) (var .here)
+          (← resolve w.tables xs ts (shift (.skip ij) s) (var .here)
             fun m => k ((Thin.skip ij).comp m))) = .ok d at el
       rcases hx s ρ sync _ _ _ _ el run with ⟨rev,stop⟩ | ⟨Γ₁,i,v,_,σ,X,ev,sel,e,rep,path⟩
       · refine .inl ⟨?_,stop⟩
@@ -109,7 +109,7 @@ theorem resolve_ok {Γ : Internal.Ctx} {xs : Keys} (hs : KeySound w xs) (cursor 
       next =>
         let ij := i.comp j
         let next : KeyCont (W :: Θ) Δ := fun m => k ((Thin.skip ij).comp m)
-        cases follow : resolve w.slots xs ts (shift (.skip ij) s) (var .here) next with
+        cases follow : resolve w.tables xs ts (shift (.skip ij) s) (var .here) next with
         | error _ =>
           simp only [ij,next] at follow
           simp only [follow,Bind.bind,Except.bind] at h
@@ -156,9 +156,9 @@ private theorem loadRun (w : Context) (b : P Γ) (ρ : Env V Γ)
   simp only [Fuel.request,req,Fuel.resume]
 
 theorem mapRead (w : Context) (n : String) {xs : Keys} (keys : KeySound w xs) (checked : Bool) :
-    Sim w (expr w.slots (.mapped n xs) checked) (source (.mapped n xs)) := by
+    Sim w (expr w.tables (.mapped n xs) checked) (source (.mapped n xs)) := by
   intro Γ Δ s ρ sync k d fuel out el run
-  change (mappingSlot w.slots n >>= fun v => resolve w.slots xs v.keys s (lit v.slot) fun i a => do
+  change (mappingSlot w.slots n >>= fun v => resolve w.tables xs v.keys s (lit v.slot) fun i a => do
     return call (.inr (.inl .load)) a (unpackSlot v (← k (.skip i) (.word v.ty (var .here))))) = .ok d at el
   cases h : mappingSlot w.slots n <;> rw [h] at el
   · cases el
@@ -203,16 +203,26 @@ private theorem tloadRun (w : Context) (b : P Γ) (ρ : Env V Γ)
     cases w.p <;> simp [machineFor,machine,Static.machine,step,Static.step,wrap256_of_lt lt] <;> rfl
   simp only [Fuel.request,req,Fuel.resume]
 
-theorem tempRead (w : Context) (entry : Frontend.Stele.StorageDecl) {xs : Keys}
-    (mem : entry ∈ w.b.transient) (keys : KeySound w xs) (checked : Bool) :
-    Sim w (expr w.slots (.extra (.transient entry) xs) checked)
-      (source (.extra (.transient entry) xs)) := by
+theorem tempRead (w : Context) (name : String) {xs : Keys}
+    (existsEntry : (w.b.transient.find? (·.name == name)).isSome)
+    (keys : KeySound w xs) (checked : Bool) :
+    Sim w (expr w.tables (.extra (.transient name) xs) checked)
+      (source (.extra (.transient name) xs)) := by
   intro Γ Δ s ρ sync k d fuel out el run
-  obtain ⟨layout,cfg,shape⟩ := w.extra.2.1 entry mem
+  obtain ⟨entry,found⟩ := Option.isSome_iff_exists.mp existsEntry
+  have nm := List.find?_some found
+  simp only [beq_iff_eq] at nm
+  subst name
+  obtain ⟨layout,cfg,shape⟩ := w.extra.2.1 entry (List.mem_of_find?_eq_some found)
   change (do
-    resolve w.slots xs entry.keys s (lit entry.slot) fun i key => do
+    let entry ← slot w.b.transient entry.name
+    resolve w.tables xs entry.keys s (lit entry.slot) fun i key => do
       return call (.inr (.inr (.extra .tload))) key
         (unpackSlot entry (← k (.skip i) (.word entry.ty (var .here))))) = .ok d at el
+  have looked : slot w.b.transient entry.name = .ok entry := by
+    conv => lhs; whnf
+    rw [found]
+  rw [looked] at el
   have result := resolve_ok keys _ (sync.cursor entry.name entry) el run
   dsimp only at result
   rcases result with

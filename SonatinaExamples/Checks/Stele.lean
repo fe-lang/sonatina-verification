@@ -61,7 +61,7 @@ private def mixed : Bool := Id.run do
     result 1 == some [] && result 2 == some (beBytes 32 0)
 
 private def publisherEntry : Option (Nat × List Nat × Option Nat × Option Nat) := do
-  let d ← (_root_.Frontend.Stele.Constructor.elaborate ⟨[],[],[],[]⟩ []).toOption
+  let d ← (_root_.Frontend.Stele.Constructor.elaborate ⟨[],[],[],{}⟩ []).toOption
   let b ← (Constructor.body d).toOption
   let x := b.main.block
   return (x.body.byteSize,x.support,x.falls,x.gas)
@@ -69,6 +69,55 @@ private def publisherEntry : Option (Nat × List Nat × Option Nat × Option Nat
 /-- The empty constructor falls directly into the sole publisher at height
 zero. Its open body needs neither a label import nor a terminal instruction. -/
 theorem emptyConstructor : publisherEntry = some (0,[],some 0,some 0) := by decide +kernel
+
+open _root_.Frontend.Stele in
+private def methods (unused : Bool) : ContractDecl :=
+  let arg : Param := ⟨"x",.uint256⟩
+  let scalar := fun name e => FunctionDecl.mk name [arg] (some .uint256) [.return [e]]
+  let add := scalar "inc" (.binary .add (.var "x") (.intLit 1))
+  let twice := scalar "twice" (.binary .mul (.var "x") (.intLit 2))
+  let ignored := scalar "unused" (.intLit 0xdead)
+  { name := "MultiEntry"
+    functions := if unused then [add,ignored,twice] else [add,twice]
+    transitions := [
+      { name := "choose", selector := 1, params := [arg], returnType := some .uint256
+        body := [.ite (.binary .lt (.var "x") (.intLit 3))
+          [.internalCall "inc" [.var "x"] "r",.return [.var "r"]]
+          [.internalCall "twice" [.var "x"] "r",.return [.var "r"]]] },
+      { name := "check", selector := 2, params := [arg], returnType := none
+        body := [.internalCall "twice" [.var "x"] "y",
+                 .internalCall "inc" [.var "y"] "z",
+                 .require (.binary .eq (.var "z") (.intLit 9)),.return []] }] }
+
+open _root_.Frontend.Stele in
+set_option backward.match.sparseCases false in
+private def linked (unused : Bool) : Option (List Opcode) := do
+  let c ← (prepareContract (methods unused)).toOption
+  guard (c.procedures.length == if unused then 3 else 2)
+  let ⟨_, .keep (.keep .nil), d⟩ ← (elaborateExtended c).toOption | none
+  ((compilerFor (Δ := _root_.Frontend.Stele.ABIExits) abiReturns c.procedures (fixed := true)).target.emit d).toOption
+
+set_option backward.match.sparseCases false in
+/-- Index 1 is dead, so inserting a routine between two live entries does
+not change the emitted bytes. Both branches and the sequence call the
+same two bodies. The second method checks their composition at runtime. -/
+def multiEntry : Bool := Id.run do
+  let some code := linked true | return false
+  let some live := linked false | return false
+  let run := fun sel x =>
+    let cd := CallData.basic 0 0 (beBytes 4 sel ++ beBytes 32 x) fun _ => 0
+    match Machine.run cd code 512 ⟨0,[],World.entry (fun _ => 0)⟩ with
+    | some (_,.returned data _ _ _ _) => some (some data)
+    | some (_,.reverted []) => some none
+    | _ => none
+  return encode code == encode live &&
+    code.countP (fun op => match op with | .plain .mul => true | _ => false) == 1 &&
+    code.countP (fun op => match op with | .plain .add => true | _ => false) == 1 &&
+    run 1 2 == some (some (beBytes 32 3)) && run 1 4 == some (some (beBytes 32 8)) &&
+    run 2 4 == some (some []) && run 2 5 == some none
+
+/-- One kernel reduction checks link-time thinning and all four executions. -/
+theorem multiEntryChecked : multiEntry = true := by decide +kernel
 
 def sweep : Bool :=
   let t := Truth.artifact.val
@@ -80,9 +129,9 @@ def sweep : Bool :=
   let g := beBytes 4 Reuse.gId
   let word := beBytes 32
   let out := fun n => some (word n)
-  SteleExtras.sweep && mixed && (encode t.code).length == 85 && t.metrics.peak == 3 && t.metrics.gas == some 103 &&
+  SteleExtras.sweep && mixed && multiEntry && (encode t.code).length == 85 && t.metrics.peak == 3 && t.metrics.gas == some 103 &&
   (encode p.code).length == 206 && p.metrics.peak == 5 &&
-  (encode r.code).length == 246 && r.metrics.peak == 5 && shared r.code &&
+  (encode r.code).length == 353 && r.metrics.peak == 5 && shared r.code &&
   sample t.code sel 103 (out 1) && sample t.code sel 90 none (value := 1) &&
   sample t.code (sel ++ [0]) 103 (out 1) && sample t.code (beBytes 4 123) 66 none &&
   [0,1,5,10,255].all (fun n => sample p.code (pow ++ word n) (254 + 85*n) (out (2^n))) &&
@@ -90,13 +139,13 @@ def sweep : Bool :=
   sample p.code (pow ++ word 2) 143 none (value := 1) &&
   sample p.code pow 92 none && sample p.code (beBytes 4 123 ++ word 2) 68 none &&
   [7,2^255 - 1].all (fun v =>
-    sample r.code (f ++ word v) 259 (out (2*v+1)) &&
-    sample r.code (g ++ word v) 22378 (some []) (2*v+1)) &&
-  sample r.code (f ++ word (2^255)) 193 none && sample r.code (g ++ word (2^255)) 224 none &&
-  sample r.code (g ++ word 7) 201 none (value := 1) &&
-  sample r.code f 100 none && sample r.code (beBytes 4 123 ++ word 7) 91 none &&
+    sample r.code (f ++ word v) 223 (out (2*v+1)) &&
+    sample r.code (g ++ word v) 22367 (some []) (2*v+1)) &&
+  sample r.code (f ++ word (2^255)) 183 none && sample r.code (g ++ word (2^255)) 238 none &&
+  sample r.code (g ++ word 7) 173 none (value := 1) &&
+  sample r.code f 91 none && sample r.code (beBytes 4 123 ++ word 7) 98 none &&
   sample p.code (pow ++ word 5 ++ [99]) 679 (out 32) &&
-  sample r.code (g ++ word 7 ++ [0]) 22378 (some []) 15 &&
+  sample r.code (g ++ word 7 ++ [0]) 22367 (some []) 15 &&
   sample t.code [0,0,0] 29 none && [p.code,r.code].all (fun code => sample code [0,0,0] 31 none)
 
 end SonatinaExamples.Checks.Stele

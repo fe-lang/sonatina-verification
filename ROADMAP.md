@@ -15,7 +15,7 @@ The [core design brief](CHARTER.md#core-design-brief) and [formation rules](docs
 
 **[M7-3 — External calls](#external-messages-and-control-flow-m7-3).** Caller, SimpleAuction and mixed control flow are checked through `CALL`, `STATICCALL` and `DELEGATECALL` against the oracle’s message-call function `Θ`.
 
-**Before M7-4.** The IR checkpoints cover [exact exits (M7-3.5)](#doubly-co-de-bruijn-exits-m7-35), [Gentzen ordering (M7-3.6)](#gentzen-order-and-callee-contracts-m7-36), [static returns (M7-3.7a)](#static-returns-and-unified-placement-m7-37a) and [shared entries (M7-3.7b)](#shared-entries-at-different-stack-depths-m7-37b). M7-3.8 precedes the memory arena.
+**Before M7-4.** The IR checkpoints cover [exact exits (M7-3.5)](#doubly-co-de-bruijn-exits-m7-35), [Gentzen ordering (M7-3.6)](#gentzen-order-and-callee-contracts-m7-36), [static returns (M7-3.7a)](#static-returns-and-unified-placement-m7-37a) and [shared entries (M7-3.7b)](#shared-entries-at-different-stack-depths-m7-37b). [Contract validation and indexed procedures (M7-3.8)](#contract-validation-and-indexed-procedures-m7-38) complete the preparation for the memory arena.
 
 **M7-4 — Monotone memory arena and dynamic ABI.** Extend store typings by `Σ′ ⊇ Σ`, weaken existing handles under extension and record allocation and access obligations in [`DepPoly`](Prelude/Container/Section.lean) with PRSA framing. Combine [Rouvoet, *Correct by Construction Language Implementations*, TU Delft, 2021, §§3.3–3.5](CITATIONS.md#sources-for-the-proposal) with [Aberlé, *Compositional Program Verification with Polynomial Functors in Dependent Type Theory*, 2026, §§5.1 and 6.2](CITATIONS.md#sources-for-the-proposal). On EVM, move [compiler spills](docs/architecture/verification.md#where-do-live-values-go-beyond-dup16) above the free-pointer word at `0x40` and bump-allocate in `[spillEnd, freePtr)`. The first clients are Stele `newBytes`, `newArray`, `structLit` and `arrayLit`, followed by Fe structs and arrays, callee spill-frame relocation and indirect `sret` results wider than 16 words.
 
@@ -102,8 +102,8 @@ The [runtime sweep](SonatinaExamples/Checks/Stele.lean) measures local machine g
 |---|---:|---:|---|---|
 | [`Truth.runABI`](SonatinaExamples/Stele/Truth.lean) | 85 | 3 | Zero value, 103 | Nonzero value, 90 |
 | [`Pow.runABI`](SonatinaExamples/Stele/Pow.lean) | 206 | 5 | Exponents 0, 5, 255 cost 254, 679, 21,929 | Exponent 256, 166 |
-| [`Reuse.readOnly`](SonatinaExamples/Stele/Execution.lean) | 246 | 5 | `f(7)`, 259 | `f(2^255)`, 193 |
-| [`Reuse.store`](SonatinaExamples/Stele/Execution.lean) | 246 | 5 | `g(7)`, 22,378 | `g(2^255)`, 224 |
+| [`Reuse.readOnly`](SonatinaExamples/Stele/Execution.lean) | 353 | 5 | `f(7)`, 223 | `f(2^255)`, 183 |
+| [`Reuse.store`](SonatinaExamples/Stele/Execution.lean) | 353 | 5 | `g(7)`, 22,367 | `g(2^255)`, 238 |
 
 ### Pinned runtime refinement (M6-7b)
 
@@ -192,9 +192,15 @@ Stele [selects STOP or RETURN](SonatinaExamples/Stele/Link.lean) at each source 
 
 ### Shared entries at different stack depths (M7-3.7b)
 
-[One library entry](docs/architecture/verification.md#how-do-internal-calls-return) serves a call on a loop’s back edge and a second call in its join handler. [`Depth.executesControl`](Backend/Evm/Checks/Calls/Depth.lean) proves the result for arbitrary inputs. [`Depth.metrics`](Backend/Evm/Checks/Calls/Depth.lean) counts one increment body in the assembled code. [`Storage.Static.trapped`](Backend/Evm/Checks/Calls/Storage.lean) follows a monitored call into a shared writer up to its first forbidden store. Stele’s [Reuse compiler](SonatinaExamples/Stele/Link.lean) uses the same linker.
+[One library entry](docs/architecture/verification.md#how-do-internal-calls-return) serves a call on a loop’s back edge and a second call in its join handler. [`Depth.executesControl`](Backend/Evm/Checks/Calls/Depth.lean) proves the result for arbitrary inputs. [`Depth.metrics`](Backend/Evm/Checks/Calls/Depth.lean) counts one increment body in the assembled code. [`Storage.Static.trapped`](Backend/Evm/Checks/Calls/Storage.lean) follows a monitored call into a shared writer up to its first forbidden store. Stele’s [`Reuse.compiler`](SonatinaExamples/Stele/Reuse.lean) uses the same linker.
 
-For [Control](SteleBridgeAuto/Checks/Control.lean), a common return path shares the final rotation and dynamic jump. The checked increment takes an extra PUSH2, JUMP and JUMPDEST on success. This adds five bytes to the runtime (915 B) and initcode (959 B) and 12 gas per successful increment. Cancun execution on loop inputs 0, 2, 3 and 9 costs 206, 683, 962 and 1,343 gas respectively. Reuse stays at 246 B with unchanged gas despite the new entry address.
+For [Control](SteleBridgeAuto/Checks/Control.lean), a common return path shares the final rotation and dynamic jump. The checked increment takes an extra PUSH2, JUMP and JUMPDEST on success. This adds five bytes to the runtime (915 B) and initcode (959 B) and 12 gas per successful increment. Cancun execution on loop inputs 0, 2, 3 and 9 costs 206, 683, 962 and 1,343 gas respectively. At M7-3.7b, Reuse measured 246 B with unchanged gas despite the new entry address.
+
+### Contract validation and indexed procedures (M7-3.8)
+
+[Stele elaboration](docs/architecture/verification.md#what-does-stele-elaboration-establish) checks references against one contract environment. [Tagged bindings](Frontend/Stele/Syntax.lean) allow constructors to use the same name for a local and an immutable. [Reuse](SonatinaExamples/Stele/Reuse.lean) and [Control](SteleBridgeAuto/Checks/Control.lean) resolve internal calls by index in the same [finite call table](Frontend/Stele/Table.lean). [`Stele.multiEntryChecked`](SonatinaExamples/Checks/Stele.lean) exercises two called procedures and checks that an unused entry contributes no bytecode.
+
+The [Reuse dispatcher](SonatinaExamples/Stele/Reuse.lean) emits one arithmetic body. Each public method gets its own length and payment checks, and the internal call checks the callee’s entry guard. This costs 107 more bytes than the specialized dispatcher at M7-3.7b, with the same peak stack of five. The [runtime sweep](SonatinaExamples/Checks/Stele.lean) measures 36 less gas for a successful `f` and 11 less for a successful `g`. Overflow costs 10 less gas on `f` and 14 more on `g`.
 
 ## Checked in Lean
 

@@ -22,20 +22,30 @@ abbrev P := TProd L W
 abbrev B := TProd L Bit
 abbrev C := TCmd L
 abbrev Checked := Except SteleError
-abbrev Locals (Γ : Ctx) := List (Param × Elem W Γ)
+
+structure Var where
+  name : BindingName
+  ty : Ty
+
+def Var.ofLocal (p : Param) : Var := ⟨.localVar p.name, p.ty⟩
+def Var.ofImm (p : Param) : Var := ⟨.immutable p.name, p.ty⟩
+
+abbrev Locals (Γ : Ctx) := List (Var × Elem W Γ)
 abbrev Slots := List StorageDecl
 
 variable {Γ Δ Γ₁ : Ctx}
 
-def findVar (s : Locals Γ) (x : String) : Checked (Param × Elem W Γ) :=
+def findVar (s : Locals Γ) (x : BindingName) : Checked (Var × Elem W Γ) :=
   match s.find? (fun b => b.1.name == x) with
   | some v => .ok v
-  | none => .error (.unknownLocal x)
+  | none => match x with
+    | .localVar n => .error (.unknownLocal n)
+    | .immutable n => .error (.unknownSlot n)
 
 def shift (i : Thin Γ Γ₁) (s : Locals Γ) : Locals Γ₁ :=
   s.map fun (p,x) => (p,i.embed x)
 
-def pushVar (v : Param) (s : Locals Γ) : Locals (W :: Γ) :=
+def pushVar (v : Var) (s : Locals Γ) : Locals (W :: Γ) :=
   (v,.here) :: shift (.skip (Thin.id Γ)) (s.filter fun x => x.1.name != v.name)
 
 def slot (slots : Slots) (x : String) : Checked StorageDecl :=
@@ -259,22 +269,22 @@ def putSlot (load : L.Eff W W) (store : L.Eff Pair .one) (s : Slice)
 
 set_option backward.match.sparseCases false in
 mutual
-def expr (slots : Slots) : Expr → Bool → Eval
+def expr (slots : Tables) : Expr → Bool → Eval
   | .intLit n, checked => fun _ k => do
     if checked && decide (n ≥ Sonatina.wordMod) then return fail
     k (.id _) (.word .uint256 (lit n))
   | .boolLit b, _ => fun _ k => k (.id _) (.word .bool (lit (if b then 1 else 0)))
   | .var x, _ => fun s k => do
-    let v ← findVar s x
+    let v ← findVar s (.localVar x)
     k (.id _) (.word v.1.ty (var v.2))
   | .env .callvalue, _ => request (.inl .callvalue) .uint256
   | .env .caller, _ => request (.inl .caller) .address
   | .storage x, _ => fun _ k => do
-    let v ← scalarSlot slots x
+    let v ← scalarSlot slots.storage x
     return call (.inr (.inl .load)) (lit v.slot)
       (unpackSlot v (← k (.skip (.id _)) (.word v.ty (var .here))))
   | .mapped name keys, _ => fun s k => do
-    let v ← mappingSlot slots name
+    let v ← mappingSlot slots.storage name
     resolve slots keys v.keys s (lit v.slot) fun i a => do
       return call (.inr (.inl .load)) a (unpackSlot v (← k (.skip i) (.word v.ty (var .here))))
   | .unary .not x, _ => fun s k =>
@@ -293,10 +303,13 @@ def expr (slots : Slots) : Expr → Bool → Eval
   | .inRange _ _, _ => fun _ _ => .error (.unsupported "non-uint256 range check")
 
   | .extra (.env f) .nil, _ => request (.inr (.inr (.extra (.env f)))) (addressField f)
-  | .extra (.ctorLocal _ name) .nil, _ => fun s k => do
-    let v ← findVar s name
+  | .extra (.ctorLocal name) .nil, _ => fun s k => do
+    let v ← findVar s (.immutable name)
     k (.id _) (.word v.1.ty (var v.2))
-  | .extra (.immutable d) .nil, _ => request (.inr (.inr (.extra (.immutable d.name)))) d.ty
+  | .extra (.immutable name) .nil, _ => fun s k => do
+    if slots.ctor then throw (.unsupported "runtime immutable reference in constructor")
+    let some d := slots.immutables.find? (·.name == name) | throw (.unknownSlot name)
+    request (.inr (.inr (.extra (.immutable d.name)))) d.ty s k
   | .extra (.cast t) (.cons x .nil), _ => castWord t (expr slots x false)
   | .extra (.query q) (.cons x .nil), _ => fun s k =>
     expr slots x false s fun i v => asWord v fun j t p => do
@@ -314,7 +327,8 @@ def expr (slots : Slots) : Expr → Bool → Eval
     match op with
     | .add | .sub | .mul => strictOp op false (expr slots x false) (expr slots y false)
     | _ => fun _ _ => .error (.unsupported "wrapping operator")
-  | .extra (.transient entry) keys, _ => fun s k => do
+  | .extra (.transient name) keys, _ => fun s k => do
+    let entry ← slot slots.transient name
     resolve slots keys entry.keys s (lit entry.slot) fun i key => do
       return call (.inr (.inr (.extra .tload))) key
         (unpackSlot entry (← k (.skip i) (.word entry.ty (var .here))))
@@ -322,7 +336,7 @@ def expr (slots : Slots) : Expr → Bool → Eval
 
 /-- A key expression may itself read storage or revert. Hash its word
 with the previous slot before proceeding to the next key. -/
-def resolve (slots : Slots) : Keys → List Ty → {Γ Δ : Ctx} → Locals Γ → P Γ → KeyCont Γ Δ → Checked (C Γ Δ)
+def resolve (slots : Tables) : Keys → List Ty → {Γ Δ : Ctx} → Locals Γ → P Γ → KeyCont Γ Δ → Checked (C Γ Δ)
   | .nil, [], _, _, _, a, k => k (.id _) a
   | .cons x xs, t :: ts, _, _, s, a, k =>
     expr slots x false s fun i v => asWord v fun j u b => do
@@ -336,17 +350,17 @@ end
 
 abbrev Tail (Δ : Ctx) := ∀ {Γ}, Locals Γ → Checked (C Γ Δ)
 
-def frame : List Param → Sonatina.Sequent.Ty Unit
+def frame : List Var → Sonatina.Sequent.Ty Unit
   | [] => .one
   | [_] => W
   | _ :: b :: rest => .tensor W (frame (b :: rest))
 
-def field (v : Param) (s : Locals Γ) : Checked (P Γ) := do
+def field (v : Var) (s : Locals Γ) : Checked (P Γ) := do
   let x ← findVar s v.name
   check v.ty x.1.ty
   return var x.2
 
-def pack (s : Locals Γ) : (vs : List Param) → Checked (TProd L (frame vs) Γ)
+def pack (s : Locals Γ) : (vs : List Var) → Checked (TProd L (frame vs) Γ)
   | [] => .ok unit
   | [v] => field v s
   | v :: b :: vs => do return pair (← field v s) (← pack s (b :: vs))
@@ -359,7 +373,7 @@ def unpackTail {T : Sonatina.Sequent.Ty Unit} :
   | tail => splitPair (cut (var (.there .here)) tail)
 
 def unpack (k : Tail Δ) :
-    (vs : List Param) → {Γ : Ctx} → Locals Γ → Checked (TCons L (frame vs) Γ Δ)
+    (vs : List Var) → {Γ : Ctx} → Locals Γ → Checked (TCons L (frame vs) Γ Δ)
   | [], _, s => do return drop (← k s)
   | [v], _, s => do return Sonatina.Frontend.bind (← k (pushVar v s))
   | [v,w], _, s => do return splitPair (← k (pushVar v (pushVar w s)))
@@ -369,14 +383,14 @@ def unpack (k : Tail Δ) :
     let tail ← unpack k (w :: u :: vs) scope
     return unpackTail tail
 
-def resume (vs : List Param) (i : Elem (frame vs) Δ) : Tail Δ :=
+def resume (vs : List Var) (i : Elem (frame vs) Δ) : Tail Δ :=
   fun s => do return cut (← pack s vs) (covar i)
 
 /-- An external return either encodes an ABI result or publishes the
 current immutable frame, even from inside a loop or branch. -/
 inductive ResultKind where
   | void
-  | publish (outs : List Param)
+  | publish (outs : List Var)
   | word (ty : Ty)
 
 def ResultKind.shape : ResultKind → Sonatina.Sequent.Ty Unit
@@ -408,7 +422,7 @@ def Exit.send (ret : Exit Δ) (p : P Γ) : Checked (C Γ Δ) :=
 /-- A loop exit transports the names needed at its destination. The
 post block of a for-loop can have a different frame from the loop tail. -/
 structure LoopExit (Δ : Ctx) where
-  vars : List Param
+  vars : List Var
   label : Elem (frame vars) Δ
 
 inductive Control (Δ : Ctx) where
@@ -419,25 +433,25 @@ def Control.lift {a} : Control Δ → Control (a :: Δ)
   | .outside => .outside
   | .inside b c => .inside ⟨b.vars,.there b.label⟩ ⟨c.vars,.there c.label⟩
 
-def loopControl (vs : List Param) : Control (frame vs :: frame vs :: Δ) :=
+def loopControl (vs : List Var) : Control (frame vs :: frame vs :: Δ) :=
   .inside ⟨vs,.there .here⟩ ⟨vs,.here⟩
 
 structure Block where
-  changes : List String
+  changes : List BindingName
   run : ∀ {Γ Δ}, Locals Γ → Exit Δ → Control Δ → Tail Δ → Checked (C Γ Δ)
-  hidden : List String
+  hidden : List BindingName
 
 /-- Keep scalar assignments separate from names rebound to omitted byte strings.
 Guard invalidation uses all changes, including byte bindings. -/
 def Block.writes (b : Block) := b.changes.filter fun x => !b.hidden.contains x
 
-def retainScalars (hidden : List String) (s : Locals Γ) : Locals Γ :=
+def retainScalars (hidden : List BindingName) (s : Locals Γ) : Locals Γ :=
   s.filter fun x => !hidden.contains x.1.name
 
 def sequence (x y : Block) : Block :=
   ⟨x.changes ++ y.changes, fun s ret ctrl k => x.run s ret ctrl fun t => y.run t ret ctrl k,x.hidden ++ y.hidden⟩
 
-def locals (names : List String) (s : Locals Γ) : List Param :=
+def locals (names : List BindingName) (s : Locals Γ) : List Var :=
   (s.filter fun p => names.contains p.1.name).map Prod.fst
 
 /-- Only elaborate a continuation reached by a fallthrough edge. -/
@@ -494,29 +508,29 @@ def forBlock (init : Block) (test : Eval) (post body : Block) : Block :=
     init.run s ret .outside fun t => iter.run t ret ctrl k,init.hidden ++ iter.hidden⟩
 
 set_option backward.match.sparseCases false in
-def setLocal (x : String) (value : Eval) (asType : Option Ty) (decl : Bool) : Block :=
+def setLocal (x : BindingName) (value : Eval) (asType : Option Ty) (decl : Bool) : Block :=
   ⟨[x], fun s _ _ k => value s fun i v => asWord v fun j t p => do
     if !decl then check (← findVar s x).1.ty t
     if let some ty := asType then check ty t
     return letBind p (← k (pushVar ⟨x,t⟩ (shift (i.comp j) s))),[]⟩
 
-def setSlot (slots : Slots) (name : String) (value : Eval) : Block :=
+def setSlot (slots : Tables) (name : String) (value : Eval) : Block :=
   ⟨[], fun s _ _ k => value s fun i v => asWord v fun j t p => do
-    let entry ← scalarSlot slots name
+    let entry ← scalarSlot slots.storage name
     check entry.ty t
     return putSlot (.inr (.inl .load)) (.inr (.inl .store)) entry.range (lit entry.slot) p
       (← k (shift (i.comp j) s)),[]⟩
 
-def setMap (slots : Slots) (name : String) (keys : Keys) (value : Eval) : Block :=
+def setMap (slots : Tables) (name : String) (keys : Keys) (value : Eval) : Block :=
   ⟨[], fun s _ _ k => value s fun i v => asWord v fun j t p => do
-    let entry ← mappingSlot slots name
+    let entry ← mappingSlot slots.storage name
     check entry.ty t
     let ij := i.comp j
     resolve slots keys entry.keys (shift ij s) (lit entry.slot) fun m a => do
       return putSlot (.inr (.inl .load)) (.inr (.inl .store)) entry.range
         a (rename m p) (← k (shift (ij.comp m) s)),[]⟩
 
-def setTransient (slots : Slots) (entry : StorageDecl) (keys : Keys) (value : Eval) : Block :=
+def setTransient (slots : Tables) (entry : StorageDecl) (keys : Keys) (value : Eval) : Block :=
   ⟨[], fun s _ _ k => value s fun i v => asWord v fun j t p => do
     check entry.ty t
     let ij := i.comp j
@@ -526,7 +540,7 @@ def setTransient (slots : Slots) (entry : StorageDecl) (keys : Keys) (value : Ev
 
 /-- Stele observes evaluation failures and static violations, but no log
 payload. Sequence the effects of every argument before the empty log. -/
-def emitArgs (slots : Slots) : List Expr → {Γ Δ : Ctx} → Locals Γ → Tail Δ → Checked (C Γ Δ)
+def emitArgs (slots : Tables) : List Expr → {Γ Δ : Ctx} → Locals Γ → Tail Δ → Checked (C Γ Δ)
   | [], _, _, s, k => do return perform (.inr (.inr .log)) unit (drop (← k s))
   | x :: xs, _, _, s, k => expr slots x false s fun i _ => emitArgs slots xs (shift i s) k
 
@@ -534,7 +548,7 @@ abbrev MsgCont (Γ Δ : Ctx) (n : Nat) :=
   ∀ {Γ₁ : Ctx}, Thin Γ Γ₁ → TProd L (Args n) Γ₁ → Checked (C Γ₁ Δ)
 
 set_option backward.match.sparseCases false in
-def messageArgs (slots : Slots) : (ts : List Ty) → List Expr → {Γ Δ : Ctx} →
+def messageArgs (slots : Tables) : (ts : List Ty) → List Expr → {Γ Δ : Ctx} →
     Locals Γ → MsgCont Γ Δ ts.length → Checked (C Γ Δ)
   | [], [], _, _, _, k => k (.id _) unit
   | t :: ts, x :: xs, _, _, s, k =>
@@ -555,7 +569,7 @@ def issue {n} (c : CallInfo n) (p : TProd L (.tensor Pair (Args n)) Γ)
   perform (.inr (.inr (.extra (.message c)))) p
     (splitPair (cut (var (.there .here)) (splitPair d)))
 
-def send (slots : Slots) (kind : CallKind) (recv pay : Eval)
+def send (slots : Tables) (kind : CallKind) (recv pay : Eval)
     (selector : Option Nat) (params : List Ty) (args : List Expr)
     (s : Locals Γ) (k : ∀ {Γ₁ : Ctx}, Locals (ReplyScope Γ₁) → Checked (C (ReplyScope Γ₁) Δ)) :
     Checked (C Γ Δ) :=
@@ -581,41 +595,41 @@ def decodeReply (yes no : C (ReplyScope Γ) Δ) : C (ReplyScope Γ) Δ :=
 
 def bindReply (name : String) (s : Locals (ReplyScope Γ)) (k : Tail Δ) :
     Checked (C (ReplyScope Γ) Δ) := do
-  return letBind (var (.there .here)) (← k (pushVar ⟨name,.uint256⟩ s))
+  return letBind (var (.there .here)) (← k (pushVar ⟨.localVar name,.uint256⟩ s))
 
-def typedBlock (slots : Slots) (perm : Bool) (recv pay : Eval) (meth : External)
+def typedBlock (slots : Tables) (perm : Bool) (recv pay : Eval) (meth : External)
     (args : List Expr) (ret : String) : Block :=
-  ⟨[ret], fun s _ _ k =>
+  ⟨[.localVar ret], fun s _ _ k =>
     send slots (.ofPerm perm) recv pay (some meth.selector) meth.params args s fun t => do
       return decodeReply (← bindReply ret t k) fail,[]⟩
 
 /-- Raw return bytes are not represented in the scalar scope. Shadowing
 a prior scalar with the same name removes the old binding. -/
 def hideBytes (name : String) (s : Locals Γ) : Locals Γ :=
-  s.filter fun x => x.1.name != name
+  s.filter fun x => x.1.name != .localVar name
 
 def rawReply (ok data : String) (s : Locals (ReplyScope Γ)) (k : Tail Δ) :
     Checked (C (ReplyScope Γ) Δ) := do
   return letBind (var (.there (.there .here)))
-    (← k (hideBytes data (pushVar ⟨ok,.bool⟩ s)))
+    (← k (hideBytes data (pushVar ⟨.localVar ok,.bool⟩ s)))
 
-def rawBlock (slots : Slots) (kind : CallKind) (recv pay : Eval) (ok data : String) : Block :=
-  ⟨[ok,data], fun s _ _ k =>
-    send slots kind recv pay none [] [] s fun t => rawReply ok data t k,[data]⟩
+def rawBlock (slots : Tables) (kind : CallKind) (recv pay : Eval) (ok data : String) : Block :=
+  ⟨[.localVar ok,.localVar data], fun s _ _ k =>
+    send slots kind recv pay none [] [] s fun t => rawReply ok data t k,[.localVar data]⟩
 
-def checkedBlock (slots : Slots) (perm : Bool) (recv pay : Eval) (meth : External)
+def checkedBlock (slots : Tables) (perm : Bool) (recv pay : Eval) (meth : External)
     (args : List Expr) (ret err : String) (yes no : Block) : Block :=
-  ⟨ret :: err :: (yes.changes ++ no.changes), fun s exit ctrl k =>
+  ⟨.localVar ret :: .localVar err :: (yes.changes ++ no.changes), fun s exit ctrl k =>
     send slots (.ofPerm perm) recv pay (some meth.selector) meth.params args s fun t => do
-      let live := retainScalars (err :: (yes.hidden ++ no.hidden)) t
-      let vs := locals (ret :: err :: (yes.changes ++ no.changes)) live
+      let live := retainScalars (.localVar err :: (yes.hidden ++ no.hidden)) t
+      let vs := locals (.localVar ret :: .localVar err :: (yes.changes ++ no.changes)) live
       let next : Tail (frame vs :: _) := resume vs .here
       let success ← bindReply ret t fun z => yes.run z exit.lift ctrl.lift next
       let failure ← no.run (hideBytes err t) exit.lift ctrl.lift next
       joinTail (decodeReply success failure) fun _ => unpack k vs live,
-   err :: (yes.hidden ++ no.hidden)⟩
+   .localVar err :: (yes.hidden ++ no.hidden)⟩
 
-def emitBlock (slots : Slots) (args : List Expr) : Block :=
+def emitBlock (slots : Tables) (args : List Expr) : Block :=
   ⟨[], fun s _ _ k => emitArgs slots args s k,[]⟩
 
 set_option backward.match.sparseCases false in
@@ -635,23 +649,38 @@ def done (ret : Exit Δ) : Tail Δ :=
   | .result (.word _) _ | .none => fun _ => .error .invalidReturn
 
 /-- The result is bound only after a successful return. -/
-def invoke (entry : Entry) (arg : Eval) (dest : String) : Block :=
-  ⟨[dest], fun s _ _ k => arg s fun i v => asWord v fun j t p => do
+def findEntry (name : String) : (fs : List Entry) → Option (Fin fs.length × Entry)
+  | [] => none
+  | f :: fs => if f.name == name then some (⟨0,Nat.zero_lt_succ _⟩,f) else
+      (findEntry name fs).map fun (i,g) => (i.succ,g)
+
+def failed (e : SteleError) : Block := ⟨[],fun _ _ _ _ => .error e,[]⟩
+
+def callEntry {n : Nat} (index : Fin n) (entry : Entry) (arg : Eval) (dest : String) : Block :=
+  ⟨[.localVar dest], fun s _ _ k => arg s fun i v => asWord v fun j t p => do
     check entry.arg.ty t
-    let body ← k (pushVar ⟨dest,entry.ret⟩ (shift (i.comp j) s))
-    return call (.inr (.inr (.extra (.invoke entry.code)))) p body,[]⟩
+    let body ← k (pushVar ⟨.localVar dest,entry.ret⟩ (shift (i.comp j) s))
+    return call (.inr (.inr (.extra (.call (.call index))))) p body,[]⟩
 
 set_option backward.match.sparseCases false in
 mutual
-  def stmts (slots : Slots) : List Stmt → Block
+  def stmts (slots : Tables) : List Stmt → Block
     | [] => ⟨[],fun s _ _ k => k s,[]⟩
     | x :: xs => sequence (stmt slots x) (stmts slots xs)
 
-  def stmt (slots : Slots) : Stmt → Block
-    | .letDecl name ty x => setLocal name (expr slots x false) ty true
-    | .assign .localVar name x => setLocal name (expr slots x false) none false
+  def stmt (slots : Tables) : Stmt → Block
+    | .letDecl name ty x => setLocal (.localVar name) (expr slots x false) ty true
+    | .assign .localVar name x => setLocal (.localVar name) (expr slots x false) none false
+    | .setImmutable n x =>
+      match slots.immutables.find? (·.name == n) with
+      | some d => if slots.ctor then setLocal (.immutable n) (expr slots x false) (some d.ty) true
+        else ⟨[],fun _ _ _ _ => .error (.unsupported "immutable write outside constructor"),[]⟩
+      | none => ⟨[],fun _ _ _ _ => .error (.unknownSlot n),[]⟩
     | .assign .storage name x => setSlot slots name (expr slots x false)
-    | .tstore e keys x => setTransient slots e keys (expr slots x false)
+    | .tstore name keys x =>
+      match slots.transient.find? (·.name == name) with
+      | some e => setTransient slots e keys (expr slots x false)
+      | none => failed (.unknownSlot name)
     | .storeMap n keys x => setMap slots n keys (expr slots x false)
     | .emit _ args => emitBlock slots args
     | .require x => ⟨[],fun s _ _ k => asCond (expr slots x false) s fun i guard => do
@@ -663,29 +692,41 @@ mutual
     | .break => loopExit true
     | .continue => loopExit false
     | .external perm recv pay meth args ret =>
-      typedBlock slots perm (expr slots recv false) (expr slots pay false) meth args ret
+      match slots.external.find? (·.name == meth) with
+      | none => failed (.unknownCallable meth)
+      | some meth => typedBlock slots perm (expr slots recv false) (expr slots pay false) meth args ret
     | .raw kind recv pay ok data =>
       rawBlock slots kind (expr slots recv false) (expr slots pay false) ok data
     | .checked perm recv pay meth args ret err y n =>
-      checkedBlock slots perm (expr slots recv false) (expr slots pay false) meth args ret err
-        (stmts slots y) (stmts slots n)
+      match slots.external.find? (·.name == meth) with
+      | none => failed (.unknownCallable meth)
+      | some meth =>
+        checkedBlock slots perm (expr slots recv false) (expr slots pay false) meth args ret err
+          (stmts slots y) (stmts slots n)
     | .letGas name =>
-      ⟨[name], fun s _ _ k => do
-        return call (.inr (.inr (.extra .gas))) unit (← k (pushVar ⟨name,.uint256⟩ s)),[]⟩
+      ⟨[.localVar name], fun s _ _ k => do
+        return call (.inr (.inr (.extra .gas))) unit (← k (pushVar ⟨.localVar name,.uint256⟩ s)),[]⟩
     | .return [] => ⟨[],fun s ret _ _ => done ret s,[]⟩
     | .return [x] => returning (expr slots x false)
     | .return _ => ⟨[],fun _ _ _ _ => .error .invalidReturn,[]⟩
-    | .invoke entry x dest => invoke entry (expr slots x false) dest
-    | .internalCall _ _ _ =>
-      ⟨[],fun _ _ _ _ => .error (.unsupported "internal call outside shared dispatcher"),[]⟩
+    | .internalCall name [x] dest =>
+      match findEntry name slots.procedures with
+      | none => failed (.unknownCallable name)
+      | some (i,e) =>
+        let work := callEntry i e (expr slots x false) dest
+        if e.nonpayable then
+          sequence ⟨[],fun s _ _ k => asCond (expr slots (.binary .eq (.env .callvalue) (.intLit 0)) false) s
+            fun j guard => do return choose guard (← k (shift j s)) fail,[]⟩ work
+        else work
+    | .internalCall _ _ _ => failed (.unsupported "scalar call expects one argument")
 end
 
 /-- Check the body against the one-word private calling convention. The
 projection rejects effects other than abort, loops and recursive calls. -/
-def procedure (slots : Slots) (arg : Param) (ret : Ty) (xs : List Stmt) :
+def procedure (slots : Tables) (arg : Param) (ret : Ty) (xs : List Stmt) :
     Checked Procedure := do
   let out : Exit [W] := .result (.word ret) .here
-  let t ← (stmts slots xs).run (pushVar arg (Γ := []) []) out .outside (done out)
+  let t ← (stmts slots xs).run (pushVar (.ofLocal arg) (Γ := []) []) out .outside (done out)
   ofTerm t
 where
   ofTerm : C [W] [W] → Checked Procedure
@@ -694,14 +735,14 @@ where
       | some p => .ok p.val
       | none => .error (.unsupported "callee outside scalar leaf fragment")
 
-def body (c : ContractDecl) (f : FunctionDecl) (ret : Exit Δ) (s : Locals Γ) : Checked (C Γ Δ) :=
-  (stmts c.storage f.body).run s ret .outside (done ret)
+def body (c : Tables) (f : FunctionDecl) (ret : Exit Δ) (s : Locals Γ) : Checked (C Γ Δ) :=
+  (stmts c f.body).run s ret .outside (done ret)
 
-def decodeParams (c : ContractDecl) (f : FunctionDecl) (ret : Exit Δ) :
+def decodeParams (c : Tables) (f : FunctionDecl) (ret : Exit Δ) :
     List Param → Nat → {Γ : Ctx} → Locals Γ → Checked (C Γ Δ)
   | [], _, _, s => body c f ret s
   | x :: xs, off, _, s => do
-    let tail ← decodeParams c f ret xs (off + 32) (pushVar x s)
+    let tail ← decodeParams c f ret xs (off + 32) (pushVar (.ofLocal x) s)
     return call (.inl .calldataload) (lit off) (decoded x.ty tail)
 
 def validateParams : List Param → Checked Unit
@@ -712,7 +753,7 @@ def validateParams : List Param → Checked Unit
 def validateSlots : Slots → Checked Unit
   | [] => .ok ()
   | s :: slots =>
-    if s.slot ≥ Sonatina.wordMod then .error (.invalidSlot s.slot)
+    if s.slot ≥ Sonatina.wordMod || s.range.size.val == 0 then .error (.invalidSlot s.slot)
     else if !s.keys.isEmpty && decide (s.ty ≠ .uint256) then .error (.expected .uint256 s.ty)
     else if slots.any (fun t => s.name == t.name || (s.slot == t.slot &&
         s.range.offset.val < t.range.offset.val + t.range.size.val &&
@@ -735,10 +776,26 @@ def validateFunctions : List FunctionDecl → Checked Unit
     validateParams f.params
     validateFunctions fs
 
-def validate (c : ContractDecl) : Checked Unit := do
-  validateSlots c.storage
+def validateInterface (c : ContractDecl) : Checked Unit := do
   validateFunctions c.functions
   validateTransitions c.transitions
+  match c.functions.find? (fun f => c.transitions.any (·.name == f.name)) with
+  | some f => throw (.duplicate f.name)
+  | none => pure ()
+
+def uniqueNames : List String → Checked Unit
+  | [] => .ok ()
+  | n :: ns => if ns.contains n then .error (.duplicate n) else uniqueNames ns
+
+def validateTables (t : Tables) : Checked Unit := do
+  validateSlots t.storage
+  validateSlots t.transient
+  validateParams t.immutables
+  uniqueNames (t.procedures.map Entry.name)
+  uniqueNames (t.external.map External.name)
+  match t.external.find? (fun m => 2^32 ≤ m.selector) with
+  | some m => throw (.invalidSelector m.selector)
+  | none => pure ()
 
 def dispatch
     (arm : TransitionDecl → Checked (C [W,W] Δ)) (ts : List TransitionDecl)
@@ -759,7 +816,6 @@ def dispatch
 def runtime (c : ContractDecl)
     (arm : TransitionDecl → Checked (C [W,W] Δ)) :
     Except SteleError (Sonatina.Sequent.ScopedCmd L [] Δ) := do
-  validate c
   if c.transitions.isEmpty then return TCmd.closed fail
   let d ← dispatch arm c.transitions
   let loaded := call (L := L) (.inl .calldataload) (lit 0) d
@@ -770,20 +826,70 @@ end Internal
 open Internal
 variable {Γ Δ Γ₁ : Ctx}
 
+def ExtendedDecl.tables (c : ExtendedDecl) : Tables :=
+  ⟨⟨c.immutables,c.transient,false,c.procedures,c.external⟩,c.storage⟩
+
+set_option backward.match.sparseCases false in
+mutual
+  private def targets : Stmt → List String
+    | .internalCall name _ _ => [name]
+    | .ite _ t f | .checked _ _ _ _ _ _ _ t f => callsIn t ++ callsIn f
+    | .while _ b => callsIn b
+    | .for init _ post b => callsIn init ++ callsIn post ++ callsIn b
+    | _ => []
+  private def callsIn : List Stmt → List String
+    | [] => []
+    | x :: xs => targets x ++ callsIn xs
+end
+
+set_option backward.match.sparseCases false in
+private def makeEntry (slots : Tables) (f : FunctionDecl) : Checked Entry := do
+  let [x] := f.params | throw (.unsupported "scalar call expects one argument")
+  let some ty := f.returnType | throw .invalidReturn
+  let guard := match f.body with
+    | .require (.binary .eq (.env .callvalue) (.intLit 0)) :: _ => true
+    | _ => false
+  return ⟨f.name,x,ty,← procedure slots x ty (if guard then f.body.drop 1 else f.body),guard,none⟩
+
+/-- A public function used internally also enters its indexed routine from
+the ABI arm. The result reuses the argument binding in that arm alone. -/
+def prepareContract (c : ContractDecl) : Checked ExtendedDecl := do
+  validateInterface c
+  validateSlots c.storage
+  let slots : Tables := { storage := c.storage }
+  let names := c.transitions.flatMap (fun t => callsIn t.body)
+  let functions ← c.functions.mapM (makeEntry slots)
+  let (aliases,arms) ← resolvePublic slots names c.transitions
+  return { toContractDecl := { c with functions := [], transitions := arms },
+           procedures := functions ++ aliases }
+where
+  resolvePublic (slots : Tables) (names : List String) :
+      List TransitionDecl → Checked (List Entry × List TransitionDecl)
+    | [] => .ok ([],[])
+    | t :: ts => do
+      let (fs,arms) ← resolvePublic slots names ts
+      if names.contains t.name then
+        let e ← makeEntry slots t.toFunctionDecl
+        return ({e with exportSelector := some t.selector} :: fs, {t with body := [.internalCall t.name [.var e.arg.name] e.arg.name,
+          .return [.var e.arg.name]]} :: arms)
+      else return (fs,t :: arms)
+
 set_option backward.match.sparseCases false in
 /-- The dispatcher for contracts with a single scalar result per entry.
 Use the two-exit ABI dispatcher for a mixture of scalar and void returns. -/
-def elaborate (c : ContractDecl) : Except SteleError (Sonatina.Sequent.ScopedCmd L [] [W]) :=
-  runtime c fun t => do
+def elaborate (c : ContractDecl) : Except SteleError (Sonatina.Sequent.ScopedCmd L [] [W]) := do
+  let r ← prepareContract c
+  runtime r.toContractDecl fun t => do
     let some ty := t.returnType | throw .invalidReturn
-    decodeParams c t.toFunctionDecl (.result (.word ty) .here) t.params 4 []
+    decodeParams r.tables t.toFunctionDecl (.result (.word ty) .here) t.params 4 []
 
 /-- ABI returns use the first exit for void and the second for one word. -/
-def elaborateABI (c : ContractDecl) : Except SteleError (Sonatina.Sequent.ScopedCmd L [] ABIExits) :=
-  runtime c fun t =>
-    decodeParams c t.toFunctionDecl (.envelope t.returnType) t.params 4 []
+def elaborateABI (c : ContractDecl) : Except SteleError (Sonatina.Sequent.ScopedCmd L [] ABIExits) := do
+  let r ← prepareContract c
+  runtime r.toContractDecl fun t =>
+    decodeParams r.tables t.toFunctionDecl (.envelope t.returnType) t.params 4 []
 
-def noArgs (c : ContractDecl) (f : Option FunctionDecl) : Checked (C Γ ABIExits) := do
+def noArgs (c : Tables) (f : Option FunctionDecl) : Checked (C Γ ABIExits) := do
   match f with
   | none => return fail
   | some t =>
@@ -791,15 +897,34 @@ def noArgs (c : ContractDecl) (f : Option FunctionDecl) : Checked (C Γ ABIExits
       throw (.unsupported "expected no-argument void handler")
     body c t (.envelope none) []
 
+/-- Only an explicitly exported routine can share a name with an ABI
+entry. Private procedures and public transitions are separate declarations. -/
+private def validateExports (ts : List TransitionDecl) : List Entry → Checked Unit
+  | [] => .ok ()
+  | p :: ps =>
+    match p.exportSelector, ts.find? (·.name == p.name) with
+    | none, none => validateExports ts ps
+    | none, some _ => .error (.duplicate p.name)
+    | some _, none => .error (.unknownCallable p.name)
+    | some sel, some t =>
+      if sel != t.selector then .error (.invalidSelector sel)
+      else if t.params.map Param.ty != [p.arg.ty] || t.returnType != some p.ret then
+        .error (.unsupported "incompatible exported routine signature")
+      else validateExports ts ps
+
+def validateExtended (c : ExtendedDecl) : Checked Unit := do
+  validateInterface c.toContractDecl
+  validateExports c.transitions c.procedures
+  validateTables c.tables
+  unless c.functions.isEmpty do throw (.unsupported "resolve function declarations before dispatch")
+
 /-- Only completely empty messages select receive. Short nonempty messages
 and unrecognized selectors select fallback. ABI failures after a selector
 match abort without consulting either handler. -/
 def elaborateExtended (c : ExtendedDecl) :
     Checked (Sonatina.Sequent.ScopedCmd L [] ABIExits) := do
-  let r := c.toContractDecl
-  validate r
-  validateSlots c.transient
-  validateParams c.immutables
+  let r := c.tables
+  validateExtended c
   if c.transitions.isEmpty && c.fallback.isNone && c.receive.isNone then return TCmd.closed fail
   let short ← noArgs (Γ := [W]) r c.fallback
   let small ← match c.receive with
@@ -809,127 +934,9 @@ def elaborateExtended (c : ExtendedDecl) :
     | none => pure short
   let d ← dispatch (fun t =>
     decodeParams r t.toFunctionDecl (.envelope t.returnType) t.params 4 [])
-    r.transitions (← noArgs r c.fallback)
+    c.transitions (← noArgs r c.fallback)
   let loaded := call (L := L) (.inl .calldataload) (lit 0) d
   let guard := branch (L := L) (prim .lt (pair (var .here) (lit 4))) small loaded
   return TCmd.closed (call (.inl .calldatasize) unit guard)
-
-/-- Stele resolves an internal function before a callable public transition. -/
-def lookupCallable (c : ContractDecl) (name : String) : Except SteleError FunctionDecl :=
-  match c.functions.find? (fun f => f.name == name) with
-  | some f => .ok f
-  | none =>
-    match c.transitions.find? (fun t => t.name == name) with
-    | some t => .ok t.toFunctionDecl
-    | none => .error (.unknownCallable name)
-
-private def unary (f : FunctionDecl) : Checked Param :=
-  match f.params with
-  | [x] => .ok x
-  | [] | _ :: _ :: _ => .error (.unsupported "shared calls require one argument")
-
-set_option backward.match.sparseCases false in
-private def routineBody (c : ContractDecl) (f : FunctionDecl) (x : Param) :
-    Checked (TCmd L [W] [W]) := do
-  let some ty := f.returnType | throw .invalidReturn
-  body c f (.result (.word ty) .here) (pushVar x (Γ := []) [])
-
-/-- Produce one shared body. Its total verification certificate determines
-the call contract when the consuming client constructs a CallTable. -/
-def elaborateRoutine (c : ContractDecl) (name : String) :
-    Except SteleError (TCmd L [W] [W]) := do
-  validate c
-  let f ← lookupCallable c name
-  if f.returnType.isNone then throw .invalidReturn
-  routineBody c f (← unary f)
-
-private structure Forward where
-  selector : Nat
-  resume : C [W,W] ABIExits
-
-set_option backward.match.sparseCases false in
-/-- Sharing a guard is safe here because both call entries execute the
-same test of immutable callvalue before any other effect. -/
-private def nonpayableHead : List Stmt → Bool
-  | .require (.binary .eq (.env .callvalue) (.intLit 0)) :: _ => true
-  | _ => false
-
-set_option backward.match.sparseCases false in
-private def forwarded (c : ContractDecl) (f : FunctionDecl) (x : Param) (ret : Ty)
-    (t : TransitionDecl) : Checked Forward := do
-  let arg ← unary t.toFunctionDecl
-  check x.ty arg.ty
-  let endAt : Exit ABIExits := .envelope t.returnType
-  if t.name == f.name && !(c.functions.any (fun g => g.name == t.name)) then
-    return ⟨t.selector,← endAt.send (var .here)⟩
-  let tail := if nonpayableHead t.body && nonpayableHead f.body then t.body.drop 1 else t.body
-  match tail with
-  | .internalCall target [.var value] dest :: rest =>
-    if target != f.name then throw (.unknownCallable target)
-    if value != arg.name then throw (.unknownLocal value)
-    let post ← (stmts c.storage rest).run (pushVar ⟨dest,ret⟩ (Γ := [W]) []) endAt .outside (done endAt)
-    return ⟨t.selector,post⟩
-  | _ => throw (.unsupported "transition must forward its unary argument to the shared routine")
-
-private def known : List Forward → C [W,W] (.one :: ABIExits)
-  | [] => fail
-  | arm :: arms =>
-    branch (prim .eq (pair (var .here) (lit arm.selector))) (returnVal unit) (known arms)
-
-private def resumeCall : List Forward → C [W,W] ABIExits
-  | [] => fail
-  | [arm] => arm.resume
-  | arm :: b :: arms =>
-    branch (prim .eq (pair (var (.there .here)) (lit arm.selector))) arm.resume (resumeCall (b :: arms))
-
-private def withCalls : Sonatina.Sequent.SigHom L.Pure L.Eff Lc.Pure Lc.Eff :=
-  ⟨id,Sum.inl⟩
-
-private def liftC (x : C Γ Δ) : TCmd Lc Γ Δ :=
-  ⟨_,x.thinΓ,_,x.thinΔ,x.term.mapSig withCalls⟩
-
-private def liftP (x : P Γ) : TProd Lc W Γ :=
-  ⟨_,x.thin,x.term.mapSig withCalls⟩
-
-private def sharedDispatcher (x : Param) (arms : List Forward) :
-    Sonatina.Sequent.ScopedCmd Lc [] ABIExits :=
-  let ret := liftC (resumeCall arms)
-  let invoke : TCmd Lc [W,W,W] ABIExits := call (.inr (.call ())) (var .here)
-    (Sonatina.Frontend.renameInputs (.keep (.skip (.keep (.skip .nil)))) ret)
-  let arg : TCmd Lc [W,W,W] ABIExits :=
-    match x.ty with
-    | .uint256 => invoke
-    | .bool => require (.inl (.inr (.inr .revert)))
-        (prim .lt (pair (var .here) (liftP (lit 2)))) invoke
-    | .address => require (.inl (.inr (.inr .revert)))
-        (prim .lt (pair (var .here) (liftP (lit (2^160))))) invoke
-  let size : TProd Lc W [W,W] := var (.there .here)
-  let decode : TCmd Lc [W,W] ABIExits :=
-    branch (prim .lt (pair size (liftP (lit 36)))) (liftC fail)
-      (require (.inl (.inr (.inr .revert)))
-        (prim .lt (pair size (liftP (lit (2^255 + 4)))))
-        (call (.inl (.inl .calldataload)) (liftP (lit 4)) arg))
-  let dispatch := join (liftC (known arms)) (drop decode)
-  let sel : TCmd Lc [W,W] ABIExits :=
-    letBind (prim .div (pair (var .here) (liftP (lit (2^224)))))
-      (Sonatina.Frontend.renameInputs (.keep (.skip (.keep .nil))) dispatch)
-  let loaded := call (L := Lc) (.inl (.inl .calldataload)) (liftP (lit 0)) sel
-  let guard := branch (L := Lc) (prim .lt (pair (var .here) (liftP (lit 4)))) (liftC fail) loaded
-  TCmd.closed (call (.inl (.inl .calldatasize)) unit guard)
-
-/-- Factor a dispatcher whose public entries share a unary call. Each
-forwarder can have a distinct continuation. The selector is the only live
-caller word across the call when multiple arms remain. -/
-def elaborateShared (c : ContractDecl) (name : String) :
-    Except SteleError (Sonatina.Sequent.ScopedCmd Lc [] ABIExits) := do
-  validate c
-  let f ← lookupCallable c name
-  let x ← unary f
-  match f.returnType with
-  | none => throw .invalidReturn
-  | some t =>
-    let _ ← routineBody c f x
-    let arms ← c.transitions.mapM (forwarded c f x t)
-    return sharedDispatcher x arms
 
 end Frontend.Stele

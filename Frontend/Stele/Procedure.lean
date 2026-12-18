@@ -12,7 +12,7 @@ open Sonatina Sonatina.Sequent Sonatina.Binding Prelude
 
 abbrev W : Sequent.Ty Unit := .base ()
 abbrev V (_ : Unit) := Nat
-abbrev types (_ : Unit) := (W,W)
+abbrev types (n : Nat) (_ : Fin n) := (W,W)
 abbrev Leaf : Sig := ⟨Unit, WordArith (), Abort⟩
 
 structure Procedure where
@@ -27,24 +27,19 @@ abbrev spec := Container.DepPoly.trivial.{_,_,0,0} ((Eff Leaf.Base Leaf.Eff V).r
 def machine : Container.Machine (Eff Leaf.Base Leaf.Eff V) Unit Unit := fun _ => .inl ()
 def evidence : Container.Evidence spec machine := fun _ _ => ⟨⟩
 
-def table (p : Procedure) : CallTable.{0,0,0,0,0,0,0,0,0,0,0} (L := Leaf) types ops spec where
-  body _ := p.body
-  pre _ _ _ := PUnit
-  post _ _ _ _ _ := PUnit
-  verify _ x s _ := Command.VerifyIn.ofFreeDep (L := Leaf) ops p.body.thinΔ p.body.term p.finite
-    (p.body.thinΓ.select (x,⟨⟩)) s
-    ((Command.VerifyIn.trivial (L := Leaf) ops p.body.thinΔ p.body.term
-      (p.body.thinΓ.select (x,⟨⟩)) s).toFreeDep p.finite)
-
-def provider (p : Procedure) := p.table.acyclic machine (fun _ => p.finite)
-
 def result (p : Procedure) (x : Nat) : Relational.Out Unit Unit Nat :=
-  p.provider.machine (⟨.call (),x⟩,())
+  CallTable.reply (machine.run (@Command.evalFreeIn Leaf _ _ V (@ops) _ p.body.thinΔ p.body.term p.finite
+    (p.body.thinΓ.select (x,⟨⟩))) ())
 
 def path (p : Procedure) (x : Nat) :
     p.body.term.evalIn (ElgotModel.rel machine ops) p.body.thinΔ
-      (p.body.thinΓ.select (x,⟨⟩)) () (CallTable.exit (p.result x)) :=
-  p.provider.path () x ()
+      (p.body.thinΓ.select (x,⟨⟩)) () (CallTable.exit (p.result x)) := by
+  let out : Relational.Out Unit Unit (Nat ⊕ PEmpty) :=
+    machine.run (@Command.evalFreeIn Leaf _ _ V (@ops) _ p.body.thinΔ p.body.term p.finite
+      (p.body.thinΓ.select (x,⟨⟩))) ()
+  change p.body.term.evalIn (ElgotModel.rel machine ops) p.body.thinΔ (p.body.thinΓ.select (x,⟨⟩)) () (CallTable.exit (CallTable.reply out))
+  erw [CallTable.exit_reply out]
+  exact @Command.freePathIn Leaf V Unit Unit _ _ machine (@ops) _ p.body.thinΔ p.body.term p.finite _ _
 
 def respond {E R : Type} (p : Procedure) (x : Nat) (stop : E) (s : R) :
     Relational.Out R E Nat :=

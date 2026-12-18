@@ -146,8 +146,6 @@ open Elab
 variable {ps : List Param} {args : List Stele.Value} {bs : Bytes} {off : Nat}
   {c : Stele.ContractDecl} {l : Data}
 
-def privatize (p : Param) : Param := ⟨privateName p.name,p.ty⟩
-
 theorem unique (h : validateParams ps = .ok ()) : (ps.map Param.name).Nodup := by
   induction ps with
   | nil => exact .nil
@@ -194,7 +192,6 @@ private theorem Values.clean (v : Values bs off ps args) :
     · exact ih _ mem er ty
 
 private theorem Values.sync (v : Values bs off ps args)
-    (pub : ∀ p ∈ ps, secret p.name = false)
     (look : ∀ y ∈ pairs ps args, l.locals.get? y.1 = some y.2) :
     ∀ a ∈ arguments off ps, Field a.1 l (a.2.read (wordAt bs)) := by
   induction v with
@@ -203,10 +200,8 @@ private theorem Values.sync (v : Values bs off ps args)
     intro a h
     rcases List.mem_cons.mp h with rfl|mem
     · refine ⟨x,?_,rep⟩
-      change l.get? p.name = some x
-      rw [Data.get?,if_neg (by simp [pub p (.head _)])]
       exact look _ (.head _)
-    · exact ih (fun a mem => pub a (.tail _ mem)) (fun y m => look y (.tail _ m)) _ mem
+    · exact ih (fun y m => look y (.tail _ m)) _ mem
 
 private theorem zero_imm {d : Stele.ImmutableDecl} (nd : (c.immutables.map Stele.ImmutableDecl.name).Nodup)
     (mem : d ∈ c.immutables) :
@@ -283,9 +278,9 @@ noncomputable def entry (c : Stele.ContractDecl) (args : List Stele.Value) : Dat
 theorem synced {imms : List Param} (ing : ImmParams c imms)
     (nd : (c.immutables.map Stele.ImmutableDecl.name).Nodup)
     (eq : c.ctor.params.map Stele.Param.name = ps.map Param.name)
-    (pub : ps.all (fun p => !secret p.name)) (ok : validateParams ps = .ok ())
+    (ok : validateParams ps = .ok ())
     (ar : args.length = c.ctor.params.length) (v : Values bs 0 ps args) :
-    let xs := Frontend.Stele.Constructor.bindings ps (imms.map privatize)
+    let xs := Frontend.Stele.Constructor.bindings ps imms
     let l := entry c args
     Sync (scope xs) (Constructor.initial (wordAt bs) xs) l ∧ Stele.immutablesFit c l.imms ∧
       ∀ n er ty, l.locals.get? n ≠ some (.storageRef er ty) := by
@@ -302,13 +297,12 @@ theorem synced {imms : List Param} (ing : ImmParams c imms)
   refine ⟨sync_input _ ?_,?_,?_⟩
   · intro a mem
     rcases List.mem_append.mp mem with p|q
-    · exact v.sync (fun _ h => by simpa using List.all_eq_true.mp pub _ h) look _ p
-    obtain ⟨v,m,rfl⟩ := List.mem_map.mp q
-    obtain ⟨p,mp,rfl⟩ := List.mem_map.mp m
+    · exact v.sync look _ p
+    obtain ⟨p,mp,rfl⟩ := List.mem_map.mp q
     obtain ⟨d,mem,eqName,sc⟩ := leftMem (corresponding ing) mp
     refine ⟨Stele.elemDefaultValue d.ty,?_,default_rep sc⟩
-    change l.get? (privateName p.name) = _
-    rw [Data.private_get,← eqName]
+    change l.imms.get? p.name = _
+    rw [← eqName]
     exact zero_imm nd mem
   · intro d m
     obtain ⟨p,_,_,sc⟩ := rightMem (corresponding ing) m

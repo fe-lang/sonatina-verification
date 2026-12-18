@@ -1,42 +1,34 @@
-import Frontend.Stele.Dialect
+import Frontend.Stele.Syntax
 
-/-! # A shared word procedure in a scalar contract
+/-! # Indexed scalar procedure tables
 
-The same provider handles explicit calls from the dispatcher and from
-another transition. The callee chooses its postcondition and must satisfy
-it for every input, including clean stops, before it can be linked. -/
+The declaration order fixes the call indices. A procedure is verified
+on its single formal argument independently of the other table entries. -/
 
 set_option autoImplicit false
-namespace Frontend.Stele
-open Sonatina.Sequent Prelude
+namespace Frontend.Stele.Table
+open Sonatina Sonatina.Sequent Prelude
 
-structure Table where
-  calls : CallTable.{0,0,0,0,0,0,0,0,0,0,0} (L := L) types ops spec
-  all : calls.AdmitsAll
+def calls (fs : List Entry) :
+    CallTable.{0,0,0,0,0,0,0,0,0,0,0} (L := Leaf) (types fs.length) Procedure.ops Procedure.spec where
+  body i := (fs.get i).code.body
+  pre _ _ _ := PUnit
+  post _ _ _ _ _ := PUnit
+  verify i x s _ :=
+    let p := (fs.get i).code
+    Command.VerifyIn.ofFreeDep (L := Leaf) Procedure.ops p.body.thinΔ p.body.term p.finite
+      (p.body.thinΓ.select (x,⟨⟩)) s
+      ((Command.VerifyIn.trivial (L := Leaf) Procedure.ops p.body.thinΔ p.body.term
+        (p.body.thinΓ.select (x,⟨⟩)) s).toFreeDep p.finite)
 
-def callOps : PureOp Lc V := ops
+def provider (fs : List Entry) :=
+  (calls fs).acyclic Procedure.machine (fun i => (fs.get i).code.finite)
 
-namespace Table
+theorem result (fs : List Entry) (i : Fin fs.length) (x : Nat) :
+    (provider fs).machine (⟨.call i,x⟩,()) = (fs.get i).code.result x := rfl
 
-variable (T : Table)
+def respond {n : Nat} {E R : Type} (fs : List Entry) (i : Fin n) (x : Nat) (stop : E) (s : R) :
+    Relational.Out R E Nat :=
+  if h : i.val < fs.length then (fs.get ⟨i.val,h⟩).code.respond x stop s else .inl stop
 
-def provider := T.calls.total Stele.evidence T.all
-
-def machine : Container.Machine (Eff Lc.Base Lc.Eff V) State Unit
-  | (⟨.inl op,x⟩,s) => Stele.machine (⟨op,x⟩,s)
-  | (⟨.inr op,x⟩,s) => T.provider.machine (⟨op,x⟩,s)
-
-def spec : Container.DepPoly ((Eff Lc.Base Lc.Eff V).runtime State Unit) where
-  Pre
-    | (⟨.inl op,x⟩,s) => Stele.spec.Pre (⟨op,x⟩,s)
-    | (⟨.inr op,x⟩,s) => T.calls.spec.Pre (⟨op,x⟩,s)
-  Post
-    | (⟨.inl op,x⟩,s) => Stele.spec.Post (⟨op,x⟩,s)
-    | (⟨.inr op,x⟩,s) => T.calls.spec.Post (⟨op,x⟩,s)
-
-def evidence : Container.Evidence (spec T) (machine T)
-  | (⟨.inl op,x⟩,s) => Stele.evidence (⟨op,x⟩,s)
-  | (⟨.inr op,x⟩,s) => T.provider.evidence Stele.evidence (⟨op,x⟩,s)
-
-end Table
-end Frontend.Stele
+end Frontend.Stele.Table

@@ -284,14 +284,14 @@ theorem applyBody (agree : layout.Agrees cfg c) (ing : Ingest.extended layout c 
     {t : Stele.TransitionDecl} {ft : TransitionDecl}
     (i : Ingest.transitionIn (bindings src) t ft.selector = .ok ft)
     (correct : ∀ u : Site, u.b = bindings src →
-      Correct u (Internal.stmts u.slots ft.body) (Seq u t.body)) :
-    BodySound cfg c src.toContractDecl t ft imms := by
+      Correct u (Internal.stmts u.tables ft.body) (Seq u t.body)) :
+    BodySound cfg c src t ft imms := by
   intro x p args mode call Γ s ρ decoded d el k out run
   obtain ⟨sync,clean⟩ := decoded
   let u := site agree ing adm x p mode false
-  have env : Aligned u ⟨args,imms⟩ x.state (initial x imms) :=
-    ⟨clean,rfl,rfl,rfl,by unfold Site.memory; rw [show (initial x imms).aux.token = encodeToken x.σ from rfl, decode_encodeToken]; exact inputs_entry x imms,fun _ => fit,
-      immutableReads (b := u.b) fit u.declaration,⟨rfl,rfl,by rw [show (initial x imms).aux.token = encodeToken x.σ from rfl, decode_encodeToken]; rfl⟩⟩
+  have env : Aligned u ⟨args,imms⟩ x.state (initial x imms src.procedures) :=
+    ⟨clean,rfl,rfl,rfl,by unfold Site.memory; rw [show (initial x imms src.procedures).aux.token = encodeToken x.σ from rfl, decode_encodeToken]; exact inputs_entry x imms,fun _ => fit,
+      immutableReads (b := u.b) fit u.declaration,⟨rfl,rfl,by rw [show (initial x imms src.procedures).aux.token = encodeToken x.σ from rfl, decode_encodeToken]; rfl⟩,fun _ => rfl⟩
   obtain ⟨r,exec,post⟩ := correct u rfl env True.intro sync (.envelope ft.returnType) .outside
     (done (.envelope ft.returnType)) el run
   exact finish (u := u) call (Ingest.transition_ok i).2.2.2.1 exec post

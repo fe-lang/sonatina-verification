@@ -39,22 +39,22 @@ private theorem wordRep (bs : ByteArray) :
   ⟨readBE_lt 32 _,rfl⟩
 
 private theorem reply_ok {yes : C (ReplyScope Γ) Δ} {bs : ByteArray}
-    (ok : 32 ≤ bs.size ∧ bs.size < 2^255) (pub : secret ret = false)
+    (ok : 32 ≤ bs.size ∧ bs.size < 2^255)
     (compiled : bindReply ret (replyScope s) k = .ok yes)
     (path : cmd (machineFor u.p) yes (replyEnv (resultWords true bs) ρ) t fuel = some out)
     (frame : Sync s ρ l) :
-    ∃ body, k (pushVar ⟨ret,.uint256⟩ (replyScope s)) = .ok body ∧
-      Sync (pushVar ⟨ret,.uint256⟩ (replyScope s))
+    ∃ body, k (pushVar ⟨.localVar ret,.uint256⟩ (replyScope s)) = .ok body ∧
+      Sync (pushVar ⟨.localVar ret,.uint256⟩ (replyScope s))
         (readBE 32 bs.data.toList,replyEnv (resultWords true bs) ρ)
         (l.insert ret (.int (readBE 32 bs.data.toList))) ∧
       cmd (machineFor u.p) body (readBE 32 bs.data.toList,replyEnv (resultWords true bs) ρ)
         t fuel = some out := by
   unfold bindReply at compiled
   dsimp only at compiled
-  cases tail : k (pushVar ⟨ret,.uint256⟩ (replyScope s)) <;> rw [tail] at compiled <;> cases compiled
+  cases tail : k (pushVar ⟨.localVar ret,.uint256⟩ (replyScope s)) <;> rw [tail] at compiled <;> cases compiled
   rw [Builder.cmd_letBind,Builder.prod_var] at path
   have reply := frameReply (v := resultWords true bs) frame
-  refine ⟨_,rfl,reply.pushVar ⟨ret,.uint256⟩ (wordRep bs) pub,?_⟩
+  refine ⟨_,rfl,reply.pushVar ⟨ret,.uint256⟩ (wordRep bs),?_⟩
   have eq : All.lookup (replyEnv (resultWords true bs) ρ) (.there .here) = readBE 32 bs.data.toList :=
     if_neg (Nat.not_lt.mpr ok.1)
   rw [eq] at path
@@ -65,20 +65,20 @@ variable {exit : Exit Δ} {res : Stele.ExecResult}
 
 private theorem catchError {bs : ByteArray}
     (post : Post u (l.insert err (.bytes bs)) b.changes exit k fuel ctrl res out) :
-    Post u l (ret :: err :: (a.changes ++ b.changes)) exit k fuel ctrl res out :=
-  Post.prepend (rest_insert (l := l) (v := .bytes bs) (by simp : err ∈ [ret,err]))
+    Post u l (.localVar ret :: .localVar err :: (a.changes ++ b.changes)) exit k fuel ctrl res out :=
+  Post.prepend (rest_insert (l := l) (v := .bytes bs) (name := err) (writes := [.localVar ret,.localVar err]) (by simp))
     (post.widen (w' := a.changes ++ b.changes) (fun _ => List.mem_append_right _))
 
 private theorem catchResult {v}
     (post : Post u (l.insert ret v) a.changes exit k fuel ctrl res out) :
-    Post u l (ret :: err :: (a.changes ++ b.changes)) exit k fuel ctrl res out :=
-  Post.prepend (rest_insert (l := l) (v := v) (by simp : ret ∈ [ret,err]))
+    Post u l (.localVar ret :: .localVar err :: (a.changes ++ b.changes)) exit k fuel ctrl res out :=
+  Post.prepend (rest_insert (l := l) (v := v) (name := ret) (writes := [.localVar ret,.localVar err]) (by simp))
     (post.widen (w' := a.changes ++ b.changes) (fun _ => List.mem_append_left _))
 end
 
-theorem external_ok (pub : secret ret = false) (abi : MatchesABI u.cfg m)
+theorem external_ok (abi : MatchesABI u.cfg m)
     (call : SentFrom u pre (typedFormat perm m) recv pay target eth args ys) :
-    Correct u (typedBlock u.slots perm target eth m ys ret)
+    Correct u (typedBlock u.tables perm target eth m ys ret)
       (S u (.externalCall recv m.name pay args ret perm)) pre := by
   intro l e t align valid Γ Δ s ρ sync exit ctrl k d fuel out hc run
   have sent := send_ok call align valid sync
@@ -103,9 +103,9 @@ theorem external_ok (pub : secret ret = false) (abi : MatchesABI u.cfg m)
       split at dec
       · rename_i size
         rw [if_pos size] at path
-        obtain ⟨_,tail',live,next⟩ := reply_ok size pub tail path fs
+        obtain ⟨_,tail',live,next⟩ := reply_ok size tail path fs
         exact ⟨_,.externalCallSuccess allowed a amt vals invoked dec,.normal
-          (aligned.insert (wordRep bs) ret) (rest_insert (l := l) (v := .int (readBE 32 bs.data.toList)) (name := ret) (writes := [ret]) (.head _))
+          (aligned.insert (wordRep bs) ret) (rest_insert (l := l) (v := .int (readBE 32 bs.data.toList)) (name := ret) (writes := [.localVar ret]) (.head _))
           live tail' next⟩
       · rename_i size
         rw [if_neg size,fail_run] at path
@@ -127,15 +127,15 @@ private theorem joinedDecode {A : Sonatina.Sequent.Ty Unit}
   rw [← decodeReply_ok u.p yes no ok bs small ρ]
   exact joined built path
 
-theorem checked_ok (pub : secret ret = false) (abi : MatchesABI u.cfg m)
+theorem checked_ok (abi : MatchesABI u.cfg m)
     (call : SentFrom u pre (typedFormat perm m) recv pay target eth args ys)
     (yes : Correct u a (Seq u y)) (no : Correct u b (Seq u n)) :
-    Correct u (checkedBlock u.slots perm target eth m ys ret err a b)
+    Correct u (checkedBlock u.tables perm target eth m ys ret err a b)
       (S u (.checkedCall recv m.name pay args ret y err n perm)) pre := by
   intro l e t align valid Γ Δ s ρ sync exit ctrl k d fuel out hc run
   have sent := send_ok call align valid sync (k := fun t => do
-      let live := retainScalars (err :: (a.hidden ++ b.hidden)) t
-      let vs := locals (ret :: err :: (a.changes ++ b.changes)) live
+      let live := retainScalars (.localVar err :: (a.hidden ++ b.hidden)) t
+      let vs := locals (.localVar ret :: .localVar err :: (a.changes ++ b.changes)) live
       let next : Tail (frame vs :: Δ) := Internal.resume vs .here
       let hit ← bindReply ret t fun z => a.run z exit.lift ctrl.lift next
       let miss ← b.run (hideBytes err t) exit.lift ctrl.lift next
@@ -153,7 +153,7 @@ theorem checked_ok (pub : secret ret = false) (abi : MatchesABI u.cfg m)
     obtain ⟨noCmd,miss,eq⟩ := bind_ok body
     obtain ⟨_,_,path,hu,go⟩ := joinedDecode (u := u) (ok := success) (ρ := env) small eq path
     have base := (frameReply (v := resultWords success bs) fs).retainScalars
-      (err :: (a.hidden ++ b.hidden))
+      (.localVar err :: (a.hidden ++ b.hidden))
     cases success
     · rw [if_neg (by decide)] at path
       have live := frameHide (frameReply (v := resultWords false bs) fs) err bs
@@ -166,7 +166,7 @@ theorem checked_ok (pub : secret ret = false) (abi : MatchesABI u.cfg m)
       split at dec
       · rename_i size
         rw [if_pos size] at path
-        obtain ⟨_,tail',live,next⟩ := reply_ok size pub hit path fs
+        obtain ⟨_,tail',live,next⟩ := reply_ok size hit path fs
         obtain ⟨res,ex,post⟩ := yes (aligned.insert (wordRep bs) ret) True.intro
           live exit.lift ctrl.lift _ tail' next
         refine ⟨res,.checkedCallSuccess allowed dest amt vals invoked dec ex,?_⟩

@@ -43,7 +43,7 @@ private theorem remembered {g : Expr}
     · exact h a b p i j hi hj
 
 set_option backward.match.sparseCases false in
-private theorem stable_eval {writes : List String}
+private theorem stable_eval {writes : List BindingName}
     (env : e'.executionEnv = e.executionEnv) (same : Rest writes l l') (a : Expr)
     (ok : stable writes a = true) :
     Stele.evalExpr? u.cfg (u.fr l') e' (source a) =
@@ -51,15 +51,12 @@ private theorem stable_eval {writes : List String}
   cases a with
   | intLit | boolLit => simp only [srcInt,srcBool,Stele.evalExpr?.eq_1,Stele.evalExpr?.eq_2]
   | var n =>
-    have ne : n ∉ writes := by
+    have ne : .localVar n ∉ writes := by
       intro mem
-      have hm : writes.any (fun x => x == n) = true := List.any_eq_true.mpr ⟨n,mem,by simp⟩
+      have hm : writes.any (fun x => x == .localVar n) = true := List.any_eq_true.mpr ⟨.localVar n,mem,by simp⟩
       simp [stable, hm] at ok
-    have eq := same n ne
-    have pub : secret n = false := by
-      have := (Bool.and_eq_true_iff.mp ok).1
-      simpa using this
-    simp only [Data.get?,pub,Bool.false_eq_true,↓reduceIte] at eq
+    have eq := same (.localVar n) ne
+    simp only [Data.get?] at eq
     simp only [srcVar, Stele.evalExpr?.eq_10, Site.fr, eq]
   | env f =>
     cases f <;> simp only [srcSender,srcValue, Stele.evalExpr?.eq_11, Stele.envValue, env]
@@ -80,7 +77,7 @@ private theorem stable_eval {writes : List String}
     · rw [ho,Stele.evalExpr?.eq_22,Stele.evalExpr?.eq_22,hx,hy]
     rw [Stele.evalExpr?.eq_23 _ _ _ _ _ _ ha ho,Stele.evalExpr?.eq_23 _ _ _ _ _ _ ha ho,hx,hy]
 
-theorem retain_ok {writes : List String} {t t' : State}
+theorem retain_ok {writes : List BindingName} {t t' : State}
     (left : Aligned u l e t) (h : Holds u fs l e)
     (right : Aligned u l' e' t') (same : Rest writes l l') :
     Holds u (retain writes fs) l' e' := by

@@ -24,7 +24,8 @@ private theorem pre {op : L.Eff A B} (x : Val V A) {s : State}
     | inr op => cases op with
       | revert => exact ⟨⟨⟩⟩
       | hash => exact ⟨⟨⟩⟩
-      | extra => exact ⟨⟨caps.2.2.2⟩⟩
+      | extra f =>
+        cases f <;> first | exact ⟨PUnit.unit⟩ | exact ⟨⟨caps.2.2.2⟩⟩
       | log => exact ⟨⟨caps.2.2.1⟩⟩
     | inl op =>
       cases op with
@@ -41,11 +42,17 @@ private theorem keeps {op : L.Eff A B} {x : Val V A} {s t : State} {b : Val V B}
       cases op
       case extra f =>
         cases f
-        case invoke p =>
-          change p.respond x () s = _ at eq
-          unfold Procedure.respond at eq
-          cases ep : p.result x <;> rw [ep] at eq <;> cases eq
-          exact caps
+        case call op =>
+          cases op with
+          | call i =>
+            change Table.respond s.aux.procedures i x () s = _ at eq
+            unfold Table.respond at eq
+            split at eq
+            · rename_i h
+              unfold Procedure.respond at eq
+              cases hr : (s.aux.procedures.get ⟨i.val,h⟩).code.result x <;> rw [hr] at eq <;> cases eq
+              exact caps
+            · cases eq
         all_goals have e := congrArg Prod.snd (Sum.inr.inj eq)
         all_goals dsimp only at e; rw [← e]; exact caps
       all_goals cases eq <;> exact caps

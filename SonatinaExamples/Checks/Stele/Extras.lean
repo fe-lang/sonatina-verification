@@ -44,9 +44,9 @@ private def sample (x : Expr) : ExtendedDecl :=
     transient := [temp]
     transitions := [
       { name := "run", selector := 7, params := [], returnType := some .uint256
-        body := [.tstore temp indices x, .return [.extra (.transient temp) indices]] },
+        body := [.tstore temp.name indices x, .return [.extra (.transient temp.name) indices]] },
       { name := "read", selector := 8, params := [], returnType := some .uint256
-        body := [.return [.extra (.transient temp) indices]] }]
+        body := [.return [.extra (.transient temp.name) indices]] }]
     receive := some ⟨"receive",[],none,[.return []]⟩
     fallback := some ⟨"fallback",[],none,[.require (.boolLit false)]⟩ }
 

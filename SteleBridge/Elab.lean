@@ -39,31 +39,27 @@ def Rep (v : Value Γ) (ρ : Env V Γ) (x : Stele.Value) : Prop :=
   | .word t a => Represents t (prod a ρ) x
   | .test inv b => x = .bool (asBool inv (prod b ρ))
 
-/-- Separate namespaces for source locals and immutable bindings. The
-builder reserves a prefix for the latter during construction. -/
+/-- The two source stores are addressed by distinct tags. -/
 structure Bindings (Store : Type) where
   locals : Store
   imms : Store
 
 noncomputable abbrev Data := Bindings Stele.Store
 
-noncomputable def Data.get? (l : Data) (name : String) : Option Stele.Value :=
-  if secret name then (String.fromUTF8? (name.toByteArray.extract 1 name.toByteArray.size)).bind fun n => l.imms.get? n else l.locals.get? name
-
-theorem Data.private_get (l : Data) (n : String) :
-    l.get? (privateName n) = l.imms.get? n := by
-  rw [Data.get?, if_pos (secret_private n)]
-  have tail : (privateName n).toByteArray.extract 1 (privateName n).toByteArray.size = n.toByteArray := by
-    apply ByteArray.ext
-    apply Array.toList_inj.mp
-    simp only [ByteArray.data_extract,Array.toList_extract,List.extract_eq_take_drop,ByteArray.size,
-      ← Array.length_toList]
-    simp [privateName]
-  rw [tail,String.fromUTF8?,dif_pos n.isValidUTF8]
-  rfl
+noncomputable def Data.get? (l : Data) : BindingName → Option Stele.Value
+  | .localVar n => l.locals.get? n
+  | .immutable n => l.imms.get? n
 
 noncomputable def Data.insert (l : Data) (name : String) (v : Stele.Value) : Data :=
   { l with locals := l.locals.insert name v }
+
+theorem Data.get?_insert {k : BindingName} {n : String} {l : Data} {v : Stele.Value}
+    (ne : k ≠ .localVar n) : (l.insert n v).get? k = l.get? k := by
+  cases k with
+  | immutable => rfl
+  | localVar j =>
+    have h : n ≠ j := by rintro rfl; exact ne rfl
+    simp [Data.get?,Data.insert,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert,h]
 
 noncomputable def Data.ofFrame (fr : Stele.Frame) : Data := ⟨fr.locals,fr.immutables⟩
 
@@ -140,6 +136,9 @@ noncomputable abbrev Context := Evaluation Stele.Config Stele.Frame EVM.State
   (fun st evm => ∀ q n, st.query q n = oracleQuery evm q n)
   ExtraReads StorageReads
 
+def Evaluation.tables {Config Frame World : Type} {value sender queries extra reads}
+    (w : Evaluation Config Frame World value sender queries extra reads) : Tables := ⟨w.b,w.slots⟩
+
 theorem Context.hash (w : Context) (slot : Ethereum.UInt256) (k : Stele.KeyValue) :
     w.st.hash (Stele.keyValueToWord k).toNat slot.toNat = (Cells.dig slot k).toNat :=
   w.storageRead.1 slot k
@@ -161,7 +160,7 @@ theorem Context.scalarRead (w : Context) {name v} (atSlot : slot w.slots name = 
 
 variable {s : Locals Γ} {ρ : Env V Γ} {l : Data}
 
-def Rest (writes : List String) (l l' : Data) := ∀ n, n ∉ writes → l'.get? n = l.get? n
+def Rest (writes : List BindingName) (l l' : Data) := ∀ n, n ∉ writes → l'.get? n = l.get? n
 
 theorem Sync.empty : Sync ([] : Locals Γ) ρ l := by simp [Sync]
 
@@ -183,19 +182,19 @@ theorem Sync.find (h : Sync s ρ l) {name a} (eq : findVar s name = .ok a) :
     change (a.1.name == name) = true at b
     have he := eq_of_beq b
     exact ⟨x,he ▸ hx,hv⟩
-  · cases eq
+  · cases name <;> cases eq
 
-theorem Sync.pushVar (h : Sync s ρ l) (v : Param) {n x} (rep : Represents v.ty n x) (pub : secret v.name = false) :
-    Sync (Internal.pushVar v s) (n,ρ) (l.insert v.name x) := by
+theorem Sync.pushVar (h : Sync s ρ l) (v : Param) {n x} (rep : Represents v.ty n x) :
+    Sync (Internal.pushVar (.ofLocal v) s) (n,ρ) (l.insert v.name x) := by
   intro a ha
   rcases List.mem_cons.mp ha with rfl|ha
-  · exact ⟨x,by simp [Data.get?,Data.insert,pub],rep⟩
+  · exact ⟨x,by simp [Var.ofLocal,Data.get?,Data.insert],rep⟩
   obtain ⟨⟨p,j⟩,hmem,rfl⟩ := List.mem_map.mp ha
   obtain ⟨hmem,ne⟩ := List.mem_filter.mp hmem
   obtain ⟨y,hy,hv⟩ := h _ hmem
-  have neq : p.name ≠ v.name := by simpa using ne
+  have neq : p.name ≠ .localVar v.name := by simpa [Var.ofLocal] using ne
   refine ⟨y,?_,?_⟩
-  · simpa [Data.get?,Data.insert,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert,Ne.symm neq] using hy
+  · exact (Data.get?_insert neq).trans hy
   · rw [lookup_embed]
     change Represents p.ty (All.lookup ((Thin.id Γ).select ρ) j) y
     rw [Thin.selectId]

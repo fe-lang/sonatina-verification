@@ -22,14 +22,14 @@ variable {layout : Layout} {cfg : Stele.Config} {c : Stele.ContractDecl}
 private theorem initial_ok (u : Site) (ctor : u.b.ctor = true)
     (fit : Stele.immutablesFit u.c (Stele.initialImmutables u.c))
     (clean : ∀ n er ty, (entry u.c args).locals.get? n ≠ some (.storageRef er ty)) :
-    Aligned u (entry u.c args) u.x.state (initial u.x ∅) :=
+    Aligned u (entry u.c args) u.x.state (initial u.x ∅ u.b.procedures) :=
   ⟨clean,rfl,rfl,rfl,by
      unfold Site.memory
-     rw [show (initial u.x ∅).aux.token = EvmBridge.encodeToken u.x.σ from rfl, EvmBridge.decode_encodeToken]
+     rw [show (initial u.x ∅ u.b.procedures).aux.token = EvmBridge.encodeToken u.x.σ from rfl, EvmBridge.decode_encodeToken]
      exact inputs_entry u.x ∅,
    fun _ => fit,fun no => by simp [ctor] at no,
-   ⟨rfl,rfl,by rw [show (initial u.x ∅).aux.token = EvmBridge.encodeToken u.x.σ from rfl,
-      EvmBridge.decode_encodeToken]; rfl⟩⟩
+   ⟨rfl,rfl,by rw [show (initial u.x ∅ u.b.procedures).aux.token = EvmBridge.encodeToken u.x.σ from rfl,
+      EvmBridge.decode_encodeToken]; rfl⟩,fun _ => rfl⟩
 
 /-- A creation transaction supplies one canonical ABI suffix after the
 linked runtime, within the oracle's code-size domain. -/
@@ -43,32 +43,36 @@ private theorem execution {x : Tx} (agree : layout.Agrees cfg c)
     (valid : p.Valid layout c) (call : DeployCall p c x args) :
     Ctor.Matched x cfg c args (runtimeCodeOf p.code) := by
   rcases p with ⟨src,ps,body,code,d,img⟩
-  obtain ⟨ing,adm,_,pub,parsed,safe,el⟩ := valid
-  dsimp only at ing adm pub parsed safe el
+  obtain ⟨ing,adm,_,parsed,safe,el⟩ := valid
+  dsimp only at ing adm parsed safe el
   simp only [DeployCall] at call
   obtain ⟨bs,allowed,ar,ids,values,small,bytes⟩ := call
   unfold Frontend.Stele.Constructor.elaborate at el
   cases v : validateParams (decl src ps body).params <;> rw [v] at el
   · cases el
-  cases vi : validateParams (decl src ps body).imms <;> rw [vi] at el
+  cases vi : validateTables (decl src ps body).tables <;> rw [vi] at el
+  · cases el
+  cases vo : validateOutputs (decl src ps body).imms (outputs src.immutables code) <;> rw [vo] at el
   · cases el
   let u := site agree ing adm x true allowed.symm true
+  let init := initial x ∅ src.procedures
+  let outs := (outputs src.immutables code).map Var.ofImm
   let tail := (Template.image code).data.toList ++ bs
-  have sync := synced (Ingest.imms_ok ing) u.nodup ids pub v ar values
+  have sync := synced (Ingest.imms_ok ing) u.nodup ids v ar values
   have alg := initial_ok (args := args) u rfl sync.2.1 sync.2.2
-  obtain ⟨checked⟩ := Grants.verify d.thinΔ d.term (env d bs) (initial x ∅)
+  obtain ⟨checked⟩ := Grants.verify d.thinΔ d.term (env d bs) init
     ⟨rfl,rfl,rfl,rfl⟩
   have sim := simulation (runtime := Template.image code) img (cd := Ctor.cd x tail) (w := Ctor.world x)
-    rfl ⟨rfl,rfl,rfl,rfl,fun _ => ⟨fun _ => rfl,rfl,rfl⟩⟩ ⟨rfl,rfl,rfl⟩ rfl checked
-  by_cases finite : ∃ out, Nonempty (d.term.evalIn (ElgotModel.rel machine ops) d.thinΔ (env d bs) (initial x ∅) out)
+    rfl ⟨rfl,rfl,rfl,rfl,fun _ => ⟨fun _ => rfl,rfl,rfl⟩,rfl⟩ ⟨rfl,rfl,rfl⟩ rfl checked
+  by_cases finite : ∃ out, Nonempty (d.term.evalIn (ElgotModel.rel machine ops) d.thinΔ (env d bs) init out)
   · obtain ⟨out,⟨path⟩⟩ := finite
     obtain ⟨k,path'⟩ := (d.term.relIffFuelIn machine ops d.thinΔ _ _ _).mp ⟨path⟩
     have sound : ExprSound u := by
       intro _ ok _ _ _ h _
       exact exprSourceSim h.ctx ok
-    have corr : Correct u (stmts u.slots body) (Elab.Seq u c.ctor.body) := statements_ok (u := u) sound c.ctor.body parsed safe
-    obtain ⟨r,exec,post⟩ := corr alg True.intro sync.1 (.result (.publish (outputs src.immutables code)) .here)
-      (Δ := [frame (outputs src.immutables code)]) .outside (Internal.resume (outputs src.immutables code) .here) (d := d) el (fuel := k) (out := out) path'
+    have corr : Correct u (stmts u.tables body) (Elab.Seq u c.ctor.body) := statements_ok (u := u) sound c.ctor.body parsed safe
+    obtain ⟨r,exec,post⟩ := corr alg True.intro sync.1 (.result (.publish outs) .here)
+      (Δ := [frame outs]) .outside (Internal.resume outs .here) (d := d) el (fuel := k) (out := out) path'
     have ctor : ∀ {r}, Stele.ExecFuncBody cfg (u.fr (entry c args)) x.state c.ctor.body r →
         Stele.steleCtorExec cfg c args x.σ x.σ₀ x.gas x.A x.I r :=
       fun h => .intro (evmState := x.state) (argsStore := (entry c args).locals) rfl ar rfl h
@@ -76,22 +80,22 @@ private theorem execution {x : Tx} (agree : layout.Agrees cfg c)
         (term : v = none ∨ v = some [])
         (result : Stele.ExecFuncBody cfg (u.fr (entry c args)) x.state c.ctor.body
           (.returned (u.fr l) e v))
-        (packed : Packed (outputs src.immutables code) l y)
-        (finished : d.term.evalIn (ElgotModel.rel machine ops) d.thinΔ (env d bs) (initial x ∅)
+        (packed : Packed outs l y)
+        (finished : d.term.evalIn (ElgotModel.rel machine ops) d.thinΔ (env d bs) init
           (.inr (.inl y,t))) : Ctor.Matched x cfg c args (runtimeCodeOf code) := by
       obtain ⟨ws,loc,payload,eq⟩ := publishes (imms := src.immutables) (code := code) packed
       obtain ⟨present,token,_,_,done⟩ := sim.2.2 finished ws loc payload
       rw [eq] at done
       have store := align.store
       unfold Site.memory at store
-      rw [present,token,show (initial x ∅).aux.token = EvmBridge.encodeToken x.σ from rfl,
+      rw [present,token,show init.aux.token = EvmBridge.encodeToken x.σ from rfl,
         EvmBridge.decode_encodeToken] at store
       exact Ctor.success allowed bytes small ⟨_,term,ctor result⟩ (align.immutable rfl) store done
-    change Obs u [frame (outputs src.immutables code)] at out
+    change Obs u [frame outs] at out
     cases post with
     | @normal _ _ _ _ _ _ s _ _ align _ sync' compiled run =>
       unfold Internal.resume at compiled
-      cases packEq : pack s (outputs src.immutables code) <;> rw [packEq] at compiled <;> cases compiled
+      cases packEq : pack s outs <;> rw [packEq] at compiled <;> cases compiled
       rw [Builder.cmd_cut,Builder.cons_covar] at run
       cases Option.some.inj run
       exact publish align (.inl rfl) (.execBlockOK exec) (pack_ok sync' packEq) path
@@ -103,8 +107,8 @@ private theorem execution {x : Tx} (agree : layout.Agrees cfg c)
       obtain ⟨_,done⟩ := sim.2.1 path
       exact Ctor.failure allowed bytes small (ctor (.execBlockRevert exec)) done
     | forbidden bad => cases bad
-  · have timeout (n) : d.term.evalIn (ElgotModel.fuel machine ops) d.thinΔ (env d bs) (initial x ∅) n = none := by
-      cases h : d.term.evalIn (ElgotModel.fuel machine ops) d.thinΔ (env d bs) (initial x ∅) n with
+  · have timeout (n) : d.term.evalIn (ElgotModel.fuel machine ops) d.thinΔ (env d bs) init n = none := by
+      cases h : d.term.evalIn (ElgotModel.fuel machine ops) d.thinΔ (env d bs) init n with
       | none => rfl
       | some out => exact (finite ⟨out,(d.term.relIffFuelIn machine ops d.thinΔ _ _ _).mpr ⟨n,h⟩⟩).elim
     obtain ⟨_,_,low,go⟩ := sim.1 timeout (22100 * x.gas.toNat + 1)

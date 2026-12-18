@@ -76,7 +76,7 @@ private theorem clean {l : Stele.Store} {t n v}
 Only the parameter suffix, offset and local frame change while decoding. -/
 private structure DecodeSpec (Store : Type) (p : Bool) where
   cd : CallData
-  src : ContractDecl
+  src : Tables
   ft : TransitionDecl
   imms : Store
   valid : Option Store → Result p → Prop
@@ -93,7 +93,6 @@ private def DecodeSpec.Ready (spec : DecodeSpec Stele.Store p)
 private structure Parameters where
   remaining : List Param
   off : Nat
-  publicNames : ∀ a ∈ remaining, secret a.name = false
   range : off + 32 * remaining.length < wordMod
 
 private theorem decodeSound (spec : DecodeSpec Stele.Store p) (ready : spec.Ready σ k out)
@@ -102,7 +101,7 @@ private theorem decodeSound (spec : DecodeSpec Stele.Store p) (ready : spec.Read
     (path : ∃ d, decodeParams spec.src spec.ft.toFunctionDecl (.envelope spec.ft.returnType)
       params.remaining params.off s = .ok d ∧ cmd (machineFor p) d ρ σ k = some out) :
     spec.valid (Decode.locals spec.cd params.remaining params.off l) out := by
-  obtain ⟨ps,off,pub,range⟩ := params
+  obtain ⟨ps,off,range⟩ := params
   obtain ⟨fields,bad,done⟩ := ready
   dsimp only at path ⊢
   induction ps generalizing off Γ l with
@@ -115,7 +114,7 @@ private theorem decodeSound (spec : DecodeSpec Stele.Store p) (ready : spec.Read
     obtain ⟨sync,aliases⟩ := decoded
     rw [decodeParams] at el
     cases eq : decodeParams spec.src spec.ft.toFunctionDecl (.envelope spec.ft.returnType)
-        ps (off+32) (pushVar a s) <;>
+        ps (off+32) (pushVar (.ofLocal a) s) <;>
       rw [eq] at el <;> cases el
     rw [List.length_cons,Nat.mul_succ] at range
     rw [Decode.locals_cons]
@@ -124,8 +123,8 @@ private theorem decodeSound (spec : DecodeSpec Stele.Store p) (ready : spec.Read
     cases val : Decode.unpack a.ty (spec.cd.word off) with
     | some v =>
       rw [val] at run
-      exact ih ⟨sync.pushVar a ⟨bound,val⟩ (pub _ (by simp)),
-        clean aliases a.name val⟩ (off+32) (fun b h => pub b (List.mem_cons_of_mem _ h))
+      exact ih ⟨sync.pushVar a ⟨bound,val⟩,
+        clean aliases a.name val⟩ (off+32)
         (by omega) ⟨_,eq,run⟩
     | none =>
       rw [val] at run
@@ -134,7 +133,7 @@ private theorem decodeSound (spec : DecodeSpec Stele.Store p) (ready : spec.Read
 
 private abbrev Arm := C [W,W] ABIExits
 
-private def arm (src : ContractDecl) (t : TransitionDecl) : Checked Arm :=
+private def arm (src : Tables) (t : TransitionDecl) : Checked Arm :=
   decodeParams src t.toFunctionDecl (.envelope t.returnType) t.params 4 []
 
 private def guarded (t : TransitionDecl) (d : Arm) : Arm :=
@@ -211,19 +210,19 @@ private def DispatchSpec (cfg : Stele.Config) (c : Stele.ContractDecl) (src : Ex
 private def Accepted (src : ExtendedDecl) (t : Stele.TransitionDecl) (ft : TransitionDecl) :=
   Ingest.transitionIn (bindings src) t ft.selector = .ok ft ∧
   Admission.statementsIn (bindings src) ft.body = .ok () ∧
-  4 + 32 * ft.params.length < 2^255 + 4 ∧ ∀ a ∈ ft.params, secret a.name = false
+  4 + 32 * ft.params.length < 2^255 + 4
 
 private theorem hitSound (spec : DispatchSpec cfg c src imms x p)
     {t : Stele.TransitionDecl} {ft : TransitionDecl}
     (row : Accepted src t ft)
     (hit : Stele.selectorDispatchMsg c x.I.calldata = some t)
     (len : 4 ≤ (frameData x.I).size)
-    {d} (el : arm src.toContractDecl ft = .ok d)
+    {d} (el : arm src.tables ft = .ok d)
     (run : cmd (machineFor p) (guarded ft d) (scope (frameData x.I))
-      (initial x imms) k = some out) :
+      (initial x imms src.procedures) k = some out) :
     Match x cfg c imms p out := by
   obtain ⟨abi,bodies,small,perm⟩ := spec
-  obtain ⟨ing,ok,bound,pub⟩ := row
+  obtain ⟨ing,ok,bound⟩ := row
   have dec := hit_eq (x := x) (cfg := cfg) abi ing
   have fail : cfg.externalABI.decodeCalldata? (t.params.map Stele.Param.name)
       (Stele.transitionSignature t).paramTypes x.I.calldata = none →
@@ -233,17 +232,17 @@ private theorem hitSound (spec : DispatchSpec cfg c src imms x p)
   rw [guarded_eq p _ ⟨len,small⟩ ft _ bound] at run
   split at run <;> rename_i cond
   · rw [if_pos cond] at dec
-    let decoder : DecodeSpec Stele.Store p := ⟨frameData x.I, src.toContractDecl, ft, imms,
+    let decoder : DecodeSpec Stele.Store p := ⟨frameData x.I, src.tables, ft, imms,
       fun args r => cfg.externalABI.decodeCalldata? (t.params.map Stele.Param.name)
         (Stele.transitionSignature t).paramTypes x.I.calldata = args →
         Match x cfg c imms p r⟩
-    have ready : decoder.Ready (initial x imms) k out := by
+    have ready : decoder.Ready (initial x imms src.procedures) k out := by
       refine ⟨rfl,fail,?_⟩
       intro Γ s ρ l decoded d bodyEq path args
       exact bodies t ft ing ok x p l perm (fun exec => .intro hit rfl args rfl exec)
         decoded bodyEq k out path
     exact decodeSound decoder ready
-      ⟨ft.params,4,pub,Nat.lt_trans bound (by decide : 2^255 + 4 < wordMod)⟩
+      ⟨ft.params,4,Nat.lt_trans bound (by decide : 2^255 + 4 < wordMod)⟩
       ⟨Sync.empty,by simp⟩ ⟨_,el,run⟩ dec
   · rw [if_neg cond] at dec
     cases run
@@ -252,13 +251,13 @@ private theorem hitSound (spec : DispatchSpec cfg c src imms x p)
 private theorem tableSound (entry : DispatchSpec cfg c src imms x p ∧ 4 ≤ (frameData x.I).size)
     {otherwise : Arm}
     (miss : Stele.selectorDispatchMsg c x.I.calldata = none →
-      cmd (machineFor p) otherwise (scope (frameData x.I)) (initial x imms) k = some out →
+      cmd (machineFor p) otherwise (scope (frameData x.I)) (initial x imms src.procedures) k = some out →
       Match x cfg c imms p out)
     {ts ids fs} (rows : Ingest.Rows (bindings src) ts ids fs)
     (eq : Stele.selectorDispatchMsg c x.I.calldata = pick (frameData x.I) ts ids)
-    {d} (el : dispatch (arm src.toContractDecl) fs otherwise = .ok d)
+    {d} (el : dispatch (arm src.tables) fs otherwise = .ok d)
     (run : cmd (machineFor p) d (scope (frameData x.I))
-      (initial x imms) k = some out) :
+      (initial x imms src.procedures) k = some out) :
     Match x cfg c imms p out := by
   obtain ⟨spec,len⟩ := entry
   induction rows generalizing d with
@@ -266,11 +265,11 @@ private theorem tableSound (entry : DispatchSpec cfg c src imms x p ∧ 4 ≤ (f
     rw [dispatch] at el
     cases el
     exact miss eq run
-  | @cons t ft ts ids fs ing sel bound pub ok _ ih =>
+  | @cons t ft ts ids fs ing sel bound ok _ ih =>
     rw [dispatch] at el
-    cases eh : arm src.toContractDecl ft <;> rw [eh] at el <;> try contradiction
+    cases eh : arm src.tables ft <;> rw [eh] at el <;> try contradiction
     rename_i d₁
-    cases et : dispatch (arm src.toContractDecl) fs otherwise <;> rw [et] at el <;> try contradiction
+    cases et : dispatch (arm src.tables) fs otherwise <;> rw [et] at el <;> try contradiction
     rename_i d₂
     change Except.ok (ε := SteleError) (select ft.selector (guarded ft d₁) d₂) = _ at el
     cases el
@@ -278,7 +277,7 @@ private theorem tableSound (entry : DispatchSpec cfg c src imms x p ∧ 4 ≤ (f
     rw [pick] at eq
     split at run <;> rename_i test
     · rw [if_pos ⟨len,test⟩] at eq
-      exact hitSound spec ⟨ing,ok,bound,pub⟩ eq len eh run
+      exact hitSound spec ⟨ing,ok,bound⟩ eq len eh run
     rw [if_neg (fun h => test h.2)] at eq
     exact ih eq et run
 
@@ -302,11 +301,11 @@ private theorem handlerSound {t : Stele.TransitionDecl} {f : FunctionDecl}
     (handler : Ingest.transitionIn (bindings src) t 0 = .ok ⟨f,0⟩ ∧
       f.params = [] ∧ f.returnType = none ∧ Admission.statementsIn (bindings src) f.body = .ok ())
     (call : Invoke x cfg c imms ∅ t)
-    {d} (el : noArgs (Γ := Γ) src.toContractDecl (some f) = .ok d)
-    {ρ} (run : cmd (machineFor p) d ρ (initial x imms) k = some out) :
+    {d} (el : noArgs (Γ := Γ) src.tables (some f) = .ok d)
+    {ρ} (run : cmd (machineFor p) d ρ (initial x imms src.procedures) k = some out) :
     Match x cfg c imms p out := by
   obtain ⟨ing,ps,ret,ok⟩ := handler
-  have bodyEq : body src.toContractDecl f (.envelope f.returnType) ([] : Locals Γ) = .ok d := by
+  have bodyEq : body src.tables f (.envelope f.returnType) ([] : Locals Γ) = .ok d := by
     rw [ret]
     simp only [noArgs, ps, ret, List.isEmpty, Option.isNone, Bool.and_self, ↓reduceIte,
       pure_bind] at el
@@ -318,8 +317,8 @@ private theorem fallbackSound (spec : DispatchSpec cfg c src imms x p)
     (miss : Stele.selectorDispatchMsg c x.I.calldata = none)
     (rc : Stele.receiveDispatchMsg c x.I.calldata = none)
     (fb : Ingest.Handler (bindings src) c.fallback src.fallback)
-    {d} (el : noArgs (Γ := Γ) src.toContractDecl src.fallback = .ok d)
-    {ρ} (run : cmd (machineFor p) d ρ (initial x imms) k = some out) :
+    {d} (el : noArgs (Γ := Γ) src.tables src.fallback = .ok d)
+    {ρ} (run : cmd (machineFor p) d ρ (initial x imms src.procedures) k = some out) :
     Match x cfg c imms p out := by
   generalize fallback : c.fallback = t at fb
   generalize src.fallback = f at fb el
@@ -337,7 +336,7 @@ private theorem fallbackSound (spec : DispatchSpec cfg c src imms x p)
 
 private abbrev Short := C [W] ABIExits
 
-private def chooseShort (c : ContractDecl) (f : Option FunctionDecl) (short : Short) :
+private def chooseShort (c : Tables) (f : Option FunctionDecl) (short : Short) :
     Checked Short :=
   match f with
   | some t => do
@@ -363,9 +362,9 @@ private theorem shortSound (spec : DispatchSpec cfg c src imms x p)
     (miss : Stele.selectorDispatchMsg c x.I.calldata = none)
     (rc : Ingest.Handler (bindings src) c.receive src.receive)
     (fb : Ingest.Handler (bindings src) c.fallback src.fallback)
-    {d s} (early : noArgs (Γ := [W]) src.toContractDecl src.fallback = .ok s)
-    (el : chooseShort src.toContractDecl src.receive s = .ok d)
-    (run : cmd (machineFor p) d ((frameData x.I).size,⟨⟩) (initial x imms) k = some out) :
+    {d s} (early : noArgs (Γ := [W]) src.tables src.fallback = .ok s)
+    (el : chooseShort src.tables src.receive s = .ok d)
+    (run : cmd (machineFor p) d ((frameData x.I).size,⟨⟩) (initial x imms src.procedures) k = some out) :
     Match x cfg c imms p out := by
   generalize recv : c.receive = t at rc
   generalize src.receive = f at rc el
@@ -375,7 +374,7 @@ private theorem shortSound (spec : DispatchSpec cfg c src imms x p)
     exact fallbackSound spec miss (by simp [Stele.receiveDispatchMsg, recv]) fb early run
   | @some t f ing ps ty fps fty ok =>
     rw [chooseShort] at el
-    cases hf : noArgs (Γ := [W]) src.toContractDecl (some f) <;> rw [hf] at el <;> try contradiction
+    cases hf : noArgs (Γ := [W]) src.tables (some f) <;> rw [hf] at el <;> try contradiction
     cases el
     rw [receive_eq _ _ _ _ spec.2.2.1] at run
     split at run <;> rename_i cond <;> rw [msgSize] at cond
@@ -430,15 +429,13 @@ private theorem runABI (agree : layout.Agrees cfg c)
     (small : (frameData x.I).size < wordMod)
     (perm : p = x.I.perm)
     (run : d.eval (ElgotModel.fuel (machineFor p) ops) ⟨⟩
-      (initial x imms) k = some out) :
+      (initial x imms src.procedures) k = some out) :
     Match x cfg c imms p out := by
   have spec : DispatchSpec cfg c src imms x p := ⟨agree.2.2.1.1,bodies,small,perm⟩
   obtain ⟨rc,fb⟩ := Ingest.handlers ing adm
   have rows := Ingest.rows ing adm
   have eq := Layout.dispatch agree rows.bounds x.I
   unfold elaborateExtended at el
-  obtain ⟨_,_,el⟩ := bindOK el
-  obtain ⟨_,_,el⟩ := bindOK el
   obtain ⟨_,_,el⟩ := bindOK el
   by_cases empty : (src.transitions.isEmpty && src.fallback.isNone && src.receive.isNone) = true
   · rw [if_pos empty] at el
@@ -452,9 +449,9 @@ private theorem runABI (agree : layout.Agrees cfg c)
     simp only [pure_bind] at el
     obtain ⟨short,hs,el⟩ := bindOK el
     have pickShort : (do
-        let early ← chooseShort src.toContractDecl src.receive short
-        let fb ← noArgs (Γ := [W,W]) src.toContractDecl src.fallback
-        let a ← dispatch (arm src.toContractDecl) src.transitions fb
+        let early ← chooseShort src.tables src.receive short
+        let fb ← noArgs (Γ := [W,W]) src.tables src.fallback
+        let a ← dispatch (arm src.tables) src.transitions fb
         pure (start early a).closed) = .ok d := by
       cases e : src.receive <;> rw [e] at el <;> simp only [chooseShort, pure_bind, bind_assoc] <;> exact el
     obtain ⟨early,he,el⟩ := bindOK pickShort
@@ -476,7 +473,7 @@ commits to its decoder, even if decoding subsequently fails. -/
 theorem abi (agree : layout.Agrees cfg c)
     (ing : Ingest.extended layout c = .ok src)
     (adm : admitExtended src = .ok ()) {d} (el : elaborateExtended src = .ok d)
-    (bodies : Bodies cfg c src imms) : Stored cfg c d imms := by
+    (bodies : Bodies cfg c src imms) : Stored cfg c d imms src.procedures := by
   intro x small
   split
   · rename_i enabled

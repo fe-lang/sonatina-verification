@@ -317,12 +317,12 @@ def Simulation (img : Image d runtime.size sites)
     ∃ g, Machine.EndsIn cd img.ops (permits s) ⟨0,[],w⟩ g (.reverted [])) ∧
   ∀ {x t}, d.term.evalIn (ElgotModel.rel machine ops) d.thinΔ (env d args) s (.inr (.inl x,t)) →
     ∀ words : List (Nat × Ethereum.UInt256), sites = words.map Prod.fst →
-    enc (Internal.frame outs) x = words.map (fun p => p.2.toNat) →
+    enc (Internal.frame (outs.map Internal.Var.ofImm)) x = words.map (fun p => p.2.toNat) →
     t.aux.present = cd.present ∧ t.aux.token = s.aux.token ∧ ∃ g logs, Machine.EndsIn cd img.ops (permits s) ⟨0,[],w⟩ g
       (.returned (writeCascade runtime words).data.toList t.store logs t.aux.transient)
 
 theorem simulation (img : Image d runtime.size sites)
-    (tail : cd.codeTail = runtime.data.toList ++ args) (ref : refines s cd w)
+    (tail : cd.codeTail = runtime.data.toList ++ args) (ref : refines decl.declarations.procedures s cd w)
     (idle : w.Idle) (enabled : s.aux.enabled = true)
     (verify : Command.VerifyIn ops spec false d.thinΔ (fun _ => Unit) d.term (env d args) s) :
     Simulation (runtime := runtime) img cd w args s := by
@@ -336,12 +336,13 @@ theorem simulation (img : Image d runtime.size sites)
   obtain ⟨_,dst,start,st,tr,_⟩ := loader_run (allowed := permits s) (w := w)
     decl.inputs tail valid d.thin (by rw [len]; exact load)
   have fresh := start.idle idle
-  have agree : rt.Refines s cd dst := by
-    show refines s cd dst
+  have agree : (provider false decl.declarations.procedures).Refines s cd dst := by
+    show refines decl.declarations.procedures s cd dst
     unfold refines at *
     rw [fresh.present,fresh.balance,← idle.present cd,← idle.balance cd]
     exact ⟨ref.1,ref.2.1.trans st.symm,ref.2.2.1,ref.2.2.2.1,
-      fun h => ⟨(ref.2.2.2.2 h).1,(ref.2.2.2.2 h).2.1.trans tr.symm,(ref.2.2.2.2 h).2.2⟩⟩
+      (fun h => ⟨(ref.2.2.2.2.1 h).1,(ref.2.2.2.2.1 h).2.1.trans tr.symm,(ref.2.2.2.2.1 h).2.2⟩),
+      ref.2.2.2.2.2⟩
   obtain ⟨_,a,body,targets,supply,endAt⟩ := Block.attached placed
   obtain ⟨b,_,p,hits,adj,_,jump⟩ := img.object.links (a := a) body targets endAt
   refine ⟨?_, ?_, ?_⟩
@@ -354,7 +355,7 @@ theorem simulation (img : Image d runtime.size sites)
   · intro x t path words loc data
     obtain ⟨mid,ch,_,_,_,go⟩ := sim.run (data := []) path agree True.intro
       True.intro True.intro (a := pushTarget b a) p hits supply adj
-    change Machine.ReachesIn _ _ _ _ _ ⟨b.2, enc (Internal.frame outs) x ++ [], mid⟩ at go
+    change Machine.ReachesIn _ _ _ _ _ ⟨b.2, enc (Internal.frame (outs.map Internal.Var.ofImm)) x ++ [], mid⟩ at go
     rw [data,List.append_nil] at go
     obtain ⟨_,handler,_,_,enter,_⟩ := jump
     obtain ⟨_,toHandler⟩ := enter (s := words.map (fun q => q.2.toNat))
@@ -373,7 +374,7 @@ theorem simulation (img : Image d runtime.size sites)
     rw [← img.size] at handler
     obtain ⟨_,finish⟩ := publish_run (allowed := permits s) words mid handler tail short img.limit bounds
     have aux := ch.2.2.2.2.2.2.1.symm.trans enabled
-    rw [← ch.1.2.1,← (ch.1.2.2.2.2 aux).2.1, finish.idleSnapshot (go.idle fresh)] at finish
+    rw [← ch.1.2.1,← (ch.1.2.2.2.2.1 aux).2.1, finish.idleSnapshot (go.idle fresh)] at finish
     exact ⟨ch.1.2.2.2.1.trans ((go.idle fresh).present cd),ch.2.2.2.2.2.2.2.1.symm,_,mid.logs,((start.trans go).trans toHandler).ends finish⟩
 
 end SteleBridge.Creation

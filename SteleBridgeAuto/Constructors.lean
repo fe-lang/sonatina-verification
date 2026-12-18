@@ -37,7 +37,7 @@ private theorem sameTruth : compile truthLayout CtorTruth.contract = .ok truthCo
   have eq : elaborateExtended c = elaborateExtended r := by with_unfolding_all rfl
   have ready : prepare c = prepare r := by
     unfold prepare
-    rw [eq, show admitExtended c = admitExtended r by rfl]
+    rw [eq, show admitExtended c = admitExtended r by rfl, show c.procedures = r.procedures by rfl]
   have same : compile truthLayout CtorTruth.contract = compile truthLayout truthContract := by
     unfold compile compileWith
     rw [show Ingest.extended truthLayout CtorTruth.contract = .ok c by rfl,

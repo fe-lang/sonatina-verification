@@ -24,10 +24,11 @@ def allowed (write : Bool) : Access → Prop
   | .sload _ | .tload _ | .selfbalance => True
   | .sstore _ | .log | .tstore _ => write = true
 
-def input (cd : CallData) (st tr : Storage) (r : Bool) : State :=
+def input (cd : CallData) (st tr : Storage) (r : Bool)
+    (fs : List Frontend.Stele.Entry := []) : State :=
   { fields := callFields cd, store := st, reads := fun _ => r, writes := fun _ => r
     hash := hashPair cd, logs := true
-    aux := { enabled := true, read := envData cd, transient := tr, imm := cd.imm, present := cd.present } }
+    aux := { enabled := true, read := envData cd, transient := tr, imm := cd.imm, present := cd.present, procedures := fs } }
 
 /-- The effect interpreter and target read one cursor and one account snapshot.
 All local storage operations preserve both. A message replaces both together. -/
@@ -35,11 +36,11 @@ def active (s : State) (w : World) : Prop :=
   ∃ u, w.session = some u ∧ s.aux.host = sourceHost u.host ∧
     s.aux.index = u.index ∧ s.aux.token = u.token
 
-def runtime : Runtime L Frame Bool where
+def runtime (fs : List Frontend.Stele.Entry) : Runtime L Frame Bool where
   machine := monitor
   spec := Container.DepPoly.trivial.{_,_,0,0} _
   ev _ _ := ⟨⟩
-  Refines s cd w := refines s.2 cd w ∧ s.2.aux.enabled = true ∧ active s.2 w
+  Refines s cd w := refines fs s.2 cd w ∧ s.2.aux.enabled = true ∧ active s.2 w
   Change s t _ _ := s.1 = t.1
   Reverts flag data := flag = false ∧ data = []
   Allowed s := allowed s.1
@@ -50,11 +51,13 @@ def runtime : Runtime L Frame Bool where
   refl := rfl
   trans := Eq.trans
 
-private theorem view {s : State} {cd : CallData} {w : World} (ref : refines s cd w)
+variable {fs : List Frontend.Stele.Entry}
+
+private theorem view {s : State} {cd : CallData} {w : World} (ref : refines fs s cd w)
     (on : s.aux.enabled = true) (live : active s w) :
     hostView s.account = w.view cd := by
   obtain ⟨u,eq,_,_,token⟩ := live
-  obtain ⟨read,tr,_⟩ := ref.2.2.2.2 on
+  obtain ⟨read,tr,_⟩ := ref.2.2.2.2.1 on
   unfold hostView State.account World.view
   dsimp
   rw [eq,token,ref.2.1,ref.2.2.2.1,read .selfbalance,tr]
@@ -67,7 +70,7 @@ private def queryCode (h : Nat) : Query → Closed (h+1) (h+1)
   | .blockhash => .host .blockhash
 
 private theorem queryRun (h : Nat) (q : Query) :
-    Returns runtime (.inr (.inr (.extra (.query q)))) h
+    Returns (runtime fs) (.inr (.inr (.extra (.query q)))) h
       (queryCode h q) (some ((hostQuery q).gasBound 0 [])) := by
   intro cd x s y t w pre eq ref
   cases eq
@@ -89,7 +92,7 @@ private theorem queryRun (h : Nat) (q : Query) :
     | intro pc; simp only [Machine.interact,session,Option.map_some]; unfold Machine.queryStep; rw [ew]; rfl
 
 private theorem gasRun (h : Nat) :
-    Returns runtime (.inr (.inr (.extra .gas))) h (.host .gas) (some 2) := by
+    Returns (runtime fs) (.inr (.inr (.extra .gas))) h (.host .gas) (some 2) := by
   intro cd x s y t w pre eq ref
   cases eq
   obtain ⟨u,session,host,index,token⟩ := ref.2.2
@@ -106,7 +109,7 @@ private theorem gasRun (h : Nat) :
   · intro pc; rw [Machine.interact,session]; rfl
 
 private def fields : EffectCompiler
-    (runtime.restrict (P₁ := (CallEnv.sig ()).Pure) (E₁ := CallEnv ()) Sum.inl) :=
+    ((runtime fs).restrict (P₁ := (CallEnv.sig ()).Pure) (E₁ := CallEnv ()) Sum.inl) :=
   compileCallEnv _ (by
     intro req s cd w ref
     change Sum.inr (CallEnv.read (V := Lower.V) s.2.fields req.op req.arg,s) = _
@@ -116,12 +119,12 @@ private def fields : EffectCompiler
 /-- Recognized at the exact step the external interpreter would check
 permissions, before modifying the frame. -/
 private theorem first {h : Nat} :
-    Detects runtime (· = true) (.inr (.inl .store)) h (.sstore (h := h)) := by
+    Detects (runtime fs) (· = true) (.inr (.inl .store)) h (.sstore (h := h)) := by
   rintro cd ⟨k,x⟩ s e w pre eq mark ref l rfl code pc stop p
   exact AtForbidden.store p
 
 private theorem firstTransient {h : Nat} :
-    Detects runtime (· = true) (.inr (.inr (.extra .tstore))) h (.tstore (h := h)) := by
+    Detects (runtime fs) (· = true) (.inr (.inr (.extra .tstore))) h (.tstore (h := h)) := by
   rintro cd ⟨k,x⟩ s e w pre eq mark ref l rfl code pc stop p
   obtain ⟨atPc,_,limit⟩ := p.op .tstore
   let tr := if w.present cd then Machine.store w.transient k x else w.transient
@@ -133,7 +136,7 @@ private theorem firstTransient {h : Nat} :
     simp only [Machine.access, atPc]; rfl
 
 private theorem firstLog {h : Nat} :
-    Detects runtime (· = true) (.inr (.inr .log)) h (eventCode h) := by
+    Detects (runtime fs) (· = true) (.inr (.inr .log)) h (eventCode h) := by
   rintro cd _ s e w pre eq mark ref l rfl code pc stop p
   obtain ⟨_,push₁,rest⟩ := p.before
   obtain ⟨k,push₂,emit⟩ := rest.before
@@ -205,16 +208,17 @@ private structure Link (s : State) (u : Session) : Prop where
   index : s.aux.index = u.index
 
 private theorem afterCall {s : Frame} {cd : CallData} {w : World} {u : Session}
-    (ref : runtime.Refines s cd w) (link : Link s.2 u) (sel : Option Nat) (words : List Nat) (r : CallReply) :
-    runtime.Refines (s.1,s.2.next (response r)) cd (Message.dst w u sel words r) := by
-  refine ⟨⟨ref.1.1,rfl,ref.1.2.2.1,rfl,fun _ => ⟨?_,rfl,(ref.1.2.2.2.2 ref.2.1).2.2⟩⟩,
+    (ref : (runtime fs).Refines s cd w) (link : Link s.2 u) (sel : Option Nat) (words : List Nat) (r : CallReply) :
+    (runtime fs).Refines (s.1,s.2.next (response r)) cd (Message.dst w u sel words r) := by
+  refine ⟨⟨ref.1.1,rfl,ref.1.2.2.1,rfl,(fun _ => ⟨?_,rfl,(ref.1.2.2.2.2.1 ref.2.1).2.2⟩),
+    ref.1.2.2.2.2.2⟩,
     ref.2.1,_,rfl,link.host,congrArg (· + 2) link.index,rfl⟩
   intro f
-  have e := (ref.1.2.2.2.2 ref.2.1).1
+  have e := (ref.1.2.2.2.2.1 ref.2.1).1
   cases f <;> first | rfl | exact e _
 
 private theorem answered {s : Frame} {cd : CallData} {w : World} {u : Session}
-    (ref : runtime.Refines s cd w) (link : Link s.2 u)
+    (ref : (runtime fs).Refines s cd w) (link : Link s.2 u)
     (c : CallInfo n) (x : Val Lower.V (.tensor Pair (Args n))) :
     let r := Message.reply cd w u (kind c.kind) c.selector x.1.1 x.1.2 (Args.words n x.2)
     s.2.message c x =
@@ -243,7 +247,7 @@ private theorem permission (k : CallKind) (b : Bool) (amt : Nat)
   | _ => exact .inl rfl
 
 private theorem sound (space : 32+32*n < 65536) (fits : c.selector.getD 0 < 2^32) :
-    Returns runtime (.inr (.inr (.extra (.message c)))) h (body c h) none := by
+    Returns (runtime fs) (.inr (.inr (.extra (.message c)))) h (body c h) none := by
   intro cd x s y t w pre eq ref
   change tag s.1 id (if s.1 || c.kind != .call || wrap256 x.1.2 == 0 then
     .inr (s.2.message c x) else .inl true) = .inr (y,t) at eq
@@ -263,7 +267,7 @@ private theorem sound (space : 32+32*n < 65536) (fits : c.selector.getD 0 < 2^32
   · cases eq
 
 private theorem detects (space : 32+32*n < 65536) (fits : c.selector.getD 0 < 2^32) :
-    Detects runtime (· = true) (.inr (.inr (.extra (.message c)))) h (body c h) := by
+    Detects (runtime fs) (· = true) (.inr (.inr (.extra (.message c)))) h (body c h) := by
   intro cd x s e w pre eq _ ref l hl code pc stop p
   change tag s.1 id (if s.1 || c.kind != .call || wrap256 x.1.2 == 0 then
     .inr (s.2.message c x) else .inl true) = .inl e at eq
@@ -290,11 +294,11 @@ private theorem detects (space : 32+32*n < 65536) (fits : c.selector.getD 0 < 2^
 
 end MessageCode
 
-private def observers : Observers runtime (· = true) := by
+private def observers : Observers (runtime fs) (· = true) := by
   intro A B op h
   cases op with
   | inl op =>
-    refine (fields op h).map fun p => ⟨Reply.inject runtime Sum.inl p.reply,?_⟩
+    refine (fields (fs := fs) op h).map fun p => ⟨Reply.inject (runtime fs) Sum.inl p.reply,?_⟩
     exact returning _ (fun _ _ _ eq => by cases eq)
   | inr op => cases op with
     | inl op => cases op with
@@ -302,7 +306,7 @@ private def observers : Observers runtime (· = true) := by
         refine some ⟨.returning .sload (some 2100) ?_ ?_,?_⟩
         · intro cd x s y t w pre eq ref
           cases eq
-          refine ⟨w,ref,runtime.refl,?_⟩
+          refine ⟨w,ref,(runtime fs).refl,?_⟩
           intro l hl
           change RunsWith _ cd _ (x :: l) w (wrap256 (s.2.store (wrap256 x)) :: l) w _
           rw [ref.1.2.1]
@@ -365,9 +369,9 @@ private def observers : Observers runtime (· = true) := by
           refine some ⟨.returning .tstore (some 100) ?_ ?_,?_⟩
           · rintro cd ⟨k,x⟩ ⟨_|_,s⟩ y t w pre eq ref <;> cases eq
             refine ⟨{w with transient := if w.present cd then Machine.store w.transient k x else w.transient},
-              ⟨⟨ref.1.1,ref.1.2.1,ref.1.2.2.1,ref.1.2.2.2.1,fun _ => ?_⟩,ref.2⟩,
+              ⟨⟨ref.1.1,ref.1.2.1,ref.1.2.2.1,ref.1.2.2.2.1,(fun _ => ?_),ref.1.2.2.2.2.2⟩,ref.2⟩,
               rfl,fun _ hl => RunsWith.tstore hl w (rfl : true = true)⟩
-            have aux := ref.1.2.2.2.2 ref.2.1
+            have aux := ref.1.2.2.2.2.1 ref.2.1
             refine ⟨aux.1,?_,aux.2.2⟩
             change (if s.aux.present then Machine.store s.aux.transient k x else s.aux.transient) =
               if w.present cd then Machine.store w.transient k x else w.transient
@@ -377,15 +381,15 @@ private def observers : Observers runtime (· = true) := by
           · rintro x ⟨_|_,s⟩ e data eq clean <;> cases eq
             cases clean.1
           · exact firstTransient
-        | invoke _ => exact none
+        | call _ => exact none
         | tload =>
           refine some ⟨.returning .tload (some 100) ?_ ?_,?_⟩
           · intro cd x s y t w pre eq ref
             cases eq
-            refine ⟨w,ref,runtime.refl,?_⟩
+            refine ⟨w,ref,(runtime fs).refl,?_⟩
             intro l hl
             change RunsWith _ cd _ (x :: l) w (wrap256 (s.2.aux.transient (wrap256 x)) :: l) w _
-            rw [(ref.1.2.2.2.2 ref.2.1).2.1]
+            rw [(ref.1.2.2.2.2.1 ref.2.1).2.1]
             exact RunsWith.tload hl w trivial
           · intro x s e data eq; cases eq
           · intro cd x s e w pre eq; cases eq
@@ -393,10 +397,10 @@ private def observers : Observers runtime (· = true) := by
           refine some ⟨.returning (readCode h field) (some (readGas field)) ?_ ?_,?_⟩
           · intro cd x s y t w pre eq ref
             cases eq
-            refine ⟨w,ref,runtime.refl,?_⟩
+            refine ⟨w,ref,(runtime fs).refl,?_⟩
             intro l hl
             change RunsWith _ cd _ l w (wrap256 (s.2.aux.read field) :: l) w _
-            rw [(ref.1.2.2.2.2 ref.2.1).1 field]
+            rw [(ref.1.2.2.2.2.1 ref.2.1).1 field]
             exact envRun h field cd w _ trivial l hl
           · intro x s e data eq; cases eq
           · intro cd x s e w pre eq; cases eq
@@ -405,7 +409,7 @@ private def observers : Observers runtime (· = true) := by
           · intro cd x s y t w pre eq ref
             change Sum.inr (α := Bool) ((Scalar.lnot (Scalar.ofNat x)).val,s) = Sum.inr (y,t) at eq
             obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Sum.inr.inj eq)
-            refine ⟨w,ref,runtime.refl,?_⟩
+            refine ⟨w,ref,(runtime fs).refl,?_⟩
             intro l hl
             subst h
             apply Runs.withWorld
@@ -416,17 +420,17 @@ private def observers : Observers runtime (· = true) := by
           refine some ⟨.returning (mathCode h op) (mathGas op) ?_ ?_,?_⟩
           · rintro cd ⟨x,y⟩ s z t w pre eq ref
             cases eq
-            exact ⟨w,ref,runtime.refl,mathRun h op x y cd w _⟩
+            exact ⟨w,ref,(runtime fs).refl,mathRun h op x y cd w _⟩
           · intro x s e data eq; cases eq
           · intro cd x s e w pre eq; cases eq
         | immutable name =>
           refine some ⟨.returning (.pushSymbol name) (some 3) ?_ ?_,?_⟩
           · intro cd x s y t w pre eq ref
             cases eq
-            refine ⟨w,ref,runtime.refl,?_⟩
+            refine ⟨w,ref,(runtime fs).refl,?_⟩
             intro l hl
             change RunsWith _ cd _ l w (wrap256 (s.2.aux.imm name) :: l) w _
-            rw [(ref.1.2.2.2.2 ref.2.1).2.2]
+            rw [(ref.1.2.2.2.2.1 ref.2.1).2.2]
             exact Runs.withWorld (Runs.pushSymbol name hl) w
           · intro x s e data eq; cases eq
           · intro cd x s e w pre eq; cases eq
@@ -439,25 +443,28 @@ private def observers : Observers runtime (· = true) := by
         · exact firstLog (h := h)
 
 abbrev Term := ScopedCmd L [] ABIExits
-abbrev Program (d : Term) :=
-  Monitored.{0,0,0,0,0,0} runtime ops .empty d.term encodeABI (· = true) d.thin
+abbrev Program (fs : List Frontend.Stele.Entry) (d : Term) :=
+  Monitored.{0,0,0,0,0,0} (runtime fs) ops .empty d.term encodeABI (· = true) d.thin
 
-private def leafPolicy : LocalCall.Policy runtime (· = true) where
+private def leafPolicy : LocalCall.Policy (runtime fs) (· = true) fs where
   stop := false
   agrees := by
-    intro p x s
-    change tag s.1 id (p.respond x false s.2) = p.respond x false s
+    intro i x s cd w ref
+    change tag s.1 id (Table.respond s.2.aux.procedures i x false s.2) = _
+    rw [ref.1.2.2.2.2.2,Table.respond,dif_pos i.isLt]
+    change tag s.1 id ((fs.get i).code.respond x false s.2) = _
     unfold Procedure.respond
-    cases p.result x <;> rfl
+    cases (fs.get i).code.result x <;> rfl
   clean _ h := h.2
   unmarked h := nomatch h
 
 /-- Each effect reply certifies ordinary execution and detection of the
 first forbidden access, so assembly produces a single two-mode artifact. -/
-def target : Typed.Driver.Target Term (Option Nat) where
-  Lowered := Program
-  lower d := compileWatchingIn pureCode observers widthPC .empty d.thin d.term abiReturns
-    (LocalCall.library leafPolicy d.term)
+def target (fs : List Frontend.Stele.Entry) : Typed.Driver.Target Term (Option Nat) where
+  Lowered := Program fs
+  lower d := do
+    let lib ← LocalCall.library (leafPolicy (fs := fs))
+    compileWatchingIn pureCode observers widthPC .empty d.thin d.term abiReturns lib
   fragment p := p.fragment
   gas p := p.gas
 

@@ -16,12 +16,12 @@ open Builder (cmd prod)
 variable {u : Site} {pre : Assume} {f : Eval} {v : Stele.Expr}
 
 theorem emit_ok {args : List Stele.Expr} {ys : List Expr} (name : String)
-    (es : List.Forall₂ (fun x y => Reads u (expr u.slots y false) x pre) args ys) :
-    Correct u (emitBlock u.slots ys) (S u (.emit name args)) pre := by
+    (es : List.Forall₂ (fun x y => Reads u (expr u.tables y false) x pre) args ys) :
+    Correct u (emitBlock u.tables ys) (S u (.emit name args)) pre := by
   induction es with
   | nil =>
     intro l e t align _ Γ Δ s ρ sync exit ctrl k d fuel out hc run
-    change emitArgs u.slots [] s k = .ok d at hc
+    change emitArgs u.tables [] s k = .ok d at hc
     rw [emitArgs] at hc
     cases tail : k s <;> rw [tail] at hc <;> cases hc
     rw [Builder.cmd_perform, Builder.prod_unit] at run
@@ -40,7 +40,7 @@ theorem emit_ok {args : List Stele.Expr} {ys : List Expr} (name : String)
       intro _ h; exact h
   | cons read _ ih =>
     intro l e t align valid Γ Δ s ρ sync exit ctrl k d fuel out hc run
-    change emitArgs u.slots (_ :: _) s k = .ok d at hc
+    change emitArgs u.tables (_ :: _) s k = .ok d at hc
     rw [emitArgs] at hc
     rcases read align valid s ρ sync _ _ _ _ hc run with
       ⟨rev,rfl⟩ | ⟨Γ₁,j,_,_,ρ',X,ht,sel,eq,_,path⟩
@@ -64,13 +64,13 @@ theorem emit_ok {args : List Stele.Expr} {ys : List Expr} (name : String)
 theorem map_ok {xs : List Stele.StorageRefStep} {ys : Keys} (name : String)
     (read : Reads u f v pre) (keys : Ingest.keysIn u.b xs = .ok ys)
     (checked : Admission.checkedKeysIn u.b ys = true) :
-    Correct u (setMap u.slots name ys f) (S u (.assign .storage ⟨name,xs⟩ v)) pre := by
+    Correct u (setMap u.tables name ys f) (S u (.assign .storage ⟨name,xs⟩ v)) pre := by
   rw [shapeKeys keys]
   intro l e t align valid Γ Δ s ρ sync exit ctrl k d fuel out hc run
   rcases word_ok read align valid sync (Δ := Δ) (fun j b a => do
     let entry ← mappingSlot u.slots name
     Internal.check entry.ty b
-    resolve u.slots ys entry.keys (Internal.shift j s) (lit entry.slot) fun m p => do
+    resolve u.tables ys entry.keys (Internal.shift j s) (lit entry.slot) fun m p => do
       return putSlot (.inr (.inl .load)) (.inr (.inl .store)) entry.range
         p (Sonatina.Frontend.rename m a) (← k (Internal.shift (j.comp m) s))) hc run with
     ⟨eq,rfl⟩ | ⟨Γ₁,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩
@@ -138,7 +138,7 @@ private theorem update {entry : Frontend.Stele.StorageDecl} {ys : Keys}
       keySteps,steps,ref,cfg,Site.fr,Stele.EvalResult.ofOption,Stele.EvalResult.bind,bind,pure,
       write]
     rfl
-  · refine ⟨align.clean,?_,align.fields,align.hash,?_,align.immutable,align.readImm,?_⟩
+  · refine ⟨align.clean,?_,align.fields,align.hash,?_,align.immutable,align.readImm,?_,align.procedures⟩
     · unfold Stele.EVM.transientStore
       cases e.lookupAccount e.executionEnv.codeOwner <;> exact align.env
     · rw [Site.memory, ← align.env]
@@ -150,12 +150,12 @@ theorem temp_ok {xs : List Stele.StorageRefStep} {ys : Keys}
     {entry : Frontend.Stele.StorageDecl} (mem : entry ∈ u.b.transient)
     (read : Reads u f v pre) (keys : Ingest.keysIn u.b xs = .ok ys)
     (checked : Admission.checkedKeysIn u.b ys = true) :
-    Correct u (setTransient u.slots entry ys f) (S u (.assign .transient ⟨entry.name,xs⟩ v)) pre := by
+    Correct u (setTransient u.tables entry ys f) (S u (.assign .transient ⟨entry.name,xs⟩ v)) pre := by
   rw [shapeKeys keys]
   intro l e t align valid Γ Δ s ρ sync exit ctrl k d fuel out hc run
   rcases word_ok read align valid sync (Δ := Δ) (fun j b a => do
     Internal.check entry.ty b
-    resolve u.slots ys entry.keys (Internal.shift j s) (lit entry.slot) fun m p => do
+    resolve u.tables ys entry.keys (Internal.shift j s) (lit entry.slot) fun m p => do
       return putSlot (.inr (.inr (.extra .tload))) (.inr (.inr (.extra .tstore))) entry.range
         p (Sonatina.Frontend.rename m a) (← k (Internal.shift (j.comp m) s))) hc run with
     ⟨eq,rfl⟩ | ⟨Γ₁,j,b,a,d',ρ',x,ok,sel,eq,rep,path⟩

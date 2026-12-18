@@ -18,9 +18,9 @@ theorem srcNot (x) : source (.unary .not x) = .unary .not (source x) := rfl
 theorem srcBin (o x y) : source (.binary o x y) = .binary (bin o) (source x) (source y) := rfl
 theorem srcRange (t e) : source (.inRange t e) = .inRange Reuse.uint256Int (source e) := rfl
 theorem srcTemp (d ks) : source (.extra (.transient d) ks) =
-    .transient ⟨d.name,sourceKeys ks⟩ := rfl
+    .transient ⟨d,sourceKeys ks⟩ := rfl
 theorem srcEnv (f) : source (.extra (.env f) .nil) = .env (fieldName f) := rfl
-theorem srcImm (d) : source (.extra (.immutable d) .nil) = .immutable d.name := rfl
+theorem srcImm (d) : source (.extra (.immutable d) .nil) = .immutable d := rfl
 theorem srcBitNot (a) : source (.extra .bitNot (.cons a .nil)) =
     .unary (.bitNot Reuse.uint256Int) (source a) := rfl
 theorem srcCast (t a) : source (.extra (.cast t) (.cons a .nil)) =
@@ -60,7 +60,7 @@ theorem readSim (w : Context) (op : L.Eff .one W) (ty : Frontend.Stele.Ty)
 
 theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checkedIn w.b e = true)
     (leaf : scalarLeaf e = true ∨ (∃ b, e = .boolLit b))
-    (notRange : ∀ t x, e ≠ .inRange t x) (plain : ∀ n ks, e ≠ .mapped n ks) (basic : ∀ o ks, e ≠ .extra o ks) : Sim w (expr w.slots e checked) (source e) := by
+    (notRange : ∀ t x, e ≠ .inRange t x) (plain : ∀ n ks, e ≠ .mapped n ks) (basic : ∀ o ks, e ≠ .extra o ks) : Sim w (expr w.tables e checked) (source e) := by
   cases e with
   | extra => exact (basic _ _ rfl).elim
   | intLit n =>
@@ -83,13 +83,12 @@ theorem leafSim (w : Context) (e : Expr) (checked : Bool) (ok : Admission.checke
       cases b <;> exact ⟨by decide,rfl⟩
   | var name =>
     intro Γ Δ s ρ sync k d fuel out el run
-    change (findVar s name >>= fun v => k (.id _) (.word v.1.ty (var v.2))) = .ok d at el
-    cases h : findVar s name <;> rw [h] at el
+    change (findVar s (.localVar name) >>= fun v => k (.id _) (.word v.1.ty (var v.2))) = .ok d at el
+    cases h : findVar s (.localVar name) <;> rw [h] at el
     · cases el
     next a =>
       obtain ⟨x,found,rep⟩ := sync.find h
-      have hn : secret name = false := by simpa using (show (!secret name) = true from ok)
-      simp only [Data.ofFrame,Data.get?,hn,Bool.false_eq_true,↓reduceIte] at found
+      simp only [Data.ofFrame,Data.get?] at found
       refine .inr ⟨Γ,.id _,.word a.1.ty (var a.2),d,ρ,x,el,Thin.selectId _,?_,?_,run⟩
       · rw [srcVar,Stele.evalExpr?,found]; rfl
       · rw [Rep,prod_var]; exact rep

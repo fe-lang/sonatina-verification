@@ -41,11 +41,11 @@ def publish (head len : Nat) (sites : List Nat) : Fragment sites.length none ⟨
     (.before (.push short len) (.before (.push byte 64) .ret)))
 
 /-- Every patch consumes one word from the exit frame. -/
-theorem frameWidth : ∀ (xs : List Param), width (Internal.frame xs) = xs.length
+theorem frameWidth : ∀ (xs : List Param), width (Internal.frame (xs.map Internal.Var.ofImm)) = xs.length
   | [] => rfl
   | [_] => rfl
   | _ :: y :: ys => by
-    change 1 + width (Internal.frame (y::ys)) = (y::ys).length + 1
+    change 1 + width (Internal.frame ((y::ys).map Internal.Var.ofImm)) = (y::ys).length + 1
     rw [frameWidth (y::ys),Nat.add_comm]
 
 def exitBlock {n : Nat} {ps : List Nat} (head len : Nat) (sites : List Nat) (size : sites.length = n) :
@@ -64,22 +64,23 @@ variable {decl : Decl} {outs : List Param}
 
 /-- The publisher is the constructor's sole local exit. Callee ports
 follow it, so both relocation passes share the very same relative bodies. -/
-private def exits (outs : List Param) (lib : List Lower.Entry) : Exits 0 [Internal.frame outs] :=
+private def exits (outs : List Param) (lib : List Lower.Entry) : Exits 0 [Internal.frame (outs.map Internal.Var.ofImm)] :=
   .push [] { Exits.empty with library := lib }
 
 structure Body (d : Constructor.Term decl outs) where
   entries : List Lower.Entry
-  main : LoweredIn.{0,0,0,0,0,0} rt ops (exits outs entries) d.thinΔ d.term (fun _ => False) true
+  main : LoweredIn.{0,0,0,0,0,0} (provider false decl.declarations.procedures) ops (exits outs entries) d.thinΔ d.term (fun _ => False) true
 
-def body (d : Constructor.Term decl outs) : Checked (Body d) :=
-  let lib := routines d.term
+def body (d : Constructor.Term decl outs) : Checked (Body d) := do
+  let fs := decl.declarations.procedures
+  let lib ← routines false fs
   (placeCommand [] pureCode short (exits outs lib.entries)
-    d.thinΔ (.compact ⟨effects.unwatched,lib.resolve⟩) d.term true
+    d.thinΔ (.compact ⟨EffectCompiler.unwatched (effects fs),lib.resolve⟩) d.term true
     fun x => .done (.ok ⟨lib.entries,x⟩)).run
 
 structure Object (d : Constructor.Term decl outs) (b : Body d) (head len : Nat)
     (sites : List Nat) where
-  size : sites.length = 0 + width (Internal.frame outs)
+  size : sites.length = 0 + width (Internal.frame (outs.map Internal.Var.ofImm))
   block : Lower.Block (ctxWidth d.supp) (b.entries.map Lower.Entry.height) false
   links : Links b.main.block (exitBlock head len sites size) block
 

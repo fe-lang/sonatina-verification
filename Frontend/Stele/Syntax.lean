@@ -23,6 +23,13 @@ inductive BinaryOp where
   | add | sub | mul | div | mod
   | eq | ne | lt | le | gt | ge | and | or
 
+/-- Distinct lookup keys allow constructor locals and immutables to
+share a spelling without shadowing each other. -/
+inductive BindingName where
+  | localVar (name : String)
+  | immutable (name : String)
+  deriving DecidableEq
+
 structure Param where
   name : String
   ty : Ty
@@ -83,10 +90,10 @@ inductive ExtraOp where
   | env (f : Field)
   | bitNot
   | binary (op : Arithmetic)
-  | transient (entry : StorageDecl)
-  | immutable (decl : Param)
+  | transient (name : String)
+  | immutable (name : String)
   /-- Constructor reads use the current private binding, before publication. -/
-  | ctorLocal (name binding : String)
+  | ctorLocal (name : String)
   | cast (t : Ty)
   | wrapping (op : BinaryOp)
 
@@ -118,11 +125,25 @@ structure Entry where
   arg : Param
   ret : Ty
   code : Procedure
+  nonpayable : Bool := false
+  /-- Public routines also supply the entry for their own ABI selector. -/
+  exportSelector : Option Nat := none
+
+structure Declarations where
+  immutables : List Param := []
+  transient : List StorageDecl := []
+  ctor : Bool := false
+  procedures : List Entry := []
+  external : List External := []
+
+structure Tables extends Declarations where
+  storage : List StorageDecl := []
 
 inductive Stmt where
   | letDecl (name : String) (ty : Option Ty) (value : Expr)
   | assign (loc : Location) (name : String) (value : Expr)
-  | tstore (entry : StorageDecl) (keys : Keys) (value : Expr)
+  | setImmutable (name : String) (value : Expr)
+  | tstore (name : String) (keys : Keys) (value : Expr)
   | storeMap (name : String) (keys : Keys) (value : Expr)
   | emit (name : String) (args : List Expr)
   | require (cond : Expr)
@@ -131,12 +152,11 @@ inductive Stmt where
   | for (init : List Stmt) (cond : Expr) (post body : List Stmt)
   | break
   | continue
-  | invoke (target : Entry) (arg : Expr) (dest : String)
   | internalCall (name : String) (args : List Expr) (dest : String)
   | letGas (dest : String)
-  | external (perm : Bool) (receiver payment : Expr) (method : External)
+  | external (perm : Bool) (receiver payment : Expr) (method : String)
       (args : List Expr) (ret : String)
-  | checked (perm : Bool) (receiver payment : Expr) (method : External)
+  | checked (perm : Bool) (receiver payment : Expr) (method : String)
       (args : List Expr) (ret err : String) (onSuccess onFail : List Stmt)
   | raw (kind : CallKind) (receiver payment : Expr) (ok data : String)
   | return (values : List Expr)

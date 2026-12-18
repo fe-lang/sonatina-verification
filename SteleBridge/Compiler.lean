@@ -23,7 +23,7 @@ theorem elaborateABI_sound {src : ExtendedDecl} {d : Scalar}
     (agree : layout.Agrees cfg c)
     (ing : Ingest.extended layout c = .ok src)
     (adm : admitExtended src = .ok ()) (el : elaborateExtended src = .ok d)
-    (fit : Stele.immutablesFit c imms) : Stored cfg c d imms := by
+    (fit : Stele.immutablesFit c imms) : Stored cfg c d imms src.procedures := by
   apply Elab.abi agree ing adm el
   intro t ft i a
   apply Elab.applyBody agree ing adm fit i

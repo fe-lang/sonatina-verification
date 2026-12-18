@@ -54,14 +54,6 @@ noncomputable def Layout.cfg (layout : Layout) : Stele.Config :=
 
 namespace Admission
 
-def member {α : Type} [DecidableEq α] (a : α) (xs : List α) : Bool :=
-  xs.any fun x => decide (a = x)
-
-theorem mem {α : Type} [DecidableEq α] {a : α} {xs : List α}
-    (h : member a xs = true) : a ∈ xs := by
-  obtain ⟨x,m,e⟩ := List.any_eq_true.mp h
-  exact (of_decide_eq_true e).symm ▸ m
-
 deriving instance DecidableEq for UnaryOp, BinaryOp, EnvField
 deriving instance DecidableEq for Param, StorageDecl, Frontend.Stele.Field, Frontend.Stele.Arithmetic, ExtraOp
 deriving instance DecidableEq for Expr, Keys
@@ -86,7 +78,7 @@ mutual
   def checkedIn (ctx : Ingest.Bindings) : Expr → Bool
     | .intLit n => decide (n < Sonatina.wordMod)
     | .boolLit _ | .env _ | .storage _ => true
-    | .var n => !(secret n)
+    | .var _ => true
     | .mapped _ keys => checkedKeysIn ctx keys
     | .unary _ x => checkedIn ctx x
     | .binary .add _ _ | .binary .sub _ _ | .binary .mul _ _ => false
@@ -95,10 +87,10 @@ mutual
     | .inRange .uint256 (.binary _ x y) => checkedIn ctx x && checkedIn ctx y
     | .inRange .uint256 x => checkedIn ctx x
     | .inRange _ _ => false
-    | .extra (.ctorLocal n localName) ks =>
-      (ctx.ctor && decide (localName = privateName n)) && checkedKeysIn ctx ks
-    | .extra (.immutable d) ks => (!ctx.ctor && Admission.member d ctx.immutables) && checkedKeysIn ctx ks
-    | .extra (.transient d) ks => Admission.member d ctx.transient && checkedKeysIn ctx ks
+    | .extra (.ctorLocal _) ks =>
+      ctx.ctor && checkedKeysIn ctx ks
+    | .extra (.immutable d) ks => (!ctx.ctor && (ctx.immutables.find? (·.name == d)).isSome) && checkedKeysIn ctx ks
+    | .extra (.transient d) ks => (ctx.transient.find? (·.name == d)).isSome && checkedKeysIn ctx ks
     | .extra op ks => extraSafe op ks && checkedKeysIn ctx ks
 
   def checkedKeysIn (ctx : Ingest.Bindings) : Keys → Bool
@@ -117,20 +109,21 @@ def remember (fs : Facts) : Expr → Facts
 
 /-- After a mutation keep pure comparisons whose local operands survive.
 Any storage read could alias a write. -/
-def stable (writes : List String) : Expr → Bool
+def stable (writes : List BindingName) : Expr → Bool
   | .intLit _ | .boolLit _ | .env _ => true
-  | .var name => !secret name && !(writes.any (fun x => x == name))
+  | .var name => !(writes.any (fun x => x == .localVar name))
   | .unary _ x | .inRange _ x => stable writes x
   | .binary _ x y => stable writes x && stable writes y
   | .storage _ | .mapped .. | .extra .. => false
 
-def retain (writes : List String) (fs : Facts) : Facts :=
+def retain (writes : List BindingName) (fs : Facts) : Facts :=
   fs.filter fun p => stable writes p.1 && stable writes p.2
 
 set_option backward.match.sparseCases false in
 def advance (fs : Facts) : Stmt → Facts
   | .require e => remember fs e
-  | .letDecl n .. | .assign .localVar n _ => retain [n] fs
+  | .letDecl n .. | .assign .localVar n _ => retain [.localVar n] fs
+  | .setImmutable n .. => retain [.immutable n] fs
   | .assign .storage .. | .storeMap .. => retain [] fs
   | .emit .. => fs
   | _ => []
@@ -147,32 +140,31 @@ def argumentsIn (ctx : Ingest.Bindings) (fs : Facts) : List Expr → Except Stri
   | [] => .ok ()
   | x :: xs => do expressionIn ctx x fs; argumentsIn ctx fs xs
 
-def channel (p : CallKind) (eth : Expr) (names : List String) : Bool :=
-  names.all (fun n => !secret n) && (p == .call || decide (eth = .intLit 0))
+def channel (p : CallKind) (eth : Expr) : Bool :=
+  p == .call || decide (eth = .intLit 0)
 
-def callIn (ctx : Ingest.Bindings) (fs : Facts) (p : CallKind) (recv eth : Expr)
-    (names : List String) : Except String Unit := do
-  unless channel p eth names do throw "reserved binding or nonzero static call payment"
+def callIn (ctx : Ingest.Bindings) (fs : Facts) (p : CallKind) (recv eth : Expr) : Except String Unit := do
+  unless channel p eth do throw "nonzero static call payment"
   expressionIn ctx recv fs
   expressionIn ctx eth fs
 
 def typedIn (ctx : Ingest.Bindings) (fs : Facts) (perm : Bool) (recv eth : Expr)
-    (names : List String) (m : External) (args : List Expr) : Except String Unit := do
+    (m : External) (args : List Expr) : Except String Unit := do
   unless m.selector < Nat.pow 2 32 ∧ 4 + m.params.length * 32 < Sonatina.wordMod do
     throw "method selector or payload too large"
-  callIn ctx fs (.ofPerm perm) recv eth names
+  callIn ctx fs (.ofPerm perm) recv eth
   argumentsIn ctx fs args
 
 set_option backward.match.sparseCases false in
 mutual
   def statementIn (ctx : Ingest.Bindings) (fs : Facts) : Stmt → Except String Unit
-    | .letDecl _ _ x | .assign _ _ x | .require x => expressionIn ctx x fs
+    | .letDecl _ _ x | .setImmutable _ x | .assign _ _ x | .require x => expressionIn ctx x fs
     | .storeMap _ ks x => do
       expressionIn ctx x fs
       unless checkedKeysIn ctx ks do throw "unchecked arithmetic in mapping key"
     | .tstore d ks x => do
       expressionIn ctx x fs
-      unless Admission.member d ctx.transient && checkedKeysIn ctx ks do throw "invalid transient slot"
+      unless (ctx.transient.find? (·.name == d)).isSome && checkedKeysIn ctx ks do throw "invalid transient slot"
     | .emit _ args => argumentsIn ctx fs args
     | .ite c y n => do expressionIn ctx c fs; scanIn ctx [] y; scanIn ctx [] n
     | .while c body => do expressionIn ctx c; scanIn ctx [] body
@@ -182,15 +174,18 @@ mutual
       scanIn ctx [] post
       scanIn ctx [] body
     | .break | .continue => .ok ()
-    | .letGas n => if secret n then throw "reserved name" else .ok ()
-    | .raw kind recv eth ok data => callIn ctx fs kind recv eth [ok,data]
-    | .external perm recv eth m args ret => typedIn ctx fs perm recv eth [ret] m args
-    | .checked perm recv eth m args ret err y n => do
-      typedIn ctx fs perm recv eth [ret,err] m args
+    | .letGas _ => .ok ()
+    | .raw kind recv eth _ _ => callIn ctx fs kind recv eth
+    | .external perm recv eth m args _ => do typedIn ctx fs perm recv eth (← Ingest.method ctx m) args
+    | .checked perm recv eth m args _ _ y n => do
+      typedIn ctx fs perm recv eth (← Ingest.method ctx m) args
       scanIn ctx [] y
       scanIn ctx [] n
-    | .invoke _ arg _ => expressionIn ctx arg fs
-    | .internalCall .. => .error "internal call requires shared dispatcher"
+    | .internalCall name [arg] _ =>
+      match ctx.procedures.find? (·.name == name) with
+      | some _ => expressionIn ctx arg fs
+      | none => .error "unknown internal procedure"
+    | .internalCall .. => .error "expected one internal argument"
     | .return [] => .ok ()
     | .return [x] => if ctx.ctor then .error "explicit constructor return" else expressionIn ctx x fs
     | .return _ => .error "multi-return"
@@ -208,7 +203,6 @@ def transitionsIn (ctx : Ingest.Bindings) : List TransitionDecl → Except Strin
     unless t.selector < Nat.pow 2 32 do throw "selector exceeds four bytes"
     if ts.any (fun u => u.selector == t.selector) then throw "duplicate selector"
     unless 4 + 32 * t.params.length < Nat.pow 2 255 + 4 do throw "ABI argument area too large"
-    unless t.params.all (fun p => !secret p.name) do throw "reserved parameter name"
     statementsIn ctx t.body
     transitionsIn ctx ts
 
@@ -218,10 +212,10 @@ abbrev transitions := transitionsIn {}
 
 end Admission
 
-/-- Ingestion checks every storage location against the supplied layout.
-Packed scalar fields are normalized on load. -/
+/-- Check standalone transition syntax without a procedure or ABI table.
+Extended admission checks the resolved declarations supplied by ingestion. -/
 def admit (src : ContractDecl) : Except String Unit := do
-  unless src.functions.isEmpty do throw "internal functions require shared dispatcher"
+  unless src.functions.isEmpty do throw "internal functions require a procedure table"
   Admission.transitions src.transitions
 
 def bindings (src : ExtendedDecl) : Ingest.Bindings :=
@@ -243,13 +237,12 @@ and revert vocabulary. Its caller may have arbitrary effects. -/
 def Ingest.procedure (f : Stele.FunctionDecl) : Except String Entry := do
   let [arg] := f.params | throw "expected one internal parameter"
   let [ret] := f.returnType | throw "expected one internal result"
-  if secret arg.name then throw "reserved parameter name"
   let param : Param := ⟨arg.name, ← localType arg.ty⟩
   let ty ← localType ret
   let body ← block f.body
   Admission.statements body
-  match Internal.procedure [] param ty body with
-  | .ok p => return ⟨f.name,param,ty,p⟩
+  match Internal.procedure {} param ty body with
+  | .ok p => return ⟨f.name,param,ty,p,false,none⟩
   | .error _ => throw "cannot verify internal procedure"
 
 /-- Selectors, both storage layouts, and the immutable namespace are
@@ -291,7 +284,19 @@ def admitExtended (src : ExtendedDecl) : Except String Unit := do
   admitHandler (bindings src) src.fallback
   Admission.transitionsIn (bindings src) src.transitions
 
-abbrev Compiled := Sonatina.Typed.Driver.Artifact Static.target
+structure Compiled where
+  procedures : List Frontend.Stele.Entry
+  artifact : Sonatina.Typed.Driver.Artifact (Static.target procedures)
+
+abbrev Compiled.code (a : Compiled) := a.artifact.code
+
+/-- Assembly depends only on the indexed table and the elaborated term. -/
+def linkRuntime (fs : List Frontend.Stele.Entry) (d : Static.Term) : Except String Compiled :=
+  match (Static.target fs).prepare d with
+  | .error _ => .error "EVM lowering or assembly failed"
+  | .ok a =>
+    if Sonatina.runtimeFits a.val.code then .ok ⟨fs,a.val⟩
+    else .error "runtime exceeds EIP-170 limit"
 
 /-- Mixed scalar and void returns use the same typed target. -/
 def prepare (src : ExtendedDecl) : Except String Compiled :=
@@ -300,13 +305,7 @@ def prepare (src : ExtendedDecl) : Except String Compiled :=
   | .ok () =>
     match elaborateExtended src with
     | .error _ => .error "scalar elaboration failed"
-    | .ok d =>
-      match Static.target.prepare d with
-      | .error _ => .error "EVM lowering or assembly failed"
-      | .ok a =>
-        if Sonatina.runtimeFits a.val.code then .ok a.val
-        else .error "runtime exceeds EIP-170 limit"
-
+    | .ok d => linkRuntime src.procedures d
 
 def compileWith (layout : Layout) (c : Stele.ContractDecl) : Except String Compiled :=
   (Ingest.extended layout c).bind prepare
@@ -316,7 +315,7 @@ def compile (layout : Layout) (c : Stele.ContractDecl) : Except String (List Son
 
 theorem compile_ok {layout : Layout} {c : Stele.ContractDecl} {code}
     (h : compile layout c = .ok code) :
-    ∃ (src : ExtendedDecl) (a : Compiled),
+    ∃ (src : ExtendedDecl) (a : Sonatina.Typed.Driver.Artifact (Static.target src.procedures)),
       Ingest.extended layout c = .ok src ∧
       admitExtended src = .ok () ∧ elaborateExtended src = .ok a.source ∧
       a.code = code ∧ (Sonatina.encode code).length < Sonatina.wordMod := by
@@ -332,6 +331,7 @@ theorem compile_ok {layout : Layout} {c : Stele.ContractDecl} {code}
     split at h
     · cases h
     next d he =>
+      unfold linkRuntime at h
       split at h
       · cases h
       next a _ =>

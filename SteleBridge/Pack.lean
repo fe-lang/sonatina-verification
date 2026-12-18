@@ -14,10 +14,10 @@ open Frontend.Stele Frontend.Stele.Internal Builder
 
 variable {Γ Δ Γ₁ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ} {l l' : Data}
 
-def Field (p : Param) (l : Data) (v : Nat) : Prop :=
+def Field (p : Var) (l : Data) (v : Nat) : Prop :=
   ∃ x, l.get? p.name = some x ∧ Represents p.ty v x
 
-def Packed : (vs : List Param) → Data → Val V (frame vs) → Prop
+def Packed : (vs : List Var) → Data → Val V (frame vs) → Prop
   | [] => fun _ _ => True
   | [p] => fun l x => Field p l x
   | p :: b :: vs => fun l x => Field p l x.1 ∧ Packed (b :: vs) l x.2
@@ -39,7 +39,7 @@ private theorem field_ok {p a} (sync : Sync s ρ l) (ok : field p s = .ok a) :
       exact found
     · rw [if_neg ty] at ok; cases ok
 
-theorem pack_ok {vs : List Param} {a : TProd L (frame vs) Γ}
+theorem pack_ok {vs : List Var} {a : TProd L (frame vs) Γ}
     (sync : Sync s ρ l) (ok : pack s vs = .ok a) : Packed vs l (prod a ρ) := by
   induction vs with
   | nil => trivial
@@ -55,8 +55,8 @@ theorem pack_ok {vs : List Param} {a : TProd L (frame vs) Γ}
       apply (congrArg (Packed (p :: b :: vs) l) (prod_pair x y ρ)).mpr
       exact ⟨field_ok sync hp,ih hb⟩
 
-private def Pending (s : Locals Γ) (ρ : Env V Γ) (l : Data) (vs : List Param) : Prop :=
-  ∀ a ∈ s, a.1.name ∉ vs.map Param.name → Field a.1 l (All.lookup ρ a.2)
+private def Pending (s : Locals Γ) (ρ : Env V Γ) (l : Data) (vs : List Var) : Prop :=
+  ∀ a ∈ s, a.1.name ∉ vs.map Var.name → Field a.1 l (All.lookup ρ a.2)
 
 private theorem Pending.push {p vs n} (h : Pending s ρ l (p :: vs)) (hx : Field p l n) :
     Pending (pushVar p s) (n,ρ) l vs := by
@@ -106,7 +106,7 @@ private theorem tail_ok {E : Type} {T : Sequent.Ty L.Base}
 
 private theorem unpack_general {E : Type}
     (m : Container.Machine (Eff L.Base L.Eff V) State E) (k : Tail Δ) :
-    ∀ (vs : List Param) {Γ : Internal.Ctx} (s : Locals Γ) (ρ : Env V Γ)
+    ∀ (vs : List Var) {Γ : Internal.Ctx} (s : Locals Γ) (ρ : Env V Γ)
     (v : Val V (frame vs)) (c : TCons L (frame vs) Γ Δ),
     Pending s ρ l vs → unpack k vs s = .ok c → Packed vs l v →
     ∃ (Γ₁ : Internal.Ctx) (s' : Locals Γ₁) (ρ' : Env V Γ₁) (d : C Γ₁ Δ), k s' = .ok d ∧
@@ -138,11 +138,11 @@ private theorem unpack_general {E : Type}
 
 /-- Only names in the write set may change. The frame supplies exactly
 their updated values to the enclosing continuation. -/
-def FrameUpdate (s : Locals Γ) (writes : List String) (l l' : Data)
+def FrameUpdate (s : Locals Γ) (writes : List BindingName) (l l' : Data)
     (v : Val V (frame (locals writes s))) : Prop :=
   Rest writes l l' ∧ Packed (locals writes s) l' v
 
-theorem unpack_ok {E : Type} {writes : List String} {k : Tail Δ}
+theorem unpack_ok {E : Type} {writes : List BindingName} {k : Tail Δ}
     {c : TCons L (frame (locals writes s)) Γ Δ} {v : Val V (frame (locals writes s))}
     (localsOk : Sync s ρ l)
     (ok : unpack k (locals writes s) s = .ok c)

@@ -1,6 +1,6 @@
 import Sonatina.Dialects
 import Sonatina.Dialects.Scalar
-import Frontend.Stele.Syntax
+import Frontend.Stele.Table
 
 /-! Scalar contracts use one normalized register per ABI scalar. Boolean tests
 produce a structural sum. Void and word returns select distinct ABI exits at
@@ -28,7 +28,7 @@ inductive Feature : Sequent.Ty Unit → Sequent.Ty Unit → Type where
   | message {n : Nat} (c : CallInfo n) : Feature (.tensor Pair (Args n)) (.tensor W Pair)
   | tload : Feature W W
   | tstore : Feature Pair .one
-  | invoke (p : Procedure) : Feature W W
+  | call {n : Nat} (op : CallOp (types n) W W) : Feature W W
 
 def Arithmetic.apply : Arithmetic → Scalar.W → Scalar.W → Scalar.W
   | .bitAnd => Scalar.land
@@ -51,7 +51,6 @@ inductive Intrinsic : Sequent.Ty Unit → Sequent.Ty Unit → Type where
 
 abbrev L : Sig := ⟨Unit, WordArith (), fun A B =>
   Sum (CallEnv () A B) (Sum (KVStorage () () A B) (Intrinsic A B))⟩
-abbrev Lc : Sig := ⟨Unit, L.Pure, fun A B => Sum (L.Eff A B) (CallOp types A B)⟩
 
 def ops : PureOp L V := WordArith.nat (V := V) (w := ()) rfl
 
@@ -80,6 +79,7 @@ structure Host where
     fun _ _ _ _ _ _ _ => {}
 
 structure Aux where
+  procedures : List Entry := []
   enabled : Bool := false
   read : Field → Nat := fun _ => 0
   transient : Nat → Nat := fun _ => 0
@@ -151,13 +151,14 @@ def step {A B : Sequent.Ty Unit} (s : State) : L.Eff A B → Val V A → Relatio
   | .inr (.inr (.extra (.binary op))), x =>
       .inr ((op.apply (Scalar.ofNat x.1) (Scalar.ofNat x.2)).val,s)
   | .inr (.inr (.extra (.immutable name))), _ => .inr (wrap256 (s.aux.imm name),s)
-  | .inr (.inr (.extra (.invoke p))), x => p.respond x () s
+  | .inr (.inr (.extra (.call (.call i)))), x => Table.respond s.aux.procedures i x () s
   | .inr (.inr (.extra .gas)), _ => .inr s.gas
   | .inr (.inr (.extra (.query q))), a => .inr (s.query q a,s)
   | .inr (.inr (.extra (.message c))), x => .inr (s.message c x)
   | .inr (.inr (.extra .tload)), k => .inr (wrap256 (s.aux.transient (wrap256 k)),s)
   | .inr (.inr (.extra .tstore)), x => .inr (⟨⟩,s.putTransient x.1 x.2)
 
+set_option backward.match.sparseCases false in
 def grant {A B : Sequent.Ty Unit} (s : State) : L.Eff A B → Val V A → Type
   | .inl _, _ => PUnit
   | .inr (.inl .load), x => PLift (s.reads (wrap256 x) = true)
@@ -165,6 +166,7 @@ def grant {A B : Sequent.Ty Unit} (s : State) : L.Eff A B → Val V A → Type
   | .inr (.inr .revert), _ => PUnit
   | .inr (.inr .hash), _ => PUnit
   | .inr (.inr .log), _ => PLift (s.logs = true)
+  | .inr (.inr (.extra (.call _))), _ => PUnit
   | .inr (.inr (.extra _)), _ => PLift (s.aux.enabled = true)
 
 def machine : Container.Machine (Eff L.Base L.Eff V) State Unit :=

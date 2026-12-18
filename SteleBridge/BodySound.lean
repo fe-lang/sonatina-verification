@@ -23,13 +23,13 @@ arguments cannot introduce storage aliases into the transition body. -/
 def Decoded {Γ : Internal.Ctx} (s : Locals Γ) (ρ : Env V Γ) (args imms : Stele.Store) : Prop :=
   Sync s ρ ⟨args,imms⟩ ∧ ∀ n er ty, args.get? n ≠ some (.storageRef er ty)
 
-def BodySound (cfg : Stele.Config) (c : Stele.ContractDecl) (src : ContractDecl)
+def BodySound (cfg : Stele.Config) (c : Stele.ContractDecl) (src : ExtendedDecl)
     (t : Stele.TransitionDecl) (ft : TransitionDecl) (imms : Stele.Store) : Prop :=
   ∀ (x : Tx) (p : Bool) (args : Stele.Store),
     (p = x.I.perm) → Invoke x cfg c imms args t →
     ∀ {Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ}, Decoded s ρ args imms →
-    ∀ {d}, body src ft.toFunctionDecl (.envelope ft.returnType) s = .ok (d : C Γ ABIExits) →
-    ∀ k out, Builder.cmd (machineFor p) d ρ (initial x imms) k = some out →
+    ∀ {d}, body src.tables ft.toFunctionDecl (.envelope ft.returnType) s = .ok (d : C Γ ABIExits) →
+    ∀ k out, Builder.cmd (machineFor p) d ρ (initial x imms src.procedures) k = some out →
     Match x cfg c imms p out
 
 def Bodies (cfg : Stele.Config) (c : Stele.ContractDecl) (src : ExtendedDecl)
@@ -37,6 +37,6 @@ def Bodies (cfg : Stele.Config) (c : Stele.ContractDecl) (src : ExtendedDecl)
   ∀ (t : Stele.TransitionDecl) (ft : TransitionDecl),
     Ingest.transitionIn (bindings src) t ft.selector = .ok ft →
     Admission.statementsIn (bindings src) ft.body = .ok () →
-    BodySound cfg c src.toContractDecl t ft imms
+    BodySound cfg c src t ft imms
 
 end SteleBridge.Elab

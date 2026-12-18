@@ -26,8 +26,8 @@ theorem rejectRawPayload :
       .error "expected empty raw calldata" := rfl
 
 theorem rejectStaticPayment :
-    Admission.callIn {} [] .staticcall (.env .caller) (.intLit 1) ["ok"] =
-      .error "reserved binding or nonzero static call payment" := rfl
+    Admission.callIn {} [] .staticcall (.env .caller) (.intLit 1) =
+      .error "nonzero static call payment" := rfl
 
 theorem rejectMultiReturn :
     Ingest.stmt (.return [.intLit 0, .boolLit true]) = .error "multi-return" := rfl
@@ -35,8 +35,9 @@ theorem rejectMultiReturn :
 theorem rejectUnchecked :
     admit Frontend.Stele.pow = .error "unchecked arithmetic or invalid range guard" := rfl
 
-theorem rejectInternal :
-    admit Frontend.Stele.reuse = .error "internal call requires shared dispatcher" := rfl
+theorem rejectMissingProcedure :
+    Admission.statements [.internalCall "missing" [.intLit 0] "result"] =
+      .error "unknown internal procedure" := rfl
 
 theorem rejectSelectorCollision :
     admit { Frontend.Stele.truth with
