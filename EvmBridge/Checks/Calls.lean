@@ -57,7 +57,7 @@ private def inc (x : Nat) := wrap256 (1 + x)
 
 private def table : Table where
   body _ := .cut (.prim .add (.pair (.prim .one .unit) (.right .nil) .var))
-    (.left .nil) (.covar .here)
+    (.left .nil) .covar
   post _ x s out := PLift (out = .inr (inc x,s))
   verify _ _ _ := .cut (.covar ⟨rfl⟩)
 

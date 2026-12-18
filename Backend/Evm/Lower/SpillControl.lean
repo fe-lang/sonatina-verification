@@ -14,11 +14,11 @@ universe u p e r err q
 namespace Sonatina.Typed.Lower.Spill
 open Prelude Binding Sequent
 
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D X Y Z : Ctx L.Base} {ι : Thin X D}
     {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
     {ex : Exits 0 D} {sent : R} {n slots : Nat}
 
-theorem Sim.iter {l t : List (Option Nat)} {gas : Option Nat}
+theorem Sim.iter {l t : Imports} {gas : Option Nat}
     {body : Fragment (0 + width A) none ⟨[], ports l⟩}
     {head : Fragment (0 + width A) none ⟨[], ports t⟩}
     (link : Feedback (l := l) (t := t) body head)
@@ -61,7 +61,7 @@ theorem Sim.iter {l t : List (Option Nat)} {gas : Option Nat}
         (kept.keep pr (Nat.le_refl _)) (bounded.reachesIn back)
       obtain ⟨_,start,check⟩ := enter ((encLength A v).trans (Nat.zero_add _).symm) cd w (rt.Allowed s)
       exact ⟨dst,changes.trans ch.2 last,pr.trans saved,
-        (Finishes.prepend (start.trans (by rw [(check (reachedPC here back)).1] at back; exact back)) (done.mono (rt.allowedMono ch.2))).weaken
+        (Finishes.prepend (start.trans (by rw [check.1] at back; exact back)) (done.mono (rt.allowedMono ch.2))).weaken
           (fun _ => True.intro)⟩
   · intro cd st k timeout ref held range a code pc stop placed hits _
     obtain ⟨_,dest,_,here,targets,enter⟩ := link placed hits
@@ -79,16 +79,16 @@ theorem Sim.iter {l t : List (Option Nat)} {gas : Option Nat}
       obtain ⟨next,ch,pr,r,_,back⟩ := (step v s own).run (data := []) path valid True.intro
         hold bounds here targets (fun h => False.elim (h rfl))
       change Machine.ReachesIn _ _ _ _ _ ⟨dest, enc A y ++ [],next⟩ at back
-      obtain ⟨eq,pos⟩ := check (reachedPC here back)
+      obtain ⟨eq,pos⟩ := check
       rw [eq,nilR] at back
       exact ⟨next,g+r,⟨⟨advance v s own y mid path⟩,ch.1,hold.keep pr (Nat.le_refl _),
         bounds.reachesIn back⟩,Nat.lt_of_lt_of_le pos (Nat.le_add_right _ _),
         start.trans back,rt.allowedMono ch.2⟩
 
-def iterate {p : Producer L A Γ} {c : Cover Γ Δ Θ} {k : Consumer L A (A :: D) Δ}
+def iterate {p : Producer L A Γ} {c : Cover Γ Δ Θ} {k : Consumer L A (A :: X) Δ}
     {pl : Slots Θ} (safe : SpillSafe rt 64) (arg : Read ops p (c.split pl).1 0)
-    (child : Take rt ops (ex.pin (c.split pl).2) n (c.split pl).2 k) :
-    Option (Cmd rt ops ex n pl (.loop p c k)) := by
+    (child : Take rt ops (ex.pin (c.split pl).2) (.keep ι) n (c.split pl).2 k) :
+    Option (Cmd rt ops ex ι n pl (.loop p c k)) := by
   rcases child with ⟨slots,⟨live,fall,body,gas⟩,step⟩
   cases fall with
   | some => exact none
@@ -101,16 +101,16 @@ def iterate {p : Producer L A Γ} {c : Cover Γ Δ Θ} {k : Consumer L A (A :: D
     cases v with
     | loop Inv entry bodyProof =>
       exact Sim.iter (gas := gas) (Inv := Inv)
-        (f := k.eval (ElgotModel.rel rt.machine ops) (c.split ρ).2)
-        (u := k.eval (ElgotModel.fuel rt.machine ops) (c.split ρ).2) (depth := bodyDepth k)
-        link (fun v _ _ _ => bodyPath rt.machine ops k _ v)
+        (f := k.evalIn (ElgotModel.rel rt.machine ops) (.keep ι) (c.split ρ).2)
+        (u := k.evalIn (ElgotModel.fuel rt.machine ops) (.keep ι) (c.split ρ).2) (depth := bodyDepth k)
+        link (fun v _ _ _ e => (k.relIffFuelIn rt.machine ops (.keep ι) _ v _ _).mpr ⟨_,e⟩)
         (fun v s receipt => step _ v (bodyProof v s receipt))
         (fun v s receipt _ _ path => (bodyProof v s receipt).run rt.ev path) _ entry
     | loopCount Inv n entry bodyProof =>
       refine Sim.iter (gas := gas) (Inv := fun a s => (i : Nat) × Inv i a s)
-        (f := k.eval (ElgotModel.rel rt.machine ops) (c.split ρ).2)
-        (u := k.eval (ElgotModel.fuel rt.machine ops) (c.split ρ).2) (depth := bodyDepth k)
-        link (fun v _ _ _ => bodyPath rt.machine ops k _ v) ?_ ?_ _ ⟨n,entry⟩
+        (f := k.evalIn (ElgotModel.rel rt.machine ops) (.keep ι) (c.split ρ).2)
+        (u := k.evalIn (ElgotModel.fuel rt.machine ops) (.keep ι) (c.split ρ).2) (depth := bodyDepth k)
+        link (fun v _ _ _ e => (k.relIffFuelIn rt.machine ops (.keep ι) _ v _ _).mpr ⟨_,e⟩) ?_ ?_ _ ⟨n,entry⟩
       · rintro v s ⟨i, receipt⟩
         exact step _ v (bodyProof i v s receipt)
       · rintro v s ⟨i, receipt⟩ y mid path

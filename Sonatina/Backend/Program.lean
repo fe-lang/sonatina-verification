@@ -6,7 +6,7 @@ set_option autoImplicit false
 universe s p e v r err q b
 
 namespace Sonatina.Backend
-open Prelude Sequent Relational
+open Prelude Binding Sequent Relational
 
 variable {L : Sig.{s,p,e}} {V : L.Base → Type v} {A : Ty L.Base} {Γ : Ctx L.Base}
   {R : Type r} {E : Type err}
@@ -14,24 +14,28 @@ variable {L : Sig.{s,p,e}} {V : L.Base → Type v} {A : Ty L.Base} {Γ : Ctx L.B
 /-- The soundness obligations apply to the emitted code itself. A finite
 source path needs a verification derivation to justify its requests.
 Only stops interpreted by the runtime give a target abort. -/
-structure Program (M : TargetMachine) (rt : Runtime M L V R E) (ops : PureOp L V)
-    (read : M.Env → Env V Γ) (encode : Val V A → M.Ret) (d : Command L [A] Γ) where
+structure ProgramIn {X : Ctx L.Base} (M : TargetMachine) (rt : Runtime M L V R E) (ops : PureOp L V)
+    (read : M.Env → Env V Γ) (encode : Val V A → M.Ret) (ι : Thin X [A]) (d : Command L X Γ) where
   code : M.Code
   bound : Option Nat
   sound : ∀ cd {sent z sent' w}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
-    Command.Verify ops rt.spec tot Q d (read cd) sent →
-    d.eval (ElgotModel.rel rt.machine ops) (read cd) sent (.inr (z,sent')) →
+    Command.VerifyIn ops rt.spec tot ι Q d (read cd) sent →
+    d.evalIn (ElgotModel.rel rt.machine ops) ι (read cd) sent (.inr (z,sent')) →
     rt.Refines sent cd w →
     ∃ g w', Within bound g ∧ M.EndsIn cd code (rt.Allowed sent) w g
       (M.returned (encode (ExitVal.get z)) w') ∧
       rt.Refines sent' cd w' ∧ rt.Change sent sent' w w'
   abort : ∀ cd {sent e data w}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
-    Command.Verify ops rt.spec tot Q d (read cd) sent →
-    d.eval (ElgotModel.rel rt.machine ops) (read cd) sent (.inl e) →
+    Command.VerifyIn ops rt.spec tot ι Q d (read cd) sent →
+    d.evalIn (ElgotModel.rel rt.machine ops) ι (read cd) sent (.inl e) →
     rt.Reverts e data → rt.Refines sent cd w →
     ∃ g, Within bound g ∧ M.EndsIn cd code (rt.Allowed sent) w g (M.aborted data)
+
+abbrev Program (M : TargetMachine) (rt : Runtime M L V R E) (ops : PureOp L V)
+    (read : M.Env → Env V Γ) (encode : Val V A → M.Ret) (d : Command L [A] Γ) :=
+  ProgramIn.{s,p,e,v,r,err,q} M rt ops read encode (.id _) d
 
 variable {M : TargetMachine} {rt : Runtime M L V R E} {ops : PureOp L V}
     {read : M.Env → Env V Γ} {d : Command L [A] Γ} {encode : Val V A → M.Ret}
@@ -48,6 +52,40 @@ theorem Program.soundFree (p : Program.{s,p,e,v,r,err,q} M rt ops read encode d)
   obtain ⟨path⟩ := (d.evalFree_rel rt.machine ops ha (read cd) sent _).mpr run
   exact p.sound cd verify path ref
 
+section
+variable {X : Ctx L.Base} {ι : Thin X [A]} {d : Command L X Γ}
+
+theorem ProgramIn.framed [PRSA R] {Bad : E → Type b}
+    (p : ProgramIn.{s,p,e,v,r,err,q} M rt ops read encode ι d) (law : Framing rt Bad)
+    (cd : M.Env) {sent frame whole sent' : R} (σ : PRSA.Sep sent frame whole)
+    (w : M.World) (ref : rt.Refines whole cd w) {z}
+    (verify : Command.VerifyIn ops rt.spec tot ι Q d (read cd) sent)
+    (run : d.evalIn (ElgotModel.rel rt.machine ops) ι (read cd) sent (.inr (z,sent'))) :
+    ∃ g w' whole', Within p.bound g ∧ M.EndsIn cd p.code (rt.Allowed sent) w g
+      (M.returned (encode (ExitVal.get z)) w') ∧ rt.Refines sent' cd w' ∧
+      rt.Refines whole' cd w' ∧ M.Preserved (rt.Allowed sent) w w' ∧
+      Nonempty (d.evalIn (ElgotModel.rel rt.machine ops) ι (read cd) whole (.inr (z,whole'))) ∧
+      Nonempty (PRSA.Sep sent' frame whole') := by
+  obtain ⟨g,dst,le,ends,ref',ch⟩ := p.sound cd verify run (law.restrict σ ref)
+  obtain ⟨t,sep,path⟩ := d.localEvalIn law.locality ops ι (read cd) σ run
+  exact ⟨g,dst,t,le,ends,ref',law.rejoin σ sep ref ref' ch,
+    M.endsIn_frame (w' := dst) ends,⟨path⟩,⟨sep⟩⟩
+
+theorem ProgramIn.framedAbort [PRSA R] {Bad : E → Type b}
+    (p : ProgramIn.{s,p,e,v,r,err,q} M rt ops read encode ι d) (law : Framing rt Bad)
+    (cd : M.Env) {sent frame whole : R} (σ : PRSA.Sep sent frame whole)
+    (w : M.World) (ref : rt.Refines whole cd w) {e data}
+    (verify : Command.VerifyIn ops rt.spec tot ι Q d (read cd) sent)
+    (run : d.evalIn (ElgotModel.rel rt.machine ops) ι (read cd) sent (.inl e))
+    (clean : rt.Reverts e data) :
+    ∃ g, Within p.bound g ∧ M.EndsIn cd p.code (rt.Allowed sent) w g (M.aborted data) ∧
+      Nonempty (d.evalIn (ElgotModel.rel rt.machine ops) ι (read cd) whole (.inl e)) := by
+  obtain ⟨g,le,ends⟩ := p.abort cd verify run clean (law.restrict σ ref)
+  exact ⟨g,le,ends,⟨d.localEvalIn law.locality ops ι (read cd) σ run (law.revertsSafe e data clean)⟩⟩
+
+
+end
+
 theorem Program.framed [PRSA R] {Bad : E → Type b}
     (p : Program.{s,p,e,v,r,err,q} M rt ops read encode d) (law : Framing rt Bad)
     (cd : M.Env) {sent frame whole sent' : R} (σ : PRSA.Sep sent frame whole)
@@ -58,11 +96,8 @@ theorem Program.framed [PRSA R] {Bad : E → Type b}
       (M.returned (encode (ExitVal.get z)) w') ∧ rt.Refines sent' cd w' ∧
       rt.Refines whole' cd w' ∧ M.Preserved (rt.Allowed sent) w w' ∧
       Nonempty (d.eval (ElgotModel.rel rt.machine ops) (read cd) whole (.inr (z,whole'))) ∧
-      Nonempty (PRSA.Sep sent' frame whole') := by
-  obtain ⟨g,dst,le,ends,ref',ch⟩ := p.sound cd verify run (law.restrict σ ref)
-  obtain ⟨t,sep,path⟩ := d.localEval law.locality ops (read cd) σ run
-  exact ⟨g,dst,t,le,ends,ref',law.rejoin σ sep ref ref' ch,
-    M.endsIn_frame (w' := dst) ends,⟨path⟩,⟨sep⟩⟩
+      Nonempty (PRSA.Sep sent' frame whole') :=
+  ProgramIn.framed p law cd σ w ref verify run
 
 theorem Program.framedAbort [PRSA R] {Bad : E → Type b}
     (p : Program.{s,p,e,v,r,err,q} M rt ops read encode d) (law : Framing rt Bad)
@@ -72,10 +107,8 @@ theorem Program.framedAbort [PRSA R] {Bad : E → Type b}
     (run : d.eval (ElgotModel.rel rt.machine ops) (read cd) sent (.inl e))
     (clean : rt.Reverts e data) :
     ∃ g, Within p.bound g ∧ M.EndsIn cd p.code (rt.Allowed sent) w g (M.aborted data) ∧
-      Nonempty (d.eval (ElgotModel.rel rt.machine ops) (read cd) whole (.inl e)) := by
-  obtain ⟨g,le,ends⟩ := p.abort cd verify run clean (law.restrict σ ref)
-  exact ⟨g,le,ends,⟨d.localEval law.locality ops (read cd) σ run (law.revertsSafe e data clean)⟩⟩
-
+      Nonempty (d.eval (ElgotModel.rel rt.machine ops) (read cd) whole (.inl e)) :=
+  ProgramIn.framedAbort p law cd σ w ref verify run clean
 
 /-- Oracle refinement uses the exact stream certified by this program. -/
 theorem Program.toOracle (p : Program M rt ops read encode d)

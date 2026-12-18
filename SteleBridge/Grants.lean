@@ -25,16 +25,16 @@ def allowed (r w : Bool) : L.Eff A B → Bool
 mutual
   def accepts (r w : Bool) : {A : Sequent.Ty L.Base} → {D Γ : Ctx L.Base} → Consumer L A D Γ → Bool
     | _, _, _, .absurd => true
-    | _, _, _, .covar _ => true
+    | _, _, _, .covar => true
     | _, _, _, .muTilde d => safe r w d
     | _, _, _, .drop d => safe r w d
     | _, _, _, .split _ d => safe r w d
-    | _, _, _, .caseSum l _ k => accepts r w l && accepts r w k
+    | _, _, _, .caseSum l _ _ k => accepts r w l && accepts r w k
 
   def safe (r w : Bool) : {D Γ : Ctx L.Base} → Command L D Γ → Bool
     | _, _, .cut _ _ k => accepts r w k
     | _, _, .perform op _ _ k => allowed r w op && accepts r w k
-    | _, _, .join d _ k => safe r w d && accepts r w k
+    | _, _, .join d _ _ k => safe r w d && accepts r w k
     | _, _, .loop _ _ k => accepts r w k
 end
 
@@ -93,49 +93,49 @@ private theorem lift {Q : Post D} (ok : Holds r w Q) :
   · exact ok.2 z t cap
 
 mutual
-  private theorem consumer : {A : Sequent.Ty L.Base} → {D Γ : Ctx L.Base} → {Q : Post D} →
+  private theorem consumer : {A : Sequent.Ty L.Base} → {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) → {Q : Post Ω} →
       Holds r w Q → (k : Consumer L A D Γ) → (ρ : Env V Γ) → (x : Val V A) → (s : State) →
-      Caps r w s → accepts r w k = true → Nonempty (Consumer.Verify ops spec false Q k ρ x s)
-    | _, _, _, _, _, .absurd, _, x, _, _, _ => x.elim
-    | _, _, _, _, ok, .covar i, ⟨⟩, x, s, caps, _ =>
-      ⟨.covar (Classical.choice (ok.2 (ExitVal.inject i x) s caps))⟩
-    | _, _, _, _, ok, .muTilde d, ρ, x, s, caps, h =>
-      ⟨.muTilde (Classical.choice (command ok d (x,ρ) s caps h))⟩
-    | _, _, _, _, ok, .drop d, ρ, _, s, caps, h =>
-      ⟨.drop (Classical.choice (command ok d ρ s caps h))⟩
-    | _, _, _, _, ok, .split m d, ρ, x, s, caps, h =>
-      ⟨.split (Classical.choice (command ok d (All.append (m.select (x.1,x.2,⟨⟩)) ρ) s caps h))⟩
-    | _, _, _, _, ok, .caseSum l c k, ρ, x, s, caps, h => by
+      Caps r w s → accepts r w k = true → Nonempty (Consumer.VerifyIn ops spec false j Q k ρ x s)
+    | _, _, _, _, _, _, _, .absurd, _, x, _, _, _ => x.elim
+    | _, _, _, _, j, _, ok, .covar, ⟨⟩, x, s, caps, _ =>
+      ⟨.covar (Classical.choice (ok.2 (j.injectExit (.inl x)) s caps))⟩
+    | _, _, _, _, j, _, ok, .muTilde d, ρ, x, s, caps, h =>
+      ⟨.muTilde (Classical.choice (command j ok d (x,ρ) s caps h))⟩
+    | _, _, _, _, j, _, ok, .drop d, ρ, _, s, caps, h =>
+      ⟨.drop (Classical.choice (command j ok d ρ s caps h))⟩
+    | _, _, _, _, j, _, ok, .split m d, ρ, x, s, caps, h =>
+      ⟨.split (Classical.choice (command j ok d (All.append (m.select (x.1,x.2,⟨⟩)) ρ) s caps h))⟩
+    | _, _, _, _, j, _, ok, .caseSum l u c k, ρ, x, s, caps, h => by
       obtain ⟨hl,hk⟩ := Bool.and_eq_true _ _ |>.mp h
       cases x with
-      | inl a => exact ⟨.inl (Classical.choice (consumer ok l (c.split ρ).1 a s caps hl))⟩
-      | inr a => exact ⟨.inr (Classical.choice (consumer ok k (c.split ρ).2 a s caps hk))⟩
+      | inl a => exact ⟨.inl (Classical.choice (consumer (u.thinLeft.comp j) ok l (c.split ρ).1 a s caps hl))⟩
+      | inr a => exact ⟨.inr (Classical.choice (consumer (u.thinRight.comp j) ok k (c.split ρ).2 a s caps hk))⟩
 
-  private theorem command : {D Γ : Ctx L.Base} → {Q : Post D} → Holds r w Q →
+  private theorem command : {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) → {Q : Post Ω} → Holds r w Q →
       (d : Command L D Γ) → (ρ : Env V Γ) → (s : State) → Caps r w s → safe r w d = true →
-      Nonempty (Command.Verify ops spec false Q d ρ s)
-    | _, _, _, ok, .cut p c k, ρ, s, caps, h =>
-      ⟨.cut (Classical.choice (consumer ok k (c.split ρ).2 (p.evalVal V ops (c.split ρ).1) s caps h))⟩
-    | _, _, _, ok, .perform op p c k, ρ, s, caps, h => by
+      Nonempty (Command.VerifyIn ops spec false j Q d ρ s)
+    | _, _, _, j, _, ok, .cut p c k, ρ, s, caps, h =>
+      ⟨.cut (Classical.choice (consumer j ok k (c.split ρ).2 (p.evalVal V ops (c.split ρ).1) s caps h))⟩
+    | _, _, _, j, _, ok, .perform op p c k, ρ, s, caps, h => by
       obtain ⟨hp,hk⟩ := Bool.and_eq_true _ _ |>.mp h
       let arg := p.evalVal V ops (c.split ρ).1
       obtain ⟨u⟩ := pre (op := op) arg hp caps
       refine ⟨.perform u (fun e _ => Classical.choice (ok.1 e)) ?_⟩
       intro b t post
       have eq : step s op arg = .inr (b,t) := post.down
-      exact Classical.choice (consumer ok k (c.split ρ).2 b t
+      exact Classical.choice (consumer j ok k (c.split ρ).2 b t
         (keeps (op := op) (b := b) (x := arg) caps eq) hk)
-    | D, _, _, ok, .join d c k, ρ, s, caps, h => by
+    | _, _, D, j, _, ok, .join d u c k, ρ, s, caps, h => by
       obtain ⟨hd,hk⟩ := Bool.and_eq_true _ _ |>.mp h
-      obtain ⟨v⟩ := command (D := _ :: D) (lift ok) d (c.split ρ).1 s caps hd
-      exact ⟨.join _ v fun a t ht => Classical.choice (consumer ok k (c.split ρ).2 a t ht.down hk)⟩
-    | D, _, _, ok, .loop _ c k, ρ, _, caps, h =>
+      obtain ⟨v⟩ := command (Ω := _ :: D) (.keep (u.thinLeft.comp j)) (lift ok) d (c.split ρ).1 s caps hd
+      exact ⟨.join _ v fun a t ht => Classical.choice (consumer (u.thinRight.comp j) ok k (c.split ρ).2 a t ht.down hk)⟩
+    | _, _, D, j, _, ok, .loop _ c k, ρ, _, caps, h =>
       ⟨.loop (fun _ t => PLift (Caps r w t)) ⟨caps⟩ fun a t ht =>
-        Classical.choice (consumer (D := _ :: D) (lift ok) k (c.split ρ).2 a t ht.down h)⟩
+        Classical.choice (consumer (Ω := _ :: D) (.keep j) (lift ok) k (c.split ρ).2 a t ht.down h)⟩
 end
 
-theorem verify (d : Command L D Γ) (ρ : Env V Γ) (s : State) (caps : Caps r w s)
-    (h : safe r w d = true) : Nonempty (Command.Verify ops spec false (fun _ => Unit) d ρ s) :=
-  command ⟨fun _ => ⟨()⟩, fun _ _ _ => ⟨()⟩⟩ d ρ s caps h
+theorem verify {Ω} (j : Thin D Ω) (d : Command L D Γ) (ρ : Env V Γ) (s : State) (caps : Caps r w s)
+    (h : safe r w d = true) : Nonempty (Command.VerifyIn ops spec false j (fun _ => Unit) d ρ s) :=
+  command j ⟨fun _ => ⟨()⟩, fun _ _ _ => ⟨()⟩⟩ d ρ s caps h
 
 end SteleBridge.Grants

@@ -21,7 +21,7 @@ def inc (x : Nat) := wrap256 (1 + x)
 
 private def table : CallTable.{0,0,0,0,0,0,0,0,0,0} (L := K) sig ops (silent K).spec where
   body _ := .cut (.prim .add (.pair (.prim .one .unit) (.right .nil) .var))
-    (.left .nil) (.covar .here)
+    (.left .nil) .covar
   post _ x s out := PLift (out = .inr (inc x,s))
   verify _ _ _ := .cut (.covar ⟨rfl⟩)
 
@@ -48,12 +48,12 @@ private def sum : Producer L W [W,W] :=
 
 def caller : Command L [W] [W,W] :=
   .perform (.call ()) .var (.left (.right .nil)) (.muTilde
-    (.perform (.call ()) sum (.left (.left .nil)) (.covar .here)))
+    (.perform (.call ()) sum (.left (.left .nil)) .covar))
 
 private def lowerCaller :
     Checked (StateProgram.{0,0,0,0,0,0} rt ops (Input.words () 2) caller) := do
   let final ← (consumer [.perform,.muTilde,.perform] compiler
-    (rt := rt) (fun _ _ => none) byte (.last (.word (a := ()))) (.covar .here) false
+    (rt := rt) (fun _ _ => none) byte (.last (.word (a := ()))) .covar false
     (fun x => .done (tail x))).run
   let second ← perform compiler byte () (.zero shared) sum (.left (.left .nil)) final.val
     (.left .nil) [.muTilde,.perform]

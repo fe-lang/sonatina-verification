@@ -311,11 +311,11 @@ abbrev env (d : Constructor.Term decl outs) (args : Bytes) :=
 
 def Simulation (img : Image d runtime.size sites)
     (cd : CallData) (w : World) (args : Bytes) (s : State) : Prop :=
-  ((∀ n, d.term.eval (ElgotModel.fuel machine ops) (env d args) s n = none) →
+  ((∀ n, d.term.evalIn (ElgotModel.fuel machine ops) d.thinD (env d args) s n = none) →
     ∀ k, Spends cd img.ops (permits s) ⟨0,[],w⟩ k) ∧
-  (d.term.eval (ElgotModel.rel machine ops) (env d args) s (.inl ()) →
+  (d.term.evalIn (ElgotModel.rel machine ops) d.thinD (env d args) s (.inl ()) →
     ∃ g, Machine.EndsIn cd img.ops (permits s) ⟨0,[],w⟩ g (.reverted [])) ∧
-  ∀ {x t}, d.term.eval (ElgotModel.rel machine ops) (env d args) s (.inr (.inl x,t)) →
+  ∀ {x t}, d.term.evalIn (ElgotModel.rel machine ops) d.thinD (env d args) s (.inr (.inl x,t)) →
     ∀ words : List (Nat × Ethereum.UInt256), sites = words.map Prod.fst →
     enc (Internal.frame outs) x = words.map (fun p => p.2.toNat) →
     t.aux.present = cd.present ∧ t.aux.token = s.aux.token ∧ ∃ g logs, Machine.EndsIn cd img.ops (permits s) ⟨0,[],w⟩ g
@@ -324,7 +324,7 @@ def Simulation (img : Image d runtime.size sites)
 theorem simulation (img : Image d runtime.size sites)
     (tail : cd.codeTail = runtime.data.toList ++ args) (ref : refines s cd w)
     (idle : w.Idle) (enabled : s.aux.enabled = true)
-    (verify : Command.Verify ops spec false (fun _ => Unit) d.term (env d args) s) :
+    (verify : Command.VerifyIn ops spec false d.thinD (fun _ => Unit) d.term (env d args) s) :
     Simulation (runtime := runtime) img cd w args s := by
   have sim := @img.lowered.sound [] rfl (env d args) s (fun _ => Unit) false verify
   rw [nilR] at sim
@@ -357,7 +357,7 @@ theorem simulation (img : Image d runtime.size sites)
     obtain ⟨_,_,go⟩ := done (pushTarget b a) p hits adj
     change Machine.ReachesIn _ _ _ _ _ ⟨b.2, enc (Internal.frame outs) x ++ [], mid⟩ at go
     rw [data,List.append_nil] at go
-    obtain ⟨_,handler,_,_,enter,_⟩ := jump (reachedPC p go)
+    obtain ⟨_,handler,_,_,enter,_⟩ := jump
     obtain ⟨_,toHandler⟩ := enter (s := words.map (fun q => q.2.toNat))
       (by rw [loc]; simp) cd mid (permits s)
     change Placed (publish img.head runtime.size sites) _ _ _ ⟨⟩ at handler

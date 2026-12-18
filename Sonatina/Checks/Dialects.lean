@@ -63,9 +63,9 @@ private def locality : machine.Local Bad :=
 A nonzero word invokes the other provider before any heap access. -/
 def guarded : Command L [.base .amount] [.base .word, .base .addr, .base .amount] :=
   .cut (.prim (.inl .iszero) .var) (.left (.right (.right .nil)))
-    (.caseSum (.drop (.perform (.inr .revert) .unit .nil .absurd)) (.right (.right .nil))
+    (.caseSum (.drop (.perform (.inr .revert) .unit .nil .absurd)) (.right .nil) (.right (.right .nil))
       (.drop (.perform (.inl .store) (.pair .var (.left (.right .nil)) .var)
-        (.both (.left .nil)) (.drop (.perform (.inl .load) .var (.left .nil) (.covar .here))))))
+        (.both (.left .nil)) (.drop (.perform (.inl .load) .var (.left .nil) .covar)))))
 
 private def Receipt (k : Bool) (a : Fin 10) :
     Relational.Out Mem Stop (ExitVal V [.base .amount]) → Type
@@ -144,7 +144,7 @@ namespace Calls
 abbrev types (_ : Unit) : Ty Asset × Ty Asset := (.base .word, .base .word)
 
 private def earlier : CallTable.{0,0,0,0,0,0,0,0,0,0} types ops spec where
-  body _ := .cut (.prim (.inl .pred) .var) (.left .nil) (.covar .here)
+  body _ := .cut (.prim (.inl .pred) .var) (.left .nil) .covar
   post _ x s out := PLift (out = .inr (WordArith.prev x,s))
   verify _ _ _ := .cut (.covar ⟨rfl⟩)
 
@@ -175,7 +175,7 @@ same coproduct specification as ordinary storage requests and clean stops. -/
 private def later : CallTable.{0,0,0,0,0,0,1,0,0,0} (fun _ : PUnit.{2} => types ())
     composedOps composedSpec where
   body _ := .perform (.inr (.call ())) .var (.left .nil) (.muTilde
-    (.perform (.inr (.call ())) .var (.left .nil) (.covar .here)))
+    (.perform (.inr (.call ())) .var (.left .nil) .covar))
   post _ x s out := PLift (out = .inr (WordArith.prev (WordArith.prev x),s))
   verify := by
     intro _ x s

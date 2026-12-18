@@ -63,6 +63,13 @@ private def run (c : ContractDecl) (arg : Nat) : Option (Option (Option Nat)) :=
   let out := d.eval (ElgotModel.fuel machine ops) ⟨⟩ (state arg) 8
   return out.map fun v => Sum.elim (fun _ => none) (fun r => some (ExitVal.get (V := V) (A := W) r.1)) v
 
+/-- An empty dispatcher has no open labels. Its ABI still observes the
+same clean abort, even at zero fuel. -/
+theorem emptyDispatcher :
+    let d := (elaborateABI { truth with transitions := [] }).toOption.get (by decide +kernel)
+    d.thin = .skip .nil ∧ d.eval (ElgotModel.fuel machine ops) ⟨⟩ (state 0) 0 = some (.inl ()) :=
+  ⟨rfl,rfl⟩
+
 private def locals : ContractDecl := fixture .bool [
   .letDecl "z" none (.intLit 2),
   .ite (.var "x") [.assign .localVar "z" (.intLit 4)] [],
@@ -120,7 +127,7 @@ private def storageTerm := (elaborate storage).toOption.get (by decide +kernel)
 theorem readScalar :
     Nonempty (storageTerm.eval (ElgotModel.rel machine ops) ⟨⟩ (state 1)
       (.inr (.inl (23 : Nat),state 1))) :=
-  (storageTerm.relIffFuel machine ops _ _ _).mpr ⟨1,rfl⟩
+  (storageTerm.term.relIffFuelIn machine ops storageTerm.thin _ _ _).mpr ⟨1,rfl⟩
 
 private def low : StorageDecl := ⟨⟨"flag",.bool⟩,0,[],⟨⟨0,by decide⟩,⟨1,by decide⟩,by decide⟩⟩
 private def middle : StorageDecl := ⟨⟨"a",.address⟩,0,[],⟨⟨2,by decide⟩,⟨20,by decide⟩,by decide⟩⟩

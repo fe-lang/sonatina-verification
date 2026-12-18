@@ -38,7 +38,7 @@ private def twicePlus {Γ : Ctx Bool} (p : Producer L W Γ) : Producer L W (W ::
 def source (n a b : Nat) : Term n :=
   .cut (chain a) (.both (.allRight _)) (.muTilde
     (.cut (chain b) (.right (.both (.allRight _))) (.muTilde
-      (.cut (twicePlus (twicePlus (sum (n+1)))) (Cover.allRight _).flip (.covar .here)))))
+      (.cut (twicePlus (twicePlus (sum (n+1)))) (Cover.allRight _).flip .covar))))
 
 def tests (n : Nat) := (Contextual.Tests.ofModel (D := [W]) (Γ := args n) model).pull
   (Prod.snd (α := Nat))

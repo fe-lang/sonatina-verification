@@ -75,15 +75,15 @@ theorem storedRun (small : (encode a.code).length < wordMod)
   have h := ready (x := x) (imms := imms) small bytes
   have ref : Static.runtime.Refines s cd (entryWorld x) :=
     ⟨⟨rfl,rfl,rfl,rfl,fun _ => ⟨fun _ => rfl,rfl,rfl⟩⟩,rfl,_,rfl,rfl,rfl,rfl⟩
-  have ok := Command.Verify.trivial (E := Bool) ops a.source ⟨⟩ s
+  have ok := Command.VerifyIn.trivial (E := Bool) ops a.source.thin a.source.term ⟨⟩ s
   obtain ⟨p,_,asm,_,_,_⟩ := a.assembled
-  cases eq : a.source.eval (ElgotModel.fuel Static.monitor ops) ⟨⟩ s (budget + loopDepth a.source) with
+  cases eq : a.source.eval (ElgotModel.fuel Static.monitor ops) ⟨⟩ s (budget + loopDepth a.source.term) with
   | none =>
     obtain ⟨g,m,low,path⟩ := p.progress asm cd ok ref eq
     exact .outOfGas (h.oog path.resolve low)
   | some out =>
     have obs := sim.observation x size eq
-    obtain ⟨path⟩ := (a.source.relIffFuel Static.monitor ops _ _ _).mpr ⟨_,eq⟩
+    obtain ⟨path⟩ := (a.source.term.relIffFuelIn Static.monitor ops a.source.thin _ _ _).mpr ⟨_,eq⟩
     rcases out with (_|_) | ⟨z,_,t⟩
     · obtain ⟨g,_,run⟩ := p.abort asm cd ok path (data := []) ⟨rfl,rfl⟩ ref
       exact storedRevert h obs run

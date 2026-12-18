@@ -161,22 +161,33 @@ def residual (w : Cover Δ Φ Ω) (k : Consumer L .one D' Φ)
     (ha : k.isAcyclic) : Thinned (Acyclic L D') Ω :=
   ⟨_, w.thinRight, unitCut k, unitCutAcyclic k ha⟩
 
-private theorem evalResidual (M : Model L) (w : Cover Δ Φ Ω) (k : Consumer L .one D' Φ)
+private theorem evalResidual (M : Model L) {Z} (j : Thin D' Z) (w : Cover Δ Φ Ω) (k : Consumer L .one D' Φ)
     (ha : k.isAcyclic) (ρ : Env M.ValBase Ω) :
-    (residual w k ha).term.val.evalAcyclic M (residual w k ha).term.property
-      ((residual w k ha).thin.select ρ) = k.evalAcyclic M ha (w.split ρ).2 ⟨⟩ := by
+    (residual w k ha).term.val.evalAcyclicIn M j (residual w k ha).term.property
+      ((residual w k ha).thin.select ρ) = k.evalAcyclicIn M j ha (w.split ρ).2 ⟨⟩ := by
   dsimp only [residual]
   rw [w.selectRight]
   cases k with
   | drop => rfl
   | covar | muTilde =>
-    dsimp only [unitCut, Command.evalAcyclic]
+    dsimp only [unitCut, Command.evalAcyclicIn]
     rw [Cover.splitAllRight]
     rfl
 
 /-- Factor an actual leading unit-returning operation in the free model.
 Both the observed request and the candidate continuation use the original
 cover. Whether the operation may be removed still depends on the observer. -/
+theorem peelIn {Z} (j : Thin D' Z) {B : Ty L.Base} (V : L.Base → Type v) (ops : PureOp L V)
+    (op : L.Eff B .one) (p : Producer L B Δ) (w : Cover Δ Φ Ω)
+    (k : Consumer L .one D' Φ) (ha : k.isAcyclic) (ρ : Env V Ω) :
+    let rest := residual w k ha
+    (Command.perform op p w k).evalFreeIn V ops j ha ρ =
+      Free.request (C := Eff L V) ⟨op, p.evalVal V ops (w.split ρ).1⟩
+        (fun _ => rest.term.val.evalFreeIn V ops j rest.term.property (rest.thin.select ρ)) :=
+  congrArg (fun t => Free.request (C := Eff L V)
+    ⟨op, p.evalVal V ops (w.split ρ).1⟩ (fun _ => t))
+    (evalResidual (Model.free L V ops) j w k ha ρ).symm
+
 theorem peel {B : Ty L.Base} (V : L.Base → Type v) (ops : PureOp L V)
     (op : L.Eff B .one) (p : Producer L B Δ) (w : Cover Δ Φ Ω)
     (k : Consumer L .one D' Φ) (ha : k.isAcyclic) (ρ : Env V Ω) :
@@ -184,9 +195,7 @@ theorem peel {B : Ty L.Base} (V : L.Base → Type v) (ops : PureOp L V)
     (Command.perform op p w k).evalFree V ops ha ρ =
       Free.request (C := Eff L V) ⟨op, p.evalVal V ops (w.split ρ).1⟩
         (fun _ => rest.term.val.evalFree V ops rest.term.property (rest.thin.select ρ)) :=
-  congrArg (fun t => Free.request (C := Eff L V)
-    ⟨op, p.evalVal V ops (w.split ρ).1⟩ (fun _ => t))
-    (evalResidual (Model.free L V ops) w k ha ρ).symm
+  peelIn (.id _) V ops op p w k ha ρ
 
 end Residual
 
@@ -227,8 +236,11 @@ def write : StoreRule L := fun op _ _ _ _ p w k ha => .full ⟨.perform op p w k
 
 def skip : StoreRule L := fun _ _ _ _ _ _ w k ha => residual w k ha
 
-def tree (V : L.Base → Type v) (ops : PureOp L V) (d : Code L D Γ) (ρ : Env V Γ) :=
-  d.term.val.evalFree V ops d.term.property (d.thin.select ρ)
+def treeIn {Z} (j : Thin D Z) (V : L.Base → Type v) (ops : PureOp L V) (d : Code L D Γ) (ρ : Env V Γ) :=
+  d.term.val.evalFreeIn V ops j d.term.property (d.thin.select ρ)
+
+abbrev tree (V : L.Base → Type v) (ops : PureOp L V) (d : Code L D Γ) (ρ : Env V Γ) :=
+  treeIn (.id _) V ops d ρ
 
 /-- Deleting a store leaves its exact residual request tree, including
 any enclosing handlers. -/
@@ -236,9 +248,9 @@ structure Site (scan : Recognizer L V C) (ops : PureOp L V) (d : Code L D Γ) wh
   plug : StoreRule L → Code L D Γ
   rebuild : plug write = d
   operands : Env V Γ → Nat × C
-  starts : ∀ ρ, ∃ (B : Ty L.Base) (op : L.Eff B .one) (f : Val V B → Nat × C) (x : Val V B),
+  starts : ∀ {Z} (j : Thin D Z) ρ, ∃ (B : Ty L.Base) (op : L.Eff B .one) (f : Val V B → Nat × C) (x : Val V B),
     scan op = some f ∧ operands ρ = f x ∧
-    tree V ops d ρ = Free.request (C := Eff L V) ⟨op,x⟩ (fun _ => tree V ops (plug skip) ρ)
+    treeIn j V ops d ρ = Free.request (C := Eff L V) ⟨op,x⟩ (fun _ => treeIn j V ops (plug skip) ρ)
 
 variable {d : Code L D Γ}
 
@@ -250,37 +262,39 @@ private def root (op : L.Eff A .one) (f) (ok : scan op = some f) (p : Producer L
   plug := fun rule => rule op p w k ha
   rebuild := rfl
   operands ρ := f (p.evalVal V ops (w.split ρ).1)
-  starts ρ := by
+  starts j ρ := by
     refine ⟨_,op, f, p.evalVal V ops (w.split ρ).1, ok, rfl, ?_⟩
-    dsimp only [tree, Thinned.full]
+    dsimp only [treeIn, Thinned.full]
     rw [Thin.selectId]
-    exact peel V ops op p w k ha ρ
+    exact peelIn j V ops op p w k ha ρ
+
+variable {D₁ D₂ : Ctx L.Base}
 
 /-- Propagate support loss only along the path to the focused store. An
 input still used by the enclosing handler remains live. -/
-private def rejoinCode (w : Cover Γ Ξ Θ) (k : Consumer L A D Ξ) (hk : k.isAcyclic)
-    (x : Code L (A :: D) Γ) : Code L D Θ :=
-  let u := w.thinL x.thin
-  ⟨u.1, u.2.1, .join x.term.val u.2.2 k, x.term.property, hk⟩
+private def rejoinCode (u : Cover D₁ D₂ D) (w : Cover Γ Ξ Θ) (k : Consumer L A D₂ Ξ) (hk : k.isAcyclic)
+    (x : Code L (A :: D₁) Γ) : Code L D Θ :=
+  let v := w.thinL x.thin
+  ⟨v.1, v.2.1, .join x.term.val u v.2.2 k, x.term.property, hk⟩
 
-private def underJoin {body : Command L (A :: D) Γ}
-    (w : Cover Γ Ξ Θ) (k : Consumer L A D Ξ) (hk : k.isAcyclic)
+private def underJoin {body : Command L (A :: D₁) Γ}
+    (u : Cover D₁ D₂ D) (w : Cover Γ Ξ Θ) (k : Consumer L A D₂ Ξ) (hk : k.isAcyclic)
     {ha : body.isAcyclic} (s : Site scan ops (.full ⟨body, ha⟩)) :
-    Site scan ops (.full ⟨.join body w k, ha, hk⟩) where
-  plug := fun rule => rejoinCode w k hk (s.plug rule)
+    Site scan ops (.full ⟨.join body u w k, ha, hk⟩) where
+  plug := fun rule => rejoinCode u w k hk (s.plug rule)
   rebuild := by
     rw [s.rebuild]
-    dsimp only [tree, Thinned.full, rejoinCode]
+    dsimp only [treeIn, Thinned.full, rejoinCode]
     rw [Cover.thinL, Thin.idComp, Cover.coprod]
   operands ρ := s.operands (w.split ρ).1
-  starts ρ := by
-    obtain ⟨_,op,f,x,ok,e,h⟩ := s.starts (w.split ρ).1
+  starts j ρ := by
+    obtain ⟨_,op,f,x,ok,e,h⟩ := s.starts (.keep (u.thinLeft.comp j)) (w.split ρ).1
     refine ⟨_,op,f,x,ok,e,?_⟩
-    dsimp only [tree, Thinned.full] at h
+    dsimp only [treeIn, Thinned.full] at h
     rw [Thin.selectId] at h
-    dsimp only [tree, Thinned.full, rejoinCode, Command.evalFree, Command.evalAcyclic]
+    dsimp only [treeIn, Thinned.full, rejoinCode, Command.evalFreeIn, Command.evalAcyclicIn]
     rw [Thin.selectId, w.selectThinL]
-    exact congrArg (fun x => resume (Model.free L V ops) x (k.evalAcyclic (Model.free L V ops) hk (w.split ρ).2)) h
+    exact congrArg (fun x => resume (Model.free L V ops) x (k.evalAcyclicIn (Model.free L V ops) (u.thinRight.comp j) hk (w.split ρ).2)) h
 
 set_option backward.match.sparseCases false in
 private def leading (scan : Recognizer L V C) (ops : PureOp L V) : {D Γ : Ctx L.Base} → (d : Command L D Γ) →
@@ -289,7 +303,7 @@ private def leading (scan : Recognizer L V C) (ops : PureOp L V) : {D Γ : Ctx L
     match eq : scan op with
     | some f => some (root op f eq p w k ha)
     | none => none
-  | _, _, .join body w k, ha => (leading scan ops body ha.1).map (underJoin w k ha.2)
+  | _, _, .join body u w k, ha => (leading scan ops body ha.1).map (underJoin u w k ha.2)
   | _, _, _, _ => none
 
 private def embed (t : Thin Γ Θ) (x : Code L D Γ) : Code L D Θ :=
@@ -303,12 +317,12 @@ private def Site.weaken {body : Acyclic L D Γ} (s : Site scan ops (.full body))
     dsimp only [embed, Thinned.full]
     rw [Thin.idComp]
   operands ρ := s.operands (t.select ρ)
-  starts ρ := by
-    obtain ⟨_,op,f,x,ok,e,h⟩ := s.starts (t.select ρ)
+  starts j ρ := by
+    obtain ⟨_,op,f,x,ok,e,h⟩ := s.starts j (t.select ρ)
     refine ⟨_,op,f,x,ok,e,?_⟩
-    dsimp only [tree, Thinned.full] at h
+    dsimp only [treeIn, Thinned.full] at h
     rw [Thin.selectId] at h
-    dsimp only [tree, embed]
+    dsimp only [treeIn, embed]
     rw [Thin.selectComp]
     exact h
 
@@ -326,8 +340,8 @@ theorem Site.lower (s : Site scan ops d) (low : Lowering scan) (ρ : Env V Γ) :
     let x := s.operands ρ
     low.eval ops d ρ = Free.request (C := Heap.container Nat C)
       (.store x.1 x.2) (fun _ => low.eval ops s.replacement ρ) := by
-  unfold Lowering.eval
-  obtain ⟨_,op,_,x,ok,eq,t⟩ := s.starts ρ
+  unfold Lowering.eval tree
+  obtain ⟨_,op,_,x,ok,eq,t⟩ := s.starts (.id _) ρ
   rw [t,eq]
   exact low.store op _ ok x _
 

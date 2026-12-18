@@ -4,7 +4,7 @@
 Modes:
   python3 scripts/verify.py --fast          # git hygiene + lakefile + doc links + elaborator flags (<2s)
   python3 scripts/verify.py --file PATH     # fast checks + `lake lean PATH` (strict repo flags)
-  python3 scripts/verify.py                 # build, audit, replay, native/byte and stack checks
+  python3 scripts/verify.py [--profile]     # build, audit, replay, native/byte and stack checks
 """
 
 from __future__ import annotations
@@ -674,6 +674,7 @@ def main() -> int:
     parser.add_argument("--file", metavar="PATH", help="Run fast checks plus `lake lean PATH` with strict repo flags.")
     parser.add_argument("--leanchecker-only", action="store_true", help="Replay all built workspace modules once.")
     parser.add_argument("--skip-leanchecker", action="store_true", help="Skip kernel replay in full mode.")
+    parser.add_argument("--profile", action="store_true", help="Report per-module timings, top declarations, and isolated peak RSS during kernel replay.")
     parser.add_argument("--prune-stale", action="store_true", help="Remove orphaned workspace build artifacts before building.")
     args = parser.parse_args()
 
@@ -682,6 +683,8 @@ def main() -> int:
 
     if args.skip_leanchecker and args.leanchecker_only:
         parser.error("cannot both skip and require replay")
+    if args.profile and (args.fast or args.file is not None or args.skip_leanchecker):
+        parser.error("--profile requires kernel replay")
     libs, exes = check_lakefile() if args.leanchecker_only else run_fast_checks()
     if args.fast:
         return 0
@@ -732,15 +735,15 @@ def main() -> int:
         if rc := run_step("check-axioms", [*checker, "--no-replay"]):
             return rc
     if not args.skip_leanchecker:
-        if rc := run_step("kernel-replay", [*checker, "--replay-only"]):
+        replay_args = ["--profile", "--replay-only"] if args.profile else ["--replay-only"]
+        if rc := run_step("kernel-replay", [*checker, *replay_args]):
             return rc
     if args.leanchecker_only:
         return 0
     if rc := check_membership(libs, exes):
         return rc
-    for mode, size in (("rank", 1000), ("rank", 10000), ("lower", 9000), ("lower", 15000)):
-        if rc := run_step("stack", [*LEAN, "--run", "scripts/prototype_audit.lean", mode, str(size)]):
-            return rc
+    if rc := run_step("stack", [*LEAN, "--run", "scripts/prototype_audit.lean", "stack"]):
+        return rc
     if rc := run_step("stele-differential", [*LEAN, "--run", "scripts/stele_diff.lean"]):
         return rc
     if rc := native_probe([lib for lib in libs if lib not in BRIDGES]):

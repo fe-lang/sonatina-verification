@@ -7,7 +7,7 @@ universe u p e r err b q
 namespace Sonatina.Typed.Lower
 open Prelude Sonatina.Binding Sonatina.Sequent
 
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D X Y Z : Ctx L.Base} {ι : Thin X D}
   {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
   {code : List Opcode} {cd : CallData} {pc stop n m g h : Nat} {b : Option Nat}
   {allowed : Access → Prop} {st midSt dst : World} {s t F : List Nat}
@@ -20,23 +20,23 @@ def output {S : Type u} : (T : Ty S) → Val V T → Bytes
   | .one, _ => []
   | T, x => (enc T x).flatMap (beBytes 32)
 
-structure StateProgram (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
-    (d : Command L [A] Γ) (encode : Val V A → Bytes := output A) where
+structure StateProgramIn (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
+    (ι : Thin X [A]) (d : Command L X Γ) (encode : Val V A → Bytes := output A) where
   fragment : Fragment 0 none ⟨[], []⟩
   gas : Option Nat
   spillSlots : Nat
   sound : ∀ {code}, assemble fragment = some code → ∀ cd {sent z sent' w}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
-    Command.Verify ops rt.spec tot Q d (input.read cd) sent →
-    d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inr (z,sent')) →
+    Command.VerifyIn ops rt.spec tot ι Q d (input.read cd) sent →
+    d.evalIn (ElgotModel.rel rt.machine ops) ι (input.read cd) sent (.inr (z,sent')) →
     rt.Refines sent cd w →
     ∃ g w', Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g
       (.returned (encode (ExitVal.get z)) w'.storage w'.logs w'.transient w'.snapshot) ∧
       rt.Refines sent' cd w' ∧ rt.Change sent sent' w w'
   abort : ∀ {code}, assemble fragment = some code → ∀ cd {sent e data w}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
-    Command.Verify ops rt.spec tot Q d (input.read cd) sent →
-    d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inl e) →
+    Command.VerifyIn ops rt.spec tot ι Q d (input.read cd) sent →
+    d.evalIn (ElgotModel.rel rt.machine ops) ι (input.read cd) sent (.inl e) →
     rt.Reverts e data → rt.Refines sent cd w →
     ∃ g, Within gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g (.reverted data)
 
@@ -44,33 +44,64 @@ structure StateProgram (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ
   certifies a confined prefix spending the requested gas. -/
   progress : ∀ {code}, assemble fragment = some code → ∀ cd {sent w}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
-    Command.Verify ops rt.spec tot Q d (input.read cd) sent →
+    Command.VerifyIn ops rt.spec tot ι Q d (input.read cd) sent →
     rt.Refines sent cd w → ∀ {k : Nat},
-    d.eval (ElgotModel.fuel rt.machine ops) (input.read cd) sent (k + loopDepth d) = none →
+    d.evalIn (ElgotModel.fuel rt.machine ops) ι (input.read cd) sent (k + loopDepth d) = none →
     Spends cd code (rt.Allowed sent) ⟨0,[],w⟩ k
+
+abbrev StateProgram (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
+    (d : Command L [A] Γ) (encode : Val V A → Bytes := output A) :=
+  StateProgramIn.{u,p,e,r,err,q} rt ops input (.id _) d encode
 
 variable {input : Input Γ} {d : Command L [A] Γ} {encode : Val V A → Bytes}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool}
 
+section
+variable {ι : Thin X [A]} {d : Command L X Γ}
+
 /-- Divergence supplies prefixes at every finite budget, without a
 termination assumption or any reliance on the finiteness of machine states. -/
-theorem StateProgram.diverges (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode)
+theorem StateProgramIn.diverges (p : StateProgramIn.{u,p,e,r,err,q} rt ops input ι d encode)
     (asm : assemble p.fragment = some code) (cd : CallData) {sent w}
-    (verify : Command.Verify ops rt.spec tot Q d (input.read cd) sent)
+    (verify : Command.VerifyIn ops rt.spec tot ι Q d (input.read cd) sent)
     (ref : rt.Refines sent cd w)
-    (div : ∀ i, d.eval (ElgotModel.fuel rt.machine ops) (input.read cd) sent i = none)
+    (div : ∀ i, d.evalIn (ElgotModel.fuel rt.machine ops) ι (input.read cd) sent i = none)
     (k : Nat) :
     ∃ g m, k ≤ g ∧ Machine.ReachesIn cd code (rt.Allowed sent) ⟨0,[],w⟩ g m :=
   p.progress asm cd verify ref (div _)
 
 /-- Successful assembly fixes the emitted code of this verified program. -/
-def StateProgram.toProgram (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode)
+def StateProgramIn.toProgram (p : StateProgramIn.{u,p,e,r,err,q} rt ops input ι d encode)
     (asm : assemble p.fragment = some code) :
-    Backend.Program.{u,p,e,0,r,err,q} evmMachine rt ops input.read encode d where
+    Backend.ProgramIn.{u,p,e,0,r,err,q} evmMachine rt ops input.read encode ι d where
   code := code
   bound := p.gas
   sound := @p.sound _ asm
   abort := @p.abort _ asm
+
+theorem StateProgramIn.framed [PRSA R] {Bad : E → Type b}
+    (p : StateProgramIn.{u,p,e,r,err,q} rt ops input ι d encode) (law : Framing rt Bad)
+    (asm : assemble p.fragment = some code)
+    (cd : CallData) {sent frame whole sent' : R} (σ : PRSA.Sep sent frame whole)
+    (w : World) (ref : rt.Refines whole cd w) {z}
+    (verify : Command.VerifyIn ops rt.spec tot ι Q d (input.read cd) sent)
+    (run : d.evalIn (ElgotModel.rel rt.machine ops) ι (input.read cd) sent (.inr (z,sent'))) :
+    ∃ g w' whole', Within p.gas g ∧ Machine.EndsIn cd code (rt.Allowed sent) ⟨0, [], w⟩ g
+      (.returned (encode (ExitVal.get z)) w'.storage w'.logs w'.transient w'.snapshot) ∧ rt.Refines sent' cd w' ∧
+      rt.Refines whole' cd w' ∧ (Access.NoExternal (rt.Allowed sent) → ∀ j, ¬ rt.Allowed sent (.sstore j) → w'.storage j = w.storage j) ∧
+      (¬ rt.Allowed sent .log → w'.logs = w.logs) ∧
+      Nonempty (d.evalIn (ElgotModel.rel rt.machine ops) ι (input.read cd) whole (.inr (z,whole'))) ∧
+      Nonempty (PRSA.Sep sent' frame whole') := by
+  obtain ⟨g,dst,t,le,ends,fresh,joined,kept,path,sep⟩ :=
+    (p.toProgram asm).framed law cd σ w ref verify run
+  exact ⟨g,dst,t,le,ends,fresh,joined,kept.1,kept.2,path,sep⟩
+
+end
+
+def StateProgram.toProgram (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode)
+    (asm : assemble p.fragment = some code) :
+    Backend.Program.{u,p,e,0,r,err,q} evmMachine rt ops input.read encode d :=
+  StateProgramIn.toProgram p asm
 
 theorem StateProgram.soundFree (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode)
     (asm : assemble p.fragment = some code) (cd : CallData) {sent z sent' w}
@@ -94,10 +125,8 @@ theorem StateProgram.framed [PRSA R] {Bad : E → Type b}
       rt.Refines whole' cd w' ∧ (Access.NoExternal (rt.Allowed sent) → ∀ j, ¬ rt.Allowed sent (.sstore j) → w'.storage j = w.storage j) ∧
       (¬ rt.Allowed sent .log → w'.logs = w.logs) ∧
       Nonempty (d.eval (ElgotModel.rel rt.machine ops) (input.read cd) whole (.inr (z,whole'))) ∧
-      Nonempty (PRSA.Sep sent' frame whole') := by
-  obtain ⟨g,dst,t,le,ends,fresh,joined,kept,path,sep⟩ :=
-    (p.toProgram asm).framed law cd σ w ref verify run
-  exact ⟨g,dst,t,le,ends,fresh,joined,kept.1,kept.2,path,sep⟩
+      Nonempty (PRSA.Sep sent' frame whole') :=
+  StateProgramIn.framed p law asm cd σ w ref verify run
 
 theorem StateProgram.framedAbort [PRSA R] {Bad : E → Type b}
     (p : StateProgram.{u,p,e,r,err,q} rt ops input d encode) (law : Framing rt Bad)
@@ -113,20 +142,20 @@ theorem StateProgram.framedAbort [PRSA R] {Bad : E → Type b}
 
 /-- The static interpreter flags a forbidden write. The monitored compiler
 must point to the corresponding instruction in the same assembled program. -/
-structure Monitored (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
-    (d : Command L [A] Γ) (encode : Val V A → Bytes) (watch : E → Prop)
-    extends StateProgram.{u,p,e,r,err,q} rt ops input d encode where
+structure MonitoredIn (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
+    (ι : Thin X [A]) (d : Command L X Γ) (encode : Val V A → Bytes) (watch : E → Prop)
+    extends StateProgramIn.{u,p,e,r,err,q} rt ops input ι d encode where
   trap : ∀ {code}, assemble fragment = some code → ∀ cd {sent e w}
     {Q : Relational.Out R E (ExitVal V [A]) → Type q} {tot : Bool},
-    Command.Verify ops rt.spec tot Q d (input.read cd) sent →
-    d.eval (ElgotModel.rel rt.machine ops) (input.read cd) sent (.inl e) →
+    Command.VerifyIn ops rt.spec tot ι Q d (input.read cd) sent →
+    d.evalIn (ElgotModel.rel rt.machine ops) ι (input.read cd) sent (.inl e) →
     watch e → rt.Refines sent cd w → AtForbidden cd code (rt.Allowed sent) ⟨0,[],w⟩
 
-def closeWatching {watch : E → Prop} (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Command L [A] Γ)
-    (rc : ReturnCode A) (x : Lowered rt ops (.last rc) d watch) :
-    Option (Monitored rt ops input d rc.encode watch) := by
-  rcases x with ⟨⟨mask, fall, body, gas⟩, sound⟩
-  cases mask with
+def closeWatchingIn {watch : E → Prop} (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (ι : Thin X [A]) (d : Command L X Γ)
+    (rc : ReturnCode A) (x : LoweredIn rt ops (.last rc) ι d watch) :
+    Option (MonitoredIn rt ops input ι d rc.encode watch) := by
+  rcases x with ⟨⟨labels, fall, body, gas⟩, sound⟩
+  cases labels with
   | cons => exact none
   | nil =>
     cases fall with
@@ -165,9 +194,17 @@ def closeWatching {watch : E → Prop} (rt : Runtime L R E) (ops : PureOp L V) (
         exact AtForbidden.before ((input.sound cd w start).mono (fun _ h => h.elim))
           (sim.trap run mark ref (a := fun _ => (0,0)) p True.intro (fun h => False.elim (h rfl)))
 
-def close (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (d : Command L [A] Γ)
-    (rc : ReturnCode A) (x : Lowered rt ops (.last rc) d) :
-    Option (StateProgram rt ops input d rc.encode) :=
-  (closeWatching rt ops input d rc x).map Monitored.toStateProgram
+def closeIn (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ) (ι : Thin X [A]) (d : Command L X Γ)
+    (rc : ReturnCode A) (x : LoweredIn rt ops (.last rc) ι d) :
+    Option (StateProgramIn rt ops input ι d rc.encode) :=
+  (closeWatchingIn rt ops input ι d rc x).map MonitoredIn.toStateProgramIn
+
+abbrev Monitored (rt : Runtime L R E) (ops : PureOp L V) (input : Input Γ)
+    (d : Command L [A] Γ) (encode : Val V A → Bytes) (watch : E → Prop) :=
+  MonitoredIn.{u,p,e,r,err,q} rt ops input (.id _) d encode watch
+
+abbrev Monitored.toStateProgram {watch : E → Prop}
+    (p : Monitored.{u,p,e,r,err,q} rt ops input d encode watch) :=
+  p.toStateProgramIn
 
 end Sonatina.Typed.Lower

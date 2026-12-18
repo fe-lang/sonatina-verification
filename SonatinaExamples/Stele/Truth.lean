@@ -12,7 +12,7 @@ namespace SonatinaExamples.Stele.Truth
 open Sonatina Sonatina.Sequent _root_.Frontend.Stele
 open Sonatina.Typed.Lower (callFields)
 
-def truthTerm : Term := (elaborate truth).toOption.get (by decide +kernel)
+def truthTerm : Term := ((elaborate truth).toOption.bind returning).get (by decide +kernel)
 
 def expected (f : CallEnv.Fields Nat) : Option Nat :=
   if wrap256 f.calldatasize < 4 then none else

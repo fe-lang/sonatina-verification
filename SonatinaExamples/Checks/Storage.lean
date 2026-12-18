@@ -1,3 +1,4 @@
+import Sonatina.Frontend
 import SonatinaExamples.Storage
 
 /-!
@@ -130,16 +131,16 @@ theorem paid (ticket : Nat) : (actualReceipt ticket).ticket = ticket :=
 
 /-- In this command one input supplies both store operands and stays
 live across the store. Storing the same payload exercises both DUPs. -/
-private def writeSelf {D : Ctx Unit} : Command L (T :: D) [T] :=
+private def writeSelf : Command L [T] [T] :=
   .perform .store (.pair .var (.both .nil) .var) (.both .nil)
-    (.drop (.cut .var (.left .nil) (.covar .here)))
+    (.drop (.cut .var (.left .nil) .covar))
 
 private def shared : Term := ⟨[T], .keep (.skip (.skip .nil)), writeSelf, trivial⟩
 
 /-- The join handler must see the write performed by the body. -/
 private def resumed : Term :=
-  ⟨[T], .keep (.skip (.skip .nil)), .join writeSelf (.left .nil)
-    (.muTilde (.perform .load .var (.left .nil) (.covar .here))), trivial, trivial⟩
+  ⟨[T], .keep (.skip (.skip .nil)), .join writeSelf (.right .nil) (.left .nil)
+    (.muTilde (.perform .load .var (.left .nil) .covar)), trivial, trivial⟩
 
 theorem sharedKeyValue :
     (emit shared).toOption = some [.push0, .calldataload, .dup ⟨0, by decide⟩, .dup ⟨1, by decide⟩, .sstore,
@@ -152,8 +153,8 @@ theorem writeThenRead :
 the first copy of the storage computation. -/
 private def branched : Term :=
   .full ⟨.join (.cut (.inr .unit) (.allRight _)
-    (.caseSum (A := .one) (.drop (body .here)) (.diag _) (.drop (body .here))))
-    (.left (.left (.left .nil))) (.covar .here), ⟨⟨trivial, trivial⟩, trivial⟩⟩
+    (.caseSum (A := .one) (.drop body) (.both .nil) (.diag _) (.drop body)))
+    (.right .nil) (.left (.left (.left .nil))) .covar, ⟨⟨trivial, trivial⟩, trivial⟩⟩
 
 private def third : Candidate tests baseline :=
   ⟨⟨branched, fun x a => baseline.property x a⟩, fun _ => rfl⟩
@@ -175,14 +176,14 @@ theorem branchAccess (x : Input) (a : Admission x) (st : Nat → Nat) (ref : Ref
 
 private def readFrame : Term :=
   .full ⟨.perform .load (.const (.literal 2)) (Cover.allRight _)
-    (.drop (body .here)), trivial⟩
+    (.drop body), trivial⟩
 
 private def flipRestore : Term :=
   .full ⟨.perform .store
     (.pair (.const (.literal 2)) .nil (.const .zero)) (Cover.allRight _)
     (.drop (.perform .store
       (.pair (.const (.literal 2)) .nil (.const (.literal 19))) (Cover.allRight _)
-      (.drop (body .here)))), trivial⟩
+      (.drop body))), trivial⟩
 
 private def Forbidden (d : Term) : Prop :=
   ¬ Safe d ∧
@@ -225,7 +226,9 @@ theorem forbiddenAtMachine :
   ⟨(fun safe => nomatch safe.1.2), (fun safe => nomatch safe.1.2)⟩
 
 private def unusedJoin : Term :=
-  .full ⟨.join (body (.there .here)) (.left (.left (.left .nil))) (.covar .here), ⟨trivial, trivial⟩⟩
+  let b : Sonatina.Frontend.TCmd L [T,T] [T,T,T] := ⟨_, .skip (.keep .nil), _, .id _, body⟩
+  let d := Sonatina.Frontend.join b (Sonatina.Frontend.covar .here)
+  .full ⟨d.term, trivial⟩
 
 private def unused : Candidate tests baseline :=
   ⟨⟨unusedJoin, fun x a => baseline.property x a⟩, fun _ => rfl⟩
@@ -235,14 +238,14 @@ theorem unusedAccepted :
   by decide +kernel
 
 private def padded : Nat → Command L [T] [T,T,T]
-  | 0 => body .here
+  | 0 => body
   | n + 1 => .cut (.const (.literal 256)) (.allRight _) (.drop (padded n))
 
 /-- Eight PUSH32/POP pairs in the first arm put the second arm beyond
 PUSH1 range. The selected second arm still denotes the original program. -/
 private def far : Term :=
   .full ⟨.cut (.inr .unit) (.allRight _)
-    (.caseSum (A := .one) (.drop (padded 8)) (.diag _) (.drop (body .here))), ⟨trivial, trivial⟩⟩
+    (.caseSum (A := .one) (.drop (padded 8)) (.both .nil) (.diag _) (.drop body)), ⟨trivial, trivial⟩⟩
 
 private def overflow : Candidate tests baseline :=
   ⟨⟨far, fun x a => baseline.property x a⟩, fun _ => rfl⟩

@@ -16,10 +16,10 @@ private def terminal : Term :=
   ⟨.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) (swap Tag), trivial⟩
 
 private def branch (left : Sibling) (hl : left.isAcyclic) (right : Term) : Term :=
-  ⟨.cut (.inr .unit) (.right (.right .nil)) (.caseSum left (.diag _) (.drop right.val)), hl, right.property⟩
+  ⟨.cut (.inr .unit) (.right (.right .nil)) (.caseSum left (.both .nil) (.diag _) (.drop right.val)), hl, right.property⟩
 
 private def wrap (x : Term) : Term :=
-  ⟨.join (.cut .unit .nil (.covar .here)) (.right (.right .nil)) (.drop x.val), trivial, x.property⟩
+  ⟨.join (.cut .unit .nil .covar) (.right .nil) (.right (.right .nil)) (.drop x.val), trivial, x.property⟩
 
 private def bit : Val valBase Tag → Nat
   | .inl _ => 0
@@ -38,7 +38,7 @@ private def certified (x : Hit) : Term :=
 
 private def checkArms (left : Sibling) : Nat → Command Structural [Pair Tag] [Tag, Tag] → Bool
   | 0, _ => true
-  | n + 1, .cut (@Producer.inr _ .one .one [] .unit) (.right (.right .nil)) (.caseSum l (.both (.both .nil)) (.drop r)) =>
+  | n + 1, .cut (@Producer.inr _ .one .one [] .unit) (.right (.right .nil)) (.caseSum l (.both .nil) (.both (.both .nil)) (.drop r)) =>
     track "copied left arm" left l && checkArms left n r
   | _, _ => false
 
@@ -66,7 +66,7 @@ private def trial (depth size : Nat) : IO Unit := do
   let sites ← hits.mapM fun
     | some s => pure s
     | none => throw (IO.userError "missing exchange")
-  let rebuilt ← stage s!"{label} plug" (fun x => x.2.plug ⟨.covar .here, trivial⟩) sites
+  let rebuilt ← stage s!"{label} plug" (fun x => x.2.plug ⟨.covar, trivial⟩) sites
   let terms ← stage s!"{label} certify" certified sites
   let answer := fun x : Term =>
     let xy := Structural.run x.val x.property ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩

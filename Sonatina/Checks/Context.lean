@@ -1,6 +1,7 @@
 import Sonatina.Checks.Iteration
 import Sonatina.Core.Choice
 import Sonatina.Sequent.Verify
+import Sonatina.Sequent.Context
 
 /-!
 # Syntactic contexts, exact request agreement and divergent candidates
@@ -21,14 +22,14 @@ variable (M : LawfulElgotModel.{s,p,e,v,c} L) (test : L.Eff .one (.sum .one .one
 join it requests a branch decision. The left arm is the hole and the right
 arm exits with the captured value. -/
 def branch (X : Ty L.Base) : Context L (.cmd [X,X]) [X] (.cmd [X]) [X] :=
-  let exit : Consumer L .one [X,X] [X] :=
-    .drop (.cut .var (.left .nil) (.covar (.there .here)))
+  let exit : Consumer L .one [X] [X] :=
+    .drop (.cut .var (.left .nil) .covar)
   let inside : Context L (.cmd [X,X]) [X] (.cmd [X,X]) [X] :=
-    .push (.push (.push .hole .drop) (.caseLeft (.both .nil) exit))
+    .push (.push (.push .hole .drop) (.caseLeft (.left (.both .nil)) (.both .nil) exit))
       (.perform test .unit (.right .nil))
   let outside : Context L (.cmd [X,X]) [X] (.cmd [X]) [X] :=
     .push (.push (.push (.push .hole .drop)
-      (.joinRight (.cut .unit .nil (.covar .here)) (.right .nil))) .drop)
+      (.joinRight (.cut .unit .nil .covar) (.right (.right .nil)) (.right .nil))) .drop)
       (.loop .var (.both .nil))
   inside.comp outside
 
@@ -41,20 +42,20 @@ theorem joinCase (q : Producer L (.sum A B) [X])
     (l : Consumer L A [X,X,X] [X]) (r : Consumer L B [X,X,X] [])
     (k : Consumer L X [X,X] [X]) (ρ : Env M.ValBase [X]) :
     M.Rel (((branch test X).plug (.join
-      (.cut q (.both .nil) (.caseSum l (.left .nil) r)) (.both .nil) k)).eval M.toElgotModel ρ)
+      (.cut q (.both .nil) (.caseSum l (.diag _) (.left .nil) r)) (.diag _) (.both .nil) k)).eval M.toElgotModel ρ)
       (((branch test X).plug (.cut q (.both .nil)
-        (.caseSum (l.follow (.both .nil) k) (.both .nil) (r.follow (.right .nil) k)))).eval M.toElgotModel ρ) :=
+        (.caseSum (l.follow (.both .nil) k) (.diag _) (.both .nil) (r.follow (.right .nil) k)))).eval M.toElgotModel ρ) :=
   (branch test X).plugCongr M (fun τ =>
-    Command.joinCase M q (.both .nil) l (.left .nil) r (.both .nil) k τ) ρ
+    Command.joinCase M q (.both .nil) ⟨l, .diag _, .left .nil, r⟩ (.diag _) (.both .nil) k τ) ρ
 
 theorem cutCase (q : Producer L (.sum A B) [X])
     (l : Consumer L A [X,X] [X]) (r : Consumer L B [X,X] [X]) (ρ : Env M.ValBase [X]) :
     M.Rel (((branch test X).plug (.cut .var (.both .nil)
-      (.muTilde (.cut q (.right (.left .nil)) (.caseSum l (.both .nil) r))))).eval M.toElgotModel ρ)
+      (.muTilde (.cut q (.right (.left .nil)) (.caseSum l (.diag _) (.both .nil) r))))).eval M.toElgotModel ρ)
       (((branch test X).plug (.cut q (.both .nil)
-        (.caseSum (l.sinkPure .var (.left .nil)) (.both .nil) (r.sinkPure .var (.left .nil))))).eval M.toElgotModel ρ) :=
+        (.caseSum (l.sinkPure .var (.left .nil)) (.diag _) (.both .nil) (r.sinkPure .var (.left .nil))))).eval M.toElgotModel ρ) :=
   (branch test X).plugCongr M (fun τ =>
-    Command.cutCase M .var (.both .nil) q (.left .nil) l .nil r τ) ρ
+    Command.cutCase M .var (.both .nil) q (.left .nil) l (.diag _) .nil r τ) ρ
 
 theorem performComm (u : L.Eff X A) (v : L.Eff X B)
     (d : Command L [X,X] [B,A]) (comm : ∀ x, M.Commutes u x v x) :
@@ -63,7 +64,7 @@ theorem performComm (u : L.Eff X A) (v : L.Eff X B)
     Judgment.Agrees M (.cmd [X])
       (ctx.plug (.perform u .var (.both .nil)
         (.muTilde (.perform v .var (.right (.left .nil)) (.muTilde d)))))
-      (ctx.plugThinned t) :=
+      (ctx.plugThinned (.ofInputs t)) :=
   (branch test X).plugThinnedCongr M (fun τ =>
     Command.performComm M u .var (.both .nil) v .var (.left .nil) d τ (comm _))
 
@@ -74,12 +75,12 @@ theorem reduce (d : Command L [X,X] [X]) :
   (branch test X).plugThinnedCongr M (d.reduceSound M)
 
 theorem shrink (X : Ty L.Base) :
-    let d : Command L [.one] [X] := .cut .var (.left .nil) (.drop (.cut .unit .nil (.covar .here)))
+    let d : Command L [.one] [X] := .cut .var (.left .nil) (.drop (.cut .unit .nil .covar))
     let ctx : Context L (.cmd [.one]) [X] (.cns (.sum .one X) [.one]) [X] :=
-      .push (.push .hole .drop) (.caseLeft (.both .nil)
-        (.drop (.cut .var (.left .nil) (.drop (.cut .unit .nil (.covar .here))))))
-    ctx.plugThinned d.reduce = .full (.caseSum (.drop (.cut .unit .nil (.covar .here)))
-      (.right .nil) (.drop d)) := rfl
+      .push (.push .hole .drop) (.caseLeft (.both .nil) (.both .nil)
+        (.drop (.cut .var (.left .nil) (.drop (.cut .unit .nil .covar)))))
+    ctx.plugThinned d.reduce = .full (.caseSum (.drop (.cut .unit .nil .covar))
+      (.both .nil) (.right .nil) (.drop d)) := rfl
 
 end Lift
 
@@ -91,29 +92,64 @@ syntax for the unused position. -/
 theorem project :
     let ctx : Context L (.cmd [B]) [A,B] (.cns (.tensor A B) [B]) [] :=
       .push .hole (.split (.keep (.keep .nil)))
-    let use : Command L [B] [B] := .cut .var (.left .nil) (.covar .here)
+    let use : Command L [B] [B] := .cut .var (.left .nil) .covar
     let d : Command L [B] [A,B] := .cut .var (.left (.right .nil)) (.drop use)
     ctx.plugThinned d.reduce = .full (.splitSnd use) := rfl
 
 /-- Losing the incoming value changes the binder to a drop. The second
 input remains shared with the join handler, in the same position. -/
 theorem underJoin :
-    let use : Command L [A,B] [B] := .cut .var (.left .nil) (.covar (.there .here))
-    let hole : Command L [A,B] [A,B] := .cut .var (.left (.right .nil)) (.drop use)
-    let handler : Consumer L A [B] [B] := .drop (.cut .var (.left .nil) (.covar .here))
-    let ctx : Context L (.cmd [A,B]) [A,B] (.cmd [B]) [.sum A A, B] :=
+    let use : Command L [B] [B] := .cut .var (.left .nil) .covar
+    let hole : Command L [B] [A,B] := .cut .var (.left (.right .nil)) (.drop use)
+    let handler : Consumer L A [B] [B] := .drop (.cut .var (.left .nil) .covar)
+    let ctx : Context L (.cmd [B]) [A,B] (.cmd [B]) [.sum A A, B] :=
       .push (.push (.push (.push .hole .muTilde)
-        (.caseRight (.covar .here) (.right .nil))) (.cut .var (.left (.right .nil))))
-        (.joinLeft (.left (.both .nil)) handler)
+        (.caseRight .covar (.left (.right .nil)) (.right .nil))) (.cut .var (.left (.right .nil))))
+        (.joinLeft (.both .nil) (.left (.both .nil)) handler)
     ctx.plugThinned hole.reduce =
       .full (.join (.cut .var (.left (.right .nil))
-        (.caseSum (.covar .here) (.right .nil) (.drop use))) (.left (.both .nil)) handler) := by
+        (.caseSum .covar (.left (.right .nil)) (.right .nil) (.drop use))) (.both .nil) (.left (.both .nil)) handler) := by
   intro use hole handler ctx
-  have dead : hole.reduce = (⟨[B], .skip (.keep .nil), use⟩ : Thinned (Command L [A,B]) [A,B]) := rfl
+  have dead : hole.reduce = (⟨[B], .keep .nil, [B], .skip (.keep .nil), use⟩ : BiThinned (Command L) [B] [A,B]) := rfl
   rw [dead]
   rfl
 
 end Binder
+
+section LostExit
+
+variable {L : Sig.{s,p,e}} (M : LawfulElgotModel.{s,p,e,v,c} L)
+
+/-- Equal-typed alternatives must stay distinct. The right injection reaches
+the second exit, so the first (bound) exit vanishes on reduction. -/
+private def bypass : Command L [.one,.one] [] :=
+  .cut (.inr .unit) .nil (.caseSum .covar (.left (.right .nil)) .nil .covar)
+
+private def discharge : Command L [.one,.one] [.one] :=
+  .join bypass (.left (.right .nil)) (.right .nil) (.drop (.cut .var (.left .nil) .covar))
+
+/-- The handler alone kept the second external exit and the input alive. -/
+theorem deadJoin :
+    (discharge (L := L)).reduce =
+      ⟨[.one], .keep (.skip .nil), [], .skip .nil, .cut .unit .nil .covar⟩ := rfl
+
+theorem deadJoinSound (ρ : Env M.ValBase [.one]) :
+    M.Rel (discharge.eval M.toElgotModel ρ)
+      ((Command.cut .unit .nil .covar).evalIn M.toElgotModel (.keep (.skip .nil)) ⟨⟩) :=
+  discharge.reduceSound M ρ
+
+private def oneShot : Command L [.one] [] := .loop .unit .nil (.drop bypass)
+
+/-- A missing back edge replaces iteration by exactly one cut. -/
+theorem deadLoop :
+    (oneShot (L := L)).reduce = .full (.cut .unit .nil (.drop (.cut .unit .nil .covar))) := rfl
+
+theorem deadLoopSound :
+    M.Rel (oneShot.eval M.toElgotModel ⟨⟩)
+      ((Command.cut .unit .nil (.drop (.cut .unit .nil .covar))).eval M.toElgotModel ⟨⟩) :=
+  oneShot.reduceSound M ⟨⟩
+
+end LostExit
 
 namespace Exact
 
@@ -129,22 +165,32 @@ private def ops : PureOp L V := fun f => nomatch f
 private local instance : DecidableEq (Request L V)
   | ⟨Read.ask, _⟩, ⟨Read.ask, _⟩ => .isTrue rfl
 
-private def query : Command L [T,T,T] [] := .perform Read.ask .unit .nil (.covar .here)
+private def choose : Command L [T,T] [T] :=
+  let arm : Consumer L .one [T] [T] := .drop (.cut .var (.left .nil) .covar)
+  .cut (.inl .unit) (.right .nil) (.caseSum arm (.left (.right .nil)) (.both .nil) arm)
 
-private def next {D : Ctx L.Base} : Consumer L T (T :: D) [] :=
-  .drop (.perform Read.ask .unit .nil (.covar .here))
+private def query : Command L [T,T,T] [] :=
+  .perform Read.ask .unit .nil (.muTilde
+    (.cut (.inr (A := .one) .unit) (.right .nil) (.caseSum (.drop (.cut .var (.left .nil) .covar))
+      (.left (.right (.right .nil))) (.both .nil) (.drop choose))))
 
-private def before : Command L [T] [] := .join (.join query .nil next) .nil next
-private def after : Command L [T] [] := .join (query.route .pack) .nil (next.cascade .nil next)
+private def next : Consumer L T [T,T] [] :=
+  .drop (.perform Read.ask .unit .nil (.muTilde choose))
+
+private def last : Consumer L T [T] [] :=
+  .drop (.perform Read.ask .unit .nil .covar)
+
+private def before : Command L [T] [] := .join (.join query (.diag _) .nil next) (.diag _) .nil last
+private def after : Command L [T] [] := .join (query.route .pack) (.diag _) .nil (next.cascade .nil last)
 
 /-- Both joins issue all three requests in precisely the same order, for
 every finite script including scripts that stop early. -/
 theorem joinRequests :
     Container.Free.Agreement
-      (before.evalFree V ops ⟨⟨trivial, trivial⟩, trivial⟩ ⟨⟩)
-      (after.evalFree V ops ⟨trivial, ⟨⟨trivial, trivial⟩, trivial⟩⟩ ⟨⟩) :=
+      (before.evalFree V ops ⟨⟨⟨trivial,trivial,trivial⟩, trivial,trivial⟩, trivial⟩ ⟨⟩)
+      (after.evalFree V ops ⟨⟨trivial,trivial,trivial⟩, ⟨⟨⟨trivial,trivial⟩, trivial⟩, trivial⟩⟩ ⟨⟩) :=
   before.evalFree_agreement ops after _ _ _ _
-    (query.joinAssoc (LawfulElgotModel.rel Container.Script.machine ops) .nil next .nil next ⟨⟩)
+    (query.joinAssoc (LawfulElgotModel.rel Container.Script.machine ops) .nil next .nil last ⟨⟩)
 
 end Exact
 
@@ -152,37 +198,42 @@ namespace Divergence
 open Iteration
 
 private abbrev model := LawfulElgotModel.rel machine ops
-private abbrev tests := Contextual.Tests.ofModel (D := [Word]) (Γ := [Word]) model
+private abbrev tests := Contextual.Tests.ofModel (D := []) (Γ := [Word]) model
 
 /-- No output annotation is required to certify an unrolling of a loop
 with no finite runs. -/
 def spin : Candidate tests forever :=
-  ⟨.loop .var (.left .nil) (Consumer.covar .here).twice,
-    fun ρ => Command.loopUnroll2 model .var (.left .nil) (.covar .here) ρ⟩
+  ⟨.loop .var (.left .nil) Consumer.covar.twice,
+    fun ρ => Command.loopUnroll2 model .var (.left .nil) .covar ρ⟩
 
-theorem noResult (n : Nat) (out : Relational.Out Unit Unit (ExitVal V [Word])) :
+theorem noResult (n : Nat) (out : Relational.Out Unit Unit (ExitVal V [])) :
     ¬ Nonempty (spin.term.eval model.toElgotModel ⟨n, ⟨⟩⟩ () out) :=
-  fun run => noOutcome n out ((spin.correct ⟨n, ⟨⟩⟩ () out).mpr run)
+  fun run => noOutcome .nil n out ((spin.correct ⟨n, ⟨⟩⟩ () out).mpr run)
 
 /-- Relational eligibility does not certify termination. A total proof
 would produce a finite path even at this input. -/
 theorem noTotal {r : Container.DepPoly ((Eff L V).runtime Unit Unit)}
-    {Q : Relational.Out Unit Unit (ExitVal V [Word]) → Type u}
+    {Q : Relational.Out Unit Unit (ExitVal V []) → Type u}
     (ev : Container.Evidence r machine) (n : Nat) :
     ¬ Nonempty (Command.Verify ops r true Q spin.term ⟨n, ⟨⟩⟩ ()) := by
   rintro ⟨h⟩
   obtain ⟨out, run, _⟩ := h.total ev
   exact noResult n out ⟨run⟩
 
-theorem finite (d : Command L [Word] [Word]) (c : Candidate tests d)
-    (n : Nat) (out : Relational.Out Unit Unit (ExitVal V [Word]))
+theorem finite {D : Ctx L.Base} (d : Command L D [Word]) (c : Candidate (.ofModel model) d)
+    (n : Nat) (out : Relational.Out Unit Unit (ExitVal V D))
     (path : d.eval model.toElgotModel ⟨n, ⟨⟩⟩ () out) :
     Nonempty (c.term.eval model.toElgotModel ⟨n, ⟨⟩⟩ () out) :=
   (c.correct ⟨n, ⟨⟩⟩ () out).mp ⟨path⟩
 
-theorem cannotReplace : ¬ Contextual.Equivalent tests guarded spin.term :=
-  fun h => distinct (fun s out => (h ⟨(5 : Nat), ⟨⟩⟩ s out).trans
-    (spin.correct ⟨(5 : Nat), ⟨⟩⟩ s out).symm)
+theorem cannotReplace :
+    ¬ Relational.Agree (guarded.eval model.toElgotModel ⟨(5 : Nat), ⟨⟩⟩)
+      (spin.term.evalIn model.toElgotModel (.skip .nil) ⟨(5 : Nat), ⟨⟩⟩) := by
+  intro h
+  let ρ : Env V [Word] := ⟨(5 : Nat), ⟨⟩⟩
+  exact distinct (model.trans h (model.trans (spin.term.evalThin model (.skip .nil) ρ)
+    (model.trans (model.bindCongr (model.symm (spin.correct ρ)) (fun _ => model.refl _))
+      (model.symm (forever.evalThin model (.skip .nil) ρ)))))
 
 end Divergence
 end Sonatina.Checks.Contexts

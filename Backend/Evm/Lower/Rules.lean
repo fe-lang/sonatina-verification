@@ -7,14 +7,14 @@ universe u p e r err b q
 namespace Sonatina.Typed.Lower
 open Prelude Sonatina.Binding Sonatina.Sequent
 
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D X Y Z : Ctx L.Base} {ι : Thin X D}
   {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
   {code : List Opcode} {cd : CallData} {pc stop n m g h : Nat} {b : Option Nat}
   {allowed : Access → Prop} {st midSt dst : World} {s t F : List Nat}
 variable {watch : E → Prop} {ex : Exits h D}
 
-def receive {d : Command L D (A :: Γ)} (x : Lowered rt ops ex d watch) :
-    Taken rt ops ex (.muTilde d) watch :=
+def receive {d : Command L X (A :: Γ)} (x : LoweredIn rt ops ex ι d watch) :
+    TakenIn rt ops ex ι (.muTilde d) watch :=
   ⟨x.block, by
     intro F hf ρ a sent Q tot v
     cases v with
@@ -41,8 +41,8 @@ private theorem stackAppend {S : Type u} {Δ Γ : Ctx S} (τ : Env V Δ) (ρ : E
 /-- A pair is already laid out as two consecutive fields. Apply the same
 support projection as for a case arm, pinning the entire outer environment.
 Keeping both fields costs zero instructions. -/
-def unpack (mask : Thin Δ [A, B]) {d : Command L D (Δ ++ Γ)} (x : Lowered rt ops ex d watch) :
-    Option (Taken rt ops ex (.split mask d) watch) := do
+def unpack (mask : Thin Δ [A, B]) {d : Command L X (Δ ++ Γ)} (x : LoweredIn rt ops ex ι d watch) :
+    Option (TakenIn rt ops ex ι (.split mask d) watch) := do
   let project ← trimCtx mask (height h Γ) 0
   have i : height (height h Γ) [A, B] = height h Γ + width (.tensor A B) := by
     change height h Γ + width B + width A = height h Γ + (width A + width B)
@@ -63,8 +63,8 @@ def unpack (mask : Thin Δ [A, B]) {d : Command L D (Δ ++ Γ)} (x : Lowered rt 
       rw [nilR (enc B _)] at run
       exact Runs.reindex run i o⟩
 
-def discard {d : Command L D Γ} (x : Lowered rt ops ex d watch) :
-    Option (Taken rt ops ex (.drop (A := A) d) watch) := do
+def discard {d : Command L X Γ} (x : LoweredIn rt ops ex ι d watch) :
+    Option (TakenIn rt ops ex ι (.drop (A := A) d) watch) := do
   let pop ← release (height h Γ) 0 (width A)
   return ⟨x.block.before pop.code pop.gas, by
     intro F hf ρ a sent Q tot v
@@ -73,20 +73,20 @@ def discard {d : Command L D Γ} (x : Lowered rt ops ex d watch) :
       exact Implements.prepend (x.sound hf ρ sub)
         (fun cd => pop.sound cd (s := []) rfl (encLength _ _) (heightLen hf ρ))⟩
 
-abbrev Arm (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D)
-    (k : Consumer L A D Γ) (i : Thin Γ Θ) (n : Nat) (watch : E → Prop) :=
+abbrev Arm (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (ι : Thin X D)
+    (k : Consumer L A X Γ) (i : Thin Γ Θ) (n : Nat) (watch : E → Prop) :=
   Chunk (height h Θ + n) fun x =>
     ∀ {F : List Nat}, F.length = h → ∀ (ρ : Env V Θ) (a : Val V A) {sent}
       {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
-      Consumer.Verify ops rt.spec tot Q k (i.select ρ) a sent →
+      Consumer.VerifyIn ops rt.spec tot ι Q k (i.select ρ) a sent →
       Implements rt ex F x (zeros (n - width A) ++ (enc A a ++ (stack ρ ++ F))) sent
-        (k.eval (ElgotModel.rel rt.machine ops) (i.select ρ) a)
-        (k.eval (ElgotModel.fuel rt.machine ops) (i.select ρ) a) (bodyDepth k) watch
+        (k.evalIn (ElgotModel.rel rt.machine ops) ι (i.select ρ) a)
+        (k.evalIn (ElgotModel.fuel rt.machine ops) ι (i.select ρ) a) (bodyDepth k) watch
 
 /-- Project the case support once, after removing only the padding of
 this arm. Shared captures remain beneath the argument in either branch. -/
-def arm {k : Consumer L A D Γ} (x : Taken rt ops ex k watch)
-    (i : Thin Γ Θ) (n : Nat) (fits : width A ≤ n) : Option (Arm rt ops ex k i n watch) := do
+def arm {k : Consumer L A X Γ} (x : TakenIn rt ops ex ι k watch)
+    (i : Thin Γ Θ) (n : Nat) (fits : width A ≤ n) : Option (Arm rt ops ex ι k i n watch) := do
   let project ← trimCtx i h (width A)
   let pop ← release (height h Θ + width A) 0 (n - width A)
   have e : height h Θ + width A + (n - width A) + 0 = height h Θ + n := by
@@ -100,9 +100,10 @@ def arm {k : Consumer L A D Γ} (x : Taken rt ops ex k watch)
     exact Runs.reindex (pop.sound cd (s := []) rfl (zlen _)
       (pushed (encLength A a) (heightLen hf ρ))) e rfl⟩
 
-def choice (path : Trail) {l : Consumer L A D Γ} {r : Consumer L B D Δ} (w : Fin 32)
-    (x : Taken rt ops ex l watch) (c : Cover Γ Δ Θ) (y : Taken rt ops ex r watch) :
-    Checked (Taken rt ops ex (.caseSum l c r) watch) := do
+def choice (path : Trail) {l : Consumer L A Y Γ} {r : Consumer L B Z Δ}
+    (u : Cover Y Z X) (w : Fin 32)
+    (x : TakenIn rt ops ex (u.thinLeft.comp ι) l watch) (c : Cover Γ Δ Θ) (y : TakenIn rt ops ex (u.thinRight.comp ι) r watch) :
+    Checked (TakenIn rt ops ex ι (.caseSum l u c r) watch) := do
   let a ← checked (.caseLeft :: path) .stackReach (arm x c.thinLeft _ (maxL _ (width B)))
   let b ← checked (.caseRight :: path) .stackReach (arm y c.thinRight _ (maxR (width A) _))
   let u ← checked path .exitHeightMismatch (unite a.block.live b.block.live)

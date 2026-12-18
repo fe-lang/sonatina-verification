@@ -1,3 +1,4 @@
+import Sonatina.Frontend
 import Backend.Evm.Dialects.Abort
 import Backend.Evm.Dialects.CallEnv
 import Backend.Evm.Dialects.Compose
@@ -61,7 +62,7 @@ def query : Command L [W] [] :=
         (.perform (.inr .calldataload) (.const (.inl .one)) (.right (.right (.right .nil)))
           (.muTilde (.cut (.prim (.inl .sub)
             (.pair ratio (.left (.left (.right (.right .nil)))) ratio))
-            (.left (.left (.left (.left .nil)))) (.covar .here)))))))))
+            (.left (.left (.left (.left .nil)))) .covar))))))))
 
 def code : Option (List Opcode) := do
   let p ← compileRel.{0,0,0,0,0,0} (ops := ops) words effects ⟨0,by decide⟩ .empty query
@@ -89,7 +90,7 @@ abbrev L := KVStorage.sig false true
 private def ops : PureOp L V := fun op => nomatch op
 
 private def lookup : Command L [.base true] [.base false, .sum .one .one] :=
-  .cut .var (.right (.left .nil)) (.drop (.perform .load .var (.left .nil) (.covar .here)))
+  .cut .var (.right (.left .nil)) (.drop (.perform .load .var (.left .nil) .covar))
 
 private def code (reads : Prop) [Decidable reads] : Option (List Opcode) := do
   let p ← compileRel.{0,0,0,0,0,0} (L := L) (ops := ops)
@@ -130,8 +131,9 @@ private def rt : Runtime L Unit Unit where
   trans h k := h.trans k
 
 private def code : Option (List Opcode) := do
-  let p ← compileUnit.{0,0,0,0,0,0} (ops := ops) (fun op => nomatch op)
-    (compileAbort rt (fun _ _ h => h)) ⟨0,by decide⟩ .empty (.perform .revert .unit .nil .absurd)
+  let p ← (compileToExceptIn.{0,0,0,0,0,0} (ops := ops) (fun op => nomatch op)
+    (compileAbort rt (fun _ _ h => h)) ⟨0,by decide⟩ .empty (.skip .nil)
+      (.perform .revert .unit .nil .absurd) .unit).toOption
   assemble p.fragment
 
 theorem rollback :
@@ -147,13 +149,14 @@ private abbrev ops : PureOp L V := WordArith.nat (w := ()) (V := V) rfl
 private abbrev emit := compileUnit.{0,0,0,0,0,0} (rt := silent L)
   (compileWord ()) (fun _ _ => none) ⟨0,by decide⟩ .empty
 
-/-- Both loop bodies immediately break. The first visit consumes source
-fuel but no target gas, which explains the depth allowance in progress. -/
+/-- Immediate breaks require neither fuel nor a target header. -/
 private def nested : Command L [.one] [] :=
-  .loop .unit .nil (.drop (.loop .unit .nil (.covar (.there (.there .here)))))
+  let outer : Frontend.TCons L .one [.one,.one] [] :=
+    Frontend.drop (Frontend.loop Frontend.unit (Frontend.covar (.there (.there .here))))
+  (Frontend.loop Frontend.unit outer).term
 
 theorem firstVisits :
-    nested.eval (ElgotModel.fuel (silent L).machine ops) ⟨⟩ () 1 = none ∧
+    nested.eval (ElgotModel.fuel (silent L).machine ops) ⟨⟩ () 0 = some (.inr (.inl (), ())) ∧
     (emit nested).bind (fun p => assemble p.fragment) = some [.stop] :=
   ⟨rfl, by decide +kernel⟩
 
@@ -163,10 +166,10 @@ theorem noGas (cd : CallData) (P : Access → Prop) (w : World) {g t}
   | refl => rfl
   | step eq => cases eq
 
-private def spin : Command L [.one] [] := .loop .unit .nil (.covar .here)
+private def spin : Command L [] [] := .loop .unit .nil .covar
 
 private theorem timeout (i : Nat) :
-    spin.eval (ElgotModel.fuel (silent L).machine ops) ⟨⟩ () i = none := by
+    spin.evalIn (ElgotModel.fuel (silent L).machine ops) (.skip (.nil) : Binding.Thin [] [.one]) ⟨⟩ () i = none := by
   induction i with
   | zero => rfl
   | succ i ih => exact ih
@@ -175,8 +178,9 @@ private theorem timeout (i : Nat) :
 theorem prefixes (cd : CallData) (w : World) (k : Nat) :
     ∃ g t, k ≤ g ∧ Machine.ReachesIn cd [.jumpdest, .push ⟨0,by decide⟩ 0, .jump]
       (fun _ => False) ⟨0,[],w⟩ g t :=
-  ((emit spin).get (by decide +kernel)).diverges (by decide +kernel) cd
-    (Command.Verify.trivial ops spin ⟨⟩ ()) (w := w) True.intro timeout k
+  ((compileToExceptIn.{0,0,0,0,0,0} (rt := silent L)
+    (compileWord ()) (fun _ _ => none) ⟨0,by decide⟩ .empty (.skip .nil) spin .unit).toOption.get (by decide +kernel)).diverges (by decide +kernel) cd
+    (Command.VerifyIn.trivial ops (.skip .nil) spin ⟨⟩ ()) (w := w) True.intro timeout k
 
 end Progress
 end Sonatina.Checks.Dialects

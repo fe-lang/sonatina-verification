@@ -80,14 +80,14 @@ def amount (ρ : Env V (env 18)) : Nat := (addAll 18).evalVal V ops ρ
 
 abbrev Pair := Ty.tensor W W
 
-def update (src : Producer L W (env 18)) : Command L [Pair,W] (env 20) :=
+def update (src : Producer L W (env 18)) : Command L [Pair] (env 20) :=
   .cut (.pair (.prim (.inl .pred) .var) (.left (Cover.allRight (env 19)))
       (.prim (.inl .add) (.pair .var (.left (Cover.allRight (env 18))) src)))
-    (Cover.allRight (env 20)).flip (.covar .here)
+    (Cover.allRight (env 20)).flip .covar
 
 def test : Consumer L (.sum .one .one) [Pair,W] (env 20) :=
-  .caseSum (.drop (update (addAll 18))) (.left (.both (Cover.allRight (env 18)).flip))
-    (.drop (.cut .var (.left .nil) (.covar (.there .here))))
+  .caseSum (.drop (update (addAll 18))) (.left (.right .nil)) (.left (.both (Cover.allRight (env 18)).flip))
+    (.drop (.cut .var (.left .nil) .covar))
 
 def step : Consumer L Pair [Pair,W] (env 18) :=
   .splitBoth (.cut (.prim (.inl .iszero) .var) (.both (Cover.allRight (env 19))) test)
@@ -112,7 +112,7 @@ private theorem nonzero {m : Nat} (h : m+1 < wordMod) :
 private def advance {Q : Relational.Out Mem Stop (ExitVal V [Pair,W]) → Type}
     {s : Mem} (src : Producer L W (env 18)) (m acc : Nat) (ρ : Env V (env 18))
     (h : Q (.inr (.inl (WordArith.prev m, wrap256 (Nat.add acc (src.evalVal V ops ρ))),s))) :
-    Command.Verify ops rt.spec true Q (update src) ⟨m,acc,ρ⟩ s := by
+    Command.VerifyIn ops rt.spec true (.keep (.skip .nil)) Q (update src) ⟨m,acc,ρ⟩ s := by
   refine .cut ?_
   erw [Sep.splitFlip, Cover.splitAllRight]
   exact .covar h
@@ -134,7 +134,7 @@ def verifyLoop (s : Mem) (n : Nat) (bound : n < wordMod) (ρ : Env V (env 18)) :
     change Consumer.Verify ops rt.spec true _ test ⟨m+1,acc,ρ⟩ (ops (.inl .iszero) (m+1)) t
     rw [nonzero lt]
     refine .inl (.drop ?_)
-    change Command.Verify ops rt.spec true _ (update (addAll 18)) ⟨m+1,acc,ρ⟩ t
+    change Command.VerifyIn ops rt.spec true (.keep (.skip .nil)) _ (update (addAll 18)) ⟨m+1,acc,ρ⟩ t
     refine advance (addAll 18) (m+1) acc ρ ⟨m,⟨Nat.lt_succ_self m⟩,⟨?_,Nat.lt_of_succ_lt lt,res,h⟩⟩
     change WordArith.prev (m+1) = m
     unfold WordArith.prev
@@ -144,7 +144,7 @@ def verifyLoop (s : Mem) (n : Nat) (bound : n < wordMod) (ρ : Env V (env 18)) :
 def store : Term 18 :=
   .perform (.inl .store)
     (.pair (.const (.inl .zero)) (Cover.allRight (env 18)) (addAll 18))
-    (Cover.diag (env 18)) (.drop (.cut (addAll 18) (Cover.allRight (env 18)).flip (.covar .here)))
+    (Cover.diag (env 18)) (.drop (.cut (addAll 18) (Cover.allRight (env 18)).flip .covar))
 
 def verifyStore {s : Mem} {old : Nat} (own : Heap.PointsTo 0 old s) (ρ : Env V (env 18)) :
     Command.Verify ops rt.spec true (Done (amount ρ) (Heap.PointsTo 0 (wrap256 (amount ρ))))

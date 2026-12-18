@@ -24,7 +24,7 @@ private def zero : Container.DepPoly (interaction valBase [Tag] []) where
   Pre _ := Unit
   Post _ _ x := PLift (ExitVal.get x = Sum.inl ())
 
-private def forget : Consumer Structural (.sum Tag Tag) [Tag] [] := .caseSum (.covar .here) .nil (.covar .here)
+private def forget : Consumer Structural (.sum Tag Tag) [Tag] [] := .caseSum .covar (.both .nil) .nil .covar
 private def leftZero : Producer Structural (.sum Tag Tag) [] := .inl (.inl .unit)
 
 /-- The actual producer meets both admissions and the cut returns zero. -/
@@ -52,7 +52,7 @@ private def tagged : Container.DepPoly (interaction valBase [.sum Tag Tag] []) w
 
 /-- Keeping the tag lets each caller admission select its matching witness. -/
 def perAdmission :
-    (Consumer.covar .here : Consumer Structural (.sum Tag Tag) [.sum Tag Tag] []).Requirements
+    (Consumer.covar : Consumer Structural (.sum Tag Tag) [.sum Tag Tag] []).Requirements
       valBase pureOp trivial .nil offered tagged :=
   fun _ h => ⟨h, fun _ e => e⟩
 
@@ -72,8 +72,8 @@ open Structural
 private abbrev PairTy := Ty.tensor Tag Tag
 private abbrev Input := Ty.sum PairTy (.sum PairTy PairTy)
 private def choose : Consumer Structural Input [PairTy] [] :=
-  .caseSum (.covar .here) .nil (.caseSum (.muTilde (.cut .var (.left .nil) (.covar .here)))
-    .nil (.splitBoth (send (second Tag))))
+  .caseSum .covar (.both .nil) .nil (.caseSum (.muTilde (.cut .var (.left .nil) .covar))
+    (.both .nil) .nil (.splitBoth (send (second Tag))))
 
 private def payload : Val valBase Input → Val valBase PairTy
   | .inl xy | .inr (.inl xy) | .inr (.inr xy) => xy
@@ -82,14 +82,14 @@ private instance : DecidableEq (Val valBase Tag) := inferInstanceAs (DecidableEq
 
 /-- No input can invoke an impossible continuation, even under an empty postcondition. -/
 theorem absurdVacuous :
-    let k : Consumer Structural .zero [Tag] [] := .absurd
+    let k : Consumer Structural .zero [] [] := .absurd
     (k.decideFinite trivial ⟨⟩ (fun _ _ => Empty) (fun x => nomatch x)).isYes = true := rfl
 
 /-- Both exits carry unit. Only the exit occurrence distinguishes the two
 arms, so a caller requiring the first exit must reject the second. -/
 theorem secondExitRejected :
     let k : Consumer Structural Tag [.one, .one] [] :=
-      .caseSum (.covar .here) .nil (.covar (.there .here))
+      .caseSum .covar (.left (.right .nil)) .nil .covar
     (k.decideFinite ⟨trivial, trivial⟩ ⟨⟩ (fun _ z => PLift (Sum.isLeft z = true))
       (fun _ z => Dec.ofDecidable (Sum.isLeft z = true))).isYes = false := rfl
 
@@ -103,7 +103,7 @@ theorem dropRequiresAll {R : Ty Structural.Base} {Γ : Ctx Structural.Base}
 /-- The two outputs refer to the same occurrence of the tag. -/
 theorem sharedAgrees :
     let k : Consumer Structural Tag [PairTy] [] :=
-      .muTilde (.cut (.pair .var (.both .nil) .var) (.left .nil) (.covar .here))
+      .muTilde (.cut (.pair .var (.both .nil) .var) (.left .nil) .covar)
     (k.decideFinite trivial ⟨⟩
       (fun _ out => PLift ((ExitVal.get out).1 = (ExitVal.get out).2))
       (fun _ out => Dec.ofDecidable ((ExitVal.get out).1 = (ExitVal.get out).2))).isYes = true := rfl
@@ -112,7 +112,7 @@ theorem sharedAgrees :
 fields of the offered pair, even though their types coincide. -/
 theorem maskedProjection :
     let k : Consumer Structural PairTy [Tag] [] :=
-      .splitSnd (.cut .var (.left .nil) (.covar .here))
+      .splitSnd (.cut .var (.left .nil) .covar)
     let check := fun (field : Val valBase PairTy → Val valBase Tag) =>
       (k.decideFinite trivial ⟨⟩
         (fun xy out => PLift (ExitVal.get out = field xy))
@@ -122,9 +122,9 @@ theorem maskedProjection :
 /-- The same arm syntax reads a different retained tag in each branch. -/
 theorem armSupports :
     let arm : Consumer Structural .one [Tag] [Tag] :=
-      .drop (.cut .var (.left .nil) (.covar .here))
+      .drop (.cut .var (.left .nil) .covar)
     let k : Consumer Structural Tag [Tag] [Tag, Tag] :=
-      .caseSum arm (.left (.right .nil)) arm
+      .caseSum arm (.both .nil) (.left (.right .nil)) arm
     let test := fun ρ => (k.decideFinite ⟨trivial, trivial⟩ ρ (fun t out => PLift (ExitVal.get out = t))
       (fun t out => Dec.ofDecidable (ExitVal.get out = t))).isYes
     test ⟨Sum.inl (), Sum.inr (), ⟨⟩⟩ = true ∧

@@ -24,7 +24,7 @@ type in all three positions, so only the cut witness identifies the tag. -/
 private def branch (p : Producer Structural Tag [Tag]) (right : Command Structural [Pair A] [A, A])
     (ha : right.isAcyclic) : Acyclic Structural [Pair A] [A, Tag, A] :=
   ⟨.cut p (.right (.left (.right .nil)))
-    (.caseSum (.drop (send (first A))) (.diag _) (.drop right)), trivial, ha⟩
+    (.caseSum (.drop (send (first A))) (.both .nil) (.diag _) (.drop right)), trivial, ha⟩
 
 def source (A : Ty Structural.Base) (p : Producer Structural Tag [Tag]) :=
   branch p (program (first A) (second A)) trivial
@@ -38,8 +38,8 @@ private def allInputs (_ : Env valBase [A, Tag, A]) := True
 set_option backward.match.sparseCases false in
 private def cost (d : Acyclic Structural [Pair A] [A, Tag, A]) : Nat :=
   match d.val with
-  | .cut _ _ (.caseSum _ _ (.drop (.cut _ _ (.split _ _))))
-  | .join _ _ (.caseSum _ _ (.drop (.cut _ _ (.split _ _)))) => 1
+  | .cut _ _ (.caseSum _ _ _ (.drop (.cut _ _ (.split _ _))))
+  | .join _ _ _ (.caseSum _ _ _ (.drop (.cut _ _ (.split _ _)))) => 1
   | _ => 0
 
 theorem found (p : Producer Structural Tag [Tag]) : (find (V := valBase) (source A p)).isSome = true := rfl
@@ -103,38 +103,43 @@ theorem guardedResult (ρ : Env valBase [A, Tag, A]) (h : onRight ρ) :
 
 /-- The tag command can jump to the case or bypass the case entirely.
 Only a jump to the handler carrying a right tag reaches the exchange. -/
-private def joined (p : Command Structural [Tag, Pair A] [Tag]) (hp : p.isAcyclic)
+private def joined {D} (v : Binding.Cover D [Pair A] [Pair A])
+    (p : Command Structural (Tag :: D) [Tag]) (hp : p.isAcyclic)
     (right : Command Structural [Pair A] [A, A]) (hr : right.isAcyclic) :
     Acyclic Structural [Pair A] [A, Tag, A] :=
-  ⟨.join p (.right (.left (.right .nil)))
-    (.caseSum (.drop (send (first A))) (.diag _) (.drop right)), hp, trivial, hr⟩
+  ⟨.join p v (.right (.left (.right .nil)))
+    (.caseSum (.drop (send (first A))) (.both .nil) (.diag _) (.drop right)), hp, trivial, hr⟩
 
-theorem joinedCondition (p : Command Structural [Tag, Pair A] [Tag]) (hp : p.isAcyclic)
+theorem joinedCondition {D} (v : Binding.Cover D [Pair A] [Pair A])
+    (p : Command Structural (Tag :: D) [Tag]) (hp : p.isAcyclic)
     (admit : Env valBase [A, Tag, A] → Prop) :
-    obligation valBase pureOp noEff admit Prod.fst (find (joined p hp (program (first A) (second A)) trivial)) ↔
-      ∀ ρ, admit ρ → p.runPure valBase pureOp (p.straightOf noEff hp) ⟨ρ.2.1, ⟨⟩⟩ = Sum.inl (.inr ()) →
+    obligation valBase pureOp noEff admit Prod.fst (find (joined v p hp (program (first A) (second A)) trivial)) ↔
+      ∀ ρ, admit ρ → p.runPureIn valBase pureOp (.keep (v.thinLeft.comp (.id _))) (p.straightOf noEff hp) ⟨ρ.2.1, ⟨⟩⟩ = Sum.inl (.inr ()) →
         ρ.1 = ρ.2.2.1 := by
-  change (∀ ρ, admit ρ → ∀ xy : Val valBase (Pair A),
-    p.runPure valBase pureOp (p.straightOf noEff hp) ⟨ρ.2.1, ⟨⟩⟩ = Sum.inl (.inr ()) ∧
-      (ρ.1, ρ.2.2.1) = xy → xy.2 = xy.1) ↔ _
+  suffices aux : (∀ ρ, admit ρ → ∀ xy : Val valBase (Pair A),
+    p.runPureIn valBase pureOp (.keep (v.thinLeft.comp (.id _))) (p.straightOf noEff hp) ⟨ρ.2.1, ⟨⟩⟩ = Sum.inl (.inr ()) ∧
+      (ρ.1, ρ.2.2.1) = xy → xy.2 = xy.1) ↔
+      ∀ ρ, admit ρ → p.runPureIn valBase pureOp (.keep (v.thinLeft.comp (.id _)))
+        (p.straightOf noEff hp) ⟨ρ.2.1, ⟨⟩⟩ = Sum.inl (.inr ()) → ρ.1 = ρ.2.2.1 by
+    cases v <;> rename_i w <;> cases w <;> exact aux
   constructor
   · exact fun h ρ a tag => (h ρ a _ ⟨tag, rfl⟩).symm
   · rintro h ρ a xy ⟨tag, rfl⟩
     exact (h ρ a tag).symm
 
 private def unreachableSource (A : Ty Structural.Base) :=
-  joined (Hole.alwaysLeft (D := [Pair A])) ⟨trivial, trivial⟩ (program (first A) (second A)) trivial
+  joined (.right .nil) Hole.alwaysLeft ⟨trivial, trivial⟩ (program (first A) (second A)) trivial
 
 private theorem unreachable :
     obligation valBase pureOp noEff allInputs Prod.fst (find (unreachableSource A)) := by
-  apply (joinedCondition (Hole.alwaysLeft (D := [Pair A])) ⟨trivial, trivial⟩ allInputs).mpr
+  apply (joinedCondition (A := A) (.right .nil) Hole.alwaysLeft ⟨trivial, trivial⟩ allInputs).mpr
   intro ρ _ h
   cases tag : ρ.2.1 <;> rw [tag] at h <;> exact nomatch h
 
 theorem unreachableWins :
     let choice := select valBase pureOp noEff allInputs Prod.fst (find (unreachableSource A))
       (some (.isTrue unreachable)) cost
-    choice.winner.term = joined (Hole.alwaysLeft (D := [Pair A])) ⟨trivial, trivial⟩ (send (first A)) trivial := rfl
+    choice.winner.term = joined (.right .nil) Hole.alwaysLeft ⟨trivial, trivial⟩ (send (first A)) trivial := rfl
 
 theorem tieKeepsSource :
     (select valBase pureOp noEff allInputs Hole.sum (find (source Tag .var))
@@ -197,7 +202,7 @@ theorem receipt (ρ : Env valBase [A, Tag, A]) (h : onRight ρ) (n : Nat) :
 /-- Exchange in the inner right arm is reached only on two delivered right tags. -/
 private def nested (A : Ty Structural.Base) : Acyclic Structural [Pair A] [Tag, A, Tag, A] :=
   ⟨.cut .var (.left (.right (.right (.right .nil))))
-    (.caseSum (.drop (direct A .var).val) (.diag _) (.drop (source A .var).val)),
+    (.caseSum (.drop (direct A .var).val) (.both .nil) (.diag _) (.drop (source A .var).val)),
     (direct A .var).property, (source A .var).property⟩
 
 theorem nestedCondition (admit : Env valBase [Tag, A, Tag, A] → Prop) :
@@ -249,7 +254,7 @@ private def edits (f : Bool × Bool → Bool) :=
 
 /-- Forwarding preserves disjunction and the enclosing load. -/
 theorem symmetric :
-    (edits (fun p => p.1 || p.2)).map Candidate.term = [afterLoad (.covar .here)] := (rfl)
+    (edits (fun p => p.1 || p.2)).map Candidate.term = [afterLoad .covar] := (rfl)
 
 theorem asymmetric : (edits Prod.fst).length = 0 := by decide +kernel
 

@@ -70,7 +70,6 @@ inductive Block where
   | unpack (r : Reg) (k : Block)
   | exit (label : Nat) (r : Reg)
   | join (body : Block) (dst : Reg) (k : Block)
-  | skip (body : Block)
   | loop (r : Reg) (body : Block)
   | trap
 
@@ -78,7 +77,6 @@ def Block.size : Block → Nat
   | .assign _ x k | .request _ x _ k => 1 + x.size + k.size
   | .branch _ l k | .join l _ k => 1 + l.size + k.size
   | .unpack _ k | .loop _ k => 1 + k.size
-  | .skip b => b.size
   | .exit .. | .trap => 1
 
 abbrev Library := Nat → Option Block
@@ -127,8 +125,6 @@ mutual
         Run lib P (.join b d k) s w (1+g+j) y
     | bypass {b k d s w g z y} (h : Run lib P b s w g z) (drop : Escape z y) :
         Run lib P (.join b d k) s w (1+g) y
-    | skip {b s w g z y} (h : Run lib P b s w g z) (drop : Escape z y) :
-        Run lib P (.skip b) s w g y
     | again {b r s w g x t j y} (h : Run lib P b s w g (.ret 0 x t))
         (rest : Run lib P (.loop r b) (setReg s r x) t j y) :
         Run lib P (.loop r b) s w (1+g+j) y
@@ -161,7 +157,6 @@ theorem runMono (inc : ∀ q, P q → Q q) (h : Run lib P b s w g y) :
   | unpack t _ h => exact .unpack t h
   | join _ _ h rest => exact .join h rest
   | bypass _ d h => exact .bypass h d
-  | skip _ d h => exact .skip h d
   | again _ _ h rest => exact .again h rest
   | done _ d h => exact .done h d
   | load h => exact .load (inc _ h)
@@ -189,7 +184,7 @@ private theorem runSafe (h : Run lib P b s w g y) : Safe P w y := by
   | exit => exact fun _ _ => rfl
   | assign _ h | left _ _ h | right _ _ h | unpack _ _ h | stop _ h | call _ _ h => exact h
   | request _ _ h rest | join _ _ h rest | again _ _ h rest => exact compose h rest
-  | bypass _ d h | skip _ d h | done _ d h => exact d.safe h
+  | bypass _ d h | done _ d h => exact d.safe h
   | load => exact fun _ _ => rfl
   | @store key v w h =>
     intro k no

@@ -19,63 +19,78 @@ variable {L : Sig.{s,p,o}}
 
 /-- A case requires both arms. A tensor exposes the two fields separately.
 Each arm receives its projected environment. A discarded value can still affect Q. -/
-def Obligation (V : L.Base → Type v) (ops : PureOp L V) :
-    {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) →
-    k.isStraight → Env V Γ → (Val V A → ExitVal V D → Type u) → Type (max v u)
-  | _, _, _, .absurd => fun _ _ _ => PUnit
-  | A, _, _, .covar i => fun _ _ Q => (x : Val V A) → Q x (ExitVal.inject i x)
-  | A, _, _, .muTilde d => fun hk ρ Q => (x : Val V A) → Q x (d.runPure V ops hk ⟨x, ρ⟩)
-  | A, _, _, .drop d => fun hk ρ Q => (x : Val V A) → Q x (d.runPure V ops hk ρ)
-  | _, _, _, .caseSum l w r => fun hk ρ Q =>
+def ObligationIn (V : L.Base → Type v) (ops : PureOp L V) :
+    {A : Ty L.Base} → {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) → (k : Consumer L A D Γ) →
+    k.isStraight → Env V Γ → (Val V A → ExitVal V Ω → Type u) → Type (max v u)
+  | _, _, _, _, _, .absurd => fun _ _ _ => PUnit
+  | A, _, _, _, j, .covar => fun _ _ Q => (x : Val V A) → Q x (j.injectExit (.inl x))
+  | A, _, _, _, j, .muTilde d => fun hk ρ Q => (x : Val V A) → Q x (d.runPureIn V ops j hk ⟨x, ρ⟩)
+  | A, _, _, _, j, .drop d => fun hk ρ Q => (x : Val V A) → Q x (d.runPureIn V ops j hk ρ)
+  | _, _, _, _, j, .caseSum l u w r => fun hk ρ Q =>
     let env := w.split ρ
-    l.Obligation V ops hk.1 env.1 (fun x => Q (.inl x)) ×
-      r.Obligation V ops hk.2 env.2 (fun y => Q (.inr y))
-  | _, _, _, @Consumer.split _ A B _ _ _ mask d => fun hk ρ Q =>
-    (x : Val V A) → (y : Val V B) → Q (x, y) (d.runPure V ops hk (All.append (mask.select (x, y, ⟨⟩)) ρ))
+    l.ObligationIn V ops (u.thinLeft.comp j) hk.1 env.1 (fun x => Q (.inl x)) ×
+      r.ObligationIn V ops (u.thinRight.comp j) hk.2 env.2 (fun y => Q (.inr y))
+  | _, _, _, _, j, @Consumer.split _ A B _ _ _ mask d => fun hk ρ Q =>
+    (x : Val V A) → (y : Val V B) → Q (x, y) (d.runPureIn V ops j hk (All.append (mask.select (x, y, ⟨⟩)) ρ))
 
 /-- Use the generated evidence on the execution selected by the input. -/
-def atInput (V : L.Base → Type v) (ops : PureOp L V) :
-    {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) → (hk : k.isStraight) →
-    (ρ : Env V Γ) → (Q : Val V A → ExitVal V D → Type u) → k.Obligation V ops hk ρ Q →
-    (x : Val V A) → Q x (k.runPure V ops hk ρ x)
-  | _, _, _, .absurd => fun _ _ _ _ x => nomatch x
-  | _, _, _, .covar _ | _, _, _, .muTilde _ | _, _, _, .drop _ =>
+def atInputIn (V : L.Base → Type v) (ops : PureOp L V) :
+    {A : Ty L.Base} → {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) → (k : Consumer L A D Γ) → (hk : k.isStraight) →
+    (ρ : Env V Γ) → (Q : Val V A → ExitVal V Ω → Type u) → k.ObligationIn V ops j hk ρ Q →
+    (x : Val V A) → Q x (k.runPureIn V ops j hk ρ x)
+  | _, _, _, _, _, .absurd => fun _ _ _ _ x => nomatch x
+  | _, _, _, _, _, .covar | _, _, _, _, _, .muTilde _ | _, _, _, _, _, .drop _ =>
     fun _ _ _ h => h
-  | _, _, _, .caseSum l w r => fun hk ρ Q h x =>
+  | _, _, _, _, j, .caseSum l u w r => fun hk ρ Q h x =>
     match x with
-    | .inl a => l.atInput V ops hk.1 (w.split ρ).1 (fun y => Q (.inl y)) h.1 a
-    | .inr b => r.atInput V ops hk.2 (w.split ρ).2 (fun y => Q (.inr y)) h.2 b
-  | _, _, _, .split _ _ => fun _ _ _ h x => h x.1 x.2
+    | .inl a => l.atInputIn V ops (u.thinLeft.comp j) hk.1 (w.split ρ).1 (fun y => Q (.inl y)) h.1 a
+    | .inr b => r.atInputIn V ops (u.thinRight.comp j) hk.2 (w.split ρ).2 (fun y => Q (.inr y)) h.2 b
+  | _, _, _, _, _, .split _ _ => fun _ _ _ h x => h x.1 x.2
 
 /-- Any proof for all executions supplies every generated obligation. -/
-def ofInputs (V : L.Base → Type v) (ops : PureOp L V) :
-    {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) → (hk : k.isStraight) →
-    (ρ : Env V Γ) → (Q : Val V A → ExitVal V D → Type u) →
-    ((x : Val V A) → Q x (k.runPure V ops hk ρ x)) → k.Obligation V ops hk ρ Q
-  | _, _, _, .absurd => fun _ _ _ _ => ⟨⟩
-  | _, _, _, .covar _ | _, _, _, .muTilde _ | _, _, _, .drop _ =>
+def ofInputsIn (V : L.Base → Type v) (ops : PureOp L V) :
+    {A : Ty L.Base} → {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) → (k : Consumer L A D Γ) → (hk : k.isStraight) →
+    (ρ : Env V Γ) → (Q : Val V A → ExitVal V Ω → Type u) →
+    ((x : Val V A) → Q x (k.runPureIn V ops j hk ρ x)) → k.ObligationIn V ops j hk ρ Q
+  | _, _, _, _, _, .absurd => fun _ _ _ _ => ⟨⟩
+  | _, _, _, _, _, .covar | _, _, _, _, _, .muTilde _ | _, _, _, _, _, .drop _ =>
     fun _ _ _ h => h
-  | _, _, _, .caseSum l w r => fun hk ρ Q h =>
+  | _, _, _, _, j, .caseSum l u w r => fun hk ρ Q h =>
     let env := w.split ρ
-    ⟨l.ofInputs V ops hk.1 env.1 (fun x => Q (.inl x)) (fun x => h (.inl x)),
-      r.ofInputs V ops hk.2 env.2 (fun y => Q (.inr y)) (fun y => h (.inr y))⟩
-  | _, _, _, .split _ _ => fun _ _ _ h x y => h (x, y)
+    ⟨l.ofInputsIn V ops (u.thinLeft.comp j) hk.1 env.1 (fun x => Q (.inl x)) (fun x => h (.inl x)),
+      r.ofInputsIn V ops (u.thinRight.comp j) hk.2 env.2 (fun y => Q (.inr y)) (fun y => h (.inr y))⟩
+  | _, _, _, _, _, .split _ _ => fun _ _ _ h x y => h (x, y)
 
 /-- Compiling a pointwise proof into obligations and selecting an input
 recovers the original evidence at that input. -/
-theorem atInput_ofInputs (V : L.Base → Type v) (ops : PureOp L V) :
-    {A : Ty L.Base} → {D Γ : Ctx L.Base} → (k : Consumer L A D Γ) → (hk : k.isStraight) →
-    (ρ : Env V Γ) → (Q : Val V A → ExitVal V D → Type u) →
-    (h : (x : Val V A) → Q x (k.runPure V ops hk ρ x)) →
-    (x : Val V A) → k.atInput V ops hk ρ Q (k.ofInputs V ops hk ρ Q h) x = h x
-  | _, _, _, .absurd => fun _ _ _ _ x => nomatch x
-  | _, _, _, .covar _ | _, _, _, .muTilde _ | _, _, _, .drop _ =>
+theorem atInput_ofInputsIn (V : L.Base → Type v) (ops : PureOp L V) :
+    {A : Ty L.Base} → {D Γ Ω : Ctx L.Base} → (j : Thin D Ω) → (k : Consumer L A D Γ) → (hk : k.isStraight) →
+    (ρ : Env V Γ) → (Q : Val V A → ExitVal V Ω → Type u) →
+    (h : (x : Val V A) → Q x (k.runPureIn V ops j hk ρ x)) →
+    (x : Val V A) → k.atInputIn V ops j hk ρ Q (k.ofInputsIn V ops j hk ρ Q h) x = h x
+  | _, _, _, _, _, .absurd => fun _ _ _ _ x => nomatch x
+  | _, _, _, _, _, .covar | _, _, _, _, _, .muTilde _ | _, _, _, _, _, .drop _ =>
     fun _ _ _ _ _ => rfl
-  | _, _, _, .caseSum l w r => fun hk ρ Q h x =>
+  | _, _, _, _, j, .caseSum l u w r => fun hk ρ Q h x =>
     match x with
-    | .inl a => l.atInput_ofInputs V ops hk.1 (w.split ρ).1 (fun y => Q (.inl y)) (fun y => h (.inl y)) a
-    | .inr b => r.atInput_ofInputs V ops hk.2 (w.split ρ).2 (fun y => Q (.inr y)) (fun y => h (.inr y)) b
-  | _, _, _, .split _ _ => fun _ _ _ _ _ => rfl
+    | .inl a => l.atInput_ofInputsIn V ops (u.thinLeft.comp j) hk.1 (w.split ρ).1 (fun y => Q (.inl y)) (fun y => h (.inl y)) a
+    | .inr b => r.atInput_ofInputsIn V ops (u.thinRight.comp j) hk.2 (w.split ρ).2 (fun y => Q (.inr y)) (fun y => h (.inr y)) b
+  | _, _, _, _, _, .split _ _ => fun _ _ _ _ _ => rfl
+
+
+section
+variable (V : L.Base → Type v) (ops : PureOp L V) {A D Γ}
+    (k : Consumer L A D Γ) (hk : k.isStraight) (ρ : Env V Γ)
+    (Q : Val V A → ExitVal V D → Type u)
+
+abbrev Obligation := k.ObligationIn V ops (.id _) hk ρ Q
+abbrev atInput := k.atInputIn V ops (.id _) hk ρ Q
+abbrev ofInputs := k.ofInputsIn V ops (.id _) hk ρ Q
+
+theorem atInput_ofInputs (h : (x : Val V A) → Q x (k.runPure V ops hk ρ x)) (x : Val V A) :
+    k.atInput V ops hk ρ Q (k.ofInputs V ops hk ρ Q h) x = h x :=
+  k.atInput_ofInputsIn V ops (.id _) hk ρ Q h x
+end
 
 variable (V : L.Base → Type v) (ops : PureOp L V)
     {A : Ty L.Base} {Γ Δ Θ D : Ctx L.Base} (k : Consumer L A D Δ)

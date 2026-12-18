@@ -82,7 +82,7 @@ theorem expectedABI (cd : CallData) (h : cd.size < wordMod) :
       · exact if_neg len
     · exact if_neg sel
 
-def powTerm : Term := (elaborate pow).toOption.get (by decide +kernel)
+def powTerm : Term := ((elaborate pow).toOption.bind returning).get (by decide +kernel)
 
 /- The support normal form checks that only n is captured and only r
    survives the join. Its equality to the dispatcher keeps elaboration
@@ -98,41 +98,41 @@ private def power : Command L [W] [W] :=
         (.cut (.prim .lt (.pair .var (.left (.right .nil)) .var))
           (.both (.right (.left .nil)))
           (.caseSum
-            (.drop (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) (.covar (.there .here))))
-            (.both (.both .nil))
+            (.drop (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) .covar))
+            (.right (.left .nil)) (.both (.both .nil))
             (.drop
               (.cut (.prim .mul (.pair .var (.left .nil) (.const (.literal 2)))) (.right (.left .nil))
                 (.muTilde
                   (.cut (.prim .add (.pair .var (.left .nil) (.const .one))) (.right (.left .nil))
-                    (.muTilde (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) (.covar .here)))))))))))
-    (.left (.left (.left .nil)))
-    (.split (.skip (.keep .nil)) (.cut .var (.left .nil) (.covar .here)))))))
+                    (.muTilde (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) .covar))))))))))
+    (.right .nil) (.left (.left (.left .nil)))
+    (.split (.skip (.keep .nil)) (.cut .var (.left .nil) .covar))))))
 
-private def bad : Consumer L .one [W] [] := .drop (.perform (.inr (.inr .revert)) .unit .nil .absurd)
+private def bad : Consumer L .one [] [] := .drop (.perform (.inr (.inr .revert)) .unit .nil .absurd)
 
 private def paid : Command L [W] [W] :=
   .perform (.inl .callvalue) .unit (.right .nil)
     (.muTilde (.cut (.prim .eq (.pair .var (.left .nil) (.const .zero))) (.left (.right .nil))
-      (.caseSum bad (.right .nil) (.drop
+      (.caseSum bad (.right .nil) (.right .nil) (.drop
         (.cut (.prim .lt (.pair .var (.left .nil) (.const (.literal 256)))) (.both .nil)
-          (.caseSum bad (.right .nil) (.drop power)))))))
+          (.caseSum bad (.right .nil) (.right .nil) (.drop power)))))))
 
 private def matchSize : Command L [W] [W] :=
   .perform (.inl .calldataload) (.const .zero) (.right .nil)
     (.muTilde (.cut (.prim .eq (.pair (.prim .div (.pair .var (.left .nil) (.const (.literal (2^224)))))
         (.left .nil) (.const (.literal 0x442b7ffb)))) (.left (.right .nil))
-      (.caseSum bad (.right .nil) (.drop
+      (.caseSum bad (.right .nil) (.right .nil) (.drop
         (.cut (.prim .lt (.pair .var (.left .nil) (.const (.literal 36)))) (.both .nil)
           (.caseSum (.drop
             (.cut (.prim .lt (.pair .var (.left .nil) (.const (.literal (2^255+4))))) (.left .nil)
-              (.caseSum bad .nil (.drop
+              (.caseSum bad (.right .nil) .nil (.drop
                 (.perform (.inl .calldataload) (.const (.literal 4)) .nil (.muTilde paid))))))
-            (.left .nil) bad))))))
+            (.left .nil) (.left .nil) bad))))))
 
 private def shape : Command L [W] [] :=
   .perform (.inl .calldatasize) .unit .nil (.muTilde
     (.cut (.prim .lt (.pair .var (.left .nil) (.const (.literal 4)))) (.both .nil)
-      (.caseSum (.drop matchSize) (.left .nil) bad)))
+      (.caseSum (.drop matchSize) (.left .nil) (.left .nil) bad)))
 
 private theorem normalized : powTerm = shape := by with_unfolding_all rfl
 

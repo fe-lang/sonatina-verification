@@ -1,3 +1,4 @@
+import Sonatina.Frontend
 import Backend.Reg.Primitives
 
 /-! An open countdown uses unbounded addition on the contents of one owned
@@ -8,39 +9,41 @@ namespace Sonatina.Reg.Checks.Counter
 open Prelude Sequent Cells
 
 private abbrev Bit : Ty Kind := .sum .one .one
-private abbrev Exits := [N,N,N]
+private abbrev Exits := [N,N]
 
 private def zero : Producer Lang N [] := .const (.inl (.constant 0))
 
-private def increment : Command Lang Exits [N] :=
+private def increment : Command Lang [N] [N] :=
   .perform (.inl .load) zero (.right .nil) (.muTilde
     (.perform (.inl .store)
       (.pair zero (.right .nil) (.prim (.inl .succ) .var))
       (.left (.right .nil))
-      (.drop (.cut (.prim (.inl .pred) .var) (.left .nil) (.covar .here)))))
+      (.drop (.cut (.prim (.inl .pred) .var) (.left .nil) .covar))))
 
 /-- The pair's second component is unused at its binder. -/
-private def answer : Command Lang Exits [] :=
+private def answer : Command Lang [N] [] :=
   .perform (.inl .load) zero .nil (.muTilde
     (.cut (.pair .var (.left .nil) zero) (.left .nil)
-      (.split (.keep (.skip .nil)) (.cut .var (.left .nil) (.covar (.there (.there .here)))))))
+      (.split (.keep (.skip .nil)) (.cut .var (.left .nil) .covar))))
 
-private def finish : Command Lang Exits [B] :=
+private def finish : Command Lang [N] [B] :=
   .cut (.prim (.inl .test) .var) (.left .nil)
-    (.caseSum (.drop (.perform (.inr .revert) .unit .nil .absurd)) .nil (.drop answer))
+    (.caseSum (.drop (.perform (.inr .revert) .unit .nil .absurd)) (.right .nil) .nil (.drop answer))
 
 private def body : Consumer Lang N Exits [B] :=
   .muTilde (.cut (.prim (.inl .iszero) .var) (.both (.right .nil))
-    (.caseSum (.drop increment) (.left (.right .nil)) (.drop finish)))
+    (.caseSum (.drop increment) (.left (.right .nil)) (.left (.right .nil)) (.drop finish)))
 
-def countdown : Command Lang [N,N] [N,B] :=
+def countdown : Command Lang [N] [N,B] :=
   .loop .var (.left (.right .nil)) body
 
 /-- The only break targets the outer exit, so the local handler is dead. -/
 def counter : Command Lang [N] [N,B] :=
-  .join countdown (.left (.left .nil)) (.muTilde
-    (.perform (.inl .store) (.pair zero (.right .nil) .var) (.both .nil)
-      (.drop (.cut .var (.left .nil) (.covar .here)))))
+  let k : Frontend.TCons Lang N [N] [N,B] :=
+    ⟨_, .id _, [], thinEmpty _, .muTilde
+      (.perform (.inl .store) (.pair zero (.right .nil) .var) (.both .nil)
+        (.drop (.cut .var (.left .nil) .covar)))⟩
+  (Frontend.join ⟨_, .skip (.keep .nil), _, .id _, countdown⟩ k).term
 
 def Receipt (old n : Nat) (commit : Bool) :
     Relational.Out Mem Stop (ExitVal Value [N]) → Type
@@ -54,8 +57,7 @@ def verify {s : Mem} {old : Nat} (own : Heap.PointsTo 0 old s)
     Command.Verify ops spec true (Receipt old n commit) counter (n,commit,⟨⟩) s := by
   let inv := fun (m : Nat) (a : Nat) (t : Mem) =>
     PLift (a = m) × ((x : Nat) × PLift (x + m = old + n) × Heap.PointsTo 0 x t)
-  refine .join (fun _ _ => Empty) (.loopCount inv n ⟨⟨rfl⟩,old,⟨rfl⟩,own⟩ ?_)
-    (fun _ _ h => h.elim)
+  refine .loopCount inv n ⟨⟨rfl⟩,old,⟨rfl⟩,own⟩ ?_
   rintro m a t ⟨⟨eq⟩,x,⟨sum⟩,cell⟩
   cases eq
   cases m with

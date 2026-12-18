@@ -91,17 +91,17 @@ def tests : Contextual.Tests Program (Unit ⊕ (Nat × Option Nat)) :=
 private def pairArg (v : L.Pure .one T) : Producer L (.tensor T T) [T] :=
   .pair .var (.left .nil) (.const v)
 
-private def tail {D : Ctx Unit} (exit : Elem T D) : Consumer L .one D [T,T] :=
+private def tail : Consumer L .one [T] [T,T] :=
   .drop (.perform .load .var (.left (.right .nil)) (.muTilde
     (.perform .store (pairArg .zero) (.right (.left .nil)) (.drop
-      (.cut .var (.left .nil) (.covar exit))))))
+      (.cut .var (.left .nil) .covar)))))
 
 private def splitStore : Cover [T] [T,T] [T,T,T] := .left (.right (.right .nil))
 
-def body {D : Ctx Unit} (exit : Elem T D) : Command L D [T,T,T] :=
-  .perform .store (pairArg .one) splitStore (tail exit)
+def body : Command L [T] [T,T,T] :=
+  .perform .store (pairArg .one) splitStore tail
 
-def original : Term := .full ⟨body .here, trivial⟩
+def original : Term := .full ⟨body, trivial⟩
 
 private def scan : PrivateWrite.Recognizer L V Nat :=
   PrivateWrite.recognize (L := L) (V := V) (.here (k := ()) (v := ())) wrap256 wrap256
@@ -229,14 +229,14 @@ private def compareKeys : Producer L Bit [T,T] :=
 
 /-- Return the fallback flag. A distinct last key always needs both stores.
 When the keys agree, a load of the first key still needs both stores. -/
-private def fallback : Command L [Bit,T] [T,T,T] :=
+private def fallback : Command L [Bit] [T,T,T] :=
   .cut compareKeys (.both (.right (.left .nil))) (.caseSum
-    (.drop (.cut (.inr .unit) .nil (.covar .here))) (.right (.right .nil))
-    (.drop (.cut compareKeys (.left (.left .nil)) (.covar .here))))
+    (.drop (.cut (.inr .unit) .nil .covar)) (.both .nil) (.right (.right .nil))
+    (.drop (.cut compareKeys (.left (.left .nil)) .covar)))
 
 /-- The join shares a single copy of the fallback and deleted bodies. -/
 def guarded : Term :=
-  .full ⟨.join fallback (Cover.diag _) (.caseSum (.drop eliminated.term.val)
+  .full ⟨.join fallback (.right .nil) (Cover.diag _) (.caseSum (.drop eliminated.term.val) (.both .nil)
     (.right (.both (.both .nil))) (.drop original.term.val)),
     ⟨⟨trivial,trivial⟩, trivial,trivial⟩⟩
 
@@ -244,7 +244,7 @@ private def flag (x y : Nat) : Val V Bit :=
   if x = y then .inr ⟨⟩ else .inl ⟨⟩
 
 private theorem fallbackEval (cd : CallData) :
-    fallback.evalFree V ops ⟨trivial,trivial⟩ (inputs cd) =
+    fallback.evalFreeIn V ops (Thin.keep (Thin.skip Thin.nil) : Thin [Bit] [Bit,T]) ⟨trivial,trivial⟩ (inputs cd) =
       .pure (.inl (if i cd = k cd then flag (i cd) (j cd) else .inr ⟨⟩)) := by
   let answer := fun b : Val V Bit => Free.pure (C := Eff L V) (.inl b : ExitVal V [Bit,T])
   change Sum.elim (fun _ => answer (.inr ⟨⟩))
@@ -264,7 +264,7 @@ theorem evalGuarded (cd : CallData) :
       if i cd = k cd ∧ i cd ≠ j cd then eval eliminated cd else eval original cd := by
   let branch := fun b : Val V Bit =>
     Sum.elim (fun _ => eval eliminated cd) (fun _ => eval original cd) b
-  change resume (Model.free L V ops) (fallback.evalFree V ops ⟨trivial,trivial⟩ (inputs cd))
+  change resume (Model.free L V ops) (fallback.evalFreeIn V ops (Thin.keep (Thin.skip Thin.nil) : Thin [Bit] [Bit,T]) ⟨trivial,trivial⟩ (inputs cd))
     branch = _
   rw [fallbackEval]
   unfold flag

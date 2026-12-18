@@ -50,7 +50,7 @@ private def mixed : Bool := Id.run do
       {name := "noop", selector := 1, params := [], returnType := none, body := [.return []]},
       {name := "zero", selector := 2, params := [], returnType := some .uint256,
        body := [.return [.intLit 0]]}] }
-  let .ok term := _root_.Frontend.Stele.elaborateABI decl | return false
+  let .ok ⟨_, .keep .nil, term⟩ := _root_.Frontend.Stele.elaborateABI decl | return false
   let .ok code := (compilerFor mixedReturn).target.emit term | return false
   let result := fun sel =>
     match Machine.run (CallData.basic 0 0 (beBytes 4 sel) fun _ => 0) code code.length ⟨0,[],World.entry (fun _ => 0)⟩ with

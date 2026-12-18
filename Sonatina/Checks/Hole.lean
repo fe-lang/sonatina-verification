@@ -88,7 +88,7 @@ def equalInputs (S : Container.DepPoly.{_, _, a, b} (interaction valBase [.tenso
 /-- Both arms receive the same two inputs. Filling the right arm with
 `first A` makes the arms identical while still consuming the tag. -/
 private def selectOrder (right : Order A) : Consumer Structural Tag [.tensor A A] [A, A] :=
-  .caseSum (.drop (send (first A))) (.diag _) (.drop (send right))
+  .caseSum (.drop (send (first A))) (.both .nil) (.diag _) (.drop (send right))
 
 private def flagCover (A : Ty Structural.Base) : Binding.Cover [Tag] [A, A] [Tag, A, A] :=
   .left (.right (.right .nil))
@@ -188,10 +188,10 @@ theorem equalFields (flag : Val valBase Tag) (x y : Val valBase A) (e : x = y) :
     (run (branch (second A)) ρ).1 = (run (branch (first A)) ρ).1 :=
   sameFirst flag x y (fun _ => e)
 
-/-- The tag command can run under any additional return interface. -/
-def alwaysLeft {D : Ctx Structural.Base} : Command Structural (Tag :: D) [Tag] :=
-  let left : Consumer Structural .one (Tag :: D) [] := .drop (.cut (.inl .unit) .nil (.covar .here))
-  .cut .var (.left .nil) (.caseSum left .nil left)
+/-- Only the tag exit occurs in this command. -/
+def alwaysLeft : Command Structural [Tag] [Tag] :=
+  let left : Consumer Structural .one [Tag] [] := .drop (.cut (.inl .unit) .nil .covar)
+  .cut .var (.left .nil) (.caseSum left (.both .nil) .nil left)
 
 def alwaysLeftMeets (A : Ty Structural.Base) :
     Container.Evidence ((flagLens A).demand (keepFirst A (fun _ => Unit))) (Structural.run alwaysLeft ⟨trivial, trivial⟩) :=
@@ -217,13 +217,13 @@ private def reversed : Candidate (tests (A := Tag) sum) ⟨program (first Tag) (
   ⟨⟨send (second Tag), trivial⟩, swapped.correct⟩
 
 private def consumerCost {T : Ty Structural.Base} {Δ Γ : Ctx Structural.Base} : Consumer Structural T Δ Γ → Nat
-  | .absurd | .covar _ => 0
-  | .muTilde _ | .drop _ | .caseSum _ _ _ | .split _ _ => 1
+  | .absurd | .covar => 0
+  | .muTilde _ | .drop _ | .caseSum _ _ _ _ | .split _ _ => 1
 
 private def cost {Δ Γ : Ctx Structural.Base} (d : Acyclic Structural Δ Γ) : Nat :=
   match d.val with
   | .cut _ _ c => consumerCost c
-  | .join _ _ _ | .loop _ _ _ => 1
+  | .join _ _ _ _ | .loop _ _ _ => 1
   | .perform op _ _ _ => nomatch op
 
 theorem cheaperTie :

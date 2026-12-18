@@ -35,7 +35,7 @@ def effects : EffectCompiler rt :=
     (fun _ bad => bad.elim))
 
 def table : CallTable (L := L) (Calls.types Unit ()) ops rt.spec where
-  body _ := .perform .load .var (.left .nil) (.covar .here)
+  body _ := .perform .load .var (.left .nil) .covar
   post _ x s out := PLift (machine (⟨.load,x⟩,s) = out)
   verify _ _ _ := .perform ⟨⟩ (fun _ stop => stop) (fun _ _ reply => .covar reply)
 

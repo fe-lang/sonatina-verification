@@ -30,14 +30,16 @@ abbrev Arrival {S : Type u} {D : Ctx S} {A : Ty S} (ex : Exits h D) (i : Elem A 
       x.Valid cd allowed (enc A v ++ F) a (ex.exit F a (ExitVal.inject i v)) st st
 
 /-- Bypasses cannot fall into the adjacent handler. Each step releases the
-stack segment of one skipped label and shifts the import mask. -/
+stack segment of one skipped label and increments the first label displacement. -/
 def bypass {S : Type u} {D : Ctx S} {A B : Ty S} (Δ : Ctx S)
     {Γ : Ctx S} (saved : Slots Γ) {ex : Exits h D} {i : Elem A D}
     (target : Arrival ex i) (closed : target.block.falls = none)
     (pop : Release h (width A) (ctxWidth Δ)) :
     {y : Arrival (ex.frame (A := B) Δ saved) (.there i) // y.block.falls = none} := by
+  rcases target with ⟨⟨l,f,body,gas⟩,sound⟩
   let tail : Block (h + width A) :=
-    ⟨none :: target.block.live, target.block.falls, target.block.body, target.block.gas⟩
+    ⟨across l, f, cast (congrArg (fun i => Fragment _ f ⟨[],i⟩)
+      (show ports l = ports (across l) by cases l <;> rfl)) body, gas⟩
   have eq := congrArg (· + width A) (heightWidth h Δ).symm
   let code := cast (congr (congrArg Closed eq) (Eq.refl (h + width A))) pop.code
   refine ⟨⟨tail.before code pop.gas, ?_⟩, closed⟩
@@ -45,7 +47,7 @@ def bypass {S : Type u} {D : Ctx S} {A B : Ty S} (Δ : Ctx S)
   obtain ⟨p,hp,ht,he⟩ := prefixOf (hf.trans (heightWidth h Δ))
   apply Block.Valid.before (t := enc A v ++ F.drop (ctxWidth Δ))
   · intro c pc stop placed hit _
-    exact target.sound _ ht v cd (fun n => a (n+1)) st allowed placed hit
+    cases l <;> exact sound _ ht v cd (fun n => a (n+1)) st allowed placed hit
       (fun h => False.elim (h closed))
   · intro cd
     have run : Runs _ cd _ _ _ := Runs.reindex (pop.sound cd (encLength A v) hp ht) eq rfl
@@ -99,7 +101,7 @@ def outer {S : Type u} (w : Fin 32) {A : Ty S} :
   | _, _, .subroutine n, .here => ReturnCode.subroutine n
   | _, _, .subroutine _, .there i => i.ofNil
   | _, _, .frame (n := j) Δ _ _, .here =>
-    some ⟨⟨⟨[some (height j Δ + width A)], none, .jump w, some 11⟩, by
+    some ⟨⟨⟨[⟨0,height j Δ + width A⟩], none, .jump w, some 11⟩, by
       intro F hf v cd a st allowed code pc stop p hit _
       exact ⟨11, Nat.le_refl _, p.runJump (pushed (encLength A v) hf) hit.1 cd st⟩⟩,rfl⟩
   | _, _, .frame (n := n) Δ saved tail, .there i => do
@@ -111,7 +113,7 @@ set_option backward.match.sparseCases false in
 def transfer {S : Type u} (w : Fin 32) {A : Ty S} :
     {h : Nat} → {D : Ctx S} → (ex : Exits h D) → (i : Elem A D) → Bool → Option (Arrival ex i)
   | _, _, .frame (n := j) Δ _ _, .here, true =>
-    some ⟨⟨[none], some (height j Δ + width A), .skip, some 0⟩, by
+    some ⟨⟨[], some (height j Δ + width A), .skip, some 0⟩, by
       intro F hf v cd a st allowed code pc stop p _ adj
       have eq : (a 0).2 = pc := (adj (fun h => nomatch h)).trans (Placed.skip p).symm
       refine ⟨0, Nat.le_refl _, ?_⟩

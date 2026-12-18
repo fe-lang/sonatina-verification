@@ -53,30 +53,31 @@ abbrev Safe {X : Type} : Out R Stop X → Type
   | .inl (.inl ()) => Empty
   | _ => Unit
 
-def verifyFail {D : Ctx Unit} {Q : Out R Stop (ExitVal V D) → Type} {s : R}
+def verifyFail {D : Ctx Unit} {j : Thin [] D} {Q : Out R Stop (ExitVal V D) → Type} {s : R}
     (abort : Q (.inl (.inr ()))) :
-    Consumer.Verify ops spec true Q reject ⟨⟩ () s := by
+    Consumer.VerifyIn ops spec true j Q reject ⟨⟩ () s := by
   refine .drop (.perform {px := ⟨⟩,sep := PRSA.idRight s,qx := ⟨⟩} ?_ (fun x => PEmpty.elim x))
   intro e h
   have eq : e = (.inr () : Stop) := Sum.inl.inj h.down.down
   exact eq.symm ▸ abort
 
-def casesVerify {Γl Γr Γ D : Ctx Unit} {l : Consumer L .one D Γl} {r : Consumer L .one D Γr}
-    {Q : Out R Stop (ExitVal V D) → Type}
+def casesVerify {Γl Γr Γ Dl Dr D Ω : Ctx Unit} {j : Thin D Ω} {u : Cover Dl Dr D}
+    {l : Consumer L .one Dl Γl} {r : Consumer L .one Dr Γr}
+    {Q : Out R Stop (ExitVal V Ω) → Type}
     {c : Cover Γl Γr Γ} {ρ : Env V Γ} {t : R} (x : Val V Bit)
-    (no : Consumer.Verify ops spec true Q l (c.split ρ).1 () t)
-    (yes : Consumer.Verify ops spec true Q r (c.split ρ).2 () t) :
-    Consumer.Verify ops spec true Q (.caseSum l c r) ρ x t :=
+    (no : Consumer.VerifyIn ops spec true (u.thinLeft.comp j) Q l (c.split ρ).1 () t)
+    (yes : Consumer.VerifyIn ops spec true (u.thinRight.comp j) Q r (c.split ρ).2 () t) :
+    Consumer.VerifyIn ops spec true j Q (.caseSum l u c r) ρ x t :=
   .caseSum x (fun _ _ => no) (fun _ _ => yes)
 
 abbrev mid (cd : CallData) (_ : Val V (.one : Ty Unit)) (s : R) :=
   PLift (s.1 = some (cd,[]))
 
-abbrev Ready (cd : CallData) : Out R Stop (ExitVal V Notify) → Type := StepPost (mid cd) (Safe (X := ExitVal V Done))
+abbrev Ready (cd : CallData) : Out R Stop (ExitVal V [.one,W]) → Type := StepPost (mid cd) (Safe (X := ExitVal V Done))
 
 def verifyWrites {cd : CallData} {s : R} {i j : Nat} (a b c : Nat)
     (tok : s.1 = some (cd,[])) (si : Cell s.2 (wrap256 i)) (sj : Cell s.2 (wrap256 j)) :
-    Command.Verify ops spec true (Ready cd) writes ⟨b,j,a,i,c,⟨⟩⟩ s := by
+    Command.VerifyIn ops spec true notifyIn (Ready cd) writes ⟨b,j,a,i,c,⟨⟩⟩ s := by
   refine .perform {px := ⟨si.1,Heap.PointsTo.single _ _⟩,sep := carve si.2.down,qx := ⟨⟩}
     (fun _ h => h.down.elim) ?_
   rintro _ t ⟨u,σ,⟨n⟩,h⟩
@@ -92,7 +93,7 @@ def verifyWrites {cd : CallData} {s : R} {i j : Nat} (a b c : Nat)
 
 def verifyCredit {cd : CallData} {s : R} {i j : Nat} (a b c : Nat)
     (tok : s.1 = some (cd,[])) (si : Cell s.2 (wrap256 i)) (sj : Cell s.2 (wrap256 j)) :
-    Command.Verify ops spec true (Ready cd) credit ⟨b,j,a,i,c,⟨⟩⟩ s := by
+    Command.VerifyIn ops spec true notifyIn (Ready cd) credit ⟨b,j,a,i,c,⟨⟩⟩ s := by
   refine .cut (.muTilde (.cut (casesVerify _ (.drop (verifyWrites _ _ _ tok si sj))
     (verifyFail ()))))
 
@@ -104,7 +105,7 @@ def ownSlot {cd : CallData} {s t u : R}
 
 def verifyRecipient {cd : CallData} {s : R} {i : Nat} (a c : Nat)
     (tok : s.1 = some (cd,[])) (si : Cell s.2 (wrap256 i)) (sj : Cell s.2 (wrap256 (dst cd))) :
-    Command.Verify ops spec true (Ready cd) recipient ⟨a,i,recipientId cd,c,⟨⟩⟩ s := by
+    Command.VerifyIn ops spec true notifyIn (Ready cd) recipient ⟨a,i,recipientId cd,c,⟨⟩⟩ s := by
   refine .perform {px := ⟨_,⟨tok⟩⟩,sep := PRSA.idRight s,qx := ⟨⟩} (fun _ h => h.down.elim) ?_
   rintro j t ⟨u,σ,⟨e⟩,⟨h⟩,⟨g⟩⟩
   have eq : j = dst cd := e
@@ -123,7 +124,7 @@ def verifyRecipient {cd : CallData} {s : R} {i : Nat} (a c : Nat)
 
 def verifyDebit {cd : CallData} {s : R} {i : Nat} (a c : Nat)
     (tok : s.1 = some (cd,[])) (si : Cell s.2 (wrap256 i)) (sj : Cell s.2 (wrap256 (dst cd))) :
-    Command.Verify ops spec true (Ready cd) debit ⟨a,i,sender cd,recipientId cd,c,⟨⟩⟩ s :=
+    Command.VerifyIn ops spec true notifyIn (Ready cd) debit ⟨a,i,sender cd,recipientId cd,c,⟨⟩⟩ s :=
   .cut (casesVerify _ (.drop (.cut (casesVerify _
     (.drop (verifyRecipient a c tok si sj)) (.drop (.cut (.covar ⟨tok⟩)))))) (verifyFail ()))
 
@@ -139,7 +140,7 @@ def Own.next {cd : CallData} {s t u : R} (ok : Own cd s)
   ⟨h.1,⟨_,⟨(h.2 _).trans ok.fst.2.down⟩⟩,⟨_,⟨(h.2 _).trans ok.snd.2.down⟩⟩⟩
 
 def verifyBalances {cd : CallData} {s : R} (ok : Own cd s) :
-    Command.Verify ops spec true (Ready cd) balances ⟨sender cd,recipientId cd,amount cd,⟨⟩⟩ s := by
+    Command.VerifyIn ops spec true notifyIn (Ready cd) balances ⟨sender cd,recipientId cd,amount cd,⟨⟩⟩ s := by
   refine .perform {px := ⟨_,⟨ok.tok⟩⟩,sep := PRSA.idRight s,qx := ⟨⟩} (fun _ h => h.down.elim) ?_
   rintro i t ⟨u,σ,⟨e⟩,⟨h⟩,⟨g⟩⟩
   have eq : i = src cd := e
@@ -232,7 +233,7 @@ theorem storeStep {s : R} {x v : Nat} (h : s.2 (wrap256 x) = some v) (y : Nat) :
   rfl
 
 abbrev Result := Out R Stop (ExitVal V Done)
-abbrev Checked := Out R Stop (ExitVal V Notify)
+abbrev Checked := Out R Stop (ExitVal V [.one,W])
 abbrev rollback {X : Type} : Out R Stop X := .inl (.inr ())
 abbrev accepted (cd : CallData) (p : Cells) : Checked := .inr (.inl (),before cd p)
 def minus (a c : Nat) := wrap256 (wordMod + wrap256 a - wrap256 c)
@@ -272,13 +273,13 @@ def dispatched (cd : CallData) (p : Cells) (a b : Nat) : Result :=
 the join from the two owned cells, allowing both keys to denote one cell. -/
 private theorem balanceResult {cd : CallData} {p : Cells} {a b : Nat} {z : Checked}
     (ha : p (src cd) = some a) (hb : p (dst cd) = some b)
-    (run : balances.eval model ⟨sender cd,recipientId cd,amount cd,⟨⟩⟩ (before cd p) z) :
+    (run : balances.evalIn model notifyIn ⟨sender cd,recipientId cd,amount cd,⟨⟩⟩ (before cd p) z) :
     z = approval cd (approved cd p a b) := by
-  change resume (fun a => debit.eval model ⟨a,src cd,sender cd,recipientId cd,amount cd,⟨⟩⟩)
+  change resume (fun a => debit.evalIn model notifyIn ⟨a,src cd,sender cd,recipientId cd,amount cd,⟨⟩⟩)
     (machine (⟨.load,src cd⟩,before cd p)) z at run
   rw [loadStep (s := before cd p) (x := src cd) ((congrArg p (stableSrc cd)).trans ha)] at run
   change (Consumer.caseSum (.drop (.cut (.prim Pure.eq duo) (.right (.right (.left (.both (.right .nil)))))
-    (.caseSum (.drop recipient) (.left (.left (.left (.left .nil)))) (.drop notify)))) (.left (.left (.left (.left (.left .nil))))) reject).eval model
+    (.caseSum (.drop recipient) (.both .nil) (.left (.left (.left (.left .nil)))) (.drop notify)))) (.left .nil) (.left (.left (.left (.left (.left .nil))))) reject).evalIn model notifyIn
     ⟨a,src cd,sender cd,recipientId cd,amount cd,⟨⟩⟩ (flag (decide (wrap256 a < wrap256 (amount cd)))) (before cd p) z at run
   rw [show wrap256 (amount cd) = amount cd from wrap256_idempotent _] at run
   unfold approved
@@ -288,7 +289,7 @@ private theorem balanceResult {cd : CallData} {p : Cells} {a b : Nat} {z : Check
     exact run.down.down.symm
   rw [if_neg poor]
   rw [decide_eq_false poor] at run
-  change (Consumer.caseSum (.drop recipient) (.left (.left (.left (.left .nil)))) (.drop notify)).eval model
+  change (Consumer.caseSum (.drop recipient) (.both .nil) (.left (.left (.left (.left .nil)))) (.drop notify)).evalIn model notifyIn
     ⟨a,src cd,recipientId cd,amount cd,⟨⟩⟩ (flag (decide (wrap256 (sender cd) = wrap256 (recipientId cd)))) (before cd p) z at run
   rw [show wrap256 (sender cd) = sender cd from wrap256_idempotent _,
     show wrap256 (recipientId cd) = recipientId cd from wrap256_idempotent _] at run
@@ -298,11 +299,11 @@ private theorem balanceResult {cd : CallData} {p : Cells} {a b : Nat} {z : Check
     exact run.down.down.symm
   rw [if_neg self]
   rw [decide_eq_false self] at run
-  change resume (fun b => credit.eval model ⟨b,dst cd,a,src cd,amount cd,⟨⟩⟩)
+  change resume (fun b => credit.evalIn model notifyIn ⟨b,dst cd,a,src cd,amount cd,⟨⟩⟩)
     (machine (⟨.load,dst cd⟩,before cd p)) z at run
   rw [loadStep (s := before cd p) (x := dst cd) ((congrArg p (stableDst cd)).trans hb)] at run
   let y := wrap256 (b + amount cd)
-  change (Consumer.caseSum (.drop writes) (.left (.left (.left (.left (.left .nil))))) reject).eval model
+  change (Consumer.caseSum (.drop writes) (.left .nil) (.left (.left (.left (.left (.left .nil))))) reject).evalIn model notifyIn
     ⟨y,dst cd,a,src cd,amount cd,⟨⟩⟩ (flag (decide (wrap256 y < wrap256 b))) (before cd p) z at run
   rw [show wrap256 y = y from wrap256_idempotent _] at run
   unfold paid
@@ -328,10 +329,10 @@ private theorem balanceResult {cd : CallData} {p : Cells} {a b : Nat} {z : Check
       ((congrArg q (stableDst cd)).trans own.2.down) y
     rw [stableDst,show wrap256 y = y from wrap256_idempotent _] at h
     exact h
-  change resume (fun _ s => resume (fun _ => notify.eval model ⟨⟩)
+  change resume (fun _ s => resume (fun _ => notify.evalIn model notifyIn ⟨⟩)
     (machine (⟨.store,(dst cd,y)⟩,s))) (machine (⟨.store,(src cd,v)⟩,before cd p)) z at run
   rw [s₁] at run
-  change resume (fun _ => notify.eval model ⟨⟩) (machine (⟨.store,(dst cd,y)⟩,before cd q)) z at run
+  change resume (fun _ => notify.evalIn model notifyIn ⟨⟩) (machine (⟨.store,(dst cd,y)⟩,before cd q)) z at run
   rw [s₂] at run
   exact run.down.down.symm
 
@@ -342,7 +343,7 @@ theorem transferResult {cd : CallData} {p : Cells} {a b : Nat} {z : Result}
     (run : transfer.eval model ⟨⟩ (before cd p) z) :
     z = (if wrap256 cd.size < 68 then rollback
        else if wrap256 cd.callvalue = 0 then dispatched cd p a b else rollback) := by
-  change (Consumer.caseSum (.drop nonpayable) .nil reject).eval model
+  change (Consumer.caseSum (.drop nonpayable) (.left .nil) .nil reject).eval model
     ⟨⟩ (flag (decide (wrap256 (wrap256 cd.size) < 68))) (before cd p) z at run
   rw [wrap256_idempotent] at run
   by_cases short : wrap256 cd.size < 68
@@ -351,7 +352,7 @@ theorem transferResult {cd : CallData} {p : Cells} {a b : Nat} {z : Result}
     exact run.down.down.symm
   rw [if_neg short]
   rw [decide_eq_false short] at run
-  change (Consumer.caseSum reject .nil (.drop bySelector)).eval model
+  change (Consumer.caseSum reject (.right .nil) .nil (.drop bySelector)).eval model
     ⟨⟩ (flag (decide (wrap256 (wrap256 cd.callvalue) = 0))) (before cd p) z at run
   rw [wrap256_idempotent] at run
   by_cases valid : wrap256 cd.callvalue = 0
@@ -363,7 +364,7 @@ theorem transferResult {cd : CallData} {p : Cells} {a b : Nat} {z : Result}
   rw [decide_eq_true valid] at run
   unfold dispatched
   let n := wrap256 (cd.word 0)
-  change (Consumer.caseSum reject .nil (.drop body)).eval model
+  change (Consumer.caseSum reject (.right .nil) .nil (.drop body)).eval model
     ⟨⟩ (flag (decide (wrap256 (wrap256 n / 2^224) = selector))) (before cd p) z at run
   have bound : n / 2^224 ≤ n := by
     have le := Nat.mul_le_mul_right (n / 2^224) (by decide : 1 ≤ 2^224)
@@ -380,7 +381,7 @@ theorem transferResult {cd : CallData} {p : Cells} {a b : Nat} {z : Result}
   rw [if_pos ok]
   rw [decide_eq_true ok] at run
   unfold checkedAddress
-  change (Consumer.caseSum reject (.right (.right .nil)) (.drop commit)).eval model
+  change (Consumer.caseSum reject (.right .nil) (.right (.right .nil)) (.drop commit)).eval model
     ⟨recipientId cd,amount cd,⟨⟩⟩ (flag (decide (wrap256 (recipientId cd) < 2^160))) (before cd p) z at run
   rw [show wrap256 (recipientId cd) = recipientId cd from wrap256_idempotent _] at run
   by_cases canonical : recipientId cd < 2^160
@@ -390,7 +391,7 @@ theorem transferResult {cd : CallData} {p : Cells} {a b : Nat} {z : Result}
     exact run.down.down.symm
   rw [if_pos canonical]
   rw [decide_eq_true canonical] at run
-  change Relational.bind (balances.eval model ⟨sender cd,recipientId cd,amount cd,⟨⟩⟩)
+  change Relational.bind (balances.evalIn model notifyIn ⟨sender cd,recipientId cd,amount cd,⟨⟩⟩)
     (Sum.elim (event.eval model ⟨sender cd,recipientId cd,amount cd,⟨⟩⟩) ret) (before cd p) z at run
   obtain ⟨mid,first,tail⟩ := run
   rw [balanceResult ha hb first] at tail

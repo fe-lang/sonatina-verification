@@ -1,3 +1,4 @@
+import Sonatina.Frontend
 import SonatinaExamples.Sharing
 
 /-!
@@ -33,8 +34,8 @@ theorem discovered : alternatives.map Candidate.term = [tailOnly,reuseOnly,share
 recognizer can find neither common boundary despite matching arm types. -/
 private def mismatch : Term :=
   let arm (op : Ops T T) : Sequent.Consumer L .one [T] [T] :=
-    .drop (.cut (.prim op .var) (.left .nil) (.covar .here))
-  ⟨.cut .var (.right (.left .nil)) (.caseSum (arm .g) (.both .nil) (arm .g')), trivial, trivial⟩
+    .drop (.cut (.prim op .var) (.left .nil) .covar)
+  ⟨.cut .var (.right (.left .nil)) (.caseSum (arm .g) (.both .nil) (.both .nil) (arm .g')), trivial, trivial⟩
 
 theorem distinctArms :
     Discover.joint tests mismatch sites = [] := (rfl)
@@ -67,8 +68,8 @@ theorem sizeStackChoice :
 /-- Duplicating the left arm in place of the right loses the nonzero path. -/
 def wrongArm : Term :=
   let p : Sequent.Producer L T [T] := .prim .f (.prim .g (.prim .h .var))
-  let arm : Sequent.Consumer L .one [T] [T] := .drop (.cut p (.left .nil) (.covar .here))
-  ⟨.cut .var (.right (.left .nil)) (.caseSum arm (.diag _) arm), trivial, trivial⟩
+  let arm : Sequent.Consumer L .one [T] [T] := .drop (.cut p (.left .nil) .covar)
+  ⟨.cut .var (.right (.left .nil)) (.caseSum arm (.both .nil) (.diag _) arm), trivial, trivial⟩
 
 /-- The bad term passes the independent stack and address checks. -/
 theorem wrongArmAssembles : (emit wrongArm).isOk = true := by decide +kernel
@@ -85,13 +86,12 @@ theorem wrongArmUnselectable (cost : Artifact → Nat) : (select cost).winner.te
     sourceCorrect (select cost).winner
   exact wrongArmRejected (eq ▸ ok)
 
-/-- The command jumps past the new handler on both arms. -/
+/-- The head exit is skipped by both arms, so building the join is the identity. -/
 def unusedJoin : Term :=
-  ⟨.join (unshared.val.route (fun A i => ⟨A, .var, .there i⟩)) (.left (.left .nil)) (.covar .here),
-    ⟨trivial, trivial⟩, trivial⟩
+  let d : Frontend.TCmd L [T,T] [T,Flag] := ⟨_, .skip (.keep .nil), _, .id _, unshared.val⟩
+  ⟨(Frontend.join d (Frontend.covar .here)).term,unshared.property⟩
 
-def unused : Candidate tests unshared :=
-  ⟨unusedJoin, by rintro ⟨x, (_ | _), _⟩ <;> rfl⟩
+def unused : Candidate tests unshared := ⟨unusedJoin, fun _ => rfl⟩
 
 theorem unusedAccepted : (admit baselineSource unused).isOk = true := by decide +kernel
 

@@ -1,3 +1,4 @@
+import Sonatina.Frontend
 import Sonatina.Sequent.Fuel
 import Sonatina.Sequent.Verify
 import Sonatina.Resources.HeapMachine
@@ -73,32 +74,35 @@ def bit : Bool → Producer Lang Bit []
   | false => .inl .unit
   | true => .inr .unit
 
-def abort {D} : Command Lang D [] := .perform .revert .unit .nil .absurd
+def abort : Command Lang [] [] := .perform .revert .unit .nil .absurd
 
 def write {D} (k : Bool) (d : Command Lang D []) : Command Lang D [] :=
   .perform .store (.pair (bit k) .nil (.const (.literal 42))) .nil (.drop d)
 
-def done : Command Lang [Word,.one] [] := .cut .unit .nil (.covar (.there .here))
+def done : Command Lang [.one] [] := .cut .unit .nil .covar
 
 /-- The skipped handler would fault on the small heap. -/
-def handler : Consumer Lang .one [Word,.one] [] := .drop (write true done)
+def handler : Consumer Lang .one [.one] [] := .drop (write true done)
 
-def rollback : Command Lang [Word,.one] [] := .join abort .nil handler
+def rollback : Command Lang [] [] :=
+  (Frontend.join (L := Lang) (Γ := []) (D := [.one]) (A := .one)
+    ⟨[], .skip (.skip .nil), [], .nil, abort⟩
+    ⟨[.one], .keep .nil, [], .nil, handler⟩).term
 
-theorem deadHandler :
-    Relational.Agree (rollback.eval relation ⟨⟩)
-      ((abort (D := [Word,.one])).eval relation ⟨⟩) :=
-  Command.performAbortJoin (LawfulElgotModel.rel machine ops) .revert .unit .nil handler ⟨⟩
+theorem deadHandler : rollback = abort := rfl
+
+private def via {D : Ctx Unit} : Thin D (Word :: D) :=
+  .skip ((Cover.thinLeft (Cover.allRight D).flip).comp (.id D))
 
 /-- The counter is decremented, written into the owned slot and sent back
 to the loop head. At zero control goes to the supplied exit. -/
-private def round (finish : Command Lang [Word,.one] []) : Consumer Lang Word [Word,.one] [] :=
+private def round {D} (finish : Command Lang D []) : Consumer Lang Word (Word :: D) [] :=
   .muTilde (.cut (.prim .predecessor .var) (.left .nil)
-    (.caseSum (.drop finish) .nil
+    (.caseSum (.drop finish) (.right (Cover.allRight D).flip) .nil
       (.muTilde (.perform .store (.pair (bit false) (.right .nil) .var)
-        (.both .nil) (.drop (.cut .var (.left .nil) (.covar .here)))))))
+        (.both .nil) (.drop (.cut .var (.left .nil) .covar))))))
 
-def count (finish : Command Lang [Word,.one] []) : Command Lang [.one] [Word] :=
+def count {D} (finish : Command Lang D []) : Command Lang D [Word] :=
   .loop .var (.left .nil) (round finish)
 
 def sent : Mem := PMap.single false 9
@@ -138,10 +142,10 @@ private theorem storeStep {s : Mem} (k : Val V Bit) (own : s (address k) ≠ non
   rfl
 
 /-- Prepend the actual sequence of writes to either kind of exit. -/
-def rounds (finish : Command Lang [Word,.one] [])
-    {out : Relational.Out Mem Stop (ExitVal V [.one])} :
+def rounds {D} (finish : Command Lang D [])
+    {out : Relational.Out Mem Stop (ExitVal V D)} :
     (n : Nat) → (s : Mem) → s false ≠ none →
-    finish.eval relation ⟨⟩ (writes n s) (Relational.pack (.inl out)) →
+    finish.evalIn relation via ⟨⟩ (writes n s) (Relational.pack (.inl out)) →
     (count finish).eval relation ⟨n,⟨⟩⟩ s out
   | 0, _, _, last => .exit last
   | n+1, s, own, last => by
@@ -163,12 +167,12 @@ def framed {s f t : Mem} (σ : PRSA.Sep s f t) (own : s false ≠ none) (n : Nat
     (rounds done (out := .inr (.inl (),writes n s)) n s own ⟨⟨rfl⟩⟩)
 
 /-- The same lift through all iterations applies to the clean exit of a
-nested join. It cannot be used for a fault on a missing slot. -/
+loop. It cannot be used for a fault on a missing slot. -/
 def framedAbort {s f t : Mem} (σ : PRSA.Sep s f t) (own : s false ≠ none) (n : Nat) :
     (count rollback).eval relation ⟨n,⟨⟩⟩ t (.inl (.inr ())) :=
   (count rollback).localEval localMachine ops ⟨n,⟨⟩⟩ σ
     (rounds rollback (out := .inl (.inr ())) n s own
-      ⟨.inl (.inr ()),⟨⟨rfl⟩⟩,⟨⟨rfl⟩⟩⟩) (fun bad => nomatch bad)
+      ⟨⟨rfl⟩⟩) (fun bad => nomatch bad)
 
 /-- Three writes and a stopping round. Pairing the four steps of the
 framed run keeps its clean stop and lets us recover the exact path. -/
@@ -180,21 +184,21 @@ theorem groupedAbort :
 
 /-- A successful store has no observable post-state after rollback. -/
 theorem rollbackOwned {s : Mem} (own : s false ≠ none)
-    (out : Relational.Out Mem Stop (ExitVal V [.one])) :
+    (out : Relational.Out Mem Stop (ExitVal V [])) :
     Nonempty ((write false abort).eval relation ⟨⟩ s out) ↔
-      Nonempty ((abort (D := [.one])).eval relation ⟨⟩ s out) := by
-  change Nonempty (Relational.resume (fun _ => (abort (D := [.one])).eval relation ⟨⟩)
+      Nonempty (abort.eval relation ⟨⟩ s out) := by
+  change Nonempty (Relational.resume (fun _ => abort.eval relation ⟨⟩)
     (machine (⟨.store,(Sum.inl (),(42 : Nat))⟩,s)) out) ↔ _
   rw [storeStep (.inl ()) own]
   exact Iff.rfl
 
 theorem faultBeforeRevert :
-    (write true (abort (D := [.one]))).eval executable ⟨⟩ sent 0 =
+    (write true abort).eval executable ⟨⟩ sent 0 =
       some (.inl (.inl ())) := rfl
 
 theorem faultDiffers :
     ¬ Relational.Agree ((write true abort).eval relation ⟨⟩)
-      ((abort (D := [.one])).eval relation ⟨⟩) := by
+      (abort.eval relation ⟨⟩) := by
   intro h
   obtain ⟨bad⟩ := (h sent (.inl (.inr ()))).mpr ⟨⟨⟨rfl⟩⟩⟩
   cases bad.down.down
@@ -261,7 +265,7 @@ def rejectsFrame (pre : spec.Pre (⟨.store,(Sum.inr (), (42 : Nat))⟩, sent)) 
   obtain ⟨v, h⟩ := pre
   exact nomatch h.cell
 
-def noFrameWrite {tot : Bool} {Q : Out Mem Stop (ExitVal V [.one]) → Type} :
+def noFrameWrite {tot : Bool} {Q : Out Mem Stop (ExitVal V []) → Type} :
     Command.Verify ops spec tot Q (write true abort) ⟨⟩ sent → Empty
   | .perform pre _ _ => rejectsFrame pre
 
@@ -282,16 +286,16 @@ def Written (n : Nat) : Out Mem Stop (ExitVal V [.one]) → Type
   | .inl _ => Empty
   | .inr (_, t) => Progress n 0 t
 
-def Rolled (n : Nat) : Out Mem Stop (ExitVal V [.one]) → Type
+def Rolled (n : Nat) : Out Mem Stop (ExitVal V []) → Type
   | .inl (.inr ()) => {ticks : Nat // 0 + ticks = n}
   | .inl (.inl ()) => Empty
   | .inr _ => Empty
 
 /-- The final round chooses the exit. Every earlier round preserves the same invariant. -/
-private def verifyCount (n : Nat) {finish : Command Lang [Word,.one] []}
-    {Q : Out Mem Stop (ExitVal V [.one]) → Type}
+private def verifyCount (n : Nat) {D} {finish : Command Lang D []}
+    {Q : Out Mem Stop (ExitVal V D) → Type}
     (exit : ∀ t, Progress n 0 t →
-      Command.Verify ops spec false (D := [Word,.one]) (StepPost (Progress n) Q) finish ⟨⟩ t) :
+      Command.VerifyIn ops spec false via (StepPost (Progress n) Q) finish ⟨⟩ t) :
     Command.Verify ops spec false Q (count finish) ⟨(n : Nat), ⟨⟩⟩ sent := by
   refine .loop (Progress n) ⟨0, rfl, 9, Heap.PointsTo.single false 9,
     fun h => congrArg finalWord h.symm⟩ ?_
@@ -312,8 +316,7 @@ def verifyDone (n : Nat) :
 def verifyRollback (n : Nat) :
     Command.Verify ops spec false (Rolled n) (count rollback) ⟨(n : Nat), ⟨⟩⟩ sent := by
   refine verifyCount n fun t h =>
-    .join (fun _ _ => Empty) (.perform () ?_ (fun _ _ _ => .absurd))
-      (fun _ _ impossible => impossible.elim)
+    .perform () ?_ (fun _ _ _ => .absurd)
   intro e post
   cases e with
   | inl => exact Empty.elim post
@@ -323,11 +326,11 @@ section Unroll
 
 private abbrev top : Mem → Type := fun _ => PUnit
 
-private def grouped (finish : Command Lang [Word,.one] []) : Command Lang [.one] [Word] :=
+private def grouped {D} (finish : Command Lang D []) : Command Lang D [Word] :=
   .loop .var (.left .nil) (round finish).twice
 
-private def groupedProof {tot : Bool} {finish : Command Lang [Word,.one] []}
-    {Q : Out Mem Stop (ExitVal V [.one]) → Type} {ρ : Env V [Word]} :
+private def groupedProof {tot : Bool} {D} {finish : Command Lang D []}
+    {Q : Out Mem Stop (ExitVal V D) → Type} {ρ : Env V [Word]} :
     Command.Verify ops spec tot Q (count finish) ρ sent →
       Command.Verify ops spec tot Q (grouped finish) ρ sent
   | .loop inv entry step => .loop inv entry (Consumer.Verify.twice (body := round finish) step)
@@ -336,10 +339,10 @@ private def groupedProof {tot : Bool} {finish : Command Lang [Word,.one] []}
 
 /-- Two steps share one invariant, and both disjoint extensions use the same
 provider contract. The inner empty frame and the outer caller remain distinct. -/
-private def groupReceipt {tot : Bool} {finish : Command Lang [Word,.one] []}
-    {Q : Out Mem Stop (ExitVal V [.one]) → Type} {ρ : Env V [Word]}
+private def groupReceipt {tot : Bool} {D} {finish : Command Lang D []}
+    {Q : Out Mem Stop (ExitVal V D) → Type} {ρ : Env V [Word]}
     (proof : Command.Verify ops spec tot Q (count finish) ρ sent)
-    {out : Out Mem Stop (ExitVal V [.one])}
+    {out : Out Mem Stop (ExitVal V D)}
     (path : (grouped finish).eval relation ρ whole out) :
     Framed (Framed Q PRSA.unit) frame out := by
   let saturated := (groupedProof proof).frame (F := top) (PRSA.idRight sent) ⟨⟩
@@ -359,7 +362,7 @@ theorem doubleSuccess :
 theorem doubleRollback :
     let run : (grouped rollback).eval relation ⟨(1 : Nat), ⟨⟩⟩ whole (.inl (.inr ())) :=
       .exit ⟨.inr (.inl (0 : Nat), writes 1 whole), ⟨⟨rfl⟩⟩,
-        ⟨.inl (.inr ()), ⟨⟨rfl⟩⟩, ⟨⟨rfl⟩⟩⟩⟩
+        ⟨⟨rfl⟩⟩⟩
     (groupReceipt (verifyRollback 1) run).down.down.val = 1 := (rfl)
 
 end Unroll
@@ -387,7 +390,7 @@ def doneReceipt {out : Out Mem Stop (ExitVal V [.one])} (n : Nat)
   cert.run framedEvidence path
 
 /-- A clean stop retains a dependent write count but exposes no final heap. -/
-def rollbackReceipt {out : Out Mem Stop (ExitVal V [.one])} (n : Nat)
+def rollbackReceipt {out : Out Mem Stop (ExitVal V [])} (n : Nat)
     (path : (count rollback).eval relation ⟨n, ⟨⟩⟩ whole out) :
     Framed (Rolled n) frame out :=
   let cert := (verifyRollback n).frame (F := caller) split (Heap.PointsTo.single true 77)
@@ -406,12 +409,12 @@ theorem threeCounts :
   have cells := counted 3 (framed split (fun h => nomatch h) 3).2.2
   exact ⟨cells.1, cells.2, rfl, rfl⟩
 
-private def store {D} (v : Nat) : Command Lang (.one :: D) [] :=
-  .perform .store (.pair (bit false) .nil (.const (.literal v))) .nil (.covar .here)
+private def store (v : Nat) : Command Lang [.one] [] :=
+  .perform .store (.pair (bit false) .nil (.const (.literal v))) .nil .covar
 
 /-- The join handler must receive the ownership witness established by the first write. -/
 def writeTwice : Command Lang [.one] [] :=
-  .join (store 42) .nil (.drop (store 84))
+  .join (store 42) (.right .nil) .nil (.drop (store 84))
 
 def Tagged : Out Mem Stop (ExitVal V [.one]) → Type
   | .inl _ => Empty

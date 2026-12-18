@@ -19,7 +19,8 @@ abbrev Bit : Ty Unit := .sum .one .one
 abbrev Pair : Ty Unit := .tensor W W
 abbrev EventArgs := Ty.tensor W (.tensor W (.tensor W Pair))
 abbrev Done : Ctx Unit := [W]
-abbrev Notify : Ctx Unit := [.one,W]
+abbrev Notify : Ctx Unit := [.one]
+abbrev notifyIn : Thin Notify [.one,W] := .keep (.skip .nil)
 
 def selector : Nat := 0xa9059cbb
 def topic : Nat := 0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef
@@ -59,8 +60,8 @@ def ops : PureOp L V
 def lit (n : Nat) : Producer L W [] := .const (.literal n)
 def duo : Producer L Pair [W,W] := .pair .var (.left (.right .nil)) .var
 
-def reject {D} : Consumer L .one D [] := .drop (.perform .revert .unit .nil .absurd)
-def notify : Command L Notify [] := .cut .unit .nil (.covar .here)
+def reject : Consumer L .one [] [] := .drop (.perform .revert .unit .nil .absurd)
+def notify : Command L Notify [] := .cut .unit .nil .covar
 
 /-- (credited balance, recipient slot, sender balance, sender slot, amount). -/
 def writes : Command L Notify [W,W,W,W,W] :=
@@ -73,7 +74,7 @@ def writes : Command L Notify [W,W,W,W,W] :=
 def credit : Command L Notify [W,W,W,W,W] :=
   .cut (.prim .add duo) (.both (.right (.right (.right (.both .nil)))))
     (.muTilde (.cut (.prim .lt duo) (.both (.left (.right (.right (.right (.right .nil))))))
-      (.caseSum (.drop writes) (.left (.left (.left (.left (.left .nil))))) reject)))
+      (.caseSum (.drop writes) (.left .nil) (.left (.left (.left (.left (.left .nil))))) reject)))
 
 def recipient : Command L Notify [W,W,W,W] :=
   .perform .slot .var (.right (.right (.left (.right .nil))))
@@ -84,8 +85,8 @@ def debit : Command L Notify [W,W,W,W,W] :=
   .cut (.prim .lt duo) (.both (.right (.right (.right (.both .nil)))))
     (.caseSum (.drop (.cut (.prim .eq duo)
       (.right (.right (.left (.both (.right .nil)))))
-      (.caseSum (.drop recipient) (.left (.left (.left (.left .nil)))) (.drop notify))))
-      (.left (.left (.left (.left (.left .nil))))) reject)
+      (.caseSum (.drop recipient) (.both .nil) (.left (.left (.left (.left .nil)))) (.drop notify))))
+      (.left .nil) (.left (.left (.left (.left (.left .nil))))) reject)
 
 def balances : Command L Notify [W,W,W] :=
   .perform .slot .var (.both (.right (.right .nil)))
@@ -97,13 +98,13 @@ def emitOnly : Command L Done [W,W,W] :=
     (.pair .var (.right (.right (.left .nil)))
       (.pair (lit 0) (.right (.right .nil)) (.pair (lit topic) (.right (.right .nil)) duo)))
     (.left (.left (.left .nil)))
-    (.drop (.cut (lit 1) .nil (.covar .here)))
+    (.drop (.cut (lit 1) .nil .covar))
 
 def event : Consumer L .one Done [W,W,W] := .drop emitOnly
 
 def commit : Command L Done [W,W] :=
   .perform .caller .unit (.right (.right .nil)) (.muTilde
-    (.join balances (.both (.both (.both .nil))) event))
+    (.join balances (.right .nil) (.both (.both (.both .nil))) event))
 
 def below (n : Nat) : Producer L Bit [W] := .prim .lt (.pair .var (.left .nil) (lit n))
 
@@ -111,23 +112,23 @@ def body : Command L Done [] :=
   .perform .wordAt (lit 36) .nil (.muTilde
     (.perform .wordAt (lit 4) (.right .nil) (.muTilde
       (.cut (below (2^160)) (.both (.right .nil))
-        (.caseSum reject (.right (.right .nil)) (.drop commit))))))
+        (.caseSum reject (.right .nil) (.right (.right .nil)) (.drop commit))))))
 
 def dispatch : Producer L Bit [W] :=
   .prim .eq (.pair (.prim .div (.pair .var (.left .nil) (lit (2^224)))) (.left .nil) (lit selector))
 
 def bySelector : Command L Done [] :=
   .perform .wordAt (lit 0) .nil (.muTilde
-    (.cut dispatch (.left .nil) (.caseSum reject .nil (.drop body))))
+    (.cut dispatch (.left .nil) (.caseSum reject (.right .nil) .nil (.drop body))))
 
 def nonpayable : Command L Done [] :=
   .perform .callvalue .unit .nil (.muTilde
     (.cut (.prim .eq (.pair .var (.left .nil) (lit 0))) (.left .nil)
-      (.caseSum reject .nil (.drop bySelector))))
+      (.caseSum reject (.right .nil) .nil (.drop bySelector))))
 
 def transfer : Command L Done [] :=
   .perform .size .unit .nil (.muTilde
-    (.cut (below 68) (.left .nil) (.caseSum (.drop nonpayable) .nil reject)))
+    (.cut (below 68) (.left .nil) (.caseSum (.drop nonpayable) (.left .nil) .nil reject)))
 
 abbrev Cells := Heap Nat Nat
 /-- The exclusive token owns the two scratch words and the current log. -/

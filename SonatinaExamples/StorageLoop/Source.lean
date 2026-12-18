@@ -1,4 +1,5 @@
 import Sonatina.Sequent.Verify
+import Sonatina.Sequent.Context
 import Sonatina.Dialects.KVStorage
 import Sonatina.Dialects.WordArith
 import Sonatina.Dialects.Abort
@@ -60,36 +61,38 @@ def localMachine : machine.Local Bad :=
 abbrev relation := ElgotModel.rel machine ops
 abbrev Result := Relational.Out Mem Stop (ExitVal V [T])
 
-def abort : Command L [T] [] := .perform (.inr .revert) .unit .nil .absurd
+abbrev abortIn : Thin [] [T] := .skip .nil
 
-def writeAbort (k : WordArith () .one T) : Command L [T] [] :=
+def abort : Command L [] [] := .perform (.inr .revert) .unit .nil .absurd
+
+def writeAbort (k : WordArith () .one T) : Command L [] [] :=
   .perform (.inl .store) (.pair (.const (.inl k)) .nil (.const (.inl .one))) .nil (.drop abort)
 
-def advance : Consumer L T [State,Bit,T] [Bit] :=
+def advance : Consumer L T [State] [Bit] :=
   .muTilde
     (.perform (.inl .store) (.pair (.const (.inl .zero)) (.right .nil) .var)
       (.both (.right .nil)) (.drop
-        (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) (.covar .here))))
+        (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) .covar)))
 
-def step : Command L [State,Bit,T] [T,Bit] :=
+def step : Command L [State] [T,Bit] :=
   .cut (.prim (.inl .pred) .var) (.left (.right .nil)) advance
 
-def test : Consumer L Bit [State,Bit,T] [T,Bit] :=
-  .caseSum (.drop step) (.left (.both .nil))
-    (.drop (.cut .var (.left .nil) (.covar (.there .here))))
+def test : Consumer L Bit [State,Bit] [T,Bit] :=
+  .caseSum (.drop step) (.left (.right .nil)) (.left (.both .nil))
+    (.drop (.cut .var (.left .nil) .covar))
 
-def body : Consumer L State [State,Bit,T] [] :=
+def body : Consumer L State [State,Bit] [] :=
   .splitBoth (.cut (.prim (.inl .iszero) .var) (.both (.right .nil)) test)
 
 def initial : Producer L State [T,Bit] := .pair .var (.left (.right .nil)) .var
 
-def countdown : Command L [Bit,T] [T,Bit] := .loop initial (.left (.left .nil)) body
+def countdown : Command L [Bit] [T,Bit] := .loop initial (.left (.left .nil)) body
 
 def finish : Consumer L Bit [T] [] :=
-  .caseSum (.drop (.cut (.const (.inl .zero)) .nil (.covar .here))) .nil (.drop abort)
+  .caseSum (.drop (.cut (.const (.inl .zero)) .nil .covar)) (.left .nil) .nil (.drop abort)
 
-def finishCtx : Context L (.cmd [Bit,T]) [T,Bit] (.cmd [T]) [T,Bit] :=
-  .push .hole (.joinLeft (.left (.left .nil)) finish)
+def finishCtx : Context L (.cmd [Bit]) [T,Bit] (.cmd [T]) [T,Bit] :=
+  .push .hole (.joinLeft (.right .nil) (.left (.left .nil)) finish)
 
 def count : Command L [T] [T,Bit] := finishCtx.plug countdown
 
@@ -117,7 +120,7 @@ def safe : ∀ req pre e, spec.Post req pre (.inl e) → Bad e → Empty := by
     exact bad
 
 def noFrameWrite {tot : Bool} {Q : Result → Type} {s : Mem} (free : s 1 = none) :
-    Command.Verify ops spec tot Q (writeAbort .one) ⟨⟩ s → Empty
+    Command.VerifyIn ops spec tot abortIn Q (writeAbort .one) ⟨⟩ s → Empty
   | .perform ⟨_,h⟩ _ _ => nomatch h.cell.symm.trans free
 
 def finalWord (old : Nat) : Nat → Nat
@@ -165,10 +168,10 @@ def verify {s : Mem} {old : Nat} (own : Heap.PointsTo 0 old s)
     cases left with
     | zero => exact .inr (.drop (.cut (.covar ⟨h,e⟩)))
     | succ x =>
-      change Consumer.Verify ops spec true _ test ⟨_,flag,⟨⟩⟩ (ops (.inl .iszero) (x+1)) t
+      change Consumer.VerifyIn ops spec true (.keep (.keep (.skip .nil))) _ test ⟨_,flag,⟨⟩⟩ (ops (.inl .iszero) (x+1)) t
       rw [notZero h.remaining]
       refine .inl (.drop (.cut ?_))
-      change Consumer.Verify ops spec true _ advance ⟨flag,⟨⟩⟩ (WordArith.prev (x+1)) t
+      change Consumer.VerifyIn ops spec true (.keep (.skip (.skip .nil))) _ advance ⟨flag,⟨⟩⟩ (WordArith.prev (x+1)) t
       rw [decrement h.remaining]
       refine .muTilde (.perform ⟨h.last,h.owns⟩ (fun _ bad => PEmpty.elim bad.2) ?_)
       intro _ t' updated
@@ -219,13 +222,13 @@ def Receipt.summary {old n : Nat} {b : Flag} {o : Result}
     have final : Heap.PointsTo 0 (finalWord old n) t := p.final rfl ▸ p.owns
     exact ⟨fun q => congrArg (fun v => (Sum.inr (.inl (0 : Nat),v) : SlotResult)) (final q).down.down⟩
 
-private def keepGuard : Command L [Bit,T] [Bit] :=
-  .cut .var (.left .nil) (.covar .here)
+private def keepGuard : Command L [Bit] [Bit] :=
+  .cut .var (.left .nil) .covar
 
-private def lastWrite : Consumer L Bit [Bit,T] [Bit] :=
+private def lastWrite : Consumer L Bit [Bit] [Bit] :=
   .caseSum (.drop (.perform (.inl .store)
     (.pair (.const (.inl .zero)) .nil (.const (.inl .zero))) (.right .nil)
-    (.drop keepGuard))) (.both .nil) (.drop keepGuard)
+    (.drop keepGuard))) (.both .nil) (.both .nil) (.drop keepGuard)
 
 /-- Only a nonempty countdown writes slot zero. The final guard still
 executes after the store, so either branch can roll back. -/
@@ -241,7 +244,7 @@ def verifyCollapsed {s : Mem} {old : Nat} (own : Heap.PointsTo 0 old s)
   · cases n with
     | zero => exact .inr (.drop (.cut (.covar ⟨own,⟨rfl⟩⟩)))
     | succ n =>
-      change Consumer.Verify ops spec true _ lastWrite ⟨b,⟨⟩⟩ (ops (.inl .iszero) (n+1)) s
+      change Consumer.VerifyIn ops spec true (.keep (.skip .nil)) _ lastWrite ⟨b,⟨⟩⟩ (ops (.inl .iszero) (n+1)) s
       rw [notZero bound]
       exact .inl (.drop (.perform ⟨old,own⟩ (fun _ bad => PEmpty.elim bad.2)
         (fun _ _ written => .drop (.cut (.covar ⟨written.down,⟨rfl⟩⟩)))))
@@ -270,18 +273,18 @@ theorem unroll (ρ : Env V [T,Bit]) :
 def verifyUnrolled {ρ : Env V [T,Bit]} {s : Mem} {Q : Result → Type} :
     Command.Verify ops spec true Q count ρ s → Command.Verify ops spec true Q unrolled ρ s
   | .join mid (.loopCount inv n entry step) post =>
-    .join mid (.loopCount inv n entry (Consumer.Verify.twiceCount (body := body) step)) post
+    .join mid (.loopCount inv n entry (Consumer.VerifyIn.twiceCount (body := body) step)) post
 
 def Rolled : Result → Type
   | .inl (.inr ()) => Unit
   | .inl (.inl ()) => Empty
   | .inr _ => Empty
 
-def verifyAbort (s : Mem) : Command.Verify ops spec true Rolled abort ⟨⟩ s :=
+def verifyAbort (s : Mem) : Command.VerifyIn ops spec true abortIn Rolled abort ⟨⟩ s :=
   .perform ⟨⟩ (fun _ p => by cases Sum.inl.inj p.down.down; exact ()) (fun z => PEmpty.elim z)
 
 def verifyWriteAbort {s : Mem} {old : Nat} (own : Heap.PointsTo 0 old s) :
-    Command.Verify ops spec true Rolled (writeAbort .zero) ⟨⟩ s :=
+    Command.VerifyIn ops spec true abortIn Rolled (writeAbort .zero) ⟨⟩ s :=
   .perform ⟨old,own⟩ (fun _ bad => PEmpty.elim bad.2) (fun _ t _ => .drop (verifyAbort t))
 
 end Sonatina.Examples.StorageLoop

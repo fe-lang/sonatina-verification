@@ -23,10 +23,10 @@ def prod (p : TProd L A Γ) (ρ : Env V Γ) : Val V A :=
   p.term.evalVal V ops (p.thin.select ρ)
 
 def cmd (d : TCmd L D Γ) (ρ : Env V Γ) : Fuel.Run State E (ExitVal V D) :=
-  d.term.eval (ElgotModel.fuel m ops) (d.thin.select ρ)
+  d.term.evalIn (ElgotModel.fuel m ops) d.thinD (d.thinG.select ρ)
 
 def cons (k : TCons L A D Γ) (ρ : Env V Γ) (x : Val V A) : Fuel.Run State E (ExitVal V D) :=
-  k.term.eval (ElgotModel.fuel m ops) (k.thin.select ρ) x
+  k.term.evalIn (ElgotModel.fuel m ops) k.thinD (k.thinG.select ρ) x
 
 @[simp] theorem lookup_embed (i : Thin Γ Δ) (x : Elem A Γ) (ρ : Env V Δ) :
     All.lookup ρ (i.embed x) = All.lookup (i.select ρ) x := by
@@ -79,22 +79,27 @@ def cons (k : TCons L A D Γ) (ρ : Env V Γ) (x : Val V A) : Fuel.Run State E (
     prod (inr (A := A) p) ρ = .inr (prod p ρ) := rfl
 
 @[simp] theorem cons_covar (i : Elem A D) (ρ : Env V Γ) (x : Val V A) :
-    cons m (covar i) ρ x = Fuel.ret (ExitVal.inject i x) := rfl
+    cons m (covar i) ρ x = Fuel.ret (ExitVal.inject i x) := by
+  suffices eq : (singleton i).injectExit (.inl x) = ExitVal.inject (V := V) i x from
+    congrArg Fuel.ret eq
+  induction i with
+  | here => rfl
+  | there i ih => exact congrArg Sum.inr ih
 
 @[simp] theorem cons_rename (i : Thin Γ Δ) (k : TCons L A D Γ) (ρ : Env V Δ) (x : Val V A) :
-    cons m (rename i k) ρ x = cons m k (i.select ρ) x := by
-  exact congrArg (fun env => k.term.eval (ElgotModel.fuel m ops) env x) (Thin.selectComp _ _ _)
+    cons m (renameInputs i k) ρ x = cons m k (i.select ρ) x := by
+  exact congrArg (fun env => k.term.evalIn (ElgotModel.fuel m ops) k.thinD env x) (Thin.selectComp _ _ _)
 
 @[simp] theorem cons_absurd (ρ : Env V Γ) (x : Val V .zero) :
     cons m (D := D) Sonatina.Frontend.absurd ρ x = PEmpty.elim x := by cases x
 
 @[simp] theorem cons_bind (d : TCmd L D (A :: Γ)) (ρ : Env V Γ) (x : Val V A) :
     cons m (Sonatina.Frontend.bind d) ρ x = cmd m d (x,ρ) :=
-  bindOne_sound (ElgotModel.fuel m ops) d ρ x
+  bindOne_soundIn (ElgotModel.fuel m ops) d.thinD d.inputs ρ x
 
 theorem cons_bind_fn (d : TCmd L D (A :: Γ)) (ρ : Env V Γ) :
     cons m (Sonatina.Frontend.bind d) ρ = fun x => cmd m d (x,ρ) := by
-  obtain ⟨_,i,d⟩ := d
+  obtain ⟨_,_,_,i,d⟩ := d
   cases i <;> rfl
 
 @[simp] theorem cons_drop (d : TCmd L D Γ) (ρ : Env V Γ) (x : Val V A) :
@@ -103,22 +108,23 @@ theorem cons_bind_fn (d : TCmd L D (A :: Γ)) (ρ : Env V Γ) :
 @[simp] theorem cons_splitPair (d : TCmd L D (A :: B :: Γ)) (ρ : Env V Γ)
     (x : Val V (.tensor A B)) :
     cons m (splitPair d) ρ x = cmd m d (x.1,x.2,ρ) :=
-  bindPair_sound (ElgotModel.fuel m ops) (.id [A,B]) d ρ x.1 x.2
+  bindPair_soundIn (ElgotModel.fuel m ops) d.thinD (.id [A,B]) d.inputs ρ x.1 x.2
 
 @[simp] theorem cons_caseSum (l : TCons L A D Γ) (r : TCons L B D Γ) (ρ : Env V Γ)
     (x : Val V (.sum A B)) :
     cons m (caseSum l r) ρ x = Sum.elim (cons m l ρ) (cons m r ρ) x := by
-  exact congrArg (fun f => Sum.elim (l.term.eval (ElgotModel.fuel m ops) f.1)
-    (r.term.eval (ElgotModel.fuel m ops) f.2) x) (Thin.selectCoprod l.thin r.thin ρ)
+  dsimp only [cons,caseSum,Consumer.evalIn]
+  rw [Thin.coprodLeft,Thin.coprodRight,Thin.selectCoprod]
+  rfl
 
 @[simp] theorem cmd_cut (p : TProd L A Γ) (k : TCons L A D Γ) (ρ : Env V Γ) :
     cmd m (cut p k) ρ = cons m k ρ (prod p ρ) := by
-  exact congrArg (fun f => k.term.eval (ElgotModel.fuel m ops) f.2 (p.term.evalVal V ops f.1))
+  exact congrArg (fun f => k.term.evalIn (ElgotModel.fuel m ops) k.thinD f.2 (p.term.evalVal V ops f.1))
     (Thin.selectCoprod p.thin k.thin ρ)
 
 @[simp] theorem cmd_rename (i : Thin Γ Δ) (d : TCmd L D Γ) (ρ : Env V Δ) :
-    cmd m (rename i d) ρ = cmd m d (i.select ρ) := by
-  exact congrArg (d.term.eval (ElgotModel.fuel m ops)) (Thin.selectComp _ _ _)
+    cmd m (renameInputs i d) ρ = cmd m d (i.select ρ) := by
+  exact congrArg (d.term.evalIn (ElgotModel.fuel m ops) d.thinD) (Thin.selectComp _ _ _)
 
 @[simp] theorem cmd_letBind (p : TProd L A Γ) (d : TCmd L D (A :: Γ)) (ρ : Env V Γ) :
     cmd m (letBind p d) ρ = cmd m d (prod p ρ,ρ) := by
@@ -128,18 +134,87 @@ theorem cons_bind_fn (d : TCmd L D (A :: Γ)) (ρ : Env V Γ) :
     (ρ : Env V Γ) :
     cmd m (perform op p k) ρ = Fuel.request (R := State) (X := Val V B) (E := E) (fun s => m (⟨op, prod p ρ⟩,s)) (cons m k ρ) := by
   exact congrArg (fun f => Fuel.request (R := State) (X := Val V B) (E := E) (fun s => m (⟨op,p.term.evalVal V ops f.1⟩,s))
-    (k.term.eval (ElgotModel.fuel m ops) f.2)) (Thin.selectCoprod p.thin k.thin ρ)
+    (k.term.evalIn (ElgotModel.fuel m ops) k.thinD f.2)) (Thin.selectCoprod p.thin k.thin ρ)
+
+private theorem run_ext {X : Type} {u v : Fuel.Run State E X}
+    (eq : ∀ s n, u s n = v s n) : u = v := by
+  obtain ⟨u,_⟩ := u
+  obtain ⟨v,_⟩ := v
+  have same : u = v := funext fun s => funext (eq s)
+  cases same
+  rfl
+
+private theorem skipExit (z : Option (Relational.Out State E (ExitVal V Δ))) :
+    z.map (Sum.map id (Prod.map (Thin.skip (x := A) (Thin.id Δ)).injectExit id)) =
+      z.map (Sum.map id (Prod.map Sum.inr id)) := by
+  rcases z with _|(_|⟨z,t⟩)
+  · rfl
+  · rfl
+  · simp only [Option.map_some, Sum.map_inr, Prod.map_apply, Thin.injectExit, Thin.injectExitId]
+    rfl
+
+private theorem skipCmd (d : Command L D Γ) (i : Thin D Δ) (ρ : Env V Γ)
+    (s : State) (n : Nat) :
+    d.evalIn (ElgotModel.fuel m ops) (.skip (x := A) i) ρ s n =
+      (d.evalIn (ElgotModel.fuel m ops) i ρ s n).map (Sum.map id (Prod.map Sum.inr id)) := by
+  have eq := Command.fuel_comp m ops d i (.skip (x := A) (.id _)) ρ s n
+  change d.evalIn (ElgotModel.fuel m ops) (.skip (x := A) (i.comp (.id _))) ρ s n = _ at eq
+  rw [Thin.compId] at eq
+  rw [eq]
+  exact skipExit _
+
+private theorem skipCons (k : Consumer L A D Γ) (i : Thin D Δ) (ρ : Env V Γ)
+    (x : Val V A) (s : State) (n : Nat) :
+    k.evalIn (ElgotModel.fuel m ops) (.skip (x := A) i) ρ x s n =
+      (k.evalIn (ElgotModel.fuel m ops) i ρ x s n).map (Sum.map id (Prod.map Sum.inr id)) := by
+  have eq := Consumer.fuel_comp m ops k i (.skip (x := A) (.id _)) ρ x s n
+  change k.evalIn (ElgotModel.fuel m ops) (.skip (x := A) (i.comp (.id _))) ρ x s n = _ at eq
+  rw [Thin.compId] at eq
+  rw [eq]
+  exact skipExit _
 
 @[simp] theorem cmd_join (d : TCmd L (A :: D) Γ) (k : TCons L A D Γ) (ρ : Env V Γ) :
     cmd m (join d k) ρ = Fuel.bind (cmd m d ρ) (Sum.elim (cons m k ρ) Fuel.ret) := by
-  exact congrArg (fun f => resume (A := A) (D := D) (ElgotModel.fuel m ops).toModel
-    (d.term.eval (ElgotModel.fuel m ops) f.1) (k.term.eval (ElgotModel.fuel m ops) f.2))
-    (Thin.selectCoprod d.thin k.thin ρ)
+  obtain ⟨_,i,_,g,d⟩ := d
+  cases i with
+  | keep i =>
+    rw [join]
+    dsimp only [cmd,Command.evalIn,cons]
+    rw [Thin.coprodLeft, Thin.coprodRight, Thin.selectCoprod]
+    rfl
+  | skip i =>
+    apply run_ext
+    intro s n
+    change d.evalIn (ElgotModel.fuel m ops) i (g.select ρ) s n =
+      (d.evalIn (ElgotModel.fuel m ops) (.skip (x := A) i) (g.select ρ) s n).bind
+        (fun u => Fuel.resume (Sum.elim (cons m k ρ) Fuel.ret) u n)
+    rw [skipCmd]
+    cases d.evalIn (ElgotModel.fuel m ops) i (g.select ρ) s n with
+    | none => rfl
+    | some x => cases x <;> rfl
 
-@[simp] theorem cmd_loop (p : TProd L A Γ) (k : TCons L A (A :: D) Γ) (ρ : Env V Γ) :
-    cmd m (loop p k) ρ = Fuel.iter (cons m k ρ) (prod p ρ) := by
-  exact congrArg (fun f => Fuel.iter (k.term.eval (ElgotModel.fuel m ops) f.2) (p.term.evalVal V ops f.1))
-    (Thin.selectCoprod p.thin k.thin ρ)
+/-- An actual loop consumes one unit of fuel to enter the body.
+If the back-edge is absent, the emitted cut needs no such unit. -/
+theorem cmd_loop (p : TProd L A Γ) (k : TCons L A (A :: D) Γ) (ρ : Env V Γ)
+    (s : State) (n : Nat) :
+    ∃ j, cmd m (loop p k) ρ s n =
+      Fuel.iterate (cons m k ρ) (prod p ρ) s j := by
+  obtain ⟨_,i,_,g,k⟩ := k
+  cases i with
+  | keep i =>
+    refine ⟨n,?_⟩
+    rw [loop]
+    dsimp only [cmd,Command.evalIn,cons,prod]
+    rw [Thin.selectCoprod]
+    rfl
+  | skip i =>
+    refine ⟨n+1,?_⟩
+    rw [loop,cmd_cut,Fuel.iterate]
+    dsimp only [cons]
+    rw [skipCons]
+    cases k.evalIn (ElgotModel.fuel m ops) i (g.select ρ) (prod p ρ) s n with
+    | none => rfl
+    | some x => cases x <;> rfl
 
 @[simp] theorem cmd_branch (b : TProd L Bit Γ) (yes no : TCmd L D Γ) (ρ : Env V Γ) :
     cmd m (branch b yes no) ρ =
@@ -182,7 +257,7 @@ private theorem choose_false {X : Type} (x : Val V Bit) (a b : X) :
 
 @[simp] theorem cmd_closed (d : TCmd L D []) :
     d.closed.eval (ElgotModel.fuel m ops) ⟨⟩ = cmd m d ⟨⟩ := by
-  obtain ⟨_,i,d⟩ := d
+  obtain ⟨_,_,_,i,d⟩ := d
   cases i
   rfl
 

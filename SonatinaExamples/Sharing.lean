@@ -48,20 +48,20 @@ def tests : Contextual.Tests Term Nat := .ofEq (Env V [T, Flag]) fun ρ d => run
 
 private abbrev WordExpr := Producer L T [T]
 
-private def arm {D : Ctx Unit} (p : WordExpr) : Consumer L .one (T :: D) [T] :=
-  .drop (.cut p (.left .nil) (.covar .here))
+private def arm (p : WordExpr) : Consumer L .one [T] [T] :=
+  .drop (.cut p (.left .nil) .covar)
 
-private def fork {D : Ctx Unit} (p q : WordExpr) : Command L (T :: D) [T, Flag] :=
-  .cut .var (.right (.left .nil)) (.caseSum (arm p) (.diag _) (arm q))
+private def fork (p q : WordExpr) : Command L [T] [T, Flag] :=
+  .cut .var (.right (.left .nil)) (.caseSum (arm p) (.both .nil) (.diag _) (arm q))
 
-private def reuse {D : Ctx Unit} (p q : WordExpr) : Command L (T :: D) [T, Flag] :=
+private def reuse (p q : WordExpr) : Command L [T] [T, Flag] :=
   .cut (.prim .h .var) (.left (.right .nil)) (.muTilde (fork p q))
 
 private def finish : Consumer L T [T] [] :=
-  .muTilde (.cut (.prim .f .var) (.left .nil) (.covar .here))
+  .muTilde (.cut (.prim .f .var) (.left .nil) .covar)
 
-private def tail (d : Command L [T, T] [T, Flag]) (hd : d.isAcyclic) : Term :=
-  ⟨.join d (.left (.left .nil)) finish, hd, trivial⟩
+private def tail (d : Command L [T] [T, Flag]) (hd : d.isAcyclic) : Term :=
+  ⟨.join d (.right .nil) (.left (.left .nil)) finish, hd, trivial⟩
 
 def unshared : Term :=
   ⟨fork (.prim .f (.prim .g (.prim .h .var))) (.prim .f (.prim .g' (.prim .h .var))), trivial, trivial⟩

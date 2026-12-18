@@ -684,3 +684,146 @@ theorem mergeNil {S : Type u} {F : S → Type v} : {P X : List S} → (w : Split
     exact congrArg (a.1, ·) (mergeNil w rfl a.2 b)
 
 end Sonatina.Binding
+
+namespace Sonatina.Binding
+
+variable {S : Type u} {A B C D : List S}
+
+namespace Thin
+
+theorem compId : {A B : List S} → (i : Thin A B) → i.comp (.id B) = i
+  | _, _, .nil => rfl
+  | _, _, .keep i => congrArg keep (compId i)
+  | _, _, .skip i => congrArg skip (compId i)
+
+theorem compAssoc (i : Thin A B) (j : Thin B C) (k : Thin C D) :
+    (i.comp j).comp k = i.comp (j.comp k) := by
+  induction k generalizing A B with
+  | nil => cases j; cases i; rfl
+  | skip _ ih => exact congrArg skip (ih i j)
+  | keep _ ih =>
+    cases j with
+    | skip j => exact congrArg skip (ih i j)
+    | keep j =>
+      cases i with
+      | keep i => exact congrArg keep (ih i j)
+      | skip i => exact congrArg skip (ih i j)
+
+theorem coprodLeft : {A B C : List S} → (i : Thin A C) → (j : Thin B C) →
+    (i.coprod j).2.2.thinLeft.comp (i.coprod j).2.1 = i
+  | _, _, _, .nil, .nil => rfl
+  | _, _, _, .keep i, .keep j | _, _, _, .keep i, .skip j => congrArg keep (coprodLeft i j)
+  | _, _, _, .skip i, .keep j | _, _, _, .skip i, .skip j => congrArg skip (coprodLeft i j)
+
+theorem coprodRight : {A B C : List S} → (i : Thin A C) → (j : Thin B C) →
+    (i.coprod j).2.2.thinRight.comp (i.coprod j).2.1 = j
+  | _, _, _, .nil, .nil => rfl
+  | _, _, _, .keep i, .keep j | _, _, _, .skip i, .keep j => congrArg keep (coprodRight i j)
+  | _, _, _, .keep i, .skip j | _, _, _, .skip i, .skip j => congrArg skip (coprodRight i j)
+
+end Thin
+
+/-- Exact output and input supports in their respective ambient contexts. -/
+structure BiThinned (P : List S → List S → Type v) (D Γ : List S) where
+  suppD : List S
+  thinD : Thin suppD D
+  suppG : List S
+  thinG : Thin suppG Γ
+  term : P suppD suppG
+
+namespace BiThinned
+variable {P : List S → List S → Type v}
+
+def full (d : P A B) : BiThinned P A B := ⟨_, .id _, _, .id _, d⟩
+abbrev supp (d : BiThinned P A B) := d.suppG
+abbrev thin (d : BiThinned P A B) := d.thinG
+def inputs (d : BiThinned P A B) : Thinned (P d.suppD) B := ⟨_, d.thinG, d.term⟩
+def ofInputs (d : Thinned (P A) B) : BiThinned P A B := ⟨_, .id _, _, d.thin, d.term⟩
+end BiThinned
+
+end Sonatina.Binding
+
+namespace Sonatina.Binding
+open Prelude
+variable {S : Type u} {A B C X Y : List S}
+
+private def bits : (A : List S) → All (fun _ => Bool) A
+  | [] => ⟨⟩
+  | _ :: xs => (false, bits xs)
+
+private theorem selectedBits (i : Thin A B) : i.select (bits B) = bits A := by
+  induction i with
+  | nil => rfl
+  | skip _ ih => exact ih
+  | keep _ ih => exact congrArg (false, ·) ih
+
+/-- Two thinnings agree if they select the same flags for every tagging of the context. -/
+theorem Thin.extSelect {i j : Thin A B}
+    (h : ∀ ρ : All (fun _ => Bool) B, i.select ρ = j.select ρ) : i = j := by
+  induction i with
+  | nil => cases j; rfl
+  | skip i ih =>
+    cases j with
+    | skip j => exact congrArg skip (ih fun ρ => h (false,ρ))
+    | keep j =>
+      have e := h (true, bits _)
+      change i.select (bits _) = (true, _) at e
+      rw [selectedBits] at e
+      cases e
+  | keep i ih =>
+    cases j with
+    | keep j => exact congrArg keep (ih fun ρ => congrArg Prod.snd (h (false,ρ)))
+    | skip j =>
+      have e := h (true, bits _)
+      change (true, _) = j.select (bits _) at e
+      rw [selectedBits j] at e
+      cases e
+
+namespace Cover
+theorem thinDiagL (A : List S) : (diag A).thinLeft = .id A :=
+  Thin.extSelect fun ρ => by rw [selectLeft, splitDiag, Thin.selectId]
+theorem thinDiagR (A : List S) : (diag A).thinRight = .id A :=
+  Thin.extSelect fun ρ => by rw [selectRight, splitDiag, Thin.selectId]
+theorem thinAllRight (A : List S) : (allRight A).thinRight = .id A :=
+  Thin.extSelect fun ρ => by rw [selectRight, splitAllRight, Thin.selectId]
+
+theorem thinDistribute (z : Cover X C Y) (w : Cover A B C) :
+    let u := distribute z w
+    u.2.2.1.thinLeft.comp u.2.2.2.2.thinLeft = z.thinLeft ∧
+    u.2.2.1.thinRight.comp u.2.2.2.2.thinLeft = w.thinLeft.comp z.thinRight ∧
+    u.2.2.2.1.thinLeft.comp u.2.2.2.2.thinRight = z.thinLeft ∧
+    u.2.2.2.1.thinRight.comp u.2.2.2.2.thinRight = w.thinRight.comp z.thinRight := by
+  dsimp only
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> apply Thin.extSelect <;> intro ρ <;>
+    simp only [Thin.selectComp, selectLeft, selectRight]
+  · exact congrArg (fun p => p.1.1) (splitDistribute z w ρ).symm
+  · exact congrArg (fun p => p.1.2) (splitDistribute z w ρ).symm
+  · exact congrArg (fun p => p.2.1) (splitDistribute z w ρ).symm
+  · exact congrArg (fun p => p.2.2) (splitDistribute z w ρ).symm
+
+theorem thinAssocLeft (z : Cover X C Y) (w : Cover A B C) :
+    let u := z.assocLeft w
+    (thinLeft u.2.1).comp (thinLeft u.2.2) = z.thinLeft ∧
+    (thinRight u.2.1).comp (thinLeft u.2.2) = w.thinLeft.comp z.thinRight ∧
+    (thinRight u.2.2) = w.thinRight.comp z.thinRight := by
+  dsimp only
+  refine ⟨?_, ?_, ?_⟩ <;> apply Thin.extSelect <;> intro ρ <;>
+    simp only [Thin.selectComp, selectLeft, selectRight]
+  · exact congrArg Prod.fst (z.splitAssocLeft w ρ).symm
+  · exact congrArg (fun p => p.2.1) (z.splitAssocLeft w ρ).symm
+  · exact congrArg (fun p => p.2.2) (z.splitAssocLeft w ρ).symm
+
+theorem thinSwap (z : Cover X C Y) (w : Cover A B C) :
+    let u := z.swapOuter w
+    (thinLeft u.2.2).comp (thinRight u.2.1) = z.thinLeft ∧
+    (thinLeft u.2.1) = w.thinLeft.comp z.thinRight ∧
+    (thinRight u.2.2).comp (thinRight u.2.1) = w.thinRight.comp z.thinRight := by
+  dsimp only
+  refine ⟨?_, ?_, ?_⟩ <;> apply Thin.extSelect <;> intro ρ <;>
+    simp only [Thin.selectComp, selectLeft, selectRight]
+  · exact congrArg Prod.fst (z.splitSwapOuter w ρ).symm
+  · exact congrArg (fun p => p.2.1) (z.splitSwapOuter w ρ).symm
+  · exact congrArg (fun p => p.2.2) (z.splitSwapOuter w ρ).symm
+
+end Cover
+end Sonatina.Binding

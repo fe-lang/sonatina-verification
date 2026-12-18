@@ -33,7 +33,7 @@ def Exits.exit {S : Type u} : {n : Nat} → {D : Ctx S} →
     Sum.elim (fun a => .jump (t 0).2 (enc A a ++ F))
       (rest.exit (F.drop (ctxWidth Δ)) (fun n => t (n+1))) z
 
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D X Y Z : Ctx L.Base} {ι : Thin X D}
   {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
   {code : List Opcode} {cd : CallData} {pc stop n m g h : Nat} {b : Option Nat}
   {allowed : Access → Prop} {st midSt dst : World} {s t F : List Nat}
@@ -113,21 +113,27 @@ structure Chunk (n : Nat) (spec : Block n → Prop) where
   block : Block n
   sound : spec block
 
-abbrev Lowered (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (d : Command L D Γ)
+abbrev LoweredIn (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (ι : Thin X D) (d : Command L X Γ)
     (watch : E → Prop := fun _ => False) :=
   Chunk (height h Γ) fun x =>
     ∀ {F : List Nat}, F.length = h → ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
-      Command.Verify ops rt.spec tot Q d ρ sent →
-      Implements rt ex F x (stack ρ ++ F) sent (d.eval (ElgotModel.rel rt.machine ops) ρ)
-        (d.eval (ElgotModel.fuel rt.machine ops) ρ) (loopDepth d) watch
+      Command.VerifyIn ops rt.spec tot ι Q d ρ sent →
+      Implements rt ex F x (stack ρ ++ F) sent (d.evalIn (ElgotModel.rel rt.machine ops) ι ρ)
+        (d.evalIn (ElgotModel.fuel rt.machine ops) ι ρ) (loopDepth d) watch
 
-abbrev Taken (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (k : Consumer L A D Γ)
+abbrev TakenIn (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (ι : Thin X D) (k : Consumer L A X Γ)
     (watch : E → Prop := fun _ => False) :=
   Chunk (height h Γ + width A) fun x =>
     ∀ {F : List Nat}, F.length = h → ∀ (ρ : Env V Γ) (a : Val V A) {sent}
       {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
-      Consumer.Verify ops rt.spec tot Q k ρ a sent →
-      Implements rt ex F x (enc A a ++ (stack ρ ++ F)) sent (k.eval (ElgotModel.rel rt.machine ops) ρ a)
-        (k.eval (ElgotModel.fuel rt.machine ops) ρ a) (bodyDepth k) watch
+      Consumer.VerifyIn ops rt.spec tot ι Q k ρ a sent →
+      Implements rt ex F x (enc A a ++ (stack ρ ++ F)) sent (k.evalIn (ElgotModel.rel rt.machine ops) ι ρ a)
+        (k.evalIn (ElgotModel.fuel rt.machine ops) ι ρ a) (bodyDepth k) watch
+
+abbrev Lowered (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (d : Command L D Γ)
+    (watch : E → Prop := fun _ => False) := LoweredIn.{u,p,e,r,err,q} rt ops ex (.id D) d watch
+
+abbrev Taken (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits h D) (k : Consumer L A D Γ)
+    (watch : E → Prop := fun _ => False) := TakenIn.{u,p,e,r,err,q} rt ops ex (.id D) k watch
 
 end Sonatina.Typed.Lower

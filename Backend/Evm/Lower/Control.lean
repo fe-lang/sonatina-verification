@@ -56,7 +56,7 @@ theorem Implements.bind {d : Relational.Comp R E (ExitVal V (A :: D))}
         obtain ⟨b, _, l, hl, eq, _, live⟩ := glue p hits adj
         obtain ⟨g, le, run⟩ := first (pushTarget b a) l hl eq
         change Machine.ReachesIn _ _ _ _ _ ⟨b.2, enc A v ++ (stack ρ ++ F), m⟩ at run
-        obtain ⟨_, handlerAt, hr, ha, _, resume⟩ := live (reachedPC l run)
+        obtain ⟨_, handlerAt, hr, ha, _, resume⟩ := live
         obtain ⟨_, done', lift⟩ := resume (pushed (encLength A v) (heightLen hf ρ)) le
           (Block.Valid.mono (done a) (rt.allowedMono ch.2) handlerAt hr ha)
         obtain ⟨a', le', last⟩ := done'
@@ -80,7 +80,7 @@ theorem Implements.bind {d : Relational.Comp R E (ExitVal V (A :: D))}
         obtain ⟨m,ch,first⟩ := x.run (data := []) path ref True.intro
         obtain ⟨g,_,run⟩ := first (pushTarget b a) l hl eq
         change Machine.ReachesIn _ _ _ _ _ ⟨b.2, enc A val ++ (stack ρ ++ F),m⟩ at run
-        obtain ⟨_,hp,hr,ha,go,_⟩ := live (reachedPC l run)
+        obtain ⟨_,hp,hr,ha,go,_⟩ := live
         obtain ⟨_,enter⟩ := go (pushed (encLength A val) (heightLen hf ρ)) cd m (rt.Allowed sent)
         exact Spends.before (run.trans enter)
           (((handler val mid path).progress (timeout_mono (maxR _ _) timeout) ch.1 hp hr ha).mono
@@ -95,49 +95,43 @@ theorem Implements.bind {d : Relational.Comp R E (ExitVal V (A :: D))}
     · obtain ⟨m,ch,first⟩ := x.run (data := []) path ref True.intro
       obtain ⟨g,_,run⟩ := first (pushTarget b a) l hl eq
       change Machine.ReachesIn _ _ _ _ _ ⟨b.2,enc A val ++ (stack ρ ++ F),m⟩ at run
-      obtain ⟨_,hp,hr,ha,go,_⟩ := live (reachedPC l run)
+      obtain ⟨_,hp,hr,ha,go,_⟩ := live
       obtain ⟨_,enter⟩ := go (pushed (encLength A val) (heightLen hf ρ)) cd m (rt.Allowed sent)
       exact AtForbidden.before (run.trans enter)
         (((handler val t path).trap rest mark ch.1 hp hr ha).mono (rt.allowedMono ch.2))
     · cases rest.down.down
 
-def Feedback {l t : List (Option Nat)}
+def Feedback {l t : Imports}
     (body : Fragment n none ⟨[], ports l⟩) (head : Fragment n none ⟨[], ports t⟩) : Prop :=
   ∀ {code pc stop} {a : Targets}, Placed head code pc stop (project t a) → Hits code t a →
     ∃ addr dest mid, Placed body code mid stop (project l (pushTarget (addr,dest) a)) ∧
       Hits code l (pushTarget (addr,dest) a) ∧
       ∀ {s : List Nat}, s.length = n → ∀ cd st allowed,
         ∃ g, Machine.ReachesIn cd code allowed ⟨pc,s,st⟩ g ⟨mid,s,st⟩ ∧
-          (dest ≤ code.length → dest = pc ∧ 0 < g)
+          dest = pc ∧ 0 < g
 
-/-- Bind the head import when used. If all paths exit or abort, the
-body needs neither a destination marker nor a jump target. -/
-def feedback {l : List (Option Nat)} (body : Fragment n none ⟨[], ports l⟩) :
-    Option ((t : List (Option Nat)) ×
+/-- A loop head binds an actual jump import. -/
+def feedback {l : Imports} (body : Fragment n none ⟨[], ports l⟩) :
+    Option ((t : Imports) ×
       {head : Fragment n none ⟨[], ports t⟩ // Feedback (l := l) (t := t) body head}) := by
   cases l with
-  | nil =>
-    exact some ⟨[], body, fun {code pc _ _} p h =>
-      ⟨0, code.length+1, pc, p, h, fun _ _ _ _ =>
-        ⟨0, .refl _, fun bad => False.elim (Nat.not_succ_le_self _ bad)⟩⟩⟩
+  | nil => exact none
   | cons i t =>
-    cases i with
-    | none =>
-      exact some ⟨t, body, fun {code pc _ _} p h =>
-        ⟨0, code.length+1, pc, p, h, fun _ _ _ _ =>
-        ⟨0, .refl _, fun bad => False.elim (Nat.not_succ_le_self _ bad)⟩⟩⟩
-    | some k =>
+    rcases i with ⟨d,k⟩
+    cases d with
+    | succ => exact none
+    | zero =>
       by_cases eq : k = n
       · subst k
         refine some ⟨t, .seq .jumpdest .backward body, ?_⟩
         intro code pc stop a p hits
         obtain ⟨addr, hit, mark, here⟩ := Placed.backLink p
         exact ⟨addr, pc, pc+1, here, ⟨hit,hits⟩, fun hs cd st _ =>
-          ⟨1, runDest mark (hs.symm ▸ here.entry) cd st, fun _ => ⟨rfl,Nat.zero_lt_succ _⟩⟩⟩
+          ⟨1, runDest mark (hs.symm ▸ here.entry) cd st, rfl,Nat.zero_lt_succ _⟩⟩
       · exact none
 
 /-- Re-enter the head with the invariant receipt from the actual preceding step. -/
-theorem Implements.iter {l t : List (Option Nat)} {gas : Option Nat}
+theorem Implements.iter {l t : Imports} {gas : Option Nat}
     {body : Fragment (height h Δ + width A) none ⟨[], ports l⟩}
     {head : Fragment (height h Δ + width A) none ⟨[], ports t⟩}
     (link : Feedback (l := l) (t := t) body head)
@@ -190,7 +184,7 @@ theorem Implements.iter {l t : List (Option Nat)} {gas : Option Nat}
       obtain ⟨_, enter, check⟩ := enter (pushed (encLength A v) (heightLen hf ρ)) cd src (rt.Allowed s)
       obtain ⟨g, _, back⟩ := first (pushTarget (addr,dest) u) here targets (fun h => False.elim (h rfl))
       change Machine.ReachesIn _ _ _ _ _ ⟨dest, enc A w ++ (stack ρ ++ F), store⟩ at back
-      rw [(check (reachedPC here back)).1] at back
+      rw [check.1] at back
       have rest := (done u p hits adj).mono (rt.allowedMono ch.2)
       exact (Finishes.prepend (enter.trans back) rest).weaken (fun _ => True.intro)
   · intro cd st n timeout ref a code pc stop placed hits _
@@ -208,7 +202,7 @@ theorem Implements.iter {l t : List (Option Nat)} {gas : Option Nat}
       obtain ⟨g,start,check⟩ := enter (pushed (encLength A v) (heightLen hf ρ)) cd w (rt.Allowed s)
       obtain ⟨r,_,back⟩ := first (pushTarget (addr,dest) a) here targets (fun h => False.elim (h rfl))
       change Machine.ReachesIn _ _ _ _ _ ⟨dest, enc A y ++ (stack ρ ++ F),store⟩ at back
-      obtain ⟨eq,pos⟩ := check (reachedPC here back)
+      obtain ⟨eq,pos⟩ := check
       rw [eq] at back
       exact ⟨store,g+r,⟨⟨advance v s own y mid path⟩,ch.1⟩,Nat.lt_of_lt_of_le pos (Nat.le_add_right _ _),
         start.trans back,rt.allowedMono ch.2⟩
@@ -232,7 +226,7 @@ theorem Implements.iter {l t : List (Option Nat)} {gas : Option Nat}
       obtain ⟨_,start,check⟩ := enter (pushed (encLength A v) (heightLen hf ρ)) cd w (rt.Allowed s)
       obtain ⟨_,_,back⟩ := first (pushTarget (addr,dest) a) here targets (fun h => False.elim (h rfl))
       change Machine.ReachesIn _ _ _ _ _ ⟨dest,enc A y ++ (stack ρ ++ F),store⟩ at back
-      rw [(check (reachedPC here back)).1] at back
+      rw [check.1] at back
       exact AtForbidden.before (start.trans back) ((ih.down hz (advance v s own y mid next)
         store ch.1).mono (rt.allowedMono ch.2))
 

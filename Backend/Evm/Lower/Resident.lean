@@ -57,7 +57,7 @@ theorem Finishes.step {cd : CallData} {code : List Opcode} {allowed : Access →
   · exact fun k hit => run.trans (last k hit)
 
 namespace Spill
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D X Y Z : Ctx L.Base} {ι : Thin X D}
     {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
     {ex : Exits 0 D} {sent : R}
 
@@ -87,21 +87,21 @@ abbrev Sim (rt : Runtime L R E) (ex : Exits 0 D) (n slots : Nat) (pl : Slots Γ)
     (f : Relational.Comp R E (ExitVal V D)) (u : Fuel.Run R E (ExitVal V D)) (depth : Nat) :=
   SimAt rt ex n slots (fun w => SlotsHold n w ρ pl) x s sent f u depth
 
-abbrev Cmd (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D) (n : Nat)
-    (pl : Slots Γ) (d : Command L D Γ) :=
+abbrev Cmd (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D) (ι : Thin X D) (n : Nat)
+    (pl : Slots Γ) (d : Command L X Γ) :=
   Plan 0 fun slots x =>
     ∀ (ρ : Env V Γ) {sent} {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
-      Command.Verify ops rt.spec tot Q d ρ sent →
-      Sim rt ex n slots pl ρ x [] sent (d.eval (ElgotModel.rel rt.machine ops) ρ)
-        (d.eval (ElgotModel.fuel rt.machine ops) ρ) (loopDepth d)
+      Command.VerifyIn ops rt.spec tot ι Q d ρ sent →
+      Sim rt ex n slots pl ρ x [] sent (d.evalIn (ElgotModel.rel rt.machine ops) ι ρ)
+        (d.evalIn (ElgotModel.fuel rt.machine ops) ι ρ) (loopDepth d)
 
-abbrev Take (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D) (n : Nat)
-    (pl : Slots Γ) (k : Consumer L A D Γ) :=
+abbrev Take (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D) (ι : Thin X D) (n : Nat)
+    (pl : Slots Γ) (k : Consumer L A X Γ) :=
   Plan (0 + width A) fun slots x =>
     ∀ (ρ : Env V Γ) (a : Val V A) {sent} {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
-      Consumer.Verify ops rt.spec tot Q k ρ a sent →
-      Sim rt ex n slots pl ρ x (enc A a) sent (k.eval (ElgotModel.rel rt.machine ops) ρ a)
-        (k.eval (ElgotModel.fuel rt.machine ops) ρ a) (bodyDepth k)
+      Consumer.VerifyIn ops rt.spec tot ι Q k ρ a sent →
+      Sim rt ex n slots pl ρ x (enc A a) sent (k.evalIn (ElgotModel.rel rt.machine ops) ι ρ a)
+        (k.evalIn (ElgotModel.fuel rt.machine ops) ι ρ a) (bodyDepth k)
 
 theorem Sim.feed {p : Producer L A Γ} {c : Cover Γ Δ Θ} {pl : Slots Θ} {ρ : Env V Θ}
     {x : Block (0+width A)} {f : Relational.Comp R E (ExitVal V D)}

@@ -1,5 +1,6 @@
 import Sonatina.Driver
 import Sonatina.Sequent.Rel
+import Sonatina.Sequent.Context
 
 /-!
 # Bounded discovery from typed rewrite sites
@@ -101,9 +102,9 @@ theorem runSelected {V : L.Base → Type v} {R : Type r} {Err : Type err}
   (Candidate.choose cost pool).winner.correct ⟨⟩ s out
 
 /-- Local checks may tighten their support. The path to the root recovers
-the surviving binders before comparing the external input interface. -/
+the surviving binders before comparing both external interfaces. -/
 abbrev Edit (d : Command L D Γ) :=
-  {t : Thinned (Command L D) Γ // (Judgment.cmd D).Agrees M d t}
+  {t : BiThinned (Command L) D Γ // (Judgment.cmd D).Agrees M d t}
 
 abbrev Rule := ∀ {D Γ : Ctx L.Base}, (d : Command L D Γ) → Option (Edit M d)
 
@@ -111,7 +112,7 @@ def exactEdit {d e : Command L D Γ}
     (eq : ∀ ρ, M.Rel (d.eval M.toElgotModel ρ) (e.eval M.toElgotModel ρ)) : Edit M d :=
   ⟨.full e,by
     intro ρ
-    dsimp only [Thinned.full]
+    dsimp only [BiThinned.full]
     rw [Thin.selectId]
     exact eq ρ⟩
 
@@ -137,21 +138,29 @@ private theorem denseId {X Y : Ctx L.Base} (t : Thin X Y) (h : dense (L := L) t 
     exact congrArg Thin.keep (ih h)
   | skip => cases h
 
+/-- Shrinking internal binders is fine. At a command candidate's public
+boundary both thinnings must still select the entire interface. -/
 private def close {d : Command L D Γ} (t : Edit M d) :
     Option (Candidate (.ofModel M) d) :=
-  if h : dense (L := L) t.val.thin then
-    some ⟨same (L := L) t.val.thin h ▸ t.val.term,by
-      rcases t with ⟨⟨X,i,e⟩,ok⟩
-      change dense (L := L) i = true at h
-      have eq := same (L := L) i h
-      cases eq
-      intro ρ
-      have he := ok ρ
-      dsimp only at he
-      rw [denseId (L := L) i h] at he
-      change M.Rel _ (e.eval M.toElgotModel ((Thin.id Γ).select ρ)) at he
-      rw [Thin.selectId] at he
-      exact he⟩
+  if hd : dense (L := L) t.val.thinD then
+    if hg : dense (L := L) t.val.thinG then
+      some ⟨cast (congr (congrArg (Command L) (same (L := L) t.val.thinD hd))
+          (same (L := L) t.val.thinG hg)) t.val.term, by
+        rcases t with ⟨⟨Y,j,X,i,e⟩,ok⟩
+        change dense (L := L) j = true at hd
+        change dense (L := L) i = true at hg
+        have ed := same (L := L) j hd
+        have eg := same (L := L) i hg
+        cases ed
+        cases eg
+        intro ρ
+        have he := ok ρ
+        dsimp only at he
+        rw [denseId (L := L) j hd, denseId (L := L) i hg] at he
+        change M.Rel _ (e.eval M.toElgotModel ((Thin.id Γ).select ρ)) at he
+        rw [Thin.selectId] at he
+        exact he⟩
+    else none
   else none
 
 def plug (k : Context L (.cmd D) Γ (.cmd E) Δ) {d : Command L D Γ} (x : Edit M d) :
@@ -164,8 +173,8 @@ set_option backward.match.sparseCases false in
 private def redex : {D Γ : Ctx L.Base} → Command L D Γ → Bool
   | _, _, .cut _ _ (.drop _) => true
   | _, _, .cut p _ (.muTilde _) => p.isVal
-  | _, _, .cut (.inl _) _ (.caseSum _ _ _) => true
-  | _, _, .cut (.inr _) _ (.caseSum _ _ _) => true
+  | _, _, .cut (.inl _) _ (.caseSum _ _ _ _) => true
+  | _, _, .cut (.inr _) _ (.caseSum _ _ _ _) => true
   | _, _, .cut (.pair x _ y) _ (.split _ _) => x.isVal && y.isVal
   | _, _, _ => false
 
@@ -178,7 +187,7 @@ is independent of the HSub equality certificate. -/
 def inlineCut (accept : Nat → Bool) : Rule M
   | _, _, .cut p w (.muTilde body) =>
     if accept p.primCount then
-      some ⟨hsubC body (.ofCut p w), fun ρ => M.symm (Command.anfPeel M p w body ρ)⟩
+      some ⟨.ofInputs (hsubC body (.ofCut p w)), fun ρ => M.symm (Command.anfPeel M p w body ρ)⟩
     else none
   | _, _, _ => none
 
@@ -189,8 +198,8 @@ def unroll : Rule M
 
 set_option backward.match.sparseCases false in
 def splitJoin : Rule M
-  | _, _, .join (.cut p w (.caseSum l c r)) z k =>
-    some (exactEdit M (Command.joinCase M p w l c r z k))
+  | _, _, .join (.cut p w (.caseSum l (.both e) c r)) o z k =>
+    some (exactEdit M (Command.joinCase M p w ⟨l, e, c, r⟩ o z k))
   | _, _, _ => none
 
 set_option backward.match.sparseCases false in
@@ -200,12 +209,12 @@ def peel : Rule M
 
 set_option backward.match.sparseCases false in
 def sink : Rule M
-  | _, _, .cut p w (.muTilde (.cut q (.right z) (.caseSum l (.both c) r))) =>
-    some (exactEdit M (Command.cutCase M p w q z l c r))
-  | _, _, .cut p w (.muTilde (.cut q (.right z) (.caseSum l (.left c) r))) =>
-    some (exactEdit M (Command.cutCaseLeft M p w q z l c r))
-  | _, _, .cut p w (.muTilde (.cut q (.right z) (.caseSum l (.right c) r))) =>
-    some (exactEdit M (Command.cutCaseRight M p w q z l c r))
+  | _, _, .cut p w (.muTilde (.cut q (.right z) (.caseSum l e (.both c) r))) =>
+    some (exactEdit M (Command.cutCase M p w q z l e c r))
+  | _, _, .cut p w (.muTilde (.cut q (.right z) (.caseSum l e (.left c) r))) =>
+    some (exactEdit M (Command.cutCaseLeft M p w q z l e c r))
+  | _, _, .cut p w (.muTilde (.cut q (.right z) (.caseSum l e (.right c) r))) =>
+    some (exactEdit M (Command.cutCaseRight M p w q z l e c r))
   | _, _, _ => none
 
 end Rule
@@ -238,10 +247,10 @@ private def walkC : ∀ {D Γ : Ctx L.Base} (k : Context L (.cmd D) Γ (.cmd E) 
   | _, _, k, .perform op p w y =>
     List.append (visit k (.perform op p w y)) <|
     up tests (.perform op p w) k y (walkK ((Context.push .hole (.perform op p w)).comp k) y)
-  | _, _, k, .join d w y =>
-    List.append (visit k (.join d w y)) <|
-    List.append (up tests (.joinLeft w y) k d (walkC ((Context.push .hole (.joinLeft w y)).comp k) d)) <|
-    up tests (.joinRight d w) k y (walkK ((Context.push .hole (.joinRight d w)).comp k) y)
+  | _, _, k, .join d e w y =>
+    List.append (visit k (.join d e w y)) <|
+    List.append (up tests (.joinLeft e w y) k d (walkC ((Context.push .hole (.joinLeft e w y)).comp k) d)) <|
+    up tests (.joinRight d e w) k y (walkK ((Context.push .hole (.joinRight d e w)).comp k) y)
   | _, _, k, .loop p w y =>
     List.append (visit k (.loop p w y)) <|
     up tests (.loop p w) k y (walkK ((Context.push .hole (.loop p w)).comp k) y)
@@ -249,16 +258,16 @@ private def walkC : ∀ {D Γ : Ctx L.Base} (k : Context L (.cmd D) Γ (.cmd E) 
 private def walkK : ∀ {A : Ty L.Base} {D Γ : Ctx L.Base} (k : Context L (.cns A D) Γ (.cmd E) Θ)
     (y : Consumer L A D Γ), List (Candidate tests (k.plug y))
   | _, _, _, _, .absurd => []
-  | _, _, _, _, .covar _ => []
+  | _, _, _, _, .covar => []
   | _, _, _, k, .muTilde d =>
     up tests (.muTilde) k d (walkC ((Context.push .hole (.muTilde)).comp k) d)
   | _, _, _, k, .drop d =>
     up tests (.drop) k d (walkC ((Context.push .hole (.drop)).comp k) d)
   | _, _, _, k, .split z d =>
     up tests (.split z) k d (walkC ((Context.push .hole (.split z)).comp k) d)
-  | _, _, _, k, .caseSum l w r =>
-    List.append (up tests (.caseLeft w r) k l (walkK ((Context.push .hole (.caseLeft w r)).comp k) l)) <|
-    up tests (.caseRight l w) k r (walkK ((Context.push .hole (.caseRight l w)).comp k) r)
+  | _, _, _, k, .caseSum l e w r =>
+    List.append (up tests (.caseLeft e w r) k l (walkK ((Context.push .hole (.caseLeft e w r)).comp k) l)) <|
+    up tests (.caseRight l e w) k r (walkK ((Context.push .hole (.caseRight l e w)).comp k) r)
 end
 
 /-- Preorder search through all ten command and consumer frames. -/

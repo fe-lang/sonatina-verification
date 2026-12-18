@@ -231,16 +231,16 @@ def canonical (ty : Ty) (k : C D (W :: Γ)) : C D (W :: Γ) :=
   match ty with
   | .uint256 => k
   | .address => letBind (prim .mod (pair (var .here) (lit (2^160))))
-      (rename (.keep (.skip (.id _))) k)
+      (renameInputs (.keep (.skip (.id _))) k)
   | .bool => join (branch (prim .iszero (var .here)) (returnVal (lit 0)) (returnVal (lit 1)))
-      (Sonatina.Frontend.bind (rename (.keep (.skip (.id _))) k))
+      (Sonatina.Frontend.bind (renameInputs (.keep (.skip (.id _))) k))
 
 def unpackSlot (entry : StorageDecl) (k : C D (W :: Γ)) : C D (W :: Γ) :=
   let body := canonical entry.ty k
   if entry.range.whole then body else
     bitStep .shr (lit entry.range.shift) (var .here) <|
     bitStep .bitAnd (var .here) (lit entry.range.mask) <|
-      rename (.keep (.skip (.skip (.id _)))) body
+      renameInputs (.keep (.skip (.skip (.id _)))) body
 
 /-- The clear mask is a compile-time constant. Preserve the exact ordinary
 word store for a full-width slot, with no extra read or bit operations. -/
@@ -255,7 +255,7 @@ def putSlot (load : L.Eff W W) (store : L.Eff Pair .one) (s : Slice)
     bitStep .bitAnd (rename (.skip skip) value) (lit s.mask) <|
     bitStep .shl (lit s.shift) (var .here) <|
     bitStep .bitOr (var (.there (.there .here))) (var .here) <|
-      perform store (pair (rename far key) (var .here)) (drop (rename far k))
+      perform store (pair (rename far key) (var .here)) (drop (renameInputs far k))
 
 set_option backward.match.sparseCases false in
 mutual
@@ -669,11 +669,12 @@ def procedure (slots : Slots) (arg : Param) (ret : Ty) (xs : List Stmt) :
   ofTerm t
 where
   ofTerm : C [W] [W] → Checked Procedure
-    | ⟨_,.keep .nil,d⟩ =>
+    | ⟨_,.keep .nil,_,.keep .nil,d⟩ =>
       match Procedure.extract d with
       | some p => .ok p.val
       | none => .error (.unsupported "callee outside scalar leaf fragment")
-    | ⟨_,.skip .nil,_⟩ => .error (.unsupported "unused procedure argument")
+    | ⟨_,.skip .nil,_,_,_⟩ => .error (.unsupported "nonreturning procedure")
+    | ⟨_,.keep .nil,_,.skip .nil,_⟩ => .error (.unsupported "unused procedure argument")
 
 def body (c : ContractDecl) (f : FunctionDecl) (ret : Exit D) (s : Locals Γ) : Checked (C D Γ) :=
   (stmts c.storage f.body).run s ret .outside (done ret)
@@ -739,7 +740,7 @@ def dispatch {A : Sonatina.Sequent.Ty Unit}
 
 def runtime {A : Sonatina.Sequent.Ty Unit} (c : ContractDecl)
     (arm : TransitionDecl → Checked (C [A] [W,W])) :
-    Except SteleError (Sonatina.Sequent.Command L [A] []) := do
+    Except SteleError (Sonatina.Sequent.ScopedCmd L [A] []) := do
   validate c
   if c.transitions.isEmpty then return TCmd.closed fail
   let d ← dispatch arm c.transitions
@@ -753,13 +754,13 @@ variable {Γ D Δ : Ctx}
 
 /-- The dispatcher for contracts with a single scalar result per entry.
 Use the length-tagged dispatcher for a mixture of scalar and void returns. -/
-def elaborate (c : ContractDecl) : Except SteleError (Sonatina.Sequent.Command L [W] []) :=
+def elaborate (c : ContractDecl) : Except SteleError (Sonatina.Sequent.ScopedCmd L [W] []) :=
   runtime c fun t => do
     if t.returnType.isNone then throw .invalidReturn
     decodeParams c t.toFunctionDecl (.scalar t.returnType .here) t.params 4 []
 
 /-- Uniform ABI envelope. A void transition yields (0,0), a scalar one (32,x). -/
-def elaborateABI (c : ContractDecl) : Except SteleError (Sonatina.Sequent.Command L [Pair] []) :=
+def elaborateABI (c : ContractDecl) : Except SteleError (Sonatina.Sequent.ScopedCmd L [Pair] []) :=
   runtime c fun t =>
     decodeParams c t.toFunctionDecl (.envelope t.returnType .here) t.params 4 []
 
@@ -775,7 +776,7 @@ def noArgs (c : ContractDecl) (f : Option FunctionDecl) : Checked (C [Pair] Γ) 
 and unrecognized selectors select fallback. ABI failures after a selector
 match abort without consulting either handler. -/
 def elaborateExtended (c : ExtendedDecl) :
-    Checked (Sonatina.Sequent.Command L [Pair] []) := do
+    Checked (Sonatina.Sequent.ScopedCmd L [Pair] []) := do
   let r := c.toContractDecl
   validate r
   validateSlots c.transient
@@ -814,8 +815,9 @@ private def routineBody (c : ContractDecl) (f : FunctionDecl) (x : Param) :
   exactOne d
 where
   exactOne : C [W] [W] → Checked (Sonatina.Sequent.Command L [W] [W])
-    | ⟨_, .keep .nil, d⟩ => .ok d
-    | ⟨_, .skip .nil, _⟩ => .error (.unsupported "unused routine argument")
+    | ⟨_, .keep .nil, _, .keep .nil, d⟩ => .ok d
+    | ⟨_, .skip .nil, _, _, _⟩ => .error (.unsupported "nonreturning routine")
+    | ⟨_, .keep .nil, _, .skip .nil, _⟩ => .error (.unsupported "unused routine argument")
 
 /-- Produce one shared body. Its total verification certificate determines
 the call contract when the consuming client constructs a CallTable. -/
@@ -869,16 +871,16 @@ private def withCalls : Sonatina.Sequent.SigHom L.Pure L.Eff Lc.Pure Lc.Eff :=
   ⟨id,Sum.inl⟩
 
 private def liftC (x : C D Γ) : TCmd Lc D Γ :=
-  ⟨_,x.thin,x.term.mapSig withCalls⟩
+  ⟨_,x.thinD,_,x.thinG,x.term.mapSig withCalls⟩
 
 private def liftP (x : P Γ) : TProd Lc W Γ :=
   ⟨_,x.thin,x.term.mapSig withCalls⟩
 
 private def sharedDispatcher (x : Param) (arms : List Forward) :
-    Sonatina.Sequent.Command Lc [Pair] [] :=
+    Sonatina.Sequent.ScopedCmd Lc [Pair] [] :=
   let ret := liftC (resumeCall arms)
   let invoke : TCmd Lc [Pair] [W,W,W] := call (.inr (.call ())) (var .here)
-    (Sonatina.Frontend.rename (.keep (.skip (.keep (.skip .nil)))) ret)
+    (Sonatina.Frontend.renameInputs (.keep (.skip (.keep (.skip .nil)))) ret)
   let arg : TCmd Lc [Pair] [W,W,W] :=
     match x.ty with
     | .uint256 => invoke
@@ -895,7 +897,7 @@ private def sharedDispatcher (x : Param) (arms : List Forward) :
   let dispatch := join (liftC (known arms)) (drop decode)
   let sel : TCmd Lc [Pair] [W,W] :=
     letBind (prim .div (pair (var .here) (liftP (lit (2^224)))))
-      (Sonatina.Frontend.rename (.keep (.skip (.keep .nil))) dispatch)
+      (Sonatina.Frontend.renameInputs (.keep (.skip (.keep .nil))) dispatch)
   let loaded := call (L := Lc) (.inl (.inl .calldataload)) (liftP (lit 0)) sel
   let guard := branch (L := Lc) (prim .lt (pair (var .here) (liftP (lit 4)))) (liftC fail) loaded
   TCmd.closed (call (.inl (.inl .calldatasize)) unit guard)
@@ -904,7 +906,7 @@ private def sharedDispatcher (x : Param) (arms : List Forward) :
 forwarder can have a distinct continuation. The selector is the only live
 caller word across the call when multiple arms remain. -/
 def elaborateShared (c : ContractDecl) (name : String) :
-    Except SteleError (Sonatina.Sequent.Command Lc [Pair] []) := do
+    Except SteleError (Sonatina.Sequent.ScopedCmd Lc [Pair] []) := do
   validate c
   let f ← lookupCallable c name
   let x ← unary f

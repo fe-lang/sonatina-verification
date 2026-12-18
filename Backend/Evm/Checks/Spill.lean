@@ -1,3 +1,4 @@
+import Sonatina.Frontend
 import Backend.Evm.Checks.Spill.Inputs
 import Backend.Evm.Dialects.WordArith
 import Backend.Evm.Dialects.CallEnv
@@ -28,7 +29,7 @@ private def shared : (n : Nat) → Cover (env (n+2)) [W] (env (n+2))
 
 def flat : Term 20 :=
   .cut (.prim (.inl .add) (.pair (aggregate 20) (shared 18) .var))
-    (Cover.allRight _).flip (.covar .here)
+    (Cover.allRight _).flip .covar
 
 private def tuple : Nat → Ty Bool
   | 0 => W
@@ -48,7 +49,7 @@ def tensor : Term 20 :=
   let prefix19 := Producer.pair (pack 17) (appendLast 18) .var
   .cut (.pair prefix19 (appendLast 19) .var) (Cover.allRight _).flip
     (.splitFst (.cut .var (.left .nil)
-      (.splitSnd (.cut .var (.left .nil) (.covar .here)))))
+      (.splitSnd (.cut .var (.left .nil) .covar))))
 
 /-- A nineteen-word payload jumps past a captured twenty-word tuple.
 The entire transfer is PUSH2 plus JUMP, independent of the capture. -/
@@ -60,17 +61,17 @@ theorem wideBypass :
 
 private def dispatch : Command L [W, W] [W] :=
   .cut (.prim (.inl .iszero) .var) (.left .nil) (.caseSum
-    (.drop (.cut (.const (.inl .one)) .nil (.covar .here))) .nil
-    (.drop (.cut (.const (.inl .zero)) .nil (.covar (.there .here)))))
+    (.drop (.cut (.const (.inl .one)) .nil .covar)) (.left (.right .nil)) .nil
+    (.drop (.cut (.const (.inl .zero)) .nil .covar)))
 
 /-- A nonzero flag returns to the handler with 1. A zero flag skips the
 nineteen captured words and returns 0 directly. -/
 def captured : Term 20 :=
-  .join dispatch (.left (.allRight _)) (.muTilde
-    (.cut (aggregate 20) (Cover.allRight _).flip (.covar .here)))
+  .join dispatch (.both .nil) (.left (.allRight _)) (.muTilde
+    (.cut (aggregate 20) (Cover.allRight _).flip .covar))
 
 private def bindPredecessors : (n k : Nat) → Term (k+1)
-  | 0, k => .cut (aggregate (k+1)) (Cover.allRight _).flip (.covar .here)
+  | 0, k => .cut (aggregate (k+1)) (Cover.allRight _).flip .covar
   | n+1, k => .cut (.prim (.inl .pred) .var) (.both (.allRight _))
       (.muTilde (bindPredecessors n (k+1)))
 
@@ -259,20 +260,20 @@ private def restricted (d : Term 2) : Checked (List Opcode) := do
     compiler (fun _ _ => none) safe 1 ⟨1, by decide⟩ (inputs 2) d
   assembleExcept p.fragment
 
-private def routeTo (i : Elem W [W,W]) : Route L [W] [W,W]
-  | _, .here => ⟨W,.var,i⟩
-  | _, .there k => nomatch k
+private def wideJoin (live : Bool) : Term 2 :=
+  let d : Term 2 := .cut (aggregate 2) (Cover.allRight _).flip .covar
+  let k : Frontend.TCons L W [W] (env 2) :=
+    ⟨_,.id _,[],thinEmpty _,.drop (.perform (.inr .caller) .unit .nil .covar)⟩
+  if live then
+    (Frontend.join ⟨_,.keep (.skip .nil),_,.id _,d⟩ k).term
+  else
+    (Frontend.join ⟨_,.skip (.keep .nil),_,.id _,d⟩ k).term
 
-private def wideJoin (i : Elem W [W,W]) : Term 2 :=
-  let d : Term 2 := .cut (aggregate 2) (Cover.allRight _).flip (.covar .here)
-  .join (d.route (routeTo i))
-    (Cover.allRight _).flip (.drop (.perform (.inr .caller) .unit .nil (.covar .here)))
-
-theorem liveUnsupported : restricted (wideJoin .here) =
+theorem liveUnsupported : restricted (wideJoin true) =
     .error ⟨[.joinRight,.drop],.unsupportedEffectOp⟩ :=
   Sonatina.Driver.rejected (by decide +kernel)
 
 theorem spilledDeadHandler :
-    (restricted (wideJoin (.there .here))).isOk = true := by decide +kernel
+    (restricted (wideJoin false)).isOk = true := by decide +kernel
 
 end Sonatina.Checks.Spill

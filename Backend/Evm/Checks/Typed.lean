@@ -406,6 +406,16 @@ theorem intendedEntry :
   exact (Entry.route (b := bind) (code := ops) (Inv := inv) (l := ⟨⟩)
     (r := (4, ⟨⟩)) (i := ⟨⟩) rfl True.intro ⟨target, True.intro⟩ True.intro).2.1.1
 
+/-- The two arms jump to physical frames {0, 6} and {2, 6}. Crossing
+unused frames changes the displacement but adds no import. The last
+destination must have the same entry height on both paths. -/
+theorem compactImports :
+    let a : Lower.Imports := [⟨0,3⟩, ⟨5,2⟩]
+    let b : Lower.Imports := [⟨2,1⟩, ⟨3,2⟩]
+    (Lower.unite a b).map (·.live) = some [⟨0,3⟩, ⟨1,1⟩, ⟨3,2⟩] ∧
+    (Lower.unite b a).map (·.live) = some [⟨0,3⟩, ⟨1,1⟩, ⟨3,2⟩] ∧
+    (Lower.unite a [⟨6,3⟩]).isSome = false := ⟨rfl,rfl,rfl⟩
+
 namespace Modular
 
 open Sonatina.Sequent
@@ -439,8 +449,8 @@ private def compiler : Lower.PureCompiler (L := L) semantics
 a destination marker. The unused calldata flag is consumed explicitly. -/
 private def adjacent : Command L [T] [T, .sum .one .one] :=
   .join (.cut .var (.right (.left .nil))
-      (.drop (.cut .var (.left .nil) (.covar .here))))
-    (.left (.left .nil)) (.muTilde (.cut (.prim .isz .var) (.left .nil) (.covar .here)))
+      (.drop (.cut .var (.left .nil) .covar)))
+    (.right .nil) (.left (.left .nil)) (.muTilde (.cut (.prim .isz .var) (.left .nil) .covar))
 
 theorem straightLine :
     (Lower.compile (L := L) (ops := semantics) compiler w adjacent ⟨trivial, trivial⟩).bind
@@ -464,8 +474,8 @@ theorem sharedDepth (cd : CallData) (st : Nat → Nat) (x y : Nat) :
 Only the left arm needs the word. -/
 private def select : Command L [T] [T, .sum .one .one] :=
   .cut .var (.right (.both .nil))
-    (.caseSum (.drop (.cut .var (.left .nil) (.covar .here))) (.left (.right .nil))
-      (.drop (.cut (.prim .flagZero .var) (.left .nil) (.covar .here))))
+    (.caseSum (.drop (.cut .var (.left .nil) .covar)) (.both .nil) (.left (.right .nil))
+      (.drop (.cut (.prim .flagZero .var) (.left .nil) .covar)))
 
 private def generated :=
   Lower.compile (L := L) (ops := semantics) compiler w select ⟨trivial, trivial⟩
@@ -547,7 +557,7 @@ in its continuation. The second ADD consumes both remaining words. -/
 private def triple : Command L [T] [T] :=
   .cut (.prim .add (.pair .var (.both .nil) .var)) (.both .nil)
     (.muTilde (.cut (.prim .add (.pair .var (.right (.left .nil)) .var))
-      (.left (.left .nil)) (.covar .here)))
+      (.left (.left .nil)) .covar))
 
 private def program :=
   Lower.compileWith (L := L) (ops := ops) compiler w input triple trivial
@@ -605,7 +615,7 @@ private def effects : Lower.EffectCompiler rt
 private def test : Command L [Word] [Word] :=
   .perform .read .var (.both .nil)
     (.muTilde (.cut .var (.left (.right .nil))
-      (.drop (.cut .var (.left .nil) (.covar .here)))))
+      (.drop (.cut .var (.left .nil) .covar))))
 private def input : Lower.Input [Word] where
   read cd := (wrap256 (cd.word 0),⟨⟩)
   code := .before .push0 .calldataload
@@ -663,17 +673,17 @@ private def effect : Lower.EffectCompiler diagnostic
       exact ⟨_, Nat.add_le_add_left (memoryGasCap world.activeWords 1) 5,
         (len.trans zero).ends endRun⟩)⟩
 
-private def emit (d : Command L [.one] []) :=
-  (Lower.compileUnit.{_,_,_,_,_,0} (ops := ops) (fun op => nomatch op) effect w .empty d).bind
+private def emit {D} (ι : Thin D [.one]) (d : Command L D []) :=
+  (Lower.compileToExceptIn.{_,_,_,_,_,0} (ops := ops) (fun op => nomatch op) effect w .empty ι d .unit).toOption.bind
     fun p => assemble p.fragment
 
-theorem emptyResult : emit (.cut .unit .nil (.covar .here)) = some [.stop] := by decide +kernel
+theorem emptyResult : emit (.keep .nil) (.cut .unit .nil .covar) = some [.stop] := by decide +kernel
 
 theorem abortByte (cd : CallData) (st : Storage) (byte : UInt8) :
     let entry : Machine := ⟨0, [], { World.entry st with memory := fun i => if i = 0 then byte else 0, activeWords := 1 }⟩
-    (emit (.perform .fail .unit .nil .absurd)).bind (fun code => Machine.run cd code 3 entry) =
+    (emit (.skip .nil) (.perform .fail .unit .nil .absurd)).bind (fun code => Machine.run cd code 3 entry) =
       some (5, .reverted [byte]) := by
-  have assembled : emit (.perform .fail .unit .nil .absurd) =
+  have assembled : emit (.skip .nil) (.perform .fail .unit .nil .absurd) =
       some [.push w 1, .push0, .revert] := by decide +kernel
   rw [assembled]
   with_unfolding_all rfl

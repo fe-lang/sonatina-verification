@@ -42,7 +42,7 @@ private def effects : EffectCompiler (rt.protect 64) :=
 
 private def guard : Command L [W] [W] :=
   .cut (.prim (.inl .iszero) .var) (.both .nil) (.caseSum
-    (.drop (.cut .var (.left .nil) (.covar .here))) (.left .nil)
+    (.drop (.cut .var (.left .nil) .covar)) (.left .nil) (.left .nil)
     (.drop (.perform (.inr .revert) .unit .nil .absurd)))
 
 private def input (flag : Bool) : Input [W] where

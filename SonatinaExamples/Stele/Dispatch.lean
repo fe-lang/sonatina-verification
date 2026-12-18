@@ -32,14 +32,13 @@ def Receipt (x : Relational.Out State Unit (Nat × Nat))
     (y : Relational.Out State Unit (ExitVal V [Pair])) := PLift (x = CallTable.reply y)
 
 abbrev CV {D Γ} := @Command.Verify Lc V State Unit callOps (Table.spec table) true D Γ
-abbrev KV {A D Γ} := @Consumer.Verify Lc V State Unit callOps (Table.spec table) true A D Γ
 
-private def read {s : State} {A Γ Δ Θ D} {op : CallEnv () A W}
+private def read {s : State} {A Γ Δ Θ D E} {i : Thin E D} {op : CallEnv () A W}
     {Q : Relational.Out State Unit (ExitVal V D) → Type}
-    {ρ : Env V Θ} {p : Producer Lc A Γ} {c : Cover Γ Δ Θ} {k : Consumer Lc W D Δ}
-    (next : KV Q k (c.split ρ).2
+    {ρ : Env V Θ} {p : Producer Lc A Γ} {c : Cover Γ Δ Θ} {k : Consumer Lc W E Δ}
+    (next : Consumer.VerifyIn callOps (Table.spec table) true i Q k (c.split ρ).2
        (CallEnv.read (V := V) s.fields op (p.evalVal V callOps (c.split ρ).1)) s) :
-    CV Q (.perform (.inl (.inl op)) p c k) ρ s :=
+    Command.VerifyIn callOps (Table.spec table) true i Q (.perform (.inl (.inl op)) p c k) ρ s :=
   .perform ⟨⟩ (fun _ h => nomatch h.down) (by
     intro b t h
     have eq : (CallEnv.read (V := V) s.fields op (p.evalVal V callOps (c.split ρ).1),s) = (b,t) :=
@@ -47,20 +46,21 @@ private def read {s : State} {A Γ Δ Θ D} {op : CallEnv () A W}
     cases eq
     exact next)
 
-private def branch {s : State} {Γ Δ Θ D} {P : Prop} [Decidable P]
+private def branch {s : State} {Γ Δ Θ D U U₁ U₂} {P : Prop} [Decidable P]
     {Q : Relational.Out State Unit (ExitVal V D) → Type}
-    {ρ : Env V Θ} {l : Consumer Lc .one D Γ} {c : Cover Γ Δ Θ} {r : Consumer Lc .one D Δ}
-    (yes : P → KV Q r (c.split ρ).2 () s)
-    (no : ¬ P → KV Q l (c.split ρ).1 () s) :
-    KV Q (.caseSum l c r) ρ (if P then Sum.inr () else Sum.inl ()) s := by
+    {ρ : Env V Θ} {i : Thin U D} {e : Cover U₁ U₂ U}
+    {l : Consumer Lc .one U₁ Γ} {c : Cover Γ Δ Θ} {r : Consumer Lc .one U₂ Δ}
+    (yes : P → Consumer.VerifyIn callOps (Table.spec table) true (e.thinRight.comp i) Q r (c.split ρ).2 () s)
+    (no : ¬ P → Consumer.VerifyIn callOps (Table.spec table) true (e.thinLeft.comp i) Q l (c.split ρ).1 () s) :
+    Consumer.VerifyIn callOps (Table.spec table) true i Q (.caseSum l e c r) ρ (if P then Sum.inr () else Sum.inl ()) s := by
   by_cases ok : P
   · rw [if_pos ok]; exact .inr (yes ok)
   · rw [if_neg ok]; exact .inl (no ok)
 
-private def stop {s : State} {Γ D} {ρ : Env V Γ}
+private def stop {s : State} {Γ D} {i : Thin [] D} {ρ : Env V Γ}
     {Q : Relational.Out State Unit (ExitVal V D) → Type}
     {c : Cover [] [] Γ} (h : Q (.inl ())) :
-    KV Q (.drop (A := .one) (.perform (.inl (.inr (.inr .revert))) .unit c .absurd)) ρ () s :=
+    Consumer.VerifyIn callOps (Table.spec table) true i Q (.drop (A := .one) (.perform (.inl (.inr (.inr .revert))) .unit c .absurd)) ρ () s :=
   .drop (.perform ⟨⟩ (fun _ _ => h) (fun b => nomatch b))
 
 def verify (s : State) (grant : sel s = gId → s.writes 0 = true) :

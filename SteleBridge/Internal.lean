@@ -42,35 +42,35 @@ private abbrev base := ElgotModel.fuel Procedure.machine Procedure.ops
 private abbrev target (p : Bool) := ElgotModel.fuel (machineFor p) ops
 
 mutual
-  private theorem consumer (p : Bool) : {A : Sequent.Ty Unit} → {D Γ : Ctx Unit} →
+  private theorem consumer (p : Bool) : {A : Sequent.Ty Unit} → {D Γ Ω : Ctx Unit} → (j : Thin D Ω) →
       (c : Consumer Leaf A D Γ) → c.isAcyclic → (ρ : Env V Γ) → (x : Val V A) →
-      Projects p (c.eval base ρ x) ((c.mapSig Procedure.includeOp).eval (target p) ρ x)
-    | _, _, _, .absurd, _, _, x => PEmpty.elim x
-    | _, _, _, .covar _, _, _, _ => fun _ _ => rfl
-    | _, _, _, .muTilde d, ha, ρ, x => command p d ha ⟨x,ρ⟩
-    | _, _, _, .drop d, ha, ρ, _ => command p d ha ρ
-    | _, _, _, .split mask d, ha, ρ, x =>
-      command p d ha (All.append (mask.select (x.1,x.2,⟨⟩)) ρ)
-    | _, _, _, .caseSum l w r, ha, ρ, x => by
+      Projects p (c.evalIn base j ρ x) ((c.mapSig Procedure.includeOp).evalIn (target p) j ρ x)
+    | _, _, _, _, _, .absurd, _, _, x => PEmpty.elim x
+    | _, _, _, _, _, .covar, _, _, _ => fun _ _ => rfl
+    | _, _, _, _, j, .muTilde d, ha, ρ, x => command p j d ha ⟨x,ρ⟩
+    | _, _, _, _, j, .drop d, ha, ρ, _ => command p j d ha ρ
+    | _, _, _, _, j, .split mask d, ha, ρ, x =>
+      command p j d ha (All.append (mask.select (x.1,x.2,⟨⟩)) ρ)
+    | _, _, _, _, j, .caseSum l u w r, ha, ρ, x => by
       cases x with
-      | inl a => exact consumer p l ha.1 (w.split ρ).1 a
-      | inr b => exact consumer p r ha.2 (w.split ρ).2 b
+      | inl a => exact consumer p (u.thinLeft.comp j) l ha.1 (w.split ρ).1 a
+      | inr b => exact consumer p (u.thinRight.comp j) r ha.2 (w.split ρ).2 b
 
-  private theorem command (p : Bool) : {D Γ : Ctx Unit} → (d : Command Leaf D Γ) →
+  private theorem command (p : Bool) : {D Γ Ω : Ctx Unit} → (j : Thin D Ω) → (d : Command Leaf D Γ) →
       d.isAcyclic → (ρ : Env V Γ) →
-      Projects p (d.eval base ρ) ((d.mapSig Procedure.includeOp).eval (target p) ρ)
-    | _, _, .cut x w k, ha, ρ => by
-      rw [Command.mapSig,Command.eval,Command.eval,Producer.eval_mapSig]
-      exact consumer p k ha (w.split ρ).2 _
-    | _, _, .join d w k, ha, ρ => by
-      refine bindStep (command p d ha.1 (w.split ρ).1) ?_
+      Projects p (d.evalIn base j ρ) ((d.mapSig Procedure.includeOp).evalIn (target p) j ρ)
+    | _, _, _, j, .cut x w k, ha, ρ => by
+      rw [Command.mapSig,Command.evalIn,Command.evalIn,Producer.eval_mapSig]
+      exact consumer p j k ha (w.split ρ).2 _
+    | _, _, _, j, .join d u w k, ha, ρ => by
+      refine bindStep (command p (.keep (u.thinLeft.comp j)) d ha.1 (w.split ρ).1) ?_
       rintro (a|b)
-      · exact consumer p k ha.2 (w.split ρ).2 a
+      · exact consumer p (u.thinRight.comp j) k ha.2 (w.split ρ).2 a
       · exact fun _ _ => rfl
-    | _, _, .perform o _ _ _, _, _ => by
+    | _, _, _, _, .perform o _ _ _, _, _ => by
       cases o
       cases p <;> exact fun _ _ => rfl
-    | _, _, .loop .., h, _ => False.elim h
+    | _, _, _, _, .loop .., h, _ => False.elim h
 end
 
 theorem outcome (p : Bool) (s : State) (f : Procedure) (x : Nat) :
@@ -81,7 +81,8 @@ theorem outcome (p : Bool) (s : State) (f : Procedure) (x : Nat) :
     CallTable.path (L := Leaf) (V := V) (P := (CallOp.sig types).Pure) f.table Procedure.evidence () x ()
   obtain ⟨k,h⟩ := (f.body.relIffFuel _ _ _ _ _).mp ⟨path⟩
   refine ⟨k,?_⟩
-  rw [command p f.body f.finite _ s k,h]
+  unfold Command.eval
+  rw [command p (.id _) f.body f.finite _ s k,h]
   unfold Procedure.respond
   cases f.result x <;> rfl
 
@@ -142,23 +143,27 @@ private abbrev finish (ret : RTy) : Exit [W] := .result (.word ret) .here
 private theorem elaborated {arg : Param} {ret : RTy} {xs : List Stmt} {p : Procedure}
     (h : Internal.procedure [] arg ret xs = .ok p) :
     (stmts [] xs).run (pushVar arg (Γ := []) []) (finish ret) .outside (done (finish ret)) =
-      .ok ⟨[W],.keep .nil,p.body.mapSig Procedure.includeOp⟩ := by
+      .ok ⟨[W],.keep .nil,[W],.keep .nil,p.body.mapSig Procedure.includeOp⟩ := by
   change ((stmts [] xs).run (pushVar arg (Γ := []) []) (finish ret) .outside (done (finish ret))
     >>= Internal.procedure.ofTerm) = _ at h
   cases a : (stmts [] xs).run (pushVar arg (Γ := []) []) (finish ret) .outside
     (done (finish ret)) <;> rw [a] at h
   · cases h
   case ok z =>
-    rcases z with ⟨_,i,d⟩
-    cases i with
-    | skip i => cases i; cases h
-    | keep i =>
-      cases i
-      change Internal.procedure.ofTerm ⟨[W],.keep .nil,d⟩ = .ok p at h
-      rw [Internal.procedure.ofTerm] at h
-      cases e : Procedure.extract d <;> rw [e] at h <;> cases h
-      rename_i y
-      rw [y.property]
+    rcases z with ⟨_,j,_,i,d⟩
+    cases j with
+    | skip j => cases j; cases h
+    | keep j =>
+      cases j
+      cases i with
+      | skip i => cases i; cases h
+      | keep i =>
+        cases i
+        change Internal.procedure.ofTerm ⟨[W],.keep .nil,[W],.keep .nil,d⟩ = .ok p at h
+        rw [Internal.procedure.ofTerm] at h
+        cases e : Procedure.extract d <;> rw [e] at h <;> cases h
+        rename_i y
+        rw [y.property]
 
 
 /-- The caller and the callee have different scopes. The latter cannot

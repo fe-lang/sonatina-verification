@@ -1,3 +1,4 @@
+import Sonatina.Frontend
 import SonatinaExamples.Sharing
 import SonatinaExamples.Triangle
 
@@ -16,18 +17,18 @@ namespace Sonatina.Examples.Checks.Lower
 
 open Prelude Sonatina.Sequent Sonatina.Binding Sonatina.Typed Sonatina.Examples.Sharing
 
-private def applyAt {D : Ctx Unit} (op : Ops T T) : Consumer L T (T :: D) [] :=
-  .muTilde (.cut (.prim op .var) (.left .nil) (.covar .here))
+private def applyAt (op : Ops T T) : Consumer L T [T] [] :=
+  .muTilde (.cut (.prim op .var) (.left .nil) .covar)
 
-private def jumpTo (i : Elem T [T, T, T]) : Consumer L .one [T, T, T] [T] :=
-  .drop (.cut .var (.left .nil) (.covar i))
+private def jumpTo : Consumer L .one [T] [T] :=
+  .drop (.cut .var (.left .nil) .covar)
 
 /-- On the right, bypass the inner addition and jump straight to the
 outer multiplication. Both handlers have an entry height of one. -/
 def nested : Term :=
-  let body : Command L [T, T, T] [T, Flag] :=
-    .cut .var (.right (.left .nil)) (.caseSum (jumpTo .here) (.both .nil) (jumpTo (.there .here)))
-  ⟨.join (.join body (.left (.left .nil)) (applyAt .g)) (.left (.left .nil)) (applyAt .g'),
+  let body : Command L [T, T] [T, Flag] :=
+    .cut .var (.right (.left .nil)) (.caseSum jumpTo (.left (.right .nil)) (.both .nil) jumpTo)
+  ⟨.join (.join body (.both .nil) (.left (.left .nil)) (applyAt .g)) (.right .nil) (.left (.left .nil)) (applyAt .g'),
     ⟨⟨trivial, trivial⟩, trivial⟩, trivial⟩
 
 set_option backward.match.sparseCases false in
@@ -44,9 +45,9 @@ theorem bypass : result nested 0 = some (beBytes 32 77) ∧ result nested 1 = so
 so the case cover shares the slot without any stack duplication. -/
 def inject (tag : Producer L Flag []) : Term :=
   let arm (op : Ops T T) : Consumer L .one [T] [T] :=
-    .drop (.cut (.prim op .var) (.left .nil) (.covar .here))
+    .drop (.cut (.prim op .var) (.left .nil) .covar)
   ⟨.cut .var (.right (.left .nil)) (.drop
-    (.cut tag (.right .nil) (.caseSum (arm .g) (.both .nil) (arm .g')))), trivial, trivial⟩
+    (.cut tag (.right .nil) (.caseSum (arm .g) (.both .nil) (.both .nil) (arm .g')))), trivial, trivial⟩
 
 theorem injected :
     result (inject (.inl .unit)) 1 = some (beBytes 32 11) ∧
@@ -59,8 +60,8 @@ private def chain : Nat → Producer L T [T]
 /-- The first arm alone contains 260 bytes of arithmetic. -/
 def far : Term :=
   let first : Consumer L .one [T] [T] :=
-    .drop (.cut (chain 20) (.left .nil) (.covar .here))
-  ⟨.cut .var (.right (.left .nil)) (.caseSum first (.both .nil) (.drop (.cut .var (.left .nil) (.covar .here)))),
+    .drop (.cut (chain 20) (.left .nil) .covar)
+  ⟨.cut .var (.right (.left .nil)) (.caseSum first (.both .nil) (.both .nil) (.drop (.cut .var (.left .nil) .covar))),
     trivial, trivial⟩
 
 private def wider (d : Term) := do
@@ -98,7 +99,7 @@ private def limited : Typed.Driver.Target Term Nat :=
 
 private def left : Term :=
   ⟨.cut .var (.right (.left .nil)) (.drop
-    (.cut (.prim .g .var) (.left .nil) (.covar .here))), trivial⟩
+    (.cut (.prim .g .var) (.left .nil) .covar)), trivial⟩
 
 private def fallback := (limited.prepare left).toOption.get (by decide +kernel)
 
@@ -121,8 +122,9 @@ theorem unsupportedExcluded (cost : Typed.Driver.Artifact limited → Nat)
 even when its primitive is missing from the target. -/
 theorem unsupportedDeadHandler :
     let bypassed : Term :=
-      ⟨.join (left.val.route (fun A i => ⟨A, .var, .there i⟩))
-          (.left (.left .nil)) (applyAt .g'), trivial, trivial⟩
+      let d : Frontend.TCmd L [T,T] [T,Flag] := ⟨_, .skip (.keep .nil), _, .id _, left.val⟩
+      let k : Frontend.TCons L T [T] [T,Flag] := ⟨_, .id _, [], thinEmpty _, applyAt .g'⟩
+      ⟨(Frontend.join d k).term, left.property⟩
     (limited.emit bypassed).toOption = some fallback.val.code :=
   by decide +kernel
 
@@ -140,11 +142,11 @@ private def operands : Producer L State [Word, Word] :=
 
 private def guard (body : Command L [Word] [Word]) : Term :=
   .cut .var (.right (.left .nil)) (.caseSum (.drop body)
-    (.left .nil) (.drop (.perform .revert .unit .nil .absurd)))
+    (.left .nil) (.left .nil) (.drop (.perform .revert .unit .nil .absurd)))
 
 /-- A peeled step passes both returned words through a join and a binder. -/
 private def peeled : Command L [Word] [Word] :=
-  .join (.cut initial (.left .nil) step) (.left .nil)
+  .join (.cut initial (.left .nil) step) (.both .nil) (.left .nil)
     (.muTilde (.loop .var (.left .nil) step))
 
 theorem peel (M : LawfulElgotModel L) (ρ : Env M.ValBase [Word]) :
@@ -156,18 +158,17 @@ theorem peel (M : LawfulElgotModel L) (ρ : Env M.ValBase [Word]) :
 the two-word state until the loop exits. -/
 private def accumulate : Consumer L State [State, Word] [Word] :=
   .splitBoth (.cut (.prim .test .var) (.both (.right (.right .nil)))
-    (.caseSum (.drop (.cut .var (.left .nil) (.covar (.there .here))))
+    (.caseSum (.drop (.cut .var (.left .nil) .covar)) (.right (.left .nil))
       (.right (.both (.right .nil)))
       (.drop (.cut (.pair (.prim .dec .var) (.left (.right (.right .nil))) (.prim .add operands))
-        (.left (.left (.left .nil))) (.covar .here)))))
+        (.left (.left (.left .nil))) .covar))))
 
 private def square := Command.loop initial (.both .nil) accumulate
 
 /-- The same input is also captured by the handler after the loop. -/
 private def captured : Command L [Word] [Word] :=
-  let body := accumulate.route ((Route.head (L := L) Word [Word]).lift State)
-  .join (.loop initial (.both .nil) body) (.both .nil)
-    (.muTilde (.cut (.prim .add operands) (.left (.left .nil)) (.covar .here)))
+  .join square (.right .nil) (.both .nil)
+    (.muTilde (.cut (.prim .add operands) (.left (.left .nil)) .covar))
 
 private abbrev Triple := Ty.tensor Word State
 
@@ -181,9 +182,9 @@ private def triple : Command L [Word] [Word] :=
   let body : Consumer L Triple [Triple, Word] [] :=
     .splitBoth (.cut .var (.right (.left .nil)) (.splitBoth
       (.cut (.prim .test .var) (.right (.right (.both .nil)))
-        (.caseSum (.drop (.cut .var (.left .nil) (.covar (.there .here))))
+        (.caseSum (.drop (.cut .var (.left .nil) .covar)) (.right (.left .nil))
           (.both (.right (.right .nil)))
-          (.drop (.cut next (.left (.left (.left .nil))) (.covar .here)))))))
+          (.drop (.cut next (.left (.left (.left .nil))) .covar))))))
   .loop (.pair .var (.both .nil) (.pair (.prim .zero .unit) (.right .nil) .var))
     (.left .nil) body
 
@@ -191,7 +192,7 @@ private def triple : Command L [Word] [Word] :=
 private def sharedPair : Command L [Word] [Word] :=
   .cut (.pair .var (.both .nil) (.prim .dec .var)) (.left .nil)
     (.muTilde (.cut (.prim .add (.pair (.prim .add .var) (.both .nil) (.prim .add .var)))
-      (.left .nil) (.covar .here)))
+      (.left .nil) .covar))
 
 private def five : Command L [Word] [Word] :=
   let pair : Producer L State [Word] := .pair .var (.both .nil) (.prim .dec .var)
@@ -201,7 +202,7 @@ private def five : Command L [Word] [Word] :=
     .prim .add (.pair (.prim .add .var) (.left (.right (.right .nil)))
       (.prim .add (.pair .var (.left (.right .nil)) (.prim .add .var))))
   .cut arg (.left .nil) (.splitBoth (.cut .var (.right (.left .nil)) (.splitBoth
-    (.cut total (.left (.left (.left .nil))) (.covar .here)))))
+    (.cut total (.left (.left (.left .nil))) .covar))))
 
 /-- Two distinct two-word fields over the same input. The projected
 field is consumed by a binary primitive, so both words matter. -/
@@ -211,25 +212,25 @@ private def project (k : Consumer L (.tensor State State) [Word] []) : Term :=
   guard (.cut (.pair left (.both .nil) right) (.left .nil) k)
 
 private def addField : Command L [Word] [State] :=
-  .cut (.prim .add .var) (.left .nil) (.covar .here)
+  .cut (.prim .add .var) (.left .nil) .covar
 
 private def addBoth : Command L [Word] [State, State] :=
   .cut (.prim .add (.pair (.prim .add .var) (.left (.right .nil)) (.prim .add .var)))
-    (.left (.left .nil)) (.covar .here)
+    (.left (.left .nil)) .covar
 
 private def neither : Command L [Word] [] :=
-  .cut (.prim .zero .unit) .nil (.covar .here)
+  .cut (.prim .zero .unit) .nil .covar
 
 /-- The tag selects a one-word or a two-word payload. On the shorter
 path the case must remove padding without discarding the value. -/
 private def payload : Term :=
-  let send : Command L [.sum Word State, Word] [Word, Flag] :=
+  let send : Command L [.sum Word State] [Word, Flag] :=
     .cut .var (.right (.left .nil)) (.caseSum
-      (.drop (.cut (.inl (.prim .dec .var)) (.left .nil) (.covar .here)))
-      (.both .nil)
-      (.drop (.cut (.inr (.pair .var (.both .nil) .var)) (.left .nil) (.covar .here))))
-  .join send (.left (.left .nil)) (.caseSum (.covar .here) .nil
-    (.muTilde (.cut (.prim .add .var) (.left .nil) (.covar .here))))
+      (.drop (.cut (.inl (.prim .dec .var)) (.left .nil) .covar))
+      (.both .nil) (.both .nil)
+      (.drop (.cut (.inr (.pair .var (.both .nil) .var)) (.left .nil) .covar)))
+  .join send (.right .nil) (.left (.left .nil)) (.caseSum .covar (.both .nil) .nil
+    (.muTilde (.cut (.prim .add .var) (.left .nil) .covar)))
 
 set_option backward.match.sparseCases false in
 /-- Record instruction count, encoded bytes, peak words, executed gas and

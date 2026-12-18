@@ -301,7 +301,7 @@ def prepare (src : ExtendedDecl) : Except String Compiled :=
     match elaborateExtended src with
     | .error _ => .error "scalar elaboration failed"
     | .ok d =>
-      if Grants.safe true true d then
+      if Grants.safe true true d.term then
         match Static.target.prepare d with
         | .error _ => .error "EVM lowering or assembly failed"
         | .ok a =>

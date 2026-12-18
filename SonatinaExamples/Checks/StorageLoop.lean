@@ -1,3 +1,4 @@
+import Sonatina.Frontend
 import SonatinaExamples.StorageLoop
 
 /-! # Executable storage loops, discarded writes and retained cells -/
@@ -31,24 +32,26 @@ private def twiceCode := compile loopPool preferPair
 private def metrics {Γ} {i : Typed.Lower.Input Γ} (a : Artifact i) := ((encode a.code).length,a.peak,a.gas)
 
 /-- Without a reference to exit zero, even a loop needs no destination marker. -/
-private def withoutBackEdge (k : Consumer L T [T,T] []) := do
-  let p ← Typed.Lower.compileRel.{_,_,_,_,_,0} compilePure compileEffect ⟨0, by decide⟩ .empty
-    (.loop (.const (.inl .one)) .nil k)
+private def withoutBackEdge (k : Sonatina.Frontend.TCons L T [T,T] []) := do
+  let d := (Sonatina.Frontend.loop (Sonatina.Frontend.const (L := L) (A := T) (.inl .one)) k).closed
+  let p ← (Typed.Lower.compileToExceptIn.{_,_,_,_,_,0} compilePure compileEffect ⟨0, by decide⟩
+    .empty d.thin d.term .word).toOption
   Typed.assemble p.fragment
 
 theorem noBackEdge :
-    withoutBackEdge (.covar (.there .here)) =
+    withoutBackEdge (Sonatina.Frontend.covar (.there .here)) =
       some [.push ⟨0, by decide⟩ 1, .push0, .mstore, .push ⟨0, by decide⟩ 32, .push0, .ret] ∧
-    withoutBackEdge (.drop (.perform (.inr .revert) .unit .nil .absurd)) =
+    withoutBackEdge (Sonatina.Frontend.drop (Sonatina.Frontend.perform (.inr .revert)
+      Sonatina.Frontend.unit Sonatina.Frontend.absurd)) =
       some [.push ⟨0, by decide⟩ 1, .pop, .push0, .push0, .revert] := by decide +kernel
 
 /-- A captured join pins a word under the aborting code. The handler is
 live in the other arm, so the compiler cannot eliminate the capture. -/
 private def captured : Command L [T] [T,Bit] :=
   .join (.cut .var (.left .nil)
-    (.caseSum (.drop (.cut .unit .nil (.covar .here))) .nil
+    (.caseSum (.drop (.cut .unit .nil .covar)) (.left .nil) .nil
       (.drop (.perform (.inr .revert) .unit .nil .absurd))))
-    (.right (.left .nil)) (.drop (.cut .var (.left .nil) (.covar .here)))
+    (.right .nil) (.right (.left .nil)) (.drop (.cut .var (.left .nil) .covar))
 
 private def capturedCode :=
   ((Typed.Lower.compileRel.{_,_,_,_,_,0} compilePure compileEffect ⟨0, by decide⟩ Typed.Lower.wordFlag captured).bind
@@ -132,12 +135,12 @@ theorem collapseWins :
       (33,3,some 22177) := by decide +kernel
 
 private def skipWrite : Term [T,Bit] :=
-  .cut .var (.left (.right .nil)) (.drop (.cut .var (.left .nil) finish))
+  .full (.cut .var (.left (.right .nil)) (.drop (.cut .var (.left .nil) finish)))
 
 /-- The same guard and return word cannot conceal a missing final write.
 Slot zero starts at nine and the one-trip loop sets it to zero. -/
 theorem missingFinalWrite :
-    ¬ Contextual.Equivalent (tests Typed.Lower.wordFlag) count skipWrite := by
+    ¬ Contextual.Equivalent (tests Typed.Lower.wordFlag) (.full count) skipWrite := by
   intro h
   let x := sample 1 0
   let v := verify (Heap.PointsTo.single 0 x.old) x.n x.bound x.flag
@@ -172,13 +175,13 @@ theorem staticRejected (policy : Access → Prop) (readOnly : ∀ k, ¬ policy (
 
 /-- A store aimed at the retained slot fails at admission. -/
 def rejected {tot : Bool} {Q : Result → Type} :
-    Command.Verify ops spec tot Q (writeAbort .one) ⟨⟩ (sample 0 0).sent → Empty :=
+    Command.VerifyIn ops spec tot abortIn Q (writeAbort .one) ⟨⟩ (sample 0 0).sent → Empty :=
   noFrameWrite rfl
 
 /-- Reject the alternative at the observation on raw commands, before
 assembly or a ranking could conceal its unauthorized write. -/
 theorem wrongSlotRejected :
-    ¬ Contextual.Equivalent (tests .empty) (writeAbort .zero) (writeAbort .one) := by
+    ¬ Contextual.Equivalent (tests .empty) (stopped (writeAbort .zero)) (stopped (writeAbort .one)) := by
   intro eq
   have safe := (verifyWriteAbort (Heap.PointsTo.single 0 9)).weaken
   obtain ⟨h⟩ := (eq (⟨sample 0 0,rfl⟩,1)).1.mp ⟨safe.mapQ (fun _ _ => ())⟩

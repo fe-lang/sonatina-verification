@@ -19,18 +19,18 @@ private abbrev Pair := Ty.tensor T T
 private abbrev C := Ctx Structural.Base
 private abbrev Term := Command Structural [T]
 
-private def done : Term [] := .cut .unit .nil (.covar .here)
-private def use : Term [T] := .cut .var (.left .nil) (.covar .here)
+private def done : Term [] := .cut .unit .nil .covar
+private def use : Term [T] := .cut .var (.left .nil) .covar
 private def inputs : Producer Structural Pair [T,T] := .pair .var (.left (.right .nil)) .var
 
 /-- The surviving field is selected by occurrence, even at equal types. -/
 theorem projected :
     (Command.cut inputs (.left (.left .nil)) (.splitFst use)).reduce =
-      ⟨[T], .keep (.skip .nil), use⟩ ∧
+      ⟨[T], .keep .nil, [T], .keep (.skip .nil), use⟩ ∧
     (Command.cut inputs (.left (.left .nil)) (.splitSnd use)).reduce =
-      ⟨[T], .skip (.keep .nil), use⟩ ∧
+      ⟨[T], .keep .nil, [T], .skip (.keep .nil), use⟩ ∧
     (Command.cut inputs (.left (.left .nil)) (.split (.skip (.skip .nil)) done)).reduce =
-      ⟨[], .skip (.skip .nil), done⟩ :=
+      ⟨[T], .keep .nil, [], .skip (.skip .nil), done⟩ :=
   ⟨rfl, rfl, rfl⟩
 
 /-- Substitute through a partial binder. The second component and the

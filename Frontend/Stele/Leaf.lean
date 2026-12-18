@@ -42,7 +42,7 @@ mutual
   private def consumer : {A : Sequent.Ty Unit} → {D Γ : Ctx Unit} → (k : Consumer L A D Γ) →
       Option {z : Consumer Leaf A D Γ // z.mapSig includeOp = k}
     | _, _, _, .absurd => some ⟨.absurd,rfl⟩
-    | _, _, _, .covar i => some ⟨.covar i,rfl⟩
+    | _, _, _, .covar => some ⟨.covar,rfl⟩
     | _, _, _, .muTilde d => do
       let a ← project d
       return ⟨.muTilde a.val,congrArg Consumer.muTilde a.property⟩
@@ -52,10 +52,10 @@ mutual
     | _, _, _, .split m d => do
       let a ← project d
       return ⟨.split m a.val,congrArg (Consumer.split m) a.property⟩
-    | _, _, _, .caseSum l w r => do
+    | _, _, _, .caseSum l e w r => do
       let x ← consumer l
       let y ← consumer r
-      return ⟨.caseSum x.val w y.val,both (fun a b => Consumer.caseSum a w b) x.property y.property⟩
+      return ⟨.caseSum x.val e w y.val,both (fun a b => Consumer.caseSum a e w b) x.property y.property⟩
 
   def project : {D Γ : Ctx Unit} → (d : Command L D Γ) →
       Option {z : Command Leaf D Γ // z.mapSig includeOp = d}
@@ -64,10 +64,10 @@ mutual
       let y ← consumer k
       return ⟨.cut (producer p).val w y.val,
         both (fun a b => Command.cut a w b) (producer p).property y.property⟩
-    | _, _, .join d w k => do
+    | _, _, .join d e w k => do
       let x ← project d
       let y ← consumer k
-      return ⟨.join x.val w y.val,both (fun a b => Command.join a w b) x.property y.property⟩
+      return ⟨.join x.val e w y.val,both (fun a b => Command.join a e w b) x.property y.property⟩
     | _, _, .perform op p w k => do
       let y ← consumer k
       let o ← operation op

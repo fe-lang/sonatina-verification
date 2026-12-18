@@ -39,7 +39,7 @@ def framing (rt : Runtime L R E) (T : CallTable (L := L) sig (@ops) rt.spec)
 def twice {B : Type u} (a : B) (f : Id) :
     Command (CallOp.sig (types Id a)) [.base a] [.base a] :=
   .perform (.call f) .var (.left .nil)
-    (.muTilde (.perform (.call f) .var (.left .nil) (.covar .here)))
+    (.muTilde (.perform (.call f) .var (.left .nil) .covar))
 
 variable {A B : Ty L.Base} {rt : Runtime L R E}
 
@@ -206,7 +206,6 @@ abbrev Tail (rt : Runtime L R E) (ops : PureOp L V) (rc : ReturnCode Z)
       Executes rt rc code pc (enc B x ++ stack ρ) sent (k.eval (ElgotModel.rel rt.machine ops) ρ x)
         (k.eval (ElgotModel.fuel rt.machine ops) ρ x) (bodyDepth k)
 
-variable {d : Command L [Z] Γ}
 
 
 def bind {src : Command L [Z] (B :: Δ)} (main : Main rt ops rc src I) : Tail rt ops rc (.muTilde (Γ := Δ) (A := B) src) I where
@@ -217,7 +216,7 @@ def bind {src : Command L [Z] (B :: Δ)} (main : Main rt ops rc src I) : Tail rt
     cases verify with
     | muTilde v => exact main.sound p need (x,ρ) v
 
-variable {k : Consumer L B [Z] Δ} {op : L.Eff A B}
+variable {d : Command L [Z] Γ} {k : Consumer L B [Z] Δ} {op : L.Eff A B}
 
 /-- A continuation without call imports comes directly from the ordinary
 lowerer, including all its local control transfers and effects. -/
@@ -360,7 +359,7 @@ def program (rt : Runtime L R E) (T : CallTable (L := L) (types Id a) (@ops) rt.
   let ops : PureOp (CallOp.sig (types Id a)) V := pureOps _
   let plain : PureCompiler (L := CallOp.sig (types Id a)) (@ops) := fun op => nomatch op
   let final ← (consumer [.perform,.muTilde,.perform] plain
-    (rt := runtime rt T) (fun _ _ => none) w (.last (.word (a := a))) (.covar .here) false
+    (rt := runtime rt T) (fun _ _ => none) w (.last (.word (a := a))) .covar false
     (fun x => .done (tail x))).run
   let second ← perform plain w a (.zero base) .var (.left .nil) final.val (.left .nil) [.muTilde,.perform]
   let first ← perform plain w a (.zero base) .var (.left .nil) (bind second.val) (.both .nil)

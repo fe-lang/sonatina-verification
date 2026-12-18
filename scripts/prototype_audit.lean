@@ -120,7 +120,7 @@ def substitution : IO Unit := do
     unless r.supp == Γ do throw (IO.userError "Lost a passive input")
   for n in [1000, 2000, 4000] do
     let r ← measure s!"reduce {n}" 50000 Command.reduce (band 32 n)
-    unless r.supp == inputsOf 32 do throw (IO.userError "Incorrect residual support")
+    unless r.suppG == inputsOf 32 do throw (IO.userError "Incorrect residual support")
 
 end Stress
 
@@ -268,10 +268,15 @@ def main : List String → IO Unit
   | ["discover"] => Discovery.sweep
   | ["bytes"] => programs
   | ["hsub"] => Stress.substitution
+  | ["stack"] => do
+    rank 1000
+    rank 10000
+    Stress.lower 9000
+    Stress.lower 15000
   | ["lower", n] => do
     let some count := n.toNat? | throw (IO.userError "Expected a natural number")
     Stress.lower count
   | ["rank", n] => do
     let some count := n.toNat? | throw (IO.userError "Expected a natural number")
     rank count
-  | _ => throw (IO.userError "Usage  lake env lean --run scripts/prototype_audit.lean (rank N|lower N|hsub|discover|stele|bytes)")
+  | _ => throw (IO.userError "Usage  lake env lean --run scripts/prototype_audit.lean (stack|rank N|lower N|hsub|discover|stele|bytes)")

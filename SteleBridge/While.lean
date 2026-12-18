@@ -196,11 +196,12 @@ theorem iterate_ok (rules : LoopRules u x src iter)
   cases enter : unpack (nextStep f b (locals b.writes s) ty i) (locals b.writes s) s <;>
     rw [enter] at hc <;> cases hc
   rename_i init tail step
-  rw [Builder.cmd_join,Builder.cmd_loop] at run
-  simp only [Fuel.bind,Fuel.iter] at run
-  cases path : Fuel.iterate (cons (machineFor u.p) step ρ) (prod init ρ) t fuel <;> rw [path] at run
+  obtain ⟨n,eq⟩ := Builder.cmd_loop (machineFor u.p) init step ρ t fuel
+  rw [Builder.cmd_join] at run
+  simp only [Fuel.bind,eq] at run
+  cases path : Fuel.iterate (cons (machineFor u.p) step ρ) (prod init ρ) t n <;> rw [path] at run
   · cases run
-  exact rounds rules read body ⟨sync,names⟩ ⟨ty,i,k,tail,step,leave,enter⟩ fuel
+  exact rounds rules read body ⟨sync,names⟩ ⟨ty,i,k,tail,step,leave,enter⟩ n
     ⟨align,fun _ _ => rfl,pack_ok sync pk⟩ ⟨_,path,run⟩
 
 theorem loop_ok (read : Reads u f x) (body : Correct u b (Seq u xs)) :

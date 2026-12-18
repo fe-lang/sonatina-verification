@@ -82,7 +82,7 @@ theorem Finishes.mono {state : Machine} {more : Access → Prop}
   · exact fun k hit => (run k hit).mono incl
 
 structure Block (n : Nat) where
-  live : List (Option Nat)
+  live : Imports
   falls : Option Nat
   body : Fragment n falls ⟨[], ports live⟩
   gas : Option Nat
@@ -204,95 +204,14 @@ theorem linkPaths {l j t' : List Nat} {fall : Bool} {b' : Option Nat} {i : Addre
     rw [passMerge] at left
     exact ⟨mid, b, hit, mark, left, right⟩
 
-def Block.bind {l : List (Option Nat)} {fall : Bool}
+def Block.bind {l : Imports} {fall : Bool}
     (body : Fragment n (if fall then some h else none) ⟨[], h :: ports l⟩)
     (gas : Option Nat) (k : Block h) (u : Union l k.live) : Block n :=
   ⟨u.live, k.falls, link (fall := fall) body k.body u.cover, plus gas (plus (some 1) k.gas)⟩
 
-def Block.inlineAt {l : List (Option Nat)} (body : Fragment n (some h) ⟨[], ports l⟩)
+def Block.inlineAt {l : Imports} (body : Fragment n (some h) ⟨[], ports l⟩)
     (gas : Option Nat) (k : Block h) (u : Union l k.live) : Block n :=
   ⟨u.live, k.falls, .seq body (.parallel .nil u.cover) k.body, plus gas k.gas⟩
-
-private theorem instruction_lt {i : Nat} {o : Opcode}
-    (hop : nth? code i = some o) : i < code.length := by
-  induction code generalizing i with
-  | nil => cases hop
-  | cons _ _ ih =>
-    cases i with
-    | zero => exact Nat.zero_lt_succ _
-    | succ i => exact Nat.succ_lt_succ (ih hop)
-
-private theorem next_pc {x y : Machine}
-    (step : x.step cd code = some (.next y)) : y.pc ≤ code.length := by
-  obtain ⟨op,_,here,exec,hb⟩ := Machine.step_eq_some step
-  obtain ⟨rfl,_⟩ := Machine.bounded_next hb
-  have bound := instruction_lt here
-  cases op with
-  | stop => cases exec
-  | ret | revert => rw [Machine.exec] at exec; split at exec <;> cases exec
-  | jump =>
-    obtain ⟨_,_,_,_,hit,e⟩ := Machine.jump_eq_some exec
-    cases e
-    exact Nat.le_of_lt (instruction_lt (jumpTarget_spec hit).2)
-  | jumpi =>
-    obtain ⟨_,_,_,_,e⟩ := Machine.jumpi_eq_some exec
-    rcases e with ⟨_,e⟩ | ⟨_,_,hit,e⟩ <;> cases e
-    · exact bound
-    · exact Nat.le_of_lt (instruction_lt (jumpTarget_spec hit).2)
-  | push0 | push | pushSymbol | jumpdest | codesize | selfbalance => cases exec; exact bound
-  | host op =>
-    rw [Machine.exec] at exec
-    cases h : Machine.interact cd x op <;> rw [h] at exec <;> cases exec
-    unfold Machine.interact at h
-    split at h
-    all_goals try split at h
-    all_goals try cases e : x.world.session <;> rw [e] at h
-    all_goals cases h
-    all_goals exact bound
-  | plain o =>
-    rw [Machine.exec] at exec
-    cases h : o.eval cd x.stack <;> rw [h] at exec <;> cases exec
-    exact bound
-  | swap i =>
-    rw [Machine.exec] at exec
-    cases h : exchange x.stack i.val <;> rw [h] at exec <;> cases exec
-    exact bound
-  | dup i =>
-    rw [Machine.exec] at exec
-    cases h : nth? x.stack i.val <;> rw [h] at exec <;> cases exec
-    exact bound
-  | sload | mload | mstore | sstore | keccak256 | exp | tload | tstore | codecopy =>
-    rw [Machine.exec] at exec
-    split at exec <;> cases exec
-    exact bound
-  | log =>
-    rw [Machine.exec] at exec
-    split at exec
-    · split at exec <;> cases exec
-      exact bound
-    · cases exec
-    · cases exec
-
-/-- Fall-through can reach the end of the program. No valid execution from a
-placed fragment can reach an instruction index strictly beyond it. -/
-theorem reachedPC {x : Machine} {post : Option Nat} {K : LabelIntf Nat}
-    {f : Fragment n post K} {i : Addresses K.imp}
-    (p : Placed f code pc stop i)
-    (run : Machine.ReachesIn cd code allowed ⟨pc,s,st⟩ g x) : x.pc ≤ code.length := by
-  have preservation {a b : Machine} {cost : Nat}
-      (r : Machine.ReachesIn cd code allowed a cost b) : a.pc ≤ code.length → b.pc ≤ code.length := by
-    induction r with
-    | refl => exact fun h => h
-    | step step _ _ ih => exact fun _ => ih (next_pc step)
-  apply preservation run
-  obtain ⟨_,before,out,_,eq,start,_,_⟩ := p
-  change pc ≤ code.length
-  rw [eq,start]
-  have prefixBound (xs ys : List Opcode) : xs.length ≤ (xs ++ ys).length := by
-    induction xs with
-    | nil => exact Nat.zero_le _
-    | cons _ _ ih => exact Nat.succ_le_succ ih
-  exact prefixBound _ _
 
 /-- A link either transfers the entire result stack into the handler, or
 passes through the original result (including a revert) unchanged. -/
@@ -302,7 +221,7 @@ def Links (x : Block n) (k : Block h) (y : Block n) : Prop :=
     ∃ (b : Nat × Nat) (mid : Nat), Placed x.body code pc mid (project x.live (pushTarget b a)) ∧
       Hits code x.live (pushTarget b a) ∧ (x.falls ≠ none → b.2 = mid) ∧
       (∀ {g}, Within x.gas g → Within y.gas g) ∧
-      (b.2 ≤ code.length → ∃ start, Placed k.body code start stop (project k.live a) ∧ Hits code k.live a ∧
+      (∃ start, Placed k.body code start stop (project k.live a) ∧ Hits code k.live a ∧
         (k.falls ≠ none → (a 0).2 = stop) ∧
         (∀ {s : List Nat}, s.length = h → ∀ cd st allowed,
           ∃ g, Machine.ReachesIn cd code allowed ⟨b.2,s,st⟩ g ⟨start,s,st⟩) ∧
@@ -311,10 +230,10 @@ def Links (x : Block n) (k : Block h) (y : Block n) : Prop :=
         ∃ bound, Finishes cd code allowed ⟨b.2,s,st⟩ bound r dst ∧
           ∀ {a}, Within bound a → Within y.gas (g+a))
 
-theorem Block.bindValid {l : List (Option Nat)} {fall : Bool}
+theorem Block.bindValid {l : Imports} {fall : Bool}
     {body : Fragment n (if fall then some h else none) ⟨[], h :: ports l⟩}
     {gas : Option Nat} {k : Block h} (u : Union l k.live) :
-    Links ⟨some h :: l, if fall then some h else none, body, gas⟩ k
+    Links ⟨⟨0,h⟩ :: l, if fall then some h else none, body, gas⟩ k
       (bind (fall := fall) body gas k u) := by
   intro code pc stop a p hits adj
   unfold bind at p
@@ -322,69 +241,55 @@ theorem Block.bindValid {l : List (Option Nat)} {fall : Bool}
   unfold Union.cover at left right
   rw [u.route a] at left right
   obtain ⟨hl, hr⟩ := u.hits hits
-  refine ⟨(b,mid), mid, left, ⟨hit, hl⟩, fun _ => rfl, fun le => skipBound le, fun _ =>
+  refine ⟨(b,mid), mid, left, ⟨hit, hl⟩, fun _ => rfl, fun le => skipBound le,
     ⟨_, right, hr, adj, fun len cd st _ =>
       ⟨1,runDest mark (len.symm ▸ right.entry) cd st⟩, ?_⟩⟩
   intro cd allowed st s r dst g len le next
   have step := runDest (allowed := allowed) (s := s) mark (len.symm ▸ right.entry) cd st
   exact ⟨_, Finishes.prepend step next, fun h => addBound le h⟩
 
-theorem Block.inlineValid {l : List (Option Nat)}
+/-- Crossing a binder adds one to the first displacement, if any. -/
+def across : Imports → Imports
+  | [] => []
+  | i :: l => ⟨i.gap + 1,i.height⟩ :: l
+
+theorem Block.inlineValid {l m : Imports} (eq : across l = m)
     {body : Fragment n (some h) ⟨[], ports l⟩} {gas : Option Nat} {k : Block h}
     (u : Union l k.live) :
-    Links ⟨none :: l, some h, body, gas⟩ k (inlineAt body gas k u) := by
+    Links ⟨m, some h, cast (congrArg (fun i => Fragment n (some h) ⟨[],i⟩)
+      (show ports l = ports m by subst m; cases l <;> rfl)) body, gas⟩ k (inlineAt body gas k u) := by
+  subst m
   intro code pc stop a p hits adj
   unfold inlineAt at p
   obtain ⟨mid, left, right⟩ := Placed.parallel p
   unfold Union.cover at left right
   rw [u.route a] at left right
   obtain ⟨hl, hr⟩ := u.hits hits
-  refine ⟨(0,mid), mid, left, hl, fun _ => rfl, fun le => skipBound le, fun _ =>
+  refine ⟨(0,mid), mid, ?_, ?_, fun _ => rfl, fun le => skipBound le,
     ⟨_, right, hr, adj, fun _ _ _ _ => ⟨0,.refl _⟩, ?_⟩⟩
+  · cases l <;> exact left
+  · cases l <;> exact hl
   intro cd allowed st s r dst g _ le next
   exact ⟨_, next, fun h => addBound le h⟩
 
-/-- There is no predecessor of the local label. Dropping the dead import
-leaves the placed body unmodified, even when the body has outer imports. -/
-def Bypasses (x y : Block n) : Prop :=
-  ∀ {code pc stop} {a : Targets}, Placed y.body code pc stop (project y.live a) →
-    Hits code y.live a →
-    let t := pushTarget (0,code.length+1) a
-    Placed x.body code pc stop (project x.live t) ∧ Hits code x.live t ∧
-      x.falls = none ∧ x.gas = y.gas
-
-def Block.bypass (x : Block n) : Option {y // Bypasses x y} := by
-  rcases x with ⟨l,f,body,gas⟩
-  cases f with
-  | some => exact none
-  | none =>
-    cases l with
-    | nil => exact some ⟨⟨[],none,body,gas⟩,fun p h => ⟨p,h,rfl,rfl⟩⟩
-    | cons i l =>
-      cases i with
-      | some => exact none
-      | none => exact some ⟨⟨l,none,body,gas⟩,fun p h => ⟨p,h,rfl,rfl⟩⟩
-
-theorem Bypasses.links {x y : Block n} (ok : Bypasses x y) (k : Block h) : Links x k y := by
-  intro code pc stop a p hits _
-  obtain ⟨left,hl,fall,gas⟩ := ok p hits
-  exact ⟨(0,code.length+1), stop, left, hl, fun h => False.elim (h fall),
-    fun h => gas ▸ h, fun h => False.elim (Nat.not_succ_le_self _ h)⟩
-
-/-- A body that neither imports nor falls through to the head needs no
-handler code. Its proof uses the unreachable index one past the end. -/
+/-- Bind the nearest label. A fall-through without a jump needs no
+JUMPDEST. Only the displacement of the first outer import changes. -/
 def connect (x : Block n) (k : Block h) : Option {y // Links x k y} := by
   rcases x with ⟨live, fall, body, gas⟩
   cases live with
   | nil =>
     cases fall with
-    | none =>
-      exact some ⟨⟨[],none,body,gas⟩, Bypasses.links
-        (fun p h => ⟨p,h,rfl,rfl⟩) k⟩
-    | some _ => exact none
+    | none => exact none
+    | some j =>
+      by_cases hj : j = h
+      · subst j
+        exact (unite [] k.live).map fun u =>
+          ⟨_, Block.inlineValid rfl (body := body) (gas := gas) u⟩
+      · exact none
   | cons a l =>
-    cases a with
-    | some i =>
+    rcases a with ⟨gap,i⟩
+    cases gap with
+    | zero =>
       refine (unite l k.live).bind ?_
       intro u
       by_cases hi : i = h
@@ -396,16 +301,14 @@ def connect (x : Block n) (k : Block h) : Option {y // Links x k y} := by
           · subst j; exact some ⟨_, Block.bindValid (body := body) (gas := gas) (fall := true) u⟩
           · exact none
       · exact none
-    | none =>
+    | succ d =>
       cases fall with
-      | none =>
-        exact some ⟨⟨l,none,body,gas⟩, Bypasses.links (x := ⟨none :: l,none,body,gas⟩) (y := ⟨l,none,body,gas⟩)
-          (fun p h => ⟨p,h,rfl,rfl⟩) k⟩
+      | none => exact none
       | some j =>
-        refine (unite l k.live).bind ?_
-        intro u
         by_cases hj : j = h
-        · subst j; exact some ⟨_, Block.inlineValid (l := l) (body := body) (gas := gas) u⟩
+        · subst j
+          exact (unite (⟨d,i⟩ :: l) k.live).map fun u =>
+            ⟨_, Block.inlineValid (l := ⟨d,i⟩ :: l) rfl (body := body) (gas := gas) u⟩
         · exact none
 
 end Sonatina.Typed.Lower

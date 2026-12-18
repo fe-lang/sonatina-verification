@@ -163,7 +163,7 @@ private def effects (write : Bool) : EffectCompiler (rt write) :=
 
 private def lookup : Command L [W] [] :=
   .perform (.inl .caller) .unit .nil (.muTilde
-    (.perform (.inr (.inr (.inl .load))) .var (.left .nil) (.covar .here)))
+    (.perform (.inr (.inr (.inl .load))) .var (.left .nil) .covar))
 
 private def credit : Command L [W] [W,W,W] :=
   .cut (.prim (.inr .add) (.pair .var (.left (.right .nil)) .var))
@@ -171,7 +171,7 @@ private def credit : Command L [W] [W,W,W] :=
       (.perform (.inr (.inr (.inl .store))) (.pair .var (.right (.left .nil)) .var)
         (.both (.both .nil)) (.drop
           (.perform (.inr (.inr (.inr .emit))) (.pair .var (.left (.right .nil)) .var)
-            (.left (.left .nil)) (.covar .here)))))
+            (.left (.left .nil)) .covar))))
 
 private def deposit : Command L [W] [] :=
   .perform (.inl .caller) .unit .nil (.muTilde
@@ -181,7 +181,7 @@ private def deposit : Command L [W] [] :=
           (.muTilde credit)))))))
 
 private def guarded : Consumer L (.sum .one .one) [W] [] :=
-  .caseSum (.drop (.perform (.inr (.inl .revert)) .unit .nil .absurd)) .nil (.drop deposit)
+  .caseSum (.drop (.perform (.inr (.inl .revert)) .unit .nil .absurd)) (.right .nil) .nil (.drop deposit)
 
 private def update : Command L [W] [] :=
   .perform (.inl .callvalue) .unit .nil (.muTilde

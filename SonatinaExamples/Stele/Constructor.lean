@@ -46,10 +46,10 @@ def exitBlock (head len : Nat) (sites : List Nat) : Lower.Block sites.length :=
 variable {decl : Decl} {outs : List Param}
 
 abbrev Body (d : Constructor.Term decl outs) :=
-  Lowered.{0,0,0,0,0,0} rt ops (.push [] (.last mixedReturn)) d.term
+  LoweredIn.{0,0,0,0,0,0} rt ops (.push [] (.last mixedReturn)) d.thinD d.term
 
 def body (d : Constructor.Term decl outs) : Checked (Body d) :=
-  (command [] pureCode effects short (.push [] (.last mixedReturn)) d.term true
+  (commandIn [] pureCode effects short (.push [] (.last mixedReturn)) d.thinD d.term true
     fun x => .done (.ok x)).run
 
 structure Object (d : Constructor.Term decl outs) (b : Body d) (head len : Nat)

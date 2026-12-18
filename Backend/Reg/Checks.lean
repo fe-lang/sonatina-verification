@@ -26,12 +26,14 @@ theorem aborts {sent frame whole : Mem} {old : Nat} (n : Nat) (own : Heap.Points
     ∃ g, EndsIn (args n false) program.code (Allows sent) w g (.aborted 1) :=
   rolledBack program n own σ w ref
 
-set_option backward.match.sparseCases false in
-private def skipped : Block → Bool
-  | .skip _ => true
-  | _ => false
+theorem dead : counter = countdown := rfl
 
-theorem dead : skipped program.code.main = true := by decide +kernel
+/-- A program with no return occurrence still has a target abort path. -/
+theorem abortOnly :
+    let d : Command Lang [] [] := .perform (.inr .revert) .unit .nil .absurd
+    let src : Input tags [] := .load tags fun _ => ⟨⟩
+    (compileIn.{0,0,0,0,0,0,0} (rt := provider) (ops := Cells.ops) (lib := empty)
+      tags compilePure compileEffects src (A := N) (.skip .nil) d).isOk = true := by decide +kernel
 
 private def caller : Mem := PMap.single 1 77
 

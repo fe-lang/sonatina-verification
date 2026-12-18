@@ -25,7 +25,7 @@ abbrev Handler (L : Sig) (A : Ty L.Base) := {k : Consumer L (Pair A) [Pair A] []
 /-- The right occurrence supplies the first output field. -/
 @[match_pattern] def swap (A : Ty L.Base) : Consumer L (Pair A) [Pair A] [] :=
   .split (.keep (.keep .nil))
-    (.cut (.pair .var (.right (.left .nil)) .var) (.left (.left .nil)) (.covar .here))
+    (.cut (.pair .var (.right (.left .nil)) .var) (.left (.left .nil)) .covar)
 
 private abbrev answer (V : L.Base → Type v) (f : PureOp L V) (h : NoEff L)
     (d : Acyclic L [Pair A] Γ) :=
@@ -53,81 +53,117 @@ private def here (p : Producer L (Pair A) Γ) (w : Cover Γ [] Θ) :
   visit := fun _ _ _ _ e _ => e ▸ rfl
   cover := fun _ _ _ => .inl ⟨_, rfl⟩
 
--- Keep D abstract when building a plug closure so every level reuses
--- the same exit context. Specialize to the singleton only in the proofs.
-private def right {D : Ctx L.Base} (e : D = [Pair A]) (p : Producer L (.sum B .one) Γ)
-    {U W : Ctx L.Base} (w : Cover Γ Δ Θ) (l : Consumer L B D U)
-    (hl : l.isAcyclic) (c : Cover U W Δ) {d : Acyclic L D W}
-    (s : Site V (A := A) (Γ := W) (e ▸ d)) :
-    Site V (A := A) (Γ := Θ) (e ▸ (⟨.cut p w (.caseSum l c (.drop d.val)), hl, d.property⟩ : Acyclic L D Θ)) where
+private theorem rightThin {U : Ctx L.Base} (u : Cover U [A] [A]) :
+    u.thinRight = .id _ := by
+  cases u with
+  | left t => cases t
+  | right t | both t => cases t; rfl
+
+-- Follow only arms that can still return via the sole observed exit.
+private def full? {P Q D : Ctx L.Base} (u : Cover P Q D) (e : D = [A]) :
+    Option (PLift (Q = [A])) := by
+  cases e
+  cases u <;> rename_i t <;> cases t
+  · exact none
+  · exact some ⟨rfl⟩
+  · exact some ⟨rfl⟩
+
+/-- The fixed sibling and both covers along the path to a right-arm site.
+The variable exit indices let the plug reuse the original covers. -/
+private structure RightFrame (L : Sig) (B : Ty L.Base) (D₁ D₃ D U W Δ : Ctx L.Base) where
+  left : Consumer L B D₁ U
+  acyclic : left.isAcyclic
+  exits : Cover D₁ D₃ D
+  inputs : Cover U W Δ
+
+private def right {D D₁ D₃ U W : Ctx L.Base} (e : D = [Pair A]) (p : Producer L (.sum B .one) Γ)
+    (w : Cover Γ Δ Θ) (arm : RightFrame L B D₁ D₃ D U W Δ)
+    {d : Acyclic L D₃ W} (a : D₃ = [Pair A]) (s : Site V (A := A) (Γ := W) (a ▸ d)) :
+    Site V (A := A) (Γ := Θ) (e ▸
+      (⟨.cut p w (.caseSum arm.left arm.exits arm.inputs (.drop d.val)),
+        arm.acyclic, d.property⟩ : Acyclic L D Θ)) where
   plug := fun k =>
-    let inner : Acyclic L D W := e.symm ▸ s.plug k
-    e ▸ (⟨.cut p w (.caseSum l c (.drop inner.val)), hl, inner.property⟩ : Acyclic L D Θ)
+    let inner : Acyclic L D₃ W := a.symm ▸ s.plug k
+    e ▸ (⟨.cut p w (.caseSum arm.left arm.exits arm.inputs (.drop inner.val)),
+      arm.acyclic, inner.property⟩ : Acyclic L D Θ)
   rebuild := by
-    cases e
+    cases e; cases a
     exact congrArg (fun x : Acyclic L [Pair A] W =>
-      (⟨.cut p w (.caseSum l c (.drop x.val)), hl, x.property⟩ : Acyclic L [Pair A] Θ)) s.rebuild
+      (⟨.cut p w (.caseSum arm.left arm.exits arm.inputs (.drop x.val)),
+        arm.acyclic, x.property⟩ : Acyclic L [Pair A] Θ)) s.rebuild
   reaches := fun f h ρ xy =>
     let r := w.split ρ
-    p.evalVal V f r.1 = Sum.inr ⟨⟩ ∧ s.reaches f h (c.split r.2).2 xy
+    p.evalVal V f r.1 = Sum.inr ⟨⟩ ∧ s.reaches f h (arm.inputs.split r.2).2 xy
   visit := by
-    cases e
+    cases e; cases a
     intro f h ρ xy hit k
-    dsimp only [answer, Command.runPure]
+    dsimp only [answer, Command.runPure, Command.runPureIn]
     rw [hit.1]
+    dsimp only [Consumer.runPureIn, Sum.elim]
+    rw [rightThin arm.exits]
     exact s.visit f h _ _ hit.2 k
   cover := by
-    cases e
+    cases e; cases a
     intro f h ρ
     cases tag : p.evalVal V f (w.split ρ).1 with
     | inl x =>
       right
       intro k
-      dsimp only [answer, Command.runPure]
+      dsimp only [answer, Command.runPure, Command.runPureIn]
       rw [tag]
       rfl
     | inr x =>
-      cases s.cover f h (c.split (w.split ρ).2).2 with
+      cases s.cover f h (arm.inputs.split (w.split ρ).2).2 with
       | inl hit =>
         obtain ⟨xy, a⟩ := hit
         exact .inl ⟨xy, tag, a⟩
       | inr same =>
         right
         intro k
-        dsimp only [answer, Command.runPure]
+        dsimp only [answer, Command.runPure, Command.runPureIn]
         rw [tag]
+        dsimp only [Consumer.runPureIn, Sum.elim]
+        rw [rightThin arm.exits]
         exact same k
 
 -- A tag command can take a different exit and bypass the entire case.
-private def joined {D : Ctx L.Base} (e : D = [Pair A]) (p : Command L (.sum B .one :: D) Γ) (hp : p.isAcyclic)
-    {U W : Ctx L.Base} (w : Cover Γ Δ Θ) (l : Consumer L B D U)
-    (hl : l.isAcyclic) (c : Cover U W Δ) {d : Acyclic L D W}
-    (s : Site V (A := A) (Γ := W) (e ▸ d)) :
-    Site V (A := A) (Γ := Θ) (e ▸ (⟨.join p w (.caseSum l c (.drop d.val)), hp, hl, d.property⟩ : Acyclic L D Θ)) where
+private def joined {D D₁ D₂ D₃ D₄ U W : Ctx L.Base} (e : D = [Pair A])
+    (p : Acyclic L (.sum B .one :: D₂) Γ) (v : Cover D₂ D₄ D) (b : D₄ = [Pair A])
+    (w : Cover Γ Δ Θ) (arm : RightFrame L B D₁ D₃ D₄ U W Δ)
+    {d : Acyclic L D₃ W} (a : D₃ = [Pair A]) (s : Site V (A := A) (Γ := W) (a ▸ d)) :
+    Site V (A := A) (Γ := Θ) (e ▸
+      (⟨.join p.val v w (.caseSum arm.left arm.exits arm.inputs (.drop d.val)),
+        p.property, arm.acyclic, d.property⟩ : Acyclic L D Θ)) where
   plug := fun k =>
-    let inner : Acyclic L D W := e.symm ▸ s.plug k
-    e ▸ (⟨.join p w (.caseSum l c (.drop inner.val)), hp, hl, inner.property⟩ : Acyclic L D Θ)
+    let inner : Acyclic L D₃ W := a.symm ▸ s.plug k
+    e ▸ (⟨.join p.val v w (.caseSum arm.left arm.exits arm.inputs (.drop inner.val)),
+      p.property, arm.acyclic, inner.property⟩ : Acyclic L D Θ)
   rebuild := by
-    cases e
+    cases e; cases a; cases b
     exact congrArg (fun x : Acyclic L [Pair A] W =>
-      (⟨.join p w (.caseSum l c (.drop x.val)), hp, hl, x.property⟩ : Acyclic L [Pair A] Θ)) s.rebuild
+      (⟨.join p.val v w (.caseSum arm.left arm.exits arm.inputs (.drop x.val)),
+        p.property, arm.acyclic, x.property⟩ : Acyclic L [Pair A] Θ)) s.rebuild
   reaches := fun f h ρ xy =>
     let r := w.split ρ
-    p.runPure V f (p.straightOf h hp) r.1 = Sum.inl (.inr ⟨⟩) ∧ s.reaches f h (c.split r.2).2 xy
+    p.val.runPureIn V f (.keep (v.thinLeft.comp (.id _))) (p.val.straightOf h p.property) r.1 = Sum.inl (.inr ⟨⟩) ∧
+      s.reaches f h (arm.inputs.split r.2).2 xy
   visit := by
-    cases e
+    cases e; cases a; cases b
     intro f h ρ xy hit k
-    dsimp only [answer, Command.runPure]
+    dsimp only [answer, Command.runPure, Command.runPureIn]
     rw [hit.1]
+    dsimp only [Consumer.runPureIn, Sum.elim]
+    rw [rightThin v, rightThin arm.exits]
     exact s.visit f h _ _ hit.2 k
   cover := by
-    cases e
+    cases e; cases a; cases b
     intro f h ρ
-    cases tag : p.runPure V f (p.straightOf h hp) (w.split ρ).1 with
+    cases tag : p.val.runPureIn V f (.keep (v.thinLeft.comp (.id _)))
+        (p.val.straightOf h p.property) (w.split ρ).1 with
     | inr z =>
       right
       intro k
-      dsimp only [answer, Command.runPure]
+      dsimp only [answer, Command.runPure, Command.runPureIn]
       rw [tag]
       rfl
     | inl x =>
@@ -135,19 +171,21 @@ private def joined {D : Ctx L.Base} (e : D = [Pair A]) (p : Command L (.sum B .o
       | inl _ =>
         right
         intro k
-        dsimp only [answer, Command.runPure]
+        dsimp only [answer, Command.runPure, Command.runPureIn]
         rw [tag]
         rfl
       | inr _ =>
-        cases s.cover f h (c.split (w.split ρ).2).2 with
+        cases s.cover f h (arm.inputs.split (w.split ρ).2).2 with
         | inl hit =>
           obtain ⟨xy, a⟩ := hit
           exact .inl ⟨xy, tag, a⟩
         | inr same =>
           right
           intro k
-          dsimp only [answer, Command.runPure]
+          dsimp only [answer, Command.runPure, Command.runPureIn]
           rw [tag]
+          dsimp only [Consumer.runPureIn, Sum.elim]
+          rw [rightThin v, rightThin arm.exits]
           exact same k
 
 -- Structural recursion needs a variable exit index. Its equality erases.
@@ -155,10 +193,17 @@ set_option backward.match.sparseCases false in
 private def scan {A : Ty L.Base} : {D Γ : Ctx L.Base} → (d : Command L D Γ) →
     (ha : d.isAcyclic) → (e : D = [Pair A]) →
       Option (Site V (A := A) (Γ := Γ) (e ▸ (⟨d, ha⟩ : Acyclic L D Γ)))
-  | _, _, .cut p w (.caseSum l c (.drop (A := .one) body)), ha, e =>
-    (scan (A := A) body ha.2 e).map (right e p w l ha.1 c)
-  | _, _, .join p w (.caseSum l c (.drop (A := .one) body)), ha, e =>
-    (scan (A := A) body ha.2.2 e).map (joined e p ha.1 w l ha.2.1 c)
+  | _, _, .cut p w (.caseSum l u c (.drop (A := .one) body)), ha, e =>
+    match full? u e with
+    | some ⟨a⟩ => (scan (A := A) body ha.2 a).map (right e p w ⟨l, ha.1, u, c⟩ a)
+    | none => none
+  | _, _, .join p v w (.caseSum l u c (.drop (A := .one) body)), ha, e =>
+    match full? v e with
+    | none => none
+    | some ⟨b⟩ =>
+      match full? u b with
+      | some ⟨a⟩ => (scan (A := A) body ha.2.2 a).map (joined e ⟨p, ha.1⟩ v b w ⟨l, ha.2.1, u, c⟩ a)
+      | none => none
   | _, _, .cut p w (swap _), _, rfl => some (here p w)
   | _, _, _, _, _ => none
 
@@ -189,11 +234,11 @@ theorem symmetric (symm : ∀ xy : Val V (Pair A), observe xy.swap = observe xy)
   fun _ _ xy _ => symm xy
 
 theorem sufficient (ok : s.Need V f h admit observe) :
-    Equivalent ((tests V f h admit observe).pull s.plug) ⟨swap A, trivial⟩ ⟨.covar .here, trivial⟩ := by
+    Equivalent ((tests V f h admit observe).pull s.plug) ⟨swap A, trivial⟩ ⟨.covar, trivial⟩ := by
   intro t
   obtain ⟨ρ, pre⟩ := t
   change observe (ExitVal.get (answer V f h (s.plug ⟨swap A, trivial⟩) ρ)) =
-    observe (ExitVal.get (answer V f h (s.plug ⟨.covar .here, trivial⟩) ρ))
+    observe (ExitVal.get (answer V f h (s.plug ⟨.covar, trivial⟩) ρ))
   cases s.cover f h ρ with
   | inl hit =>
     obtain ⟨xy, e⟩ := hit
@@ -201,17 +246,17 @@ theorem sufficient (ok : s.Need V f h admit observe) :
     exact ok ρ pre xy e
   | inr same => rw [same, same]
 
-theorem necessary (eq : Equivalent (tests V f h admit observe) d (s.plug ⟨.covar .here, trivial⟩)) :
+theorem necessary (eq : Equivalent (tests V f h admit observe) d (s.plug ⟨.covar, trivial⟩)) :
     s.Need V f h admit observe := by
   intro ρ pre xy e
-  have agree := s.factor.necessary (Δ := tests V f h admit observe) (x := ⟨.covar .here, trivial⟩) eq ⟨ρ, pre⟩
+  have agree := s.factor.necessary (Δ := tests V f h admit observe) (x := ⟨.covar, trivial⟩) eq ⟨ρ, pre⟩
   change observe (ExitVal.get (answer V f h (s.plug ⟨swap A, trivial⟩) ρ)) =
-    observe (ExitVal.get (answer V f h (s.plug ⟨.covar .here, trivial⟩) ρ)) at agree
+    observe (ExitVal.get (answer V f h (s.plug ⟨.covar, trivial⟩) ρ)) at agree
   rw [s.visit f h ρ xy e, s.visit f h ρ xy e] at agree
   exact agree
 
 def certify (ok : s.Need V f h admit observe) : Candidate (tests V f h admit observe) d :=
-  .refill s.factor ⟨.covar .here, trivial⟩ (s.sufficient V f h admit observe ok)
+  .refill s.factor ⟨.covar, trivial⟩ (s.sufficient V f h admit observe ok)
 
 /-- For this exchange, agreement on the first field forces both fields
 of every reached pair to be equal. -/
@@ -234,10 +279,10 @@ A weaker observation can still justify a candidate via `certify`. -/
 def refill (S : Container.DepPoly.{_, _, a, b} (interaction V [Pair A] Γ))
     (ok : s.Need V f h (fun ρ => Nonempty (S.Pre ρ)) id)
     (good : Container.Evidence S (answer V f h d)) :
-    Container.Evidence S (answer V f h (s.plug ⟨.covar .here, trivial⟩)) :=
+    Container.Evidence S (answer V f h (s.plug ⟨.covar, trivial⟩)) :=
   Command.refill V f (d.val.straightOf h d.property) S
     (K := fun k => (s.plug k).val) ⟨⟨swap A, trivial⟩, congrArg Subtype.val s.rebuild⟩
-    ⟨.covar .here, trivial⟩ ((s.plug _).val.straightOf h (s.plug _).property)
+    ⟨.covar, trivial⟩ ((s.plug _).val.straightOf h (s.plug _).property)
     (fun ρ pre => sameExit V (s.sufficient V f h _ id ok ⟨ρ, ⟨pre⟩⟩)) good
 
 end Site
@@ -280,18 +325,14 @@ open Prelude Sonatina.Binding Sonatina.Contextual
 universe p e t
 variable {L : Sig.{s,p,e}} {A B : Ty L.Base} {D Γ E Θ : Ctx L.Base}
 
-private def align (eq : A = B) (i : Elem (.tensor B A) D) : Elem (.tensor A B) D := by
-  cases eq
-  exact i
-
 set_option backward.match.sparseCases false in
 /-- Propose forwarding the original pair to the very same exit. Its fields
 must agree in type even when the enclosing interface has many exits. -/
 private def bypass [DecidableEq L.Base] : Command L D Γ → Option (Command L D Γ)
   | .cut (A := .tensor A B) p w
       (.split (.keep (.keep .nil)) (.cut (.pair .var (.right (.left .nil)) .var)
-          (.left (.left .nil)) (.covar i))) =>
-      if h : A = B then some (.cut p w (.covar (align h i))) else none
+          (.left (.left .nil)) .covar)) =>
+      if h : A = B then some (by cases h; exact .cut p w .covar) else none
   | _ => none
 
 /-- Search arbitrary command contexts, including effect continuations and

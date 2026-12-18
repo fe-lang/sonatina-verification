@@ -48,16 +48,16 @@ private theorem holdFields {i : Nat} {w : World} {ρ : Env V Γ} {v : Val V (.te
 
 end
 
-variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D : Ctx L.Base}
+variable {L : Sig.{u,p,e}} {A B : Ty L.Base} {Γ Δ Θ D X Y Z : Ctx L.Base} {ι : Thin X D}
   {R : Type r} {E : Type err} {rt : Runtime L R E} {ops : PureOp L V}
   {ex : Exits 0 D} {n slots : Nat}
 
 /-! A variable already has a stable address. Both a rebinding and a
 masked destructuring can reuse it without any load or write-back. -/
 
-def aliasLet {pl : Slots Θ} (c : Cover [A] Γ Θ) {d : Command L D (A :: Γ)}
-    (x : Cmd (Γ := A :: Γ) rt ops ex n ((c.split pl).1.1,(c.split pl).2) d) :
-    Cmd rt ops ex n pl (.cut .var c (.muTilde d)) :=
+def aliasLet {pl : Slots Θ} (c : Cover [A] Γ Θ) {d : Command L X (A :: Γ)}
+    (x : Cmd (Γ := A :: Γ) rt ops ex ι n ((c.split pl).1.1,(c.split pl).2) d) :
+    Cmd rt ops ex ι n pl (.cut .var c (.muTilde d)) :=
   ⟨x.slots,x.block,by
     intro ρ sent Q tot ver
     cases ver with
@@ -72,9 +72,9 @@ def aliasLet {pl : Slots Θ} (c : Cover [A] Γ Θ) {d : Command L D (A :: Γ)}
           exact (x.sound _ body).progress timeout ref ⟨pair.1.1,pair.1.2.1,pair.2⟩⟩
 
 def aliasSplit {pl : Slots Θ} (c : Cover [.tensor A B] Γ Θ)
-    (mask : Thin Δ [A,B]) {d : Command L D (Δ ++ Γ)}
-    (x : Cmd rt ops ex n (fields (c.split pl).1.1 mask (c.split pl).2) d) :
-    Cmd rt ops ex n pl (.cut .var c (.split mask d)) :=
+    (mask : Thin Δ [A,B]) {d : Command L X (Δ ++ Γ)}
+    (x : Cmd rt ops ex ι n (fields (c.split pl).1.1 mask (c.split pl).2) d) :
+    Cmd rt ops ex ι n pl (.cut .var c (.split mask d)) :=
   ⟨x.slots,x.block,by
     intro ρ sent Q tot ver
     cases ver with
@@ -90,9 +90,9 @@ def aliasSplit {pl : Slots Θ} (c : Cover [.tensor A B] Γ Θ)
           exact (x.sound _ body).progress timeout ref
             (holdFields (v := (c.split ρ).1.1) mask pair.1.2.1 pair.1.1 pair.2)⟩
 
-def aliasDrop {pl : Slots Θ} (c : Cover [A] Γ Θ) {d : Command L D Γ}
-    (x : Cmd rt ops ex n (c.split pl).2 d) :
-    Cmd rt ops ex n pl (.cut .var c (.drop d)) :=
+def aliasDrop {pl : Slots Θ} (c : Cover [A] Γ Θ) {d : Command L X Γ}
+    (x : Cmd rt ops ex ι n (c.split pl).2 d) :
+    Cmd rt ops ex ι n pl (.cut .var c (.drop d)) :=
   ⟨x.slots,x.block,by
     intro ρ sent Q tot ver
     cases ver with
@@ -145,9 +145,9 @@ private theorem saveBefore {pl' : Slots Δ} {ρ : Env V Γ} {δ : Env V Δ}
       (bind payload (hold.keep keeps (Nat.le_add_right _ _))) StackRanged.nil rest hits adj).mono
       (rt.allowedMono ch))
 
-def receive {d : Command L D (A :: Γ)} (safe : SpillSafe rt 64)
-    (x : Cmd (Γ := A :: Γ) rt ops ex (n + width A) (n, pl) d) :
-    Option (Take rt ops ex n pl (.muTilde d)) := do
+def receive {d : Command L X (A :: Γ)} (safe : SpillSafe rt 64)
+    (x : Cmd (Γ := A :: Γ) rt ops ex ι (n + width A) (n, pl) d) :
+    Option (Take rt ops ex ι n pl (.muTilde d)) := do
   let op ← save n (width A) 0
   return ⟨maxNat (n + width A) x.slots,x.block.before op.code op.gas,by
     intro ρ a sent Q tot ver
@@ -156,9 +156,9 @@ def receive {d : Command L D (A :: Γ)} (safe : SpillSafe rt 64)
       exact saveBefore (Δ := A :: Γ) (pl' := (n,pl)) (δ := (a,ρ)) safe op (encLength A a)
         (fun head tail => ⟨head,Nat.le_refl _,tail⟩) (x.sound _ sub)⟩
 
-def unpack (safe : SpillSafe rt 64) (mask : Thin Δ [A,B]) {d : Command L D (Δ ++ Γ)}
-    (x : Cmd rt ops ex (n + width (.tensor A B)) (fields n mask pl) d) :
-    Option (Take rt ops ex n pl (.split mask d)) := do
+def unpack (safe : SpillSafe rt 64) (mask : Thin Δ [A,B]) {d : Command L X (Δ ++ Γ)}
+    (x : Cmd rt ops ex ι (n + width (.tensor A B)) (fields n mask pl) d) :
+    Option (Take rt ops ex ι n pl (.split mask d)) := do
   let op ← save n (width (.tensor A B)) 0
   return ⟨maxNat (n + width (.tensor A B)) x.slots,x.block.before op.code op.gas,by
     intro ρ a sent Q tot ver
@@ -183,8 +183,8 @@ private theorem pureBefore {ρ : Env V Γ} {sent : R} {f : Relational.Comp R E (
     exact Spends.before (step.mono (fun _ h => h.elim))
       (next.progress timeout ref hold (StackRanged.reachesIn range step) rest hits adj)
 
-def discard {d : Command L D Γ} (x : Cmd rt ops ex n pl d) :
-    Option (Take rt ops ex n pl (.drop (A := A) d)) := do
+def discard {d : Command L X Γ} (x : Cmd rt ops ex ι n pl d) :
+    Option (Take rt ops ex ι n pl (.drop (A := A) d)) := do
   let pop ← release 0 0 (width A)
   return ⟨x.slots,x.block.before pop.code pop.gas,by
     intro ρ a sent Q tot ver
@@ -196,18 +196,18 @@ def discard {d : Command L D Γ} (x : Cmd rt ops ex n pl d) :
       rw [nilR (enc _ _)] at run
       exact @run⟩
 
-private abbrev Arm (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D)
-    (n : Nat) (pl : Slots Γ) (k : Consumer L A D Γ) (m : Nat) :=
+private abbrev Arm (rt : Runtime L R E) (ops : PureOp L V) (ex : Exits 0 D) (ι : Thin X D)
+    (n : Nat) (pl : Slots Γ) (k : Consumer L A X Γ) (m : Nat) :=
   Plan (0 + m) fun slots x =>
     ∀ (ρ : Env V Γ) (a : Val V A) {sent}
       {Q : Relational.Out R E (ExitVal V D) → Type q} {tot : Bool},
-      Consumer.Verify ops rt.spec tot Q k ρ a sent →
+      Consumer.VerifyIn ops rt.spec tot ι Q k ρ a sent →
       Sim rt ex n slots pl ρ x (zeros (m - width A) ++ enc A a) sent
-        (k.eval (ElgotModel.rel rt.machine ops) ρ a)
-        (k.eval (ElgotModel.fuel rt.machine ops) ρ a) (bodyDepth k)
+        (k.evalIn (ElgotModel.rel rt.machine ops) ι ρ a)
+        (k.evalIn (ElgotModel.fuel rt.machine ops) ι ρ a) (bodyDepth k)
 
-private def arm {k : Consumer L A D Γ} (x : Take rt ops ex n pl k)
-    (m : Nat) (fits : width A ≤ m) : Option (Arm rt ops ex n pl k m) := do
+private def arm {k : Consumer L A X Γ} (x : Take rt ops ex ι n pl k)
+    (m : Nat) (fits : width A ≤ m) : Option (Arm rt ops ex ι n pl k m) := do
   let pop ← release (0 + width A) 0 (m - width A)
   have e : 0 + width A + (m - width A) + 0 = 0 + m := by
     rw [Nat.add_zero,Nat.add_assoc,Nat.add_comm (width A),diffAdd fits]
@@ -219,10 +219,11 @@ private def arm {k : Consumer L A D Γ} (x : Take rt ops ex n pl k)
     exact Runs.reindex (pop.sound cd (s := []) rfl (zlen _)
       ((encLength A a).trans (Nat.zero_add _).symm)) e rfl⟩
 
-def choice (path : Trail) {pl : Slots Θ} {l : Consumer L A D Γ} {r : Consumer L B D Δ}
-    (w : Fin 32) (c : Cover Γ Δ Θ) (x : Take rt ops ex n (c.split pl).1 l)
-    (y : Take rt ops ex n (c.split pl).2 r) :
-    Checked (Take rt ops ex n pl (.caseSum l c r)) := do
+def choice (path : Trail) {pl : Slots Θ} {l : Consumer L A Y Γ} {r : Consumer L B Z Δ}
+    (u : Cover Y Z X)
+    (w : Fin 32) (c : Cover Γ Δ Θ) (x : Take rt ops ex (u.thinLeft.comp ι) n (c.split pl).1 l)
+    (y : Take rt ops ex (u.thinRight.comp ι) n (c.split pl).2 r) :
+    Checked (Take rt ops ex ι n pl (.caseSum l u c r)) := do
   let a ← checked (.caseLeft :: path) .stackReach (arm x _ (maxL _ (width B)))
   let b ← checked (.caseRight :: path) .stackReach (arm y _ (maxR (width A) _))
   let u ← checked path .exitHeightMismatch (unite a.block.live b.block.live)

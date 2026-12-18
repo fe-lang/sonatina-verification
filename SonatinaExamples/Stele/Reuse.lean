@@ -15,7 +15,7 @@ def routine : Command L [W] [W] :=
   (elaborateRoutine reuse "f").toOption.get (by decide +kernel)
 
 def main : Command Lc [Pair] [] :=
-  (elaborateShared reuse "f").toOption.get (by decide +kernel)
+  ((elaborateShared reuse "f").toOption.bind returning).get (by decide +kernel)
 
 theorem affineFits (v : Nat) : 2 * v + 1 < wordMod ↔ v < 2^255 := by
   constructor

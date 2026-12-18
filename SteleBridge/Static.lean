@@ -455,15 +455,15 @@ private def observers : Observers runtime (· = true) := by
           cases clean.1
         · exact firstLog (h := h)
 
-abbrev Term := Command L [Pair] []
+abbrev Term := ScopedCmd L [Pair] []
 abbrev Program (d : Term) :=
-  Monitored.{0,0,0,0,0,0} runtime ops .empty d encodePair (· = true)
+  MonitoredIn.{0,0,0,0,0,0} runtime ops .empty d.thin d.term encodePair (· = true)
 
 /-- Each effect reply certifies ordinary execution and detection of the
 first forbidden access, so assembly produces a single two-mode artifact. -/
 def target : Typed.Driver.Target Term (Option Nat) where
   Lowered := Program
-  lower d := compileWatching pureCode observers widthPC .empty d mixedReturn
+  lower d := compileWatchingIn pureCode observers widthPC .empty d.thin d.term mixedReturn
   fragment p := p.fragment
   gas p := p.gas
 

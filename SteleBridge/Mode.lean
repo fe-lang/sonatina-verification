@@ -4,7 +4,7 @@ import Sonatina.Sequent.Fuel
 /-! The permission monitor traps exactly at a forbidden state change. -/
 set_option autoImplicit false
 namespace SteleBridge.Static
-open Prelude Sonatina Sonatina.Sequent Frontend.Stele
+open Prelude Sonatina Sonatina.Sequent Sonatina.Binding Frontend.Stele
 
 /-- False denotes a clean revert. True is a forbidden static write. -/
 def step {A B : Sequent.Ty Unit} (write : Bool) (s : State) :
@@ -116,38 +116,38 @@ private theorem iter {p : X → Run State E (X ⊕ Y)} {q : X → Run Frame Bool
 
 mutual
   private theorem consumer (m : Mode E) :
-      {A : Sequent.Ty Unit} → {D Γ : Ctx Unit} → (c : Consumer L A D Γ) → (ρ : Env V Γ) →
-      (x : Val V A) → m.Projects (c.eval (ElgotModel.fuel m.provider ops) ρ x)
-        (c.eval (ElgotModel.fuel monitor ops) ρ x)
-    | _, _, _, .absurd, _, x => PEmpty.elim x
-    | _, _, _, .covar _, _, _ => fun _ _ => rfl
-    | _, _, _, .muTilde d, ρ, x => m.command d ⟨x,ρ⟩
-    | _, _, _, .drop d, ρ, _ => m.command d ρ
-    | _, _, _, .split mask d, ρ, x =>
-      m.command d (All.append (mask.select (x.1,x.2,⟨⟩)) ρ)
-    | _, _, _, .caseSum l w r, ρ, x => by
+      {A : Sequent.Ty Unit} → {D Γ Ω : Ctx Unit} → (j : Thin D Ω) → (c : Consumer L A D Γ) → (ρ : Env V Γ) →
+      (x : Val V A) → m.Projects (c.evalIn (ElgotModel.fuel m.provider ops) j ρ x)
+        (c.evalIn (ElgotModel.fuel monitor ops) j ρ x)
+    | _, _, _, _, _, .absurd, _, x => PEmpty.elim x
+    | _, _, _, _, _, .covar, _, _ => fun _ _ => rfl
+    | _, _, _, _, j, .muTilde d, ρ, x => m.command j d ⟨x,ρ⟩
+    | _, _, _, _, j, .drop d, ρ, _ => m.command j d ρ
+    | _, _, _, _, j, .split mask d, ρ, x =>
+      m.command j d (All.append (mask.select (x.1,x.2,⟨⟩)) ρ)
+    | _, _, _, _, j, .caseSum l u w r, ρ, x => by
       cases x with
-      | inl a => exact m.consumer l (w.split ρ).1 a
-      | inr b => exact m.consumer r (w.split ρ).2 b
+      | inl a => exact m.consumer (u.thinLeft.comp j) l (w.split ρ).1 a
+      | inr b => exact m.consumer (u.thinRight.comp j) r (w.split ρ).2 b
 
   theorem command (m : Mode E) :
-      {D Γ : Ctx Unit} → (d : Command L D Γ) → (ρ : Env V Γ) →
-      m.Projects (d.eval (ElgotModel.fuel m.provider ops) ρ)
-        (d.eval (ElgotModel.fuel monitor ops) ρ)
-    | _, _, .cut p w k, ρ => by exact m.consumer k (w.split ρ).2 (p.evalVal V ops (w.split ρ).1)
-    | _, _, .join d w k, ρ => by
-      refine bind (m.command d (w.split ρ).1) ?_
+      {D Γ Ω : Ctx Unit} → (j : Thin D Ω) → (d : Command L D Γ) → (ρ : Env V Γ) →
+      m.Projects (d.evalIn (ElgotModel.fuel m.provider ops) j ρ)
+        (d.evalIn (ElgotModel.fuel monitor ops) j ρ)
+    | _, _, _, j, .cut p w k, ρ => by exact m.consumer j k (w.split ρ).2 (p.evalVal V ops (w.split ρ).1)
+    | _, _, _, j, .join d u w k, ρ => by
+      refine bind (m.command (.keep (u.thinLeft.comp j)) d (w.split ρ).1) ?_
       rintro (a|b)
-      · exact m.consumer k (w.split ρ).2 a
+      · exact m.consumer (u.thinRight.comp j) k (w.split ρ).2 a
       · exact fun _ _ => rfl
-    | _, _, .perform op p w k, ρ => by
+    | _, _, _, j, .perform op p w k, ρ => by
       intro s n
       let q : Request L V := ⟨op,p.evalVal V ops (w.split ρ).1⟩
       change Fuel.resume _ (monitor (q,m.writable,s)) n =
         (Fuel.resume _ (m.provider (q,s)) n).map _
       rw [m.agrees]
-      exact resume (m.consumer k (w.split ρ).2) _ n
-    | _, _, .loop p w k, ρ => by exact iter (m.consumer k (w.split ρ).2) (p.evalVal V ops (w.split ρ).1)
+      exact resume (m.consumer j k (w.split ρ).2) _ n
+    | _, _, _, j, .loop p w k, ρ => by exact iter (m.consumer (.keep j) k (w.split ρ).2) (p.evalVal V ops (w.split ρ).1)
 end
 end Mode
 end SteleBridge.Static

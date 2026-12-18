@@ -48,8 +48,8 @@ def lookup [DecidableEq Base] (scope : Scope Base Γ) (name : String) (A : Ty Ba
 end Scope
 
 abbrev TProd (L : Sig.{s,p,e}) (A : Ty L.Base) := Thinned (Producer L A)
-abbrev TCons (L : Sig.{s,p,e}) (A : Ty L.Base) (D : Ctx L.Base) := Thinned (Consumer L A D)
-abbrev TCmd (L : Sig.{s,p,e}) (D : Ctx L.Base) := Thinned (Command L D)
+abbrev TCons (L : Sig.{s,p,e}) (A : Ty L.Base) (D : Ctx L.Base) := BiThinned (Consumer L A) D
+abbrev TCmd (L : Sig.{s,p,e}) (D : Ctx L.Base) := BiThinned (Command L) D
 
 variable {L : Sig.{s,p,e}} {A B : Ty L.Base} {Γ D : Ctx L.Base}
 
@@ -61,7 +61,7 @@ def weaken {S : Type s} {P : List S → Type u} {X : List S} {a : S}
     (d : Thinned P X) : Thinned P (a :: X) :=
   ⟨_, .skip d.thin, d.term⟩
 
-private def singleton {S : Type s} {x : S} : {X : List S} → Elem x X → Thin [x] X
+def singleton {S : Type s} {x : S} : {X : List S} → Elem x X → Thin [x] X
   | _, .here => .keep (thinEmpty _)
   | _, .there i => .skip (singleton i)
 
@@ -93,39 +93,70 @@ def inl (p : TProd L A Γ) : TProd L (.sum A B) Γ := ⟨_, p.thin, .inl p.term�
 
 def inr (p : TProd L B Γ) : TProd L (.sum A B) Γ := ⟨_, p.thin, .inr p.term⟩
 
-def covar (i : Elem A D) : TCons L A D Γ := ⟨[], thinEmpty Γ, .covar i⟩
+/-- Transport the input support without touching the exit positions. -/
+def renameInputs {S : Type s} {P : List S → List S → Type u} {D X Y : List S}
+    (t : Thin X Y) (d : BiThinned P D X) : BiThinned P D Y :=
+  ⟨_, d.thinD, _, d.thinG.comp t, d.term⟩
 
-def absurd : TCons L .zero D Γ := ⟨[], thinEmpty Γ, .absurd⟩
+/-- Renaming exits composes thinnings and leaves the command tree intact. -/
+def renameExits {S : Type s} {P : List S → List S → Type u} {X Y Γ : List S}
+    (t : Thin X Y) (d : BiThinned P X Γ) : BiThinned P Y Γ :=
+  ⟨_, d.thinD.comp t, _, d.thinG, d.term⟩
 
-def bind (d : TCmd L D (A :: Γ)) : TCons L A D Γ := bindOne d
+def covar (i : Elem A D) : TCons L A D Γ :=
+  ⟨[A], singleton i, [], thinEmpty Γ, .covar⟩
 
-def drop (d : TCmd L D Γ) : TCons L A D Γ := ⟨_, d.thin, .drop d.term⟩
+def absurd : TCons L .zero D Γ :=
+  ⟨[], thinEmpty D, [], thinEmpty Γ, .absurd⟩
+
+def bind (d : TCmd L D (A :: Γ)) : TCons L A D Γ :=
+  let k := bindOne ⟨_, d.thinG, d.term⟩
+  ⟨_, d.thinD, _, k.thin, k.term⟩
+
+def drop (d : TCmd L D Γ) : TCons L A D Γ :=
+  ⟨_, d.thinD, _, d.thinG, .drop d.term⟩
 
 def splitPair (d : TCmd L D (A :: B :: Γ)) : TCons L (.tensor A B) D Γ :=
-  bindPair (.id [A, B]) d
+  let k := bindPair (.id [A,B]) ⟨_, d.thinG, d.term⟩
+  ⟨_, d.thinD, _, k.thin, k.term⟩
 
 def caseSum (l : TCons L A D Γ) (r : TCons L B D Γ) : TCons L (.sum A B) D Γ :=
-  merge Consumer.caseSum l r
+  let e := l.thinD.coprod r.thinD
+  let g := l.thinG.coprod r.thinG
+  ⟨_, e.2.1, _, g.2.1, .caseSum l.term e.2.2 g.2.2 r.term⟩
 
 def cut (p : TProd L A Γ) (k : TCons L A D Γ) : TCmd L D Γ :=
-  merge Command.cut p k
+  let g := p.thin.coprod k.thinG
+  ⟨_, k.thinD, _, g.2.1, .cut p.term g.2.2 k.term⟩
 
 def letBind (p : TProd L A Γ) (d : TCmd L D (A :: Γ)) : TCmd L D Γ :=
   cut p (bind d)
 
 def perform (op : L.Eff A B) (p : TProd L A Γ) (k : TCons L B D Γ) : TCmd L D Γ :=
-  merge (Command.perform op) p k
+  let g := p.thin.coprod k.thinG
+  ⟨_, k.thinD, _, g.2.1, .perform op p.term g.2.2 k.term⟩
 
-def join (d : TCmd L (A :: D) Γ) (k : TCons L A D Γ) : TCmd L D Γ :=
-  merge Command.join d k
+/-- A skipped head excludes the handler and its inputs in constant time. -/
+def join : TCmd L (A :: D) Γ → TCons L A D Γ → TCmd L D Γ
+  | ⟨_, .skip t, _, g, d⟩, _ => ⟨_, t, _, g, d⟩
+  | ⟨_, .keep t, _, g, d⟩, k =>
+    let e := t.coprod k.thinD
+    let u := g.coprod k.thinG
+    ⟨_, e.2.1, _, u.2.1, .join d e.2.2 u.2.2 k.term⟩
 
-def loop (p : TProd L A Γ) (k : TCons L A (A :: D) Γ) : TCmd L D Γ :=
-  merge Command.loop p k
+/-- A body with no back-edge executes once as a cut. -/
+def loop (p : TProd L A Γ) : TCons L A (A :: D) Γ → TCmd L D Γ
+  | ⟨_, .skip t, _, g, k⟩ => cut p ⟨_, t, _, g, k⟩
+  | ⟨_, .keep t, _, g, k⟩ =>
+    let u := p.thin.coprod g
+    ⟨_, t, _, u.2.1, .loop p.term u.2.2 k⟩
 
 def returnVal (p : TProd L A Γ) : TCmd L (A :: D) Γ := cut p (covar .here)
 
-def TCmd.closed : TCmd L D [] → Command L D []
-  | ⟨_, .nil, d⟩ => d
+/-- Closing the inputs keeps the exact exits, including an empty return
+support for a dispatcher that always aborts. -/
+def TCmd.closed : TCmd L D [] → ScopedCmd L D []
+  | ⟨_, e, _, .nil, d⟩ => ⟨_, e, d⟩
 
 /-- Extend the environment just for the continuation. The support of its
 result determines whether the bound value needs a slot. -/

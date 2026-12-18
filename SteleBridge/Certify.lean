@@ -17,7 +17,7 @@ namespace SteleBridge
 open Sonatina Sonatina.Sequent Sonatina.Typed Sonatina.Typed.Lower
 open Frontend.Stele SonatinaExamples.Stele EvmBridge
 
-abbrev Scalar := Command L [Pair] []
+abbrev Scalar := ScopedCmd L [Pair] []
 abbrev Reply := Relational.Out State Unit (ExitVal Frontend.Stele.V [Pair])
 
 /-- The only source observations matched by a local empty revert. -/
@@ -105,14 +105,14 @@ theorem Stored.observation {cfg c d imms} (sim : Stored cfg c d imms)
   split at ok
   · next enabled =>
       rw [enabled] at finite
-      have lifted := (Static.mutable.command d ⟨⟩ (initial x imms) k).symm.trans finite
+      have lifted := (Static.mutable.command d.thin d.term ⟨⟩ (initial x imms) k).symm.trans finite
       obtain ⟨b,eq,rfl⟩ := Option.map_eq_some_iff.mp lifted
       have obs := ok k b eq
       rcases b with ⟨⟨⟩⟩ | ⟨z,t⟩ <;> exact obs
   · next disabled =>
       have h := Bool.eq_false_iff.mpr disabled
       rw [h] at finite
-      have lifted := (Static.watching.command d ⟨⟩ (initial x imms) k).symm.trans finite
+      have lifted := (Static.watching.command d.thin d.term ⟨⟩ (initial x imms) k).symm.trans finite
       obtain ⟨b,eq,rfl⟩ := Option.map_eq_some_iff.mp lifted
       have obs := ok k b eq
       rcases b with (_|_) | ⟨z,t⟩

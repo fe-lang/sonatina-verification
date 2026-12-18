@@ -1,20 +1,20 @@
 # Audit remediation tracker (baseline `1394653`)
 
-Living register tracking all 59 merged register entries (across 262 verified findings) from the commit `1394653` adversarial audit of Sonatina v2. The scoreboard includes checked work on the named base and the M7-3 working tree. Partial entries state the remaining work.
+Living register tracking all 59 merged register entries (across 262 verified findings) from the commit `1394653` adversarial audit of Sonatina v2. The scoreboard includes checked work on the named base and the M7-3.5 working tree. Partial entries state the remaining work.
 
 See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-audit.md](prototype-audit.md) for earlier semantic audit cases.
 
 ## Scoreboard
 
-**Base** M7-2.5 (`cfad514`). M6-7c (`c5b3cde`) closes 0.0.x. The [0.1.0 release](../../ROADMAP.md#planned-compiler-milestones) requires M7-1 through M7-5, followed by Fe region scheduling in 0.1.x and the Fe frontend and production code generation benchmarks in 0.2.0.
+**Base** M7-3 (`51447ae`). M6-7c (`c5b3cde`) closes 0.0.x. The [0.1.0 release](../../ROADMAP.md#planned-compiler-milestones) requires M7-1 through M7-5, followed by Fe region scheduling in 0.1.x and the Fe frontend and production code generation benchmarks in 0.2.0.
 
 | Severity | Total | Closed | Partial | Open / Planned / Deferred |
 |---|---:|---:|---:|---:|
 | **P0** | 3 | **3** | 0 | 0 |
 | **P1** | 12 | **12** | 0 | 0 |
-| **P2** | 30 | **23** | 2 | 5 |
+| **P2** | 30 | **24** | 1 | 5 |
 | **P3** | 14 | **4** | 5 | 5 |
-| **Total** | **59** | **42** | **7** | **10** |
+| **Total** | **59** | **43** | **6** | **10** |
 
 - **Pre-Milestone VI blockers:** **22 / 22 closed** (3/3 P0, 6/6 P1, 13/13 P2) + ERC-20 `transfer` exit test passed (`a008046`).
 - **Completed remediation waves:**
@@ -60,7 +60,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ---
 
-## P2 — Redundancy, Hygiene & Ad-Hoc Constructions (23 / 30 Closed, 2 Partial)
+## P2 — Redundancy, Hygiene & Ad-Hoc Constructions (24 / 30 Closed, 1 Partial)
 
 | ID | Summary | Timing | Status | Commit / Target | Verified Evidence / Remaining Scope |
 |---|---|---|---|---|---|
@@ -82,7 +82,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P2-16** | 151–173 unused library declarations (998 lines) | Before | **Closed** | `62b91a6` | Obsolete linear `Split` laws and unused uncited declarations pruned while keeping bridge helpers (`drop_offset_encode`, `offset_succ`, `exec_returned`, `ReachesIn.toReaches`, `assemble_jumpTargets`). |
 | **P2-17** | Label routing O(instructions × open exits) on wide dispatches | M7-5 | **Open** | M7-5 | Batch closed prefixes via `Placed.before` when wide switches hit performance limits. |
 | **P2-18** | List indices stored at runtime in `Cover`/`Thin` (`concatCover` RAM) | 0.2.0 | **Open** | 0.2.0 | Benchmark index-free witnesses before changing representation. |
-| **P2-19** | Pair `split` can't discard fields; `route` adds 2 admin nodes per exit | 0.2.0 | **Partial** | `5dc5919` + 0.2.0 | Usage-masked `Consumer.split` (`Thin Δ [A, B]`, McBride §7) + `bindPair` (zero synthetic cuts) + unified `unpack` via `trimCtx` landed in `5dc5919`; bare-renaming `route` remains for VI+. |
+| **P2-19** | Pair `split` can't discard fields; `route` adds 2 admin nodes per exit | M7-3.5 | **Closed** | `5dc5919`, M7-3.5 | [Masked splitting](../architecture/sequents.md#when-do-two-subterms-use-the-same-inputs) binds only selected fields. [`Frontend.renameExits`](../../Sonatina/Frontend.lean) composes thinnings and preserves the term. [`Route.leaf`](../../Sonatina/Sequent.lean) also leaves an identity payload as a bare covariable. |
 | **P2-20** | `caseComm`/`cutCase` require identical arm supports; no `Free.Agreement` bridge | 0.2.0 | **Partial** | `5dc5919`, `c22111e` + 0.2.0 | Distinct-support `cutCase`/`cutCaseLeft`/`cutCaseRight`/`factorJoin` landed in `5dc5919`; `Script.agreement` ([Runtime.lean](../../Prelude/Container/Runtime.lean)) + `Command.evalFree_agreement` ([Fuel.lean](../../Sonatina/Sequent/Fuel.lean)) landed in `c22111e`; only 4-arm distinct-support `caseComm` remains if needed. |
 | **P2-21** | `Machine.run` non-tail-recursive; step cost grows with pc/stack/writes | M7-5 | **Open** | M7-5 | Tail-recursive accumulator `Machine.run`. |
 | **P2-22** | `theorem … := rfl` triple-evaluated (`@[defeq]`); async check RAM peaks | VI+ | **Closed** | `62b91a6` | Closed checks on `by decide +kernel`, open checks on `(rfl)`, `set_option Elab.async false` on heavy check modules. |
@@ -108,7 +108,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P3-05** | Verification polish (universe lift, `Verify.caseSum`, `ImplDep` laws) | **Partial** | `c22111e` + 0.1.x | `Verify.raise` (via unified `transport`) and `Consumer.Verify.caseSum` landed in `c22111e`; `ImplDep` algebra laws remain for VI+. |
 | **P3-06** | Multi-site selection composition, tie-breaking, closed `runSelected` | **Closed** | M6-3 | [`Candidate.compose`](../../Sonatina/Core/Choice.lean) chains certificates. [`Candidate.First`](../../Sonatina/Core/Choice.lean) proves the tie rule. [`Discover.runSelected`](../../Sonatina/Analysis/Discover.lean) transfers closed executions and [`Pressure.runSelected`](../../SonatinaExamples/Pressure.lean) covers emitted winners. |
 | **P3-07** | `Int(Poly★)` string-diagram trace from Elgot `iter` | **Deferred** | Deferred (Research) | No compiler dependency; `Prelude.Loop` resolves the constructive concern. |
-| **P3-08** | Authoring & ABI (named syntax, mapping pattern, init code, payload sums, reply-or-stop) | **Partial** | `a008046`, `8d6cf9f`, `e3ba4e0`, `c5b3cde`, `fe92ff6` + M7-4 | [Scoped builders](../../Sonatina/Frontend.lean), [scalar dispatch](../architecture/verification.md#what-does-stele-elaboration-establish), payload sums and the [mapping-slot example](../architecture/verification.md#erc-20-transfer). [Runtime refinement](../architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) covers the three pinned contracts and [admitted scalar runtimes](../../SteleBridge/Compiler.lean). [Reply-or-stop requests](../../Backend/Evm/Lower/Interface.lean) support the shared Reuse callee. [ERC20 runtime refinement](../../SteleBridge/Auto.lean) covers nested mapping access and static event checks. [Constructor compilation](../../SteleBridgeAuto/Constructor/Build.lean) uses the scalar elaborator for branches and loops. [Immutable relocation](../../SteleBridge/Relocation.lean) links deployed bytes to the same runtime theorem. External calls and dynamic ABI data remain open through M7-4. |
+| **P3-08** | Authoring & ABI (named syntax, mapping pattern, init code, payload sums, reply-or-stop) | **Partial** | `a008046`, `8d6cf9f`, `e3ba4e0`, `c5b3cde`, `fe92ff6` + M7-4 | [Scoped builders](../../Sonatina/Frontend.lean), [scalar dispatch](../architecture/verification.md#what-does-stele-elaboration-establish), payload sums and the [mapping-slot example](../architecture/verification.md#erc-20-transfer). [Runtime refinement](../architecture/verification.md#which-stele-runtimes-refine-the-pinned-specifications) covers the three pinned contracts and [admitted scalar runtimes](../../SteleBridge/Compiler.lean). [Reply-or-stop requests](../../Backend/Evm/Lower/Interface.lean) support the shared Reuse callee. [ERC20 runtime refinement](../../SteleBridge/Auto.lean) covers nested mapping access and static event checks. [Constructor compilation](../../SteleBridgeAuto/Constructor/Build.lean) uses the scalar elaborator for branches and loops. [Immutable relocation](../../SteleBridge/Relocation.lean) links deployed bytes to the same runtime theorem. [Message calls](../../ROADMAP.md#external-messages-and-control-flow-m7-3) landed in `51447ae`. Dynamic ABI data remain open through M7-4. |
 | **P3-09** | Peephole codegen (`SWAP1 SWAP1`, pre-`REVERT` pops, double `JUMPDEST`, per-label width) | **Open** | 0.2.0 | Peephole laws after spilling/placement lands. |
 | **P3-10** | EIP-170 24,576-byte deployed runtime limit | **Closed** | M7-2 | [`admitRuntime_iff`](../../Backend/Evm/Driver.lean) checks encoded byte length. [Stele runtime admission](../../SteleBridge/Admission.lean) and [`Constructor.assembleImage`](../../SonatinaExamples/Stele/Constructor.lean) both enforce the cap. Raw fragments and initcode are outside the runtime limit. |
 | **P3-11** | Duplicate jump steps and legacy bridge helpers | **Partial** | M6-4 B2 + 0.2.0 | The bridge uses [`StateRel`](../../EvmBridge/State.lean) with [`Machine.Ranged`](../../Backend/Evm/EvmMachine.lean). [`WellFormed.step`](../../Backend/Evm/EvmMachine.lean) has a [regression client](../../Backend/Evm/Checks/EvmMachine.lean) for the stronger storage invariant. [`assemble_jump`](../../Backend/Evm/Typed.lean) and [`assemble_jumpi`](../../Backend/Evm/Typed.lean) expose two-step guarantees for direct jumps and conditional jumps. Dynamic returns use [`Placed.runJumpDyn`](../../Backend/Evm/Steps.lean). Consolidating their proofs with placement lemmas remains open. |
@@ -143,4 +143,5 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | 2026-12-17 | `e22c154` | CI | [Verification](../../scripts/verify.py) prunes restored orphan artifacts before the CI build and rejects any remaining orphans after the build. |
 | 2026-12-17 | `792d96d` | M7-2 | [Constructor and runtime proofs](../../ROADMAP.md#deployment-and-immutable-runtimes-m7-2), [joint account refinement](../../EvmBridge/Accounts.lean) and [EIP-170 admission](../../Backend/Evm/Driver.lean). P3-10 is closed. P3-08 remains partial. |
 | 2026-12-17 | `cfad514` | M7-2.5 | P1-12 and P2-25 closed. [Static and mutable execution](../architecture/verification.md) share one lowering. [Replay profiling](kernel-replay.md) covers every partition. |
-| 2026-12-17 | M7-3 (post-`cfad514`) | M7-3 | [Message calls and control flow](../../ROADMAP.md#external-messages-and-control-flow-m7-3) cover Caller, SimpleAuction and the control fixture. Dynamic memory remains in M7-4. |
+| 2026-12-17 | `51447ae` | M7-3 | [Message calls and control flow](../../ROADMAP.md#external-messages-and-control-flow-m7-3) cover Caller, SimpleAuction and the control fixture. Dynamic memory remains in M7-4. |
+| 2026-12-17 | Uncommitted on `51447ae` | M7-3.5 | [Doubly co-de Bruijn exits](../../ROADMAP.md#doubly-co-de-bruijn-exits-m7-35) close P2-19. Both backends receive only the handlers retained by the scoped builders. |

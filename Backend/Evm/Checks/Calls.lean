@@ -31,8 +31,8 @@ private def update : Producer L W [W] :=
 private def body : Consumer L Pair [Pair,W] [] :=
   .splitBoth (.cut (.prim .iszero .var) (.both (.right .nil))
     (.caseSum (.drop (.cut (.pair (.prim .pred .var) (.left (.right .nil)) update)
-        (.left (.left .nil)) (.covar .here))) (.left (.both .nil))
-      (.drop (.cut .var (.left .nil) (.covar (.there .here))))))
+        (.left (.left .nil)) .covar)) (.left (.right .nil)) (.left (.both .nil))
+      (.drop (.cut .var (.left .nil) .covar))))
 
 def callee : Command L [W] [W] := .loop seed (.left .nil) body
 
@@ -70,7 +70,7 @@ def table : CallTable.{0,0,0,0,0,0,0,0,0,0} sig ops (silent L).spec where
       rw [wrap256_of_lt bound]
 
 private def inlined : Command L [W] [W] :=
-  .join (callee.route (.head (L := L) W [W])) (.left .nil) (.muTilde callee)
+  .join callee (.right .nil) (.left .nil) (.muTilde callee)
 
 private def byte : Fin 32 := ⟨0,by decide⟩
 
@@ -186,7 +186,7 @@ private def action (x : Nat) (s : Mem) : Relational.Out Mem Unit Nat :=
 
 private def writer : CallTable.{0,0,0,0,0,0,0,0,0,0} sig pureWord canWrite.spec where
   body _ := .perform .store (.pair .var (.both .nil) .var) (.both .nil)
-    (.drop (.cut (.prim .pred .var) (.left .nil) (.covar .here)))
+    (.drop (.cut (.prim .pred .var) (.left .nil) .covar))
   post _ x s out := PLift (out = action x s)
   verify := by
     intro _ x s

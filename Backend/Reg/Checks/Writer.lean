@@ -32,7 +32,7 @@ abbrev sig (_ : Unit) : Ty Kind × Ty Kind := (N,N)
 out that fault to obtain a target result. -/
 def table : CallTable.{0,0,0,0,0,0,0,0,0,0} sig Scalar.ops rt.spec where
   body _ := .perform .store (.pair .var (.both .nil) (.prim .succ .var)) (.both .nil)
-    (.drop (.cut (.prim .succ .var) (.left .nil) (.covar .here)))
+    (.drop (.cut (.prim .succ .var) (.left .nil) .covar))
   post _ x s out := PLift (out = step x s)
   verify := by
     intro _ x s
@@ -68,7 +68,7 @@ private def frame : Backend.Framing service (fun _ => Unit) :=
 def caller : Command L [Pair] [N] :=
   .perform (.call ()) .var (.both .nil) (.muTilde
     (.perform (.call ()) .var (.left (.right .nil)) (.muTilde
-      (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) (.covar .here)))))
+      (.cut (.pair .var (.left (.right .nil)) .var) (.left (.left .nil)) .covar))))
 
 def input : Input tags [N] := .one tags fun r => (r 0).num
 

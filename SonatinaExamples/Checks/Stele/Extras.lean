@@ -62,8 +62,9 @@ private def run (code : List Opcode) (bytes : Bytes) : Option (Option Bytes) := 
   | .returned data st _ _ _ => if st 29 = 1000 then some (some data) else none
   | .reverted _ => some none
 
+set_option backward.match.sparseCases false in
 private def code (x : Expr) : Option (List Opcode) := do
-  let d ← (elaborateExtended (sample x)).toOption
+  let ⟨_, .keep .nil, d⟩ ← (elaborateExtended (sample x)).toOption | none
   ((compilerFor mixedReturn).target.emit d).toOption
 
 def sweep : Bool :=

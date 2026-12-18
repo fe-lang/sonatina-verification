@@ -35,8 +35,8 @@ theorem shared :
 
 theorem unused :
     let d : TCmd L [N] [Flag,N] := returnVal (var (.there .here))
-    (Frontend.bind d).term = .drop (.cut .var (.left .nil) (.covar .here)) ∧
-    (splitPair (Γ := []) d).term = .splitSnd (.cut .var (.left .nil) (.covar .here)) :=
+    (Frontend.bind d).term = .drop (.cut .var (.left .nil) .covar) ∧
+    (splitPair (Γ := []) d).term = .splitSnd (.cut .var (.left .nil) .covar) :=
   ⟨rfl,rfl⟩
 
 def scope : Scope SortName [Flag,N] := (Scope.push .empty "n" N).push "flag" Flag
@@ -53,8 +53,8 @@ def updated : Except ScopeError (TCmd L [N] [Flag,N]) := do
     return returnVal (← named (L := L) next "n" N)
 
 theorem rebind :
-    updated = .ok ⟨[N], .skip (.keep .nil), .cut (.prim .pred .var) (.left .nil)
-      (.muTilde (.cut .var (.left .nil) (.covar .here)))⟩ := rfl
+    updated = .ok ⟨[N], .keep .nil, [N], .skip (.keep .nil), .cut (.prim .pred .var) (.left .nil)
+      (.muTilde (.cut .var (.left .nil) .covar))⟩ := rfl
 
 /-- Each branch returns the live counter and flag to the same continuation.
 Only the false arm needs the old counter. -/
@@ -89,5 +89,34 @@ theorem guard :
     fail.term.eval model ⟨⟩ () 0 = some (.inl ()) ∧
     pass.term.eval model ⟨⟩ () 0 = some (.inr (.inl (1 : Nat),())) :=
   ⟨rfl,rfl⟩
+
+/-- The two arm exits have equal types but distinct occurrences. Reducing
+the scrutinee removes the head occurrence, making a surrounding handler
+unnecessary even when that handler would change the result. -/
+theorem bypass :
+    let d : TCmd L [N,N] [] :=
+      Frontend.cut (inr (const .one)) (Frontend.caseSum (covar .here) (covar (.there .here)))
+    let q := d.term.reduce
+    let k : TCons L N [N] [] := drop (returnVal (const .zero))
+    q.thinD = .skip (.keep .nil) ∧
+      (Frontend.join q k).term = Command.cut (L := L) (.const .one) .nil .covar :=
+  ⟨rfl,rfl⟩
+
+/-- A loop without a back edge is a cut, even with a captured variable. -/
+theorem once :
+    let k : TCons L N [N,N] [N] :=
+      drop (Frontend.cut (var .here) (covar (.there .here)))
+    let d := Frontend.loop (L := L) (const .one) k
+    d.term = Command.cut (L := L) (.const .one) (.right .nil) (.drop (.cut .var (.left .nil) .covar)) :=
+  rfl
+
+/-- Renaming a command with an exit at the second occurrence uses only
+thinning composition. The interpreter injects at the third position. -/
+theorem embedding (n : Nat) :
+    let d : TCmd L [N,N] [N] := Frontend.cut (var .here) (covar (.there .here))
+    let r := renameExits (Binding.Thin.skip (x := N) (.id [N,N])) d
+    r.term = d.term ∧ r.thinD = .skip (.skip (.keep .nil)) ∧
+    r.term.evalIn model r.thinD (n,⟨⟩) () 0 = some (.inr (.inr (.inr (.inl n)),())) :=
+  ⟨rfl,rfl,rfl⟩
 
 end Sonatina.Checks.Builder

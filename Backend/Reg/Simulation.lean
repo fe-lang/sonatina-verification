@@ -1,5 +1,4 @@
 import Backend.Reg.Layout
-import Sonatina.Sequent.Unused
 
 /-! # Finite execution of open register blocks
 
@@ -36,7 +35,7 @@ theorem encodeInject (enc : Encoding V) {D : Ctx S} (i : Elem A D) (x : Val V A)
 end
 
 variable {L : Sig.{s,p,e}} {V : L.Base → Type v} {A B : Ty L.Base}
-  {D Γ Δ Θ : Ctx L.Base} {R : Type r} {E : Type err}
+  {D Γ Δ Θ X Y Z : Ctx L.Base} {ι : Thin X D} {R : Type r} {E : Type err}
   {enc : Encoding V} {ops : PureOp L V} {rt : Backend.Runtime regMachine L V R E}
   {lib : Library} {n : Nat}
 
@@ -68,35 +67,39 @@ def Sim (enc : Encoding V) (rt : Backend.Runtime regMachine L V R E) (lib : Libr
     ∃ g dst, Changes rt cd sent w dst out ∧
       Run lib (rt.Allowed sent) body regs w g (result (L := L) enc D data dst out)
 
-structure Cmd (enc : Encoding V) (rt : Backend.Runtime regMachine L V R E) (ops : PureOp L V)
-    (lib : Library) (n : Nat) (ns : Names Γ) (d : Command L D Γ) where
+structure CmdIn (enc : Encoding V) (rt : Backend.Runtime regMachine L V R E) (ops : PureOp L V)
+    (lib : Library) (n : Nat) (ns : Names Γ) (ι : Thin X D) (d : Command L X Γ) where
   block : Block
   sound : ∀ {regs ρ sent Q tot}, Live enc n regs ns ρ →
-    Command.Verify (L := L) ops rt.spec tot (Q : _ → Type q) d ρ sent →
-    Sim enc rt lib block regs sent (d.eval (ElgotModel.rel rt.machine ops) ρ)
+    Command.VerifyIn (L := L) ops rt.spec tot ι (Q : _ → Type q) d ρ sent →
+    Sim enc rt lib block regs sent (d.evalIn (ElgotModel.rel rt.machine ops) ι ρ)
 
-structure Take (enc : Encoding V) (rt : Backend.Runtime regMachine L V R E) (ops : PureOp L V)
-    (lib : Library) (n : Nat) (ns : Names Γ) (k : Consumer L A D Γ) where
+structure TakeIn (enc : Encoding V) (rt : Backend.Runtime regMachine L V R E) (ops : PureOp L V)
+    (lib : Library) (n : Nat) (ns : Names Γ) (ι : Thin X D) (k : Consumer L A X Γ) where
   block : Block
   sound : ∀ {regs ρ x sent Q tot}, Live enc n regs ns ρ → regs n = enc.val A x →
-    Consumer.Verify (L := L) ops rt.spec tot (Q : _ → Type q) k ρ x sent →
-    Sim enc rt lib block regs sent (k.eval (ElgotModel.rel rt.machine ops) ρ x)
+    Consumer.VerifyIn (L := L) ops rt.spec tot ι (Q : _ → Type q) k ρ x sent →
+    Sim enc rt lib block regs sent (k.evalIn (ElgotModel.rel rt.machine ops) ι ρ x)
+
+abbrev Cmd (enc : Encoding V) (rt : Backend.Runtime regMachine L V R E) (ops : PureOp L V)
+    (lib : Library) (n : Nat) (ns : Names Γ) (d : Command L D Γ) :=
+  CmdIn.{s,p,e,v,r,err,q} enc rt ops lib n ns (.id D) d
 
 variable {ns : Names Θ} {p₀ : Producer L A Γ} {c : Cover Γ Δ Θ}
 
-def jump (i : Elem A D) : Take.{s,p,e,v,r,err,q} enc rt ops lib (Γ := []) n ⟨⟩ (.covar i) :=
-  ⟨.exit (index i) n,by
+def jump (ι : Thin [A] D) : TakeIn.{s,p,e,v,r,err,q} enc rt ops lib (Γ := []) n ⟨⟩ ι .covar :=
+  ⟨.exit (index (ι.embed .here)) n,by
     intro regs ρ x sent Q tot _ eq _ cd out w data path _ _
     cases path.down.down
     refine ⟨1,w,⟨by assumption,rt.refl⟩,?_⟩
     dsimp only [result]
-    rw [encodeInject, ← eq]
+    rw [Thin.injectExit_here, encodeInject, ← eq]
     exact .exit⟩
 
-def assign {k : Consumer L A D Δ}
+def assign {k : Consumer L A X Δ}
     (x : Operand enc ops (c.split ns).1 p₀)
-    (y : Take.{s,p,e,v,r,err,q} enc rt ops lib n (c.split ns).2 k) :
-    Cmd.{s,p,e,v,r,err,q} enc rt ops lib n ns (.cut p₀ c k) :=
+    (y : TakeIn.{s,p,e,v,r,err,q} enc rt ops lib n (c.split ns).2 ι k) :
+    CmdIn.{s,p,e,v,r,err,q} enc rt ops lib n ns ι (.cut p₀ c k) :=
   ⟨.assign n x.expr y.block,by
     intro regs ρ sent Q tot valid ver cd out w data path ref ok
     cases ver with
@@ -107,17 +110,17 @@ def assign {k : Consumer L A D Δ}
       rw [x.sound split.1]
       exact run⟩
 
-def request {op : L.Eff A B} {k : Consumer L B D Δ}
+def request {op : L.Eff A B} {k : Consumer L B X Δ}
     (i : EffectCode enc rt lib op) (x : Operand enc ops (c.split ns).1 p₀)
-    (y : Take.{s,p,e,v,r,err,q} enc rt ops lib n (c.split ns).2 k) :
-    Cmd.{s,p,e,v,r,err,q} enc rt ops lib n ns (.perform op p₀ c k) :=
+    (y : TakeIn.{s,p,e,v,r,err,q} enc rt ops lib n (c.split ns).2 ι k) :
+    CmdIn.{s,p,e,v,r,err,q} enc rt ops lib n ns ι (.perform op p₀ c k) :=
   ⟨.request i.instr x.expr n y.block,by
     intro regs ρ sent Q tot valid ver cd out w data path ref ok
     cases ver with
     | perform pre _ next =>
       have split := valid.divide c
       let a := p₀.evalVal V ops (c.split ρ).1
-      change Relational.resume (k.eval (ElgotModel.rel rt.machine ops) (c.split ρ).2)
+      change Relational.resume (k.evalIn (ElgotModel.rel rt.machine ops) ι (c.split ρ).2)
         (rt.machine (⟨op,a⟩,sent)) out at path
       have post := rt.ev (⟨op,a⟩,sent) pre
       cases eq : rt.machine (⟨op,a⟩,sent) with
@@ -137,10 +140,10 @@ def request {op : L.Eff A B} {k : Consumer L B D Δ}
         rw [x.sound split.1]
         exact first⟩
 
-def bind {d : Command L (A :: D) Γ} {k : Consumer L A D Δ}
-    (x : Cmd.{s,p,e,v,r,err,q} enc rt ops lib n (c.split ns).1 d)
-    (y : Take.{s,p,e,v,r,err,q} enc rt ops lib n (c.split ns).2 k) :
-    Cmd.{s,p,e,v,r,err,q} enc rt ops lib n ns (.join d c k) :=
+def bind {d : Command L (A :: Y) Γ} {k : Consumer L A Z Δ} (u : Cover Y Z X)
+    (x : CmdIn.{s,p,e,v,r,err,q} enc rt ops lib n (c.split ns).1 (.keep (u.thinLeft.comp ι)) d)
+    (y : TakeIn.{s,p,e,v,r,err,q} enc rt ops lib n (c.split ns).2 (u.thinRight.comp ι) k) :
+    CmdIn.{s,p,e,v,r,err,q} enc rt ops lib n ns ι (.join d u c k) :=
   ⟨.join x.block n y.block,by
     intro regs ρ sent Q tot valid ver cd out w data
     rintro ⟨mid,path,rest⟩ ref ok
@@ -164,42 +167,17 @@ def bind {d : Command L (A :: D) Γ} {k : Consumer L A D Δ}
             y.sound (split.2.write _) setHere (next a s (start.run rt.ev path)) rest h.1 ok
           exact ⟨1+g+j,dst,chain h.2 ch,.join first (runMono (rt.allowedMono h.2) run)⟩⟩
 
-def skip {d : Command L (A :: D) Γ} {k : Consumer L A D Δ}
-    (x : Cmd.{s,p,e,v,r,err,q} enc rt ops lib n (c.split ns).1 d)
-    (dead : ∀ {ρ s t a}, d.eval (ElgotModel.rel rt.machine ops) ρ s (.inr (.inl a,t)) → False) :
-    Cmd.{s,p,e,v,r,err,q} enc rt ops lib n ns (.join d c k) :=
-  ⟨.skip x.block,by
-    intro regs ρ sent Q tot valid ver cd out w data
-    rintro ⟨mid,path,rest⟩ ref ok
-    cases ver with
-    | join _ start _ =>
-      have split := valid.divide c
-      cases mid with
-      | inl e =>
-        cases rest.down.down
-        obtain ⟨g,dst,ch,run⟩ := x.sound split.1 start (data := data) path ref ok
-        exact ⟨g,dst,ch,.skip run .stop⟩
-      | inr v =>
-        obtain ⟨a,s⟩ := v
-        cases a with
-        | inr z =>
-          cases rest.down.down
-          obtain ⟨g,t,h,run⟩ := x.sound split.1 start (data := data) path ref ok
-          exact ⟨g,t,h,.skip run .outer⟩
-        | inl _ => exact (dead path).elim⟩
-
-
-private theorem feedback {k : Consumer L A (A :: D) Δ} {ks : Names Δ}
-    (y : Take.{s,p,e,v,r,err,q} enc rt ops lib n ks k)
+private theorem feedback {k : Consumer L A (A :: X) Δ} {ks : Names Δ}
+    (y : TakeIn.{s,p,e,v,r,err,q} enc rt ops lib n ks (.keep ι) k)
     {ρ : Env V Δ} {val : Val V A} {s : R}
     {Inv : Val V A → R → Type q}
     (step : ∀ a s, Inv a s → ∀ regs, Live enc n regs ks ρ → regs n = enc.val A a →
-      Sim enc rt lib y.block regs s (k.eval (ElgotModel.rel rt.machine ops) ρ a))
-    (advance : ∀ a s, Inv a s → ∀ b t, k.eval (ElgotModel.rel rt.machine ops) ρ a s
+      Sim enc rt lib y.block regs s (k.evalIn (ElgotModel.rel rt.machine ops) (.keep ι) ρ a))
+    (advance : ∀ a s, Inv a s → ∀ b t, k.evalIn (ElgotModel.rel rt.machine ops) (.keep ι) ρ a s
       (.inr (.inl b,t)) → Inv b t)
     (entry : Inv val s) {regs : Regs} (live : Live enc n regs ks ρ) (here : regs n = enc.val A val) :
     Sim enc rt lib (.loop n y.block) regs s
-      (Relational.iter (k.eval (ElgotModel.rel rt.machine ops) ρ) val) := by
+      (Relational.iter (k.evalIn (ElgotModel.rel rt.machine ops) (.keep ι) ρ) val) := by
   intro cd out w data run ref clean
   let inv := fun (a : Val V A × R) (z : Relational.Out R E (ExitVal V D)) =>
     PLift (Inv a.1 a.2 → ∀ st rs, rt.Refines a.2 cd st → Live enc n rs ks ρ →
@@ -224,15 +202,15 @@ private theorem feedback {k : Consumer L A (A :: D) Δ} {ks : Names Δ}
       ih.down (advance a s own b t path) mid _ first.1 (caps.write _) setHere ok
     exact ⟨_,dst,chain first.2 last,.again body (runMono (rt.allowedMono first.2) done)⟩
 
-def iterate {k : Consumer L A (A :: D) Δ}
+def iterate {k : Consumer L A (A :: X) Δ}
     (x : Operand enc ops (c.split ns).1 p₀)
-    (y : Take.{s,p,e,v,r,err,q} enc rt ops lib n (c.split ns).2 k) :
-    Cmd.{s,p,e,v,r,err,q} enc rt ops lib n ns (.loop p₀ c k) :=
+    (y : TakeIn.{s,p,e,v,r,err,q} enc rt ops lib n (c.split ns).2 (.keep ι) k) :
+    CmdIn.{s,p,e,v,r,err,q} enc rt ops lib n ns ι (.loop p₀ c k) :=
   ⟨.assign n x.expr (.loop n y.block),by
     intro regs ρ sent Q tot valid ver
     have split := valid.divide c
     suffices sim : Sim enc rt lib (.loop n y.block) (setReg regs n (x.expr.eval regs)) sent
-        (Relational.iter (k.eval (ElgotModel.rel rt.machine ops) (c.split ρ).2)
+        (Relational.iter (k.evalIn (ElgotModel.rel rt.machine ops) (.keep ι) (c.split ρ).2)
           (p₀.evalVal V ops (c.split ρ).1)) by
       intro cd out w data path ref ok
       obtain ⟨g,dst,h,done⟩ := sim path ref ok

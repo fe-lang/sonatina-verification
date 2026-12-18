@@ -15,32 +15,32 @@ open Prelude Binding
 
 universe s p e v c
 
-variable {L : Sig.{s,p,e}} {I A T : Ty L.Base} {D : Ctx L.Base}
+variable {L : Sig.{s,p,e}} {I A T : Ty L.Base}
 
 private abbrev Bit (S : Type s) : Ty S := .sum .one .one
 
-private def arm (p : Producer L T [I]) : Consumer L .one (T :: D) [I] :=
-  .drop (.cut p (.left .nil) (.covar .here))
+private def arm (p : Producer L T [I]) : Consumer L .one [T] [I] :=
+  .drop (.cut p (.left .nil) .covar)
 
-private def fork (l r : Producer L T [I]) : Command L (T :: D) [I,Bit L.Base] :=
-  .cut .var (.right (.left .nil)) (.caseSum (arm l) (.both .nil) (arm r))
+private def fork (l r : Producer L T [I]) : Command L [T] [I,Bit L.Base] :=
+  .cut .var (.right (.left .nil)) (.caseSum (arm l) (.both .nil) (.both .nil) (arm r))
 
-private structure Arms (d : Command L (T :: D) [I, Bit L.Base]) where
+private structure Arms (d : Command L [T] [I, Bit L.Base]) where
   l : Producer L T [I]
   r : Producer L T [I]
   rebuild : d = fork l r
 
 set_option backward.match.sparseCases false in
-private def branch (k : Consumer L .one (T :: D) [I]) :
+private def branch (k : Consumer L .one [T] [I]) :
     Option {p : Producer L T [I] // k = arm p} :=
   match k with
-  | .drop (.cut p (.left .nil) (.covar .here)) => some ⟨p,rfl⟩
+  | .drop (.cut p (.left .nil) .covar) => some ⟨p,rfl⟩
   | _ => none
 
 set_option backward.match.sparseCases false in
-private def arms (d : Command L (T :: D) [I, Bit L.Base]) : Option (Arms d) :=
+private def arms (d : Command L [T] [I, Bit L.Base]) : Option (Arms d) :=
   match d with
-  | .cut .var (.right (.left .nil)) (.caseSum l (.both .nil) r) => do
+  | .cut .var (.right (.left .nil)) (.caseSum l (.both .nil) (.both .nil) r) => do
     let ⟨x,hl⟩ ← branch l
     let ⟨y,hr⟩ ← branch r
     return ⟨x,y,by rw [hl,hr]; rfl⟩
@@ -73,7 +73,7 @@ open Contextual
 
 private def merge {p q : Producer L T [I]} (x : Prefix.{s,p,e,v} p) (y : Prefix.{s,p,e,v} q)
     (h : x.mid = y.mid) (same : Same L) :
-    Option (Candidate (Tests.ofModel M) (fork (D := D) p q)) := by
+    Option (Candidate (Tests.ofModel M) (fork p q)) := by
   rcases x with ⟨X,f,l,hl⟩
   rcases y with ⟨Y,g,r,hr⟩
   change X = Y at h
@@ -85,37 +85,37 @@ private def merge {p q : Producer L T [I]} (x : Prefix.{s,p,e,v} p) (y : Prefix.
     refine some ⟨.cut (.prim f .var) (.left (.right .nil)) (.muTilde (fork l r)),?_⟩
     intro ρ
     have move := Command.cutCase M (.prim f .var) (.left (.right .nil))
-      (.var (L := L) (A := Bit L.Base)) (.left .nil) (arm (D := D) l) .nil (arm r) ρ
+      (.var (L := L) (A := Bit L.Base)) (.left .nil) (arm l) (.both .nil) .nil (arm r) ρ
     apply M.symm
     refine M.trans move (M.ofEq ?_)
     rcases ρ with ⟨a, (b | b), _⟩
-    · exact congrArg (fun z => M.ret (ExitVal.inject (D := T :: D) .here z)) (hl _ M.pureOp a).symm
-    · exact congrArg (fun z => M.ret (ExitVal.inject (D := T :: D) .here z)) (hr _ M.pureOp a).symm
+    · exact congrArg (fun z => M.ret (ExitVal.inject (D := [T]) .here z)) (hl _ M.pureOp a).symm
+    · exact congrArg (fun z => M.ret (ExitVal.inject (D := [T]) .here z)) (hr _ M.pureOp a).symm
 
 variable [DecidableEq L.Base]
 
-private def hoistAt (same : Same L) (d : Command L (T :: D) [I,Bit L.Base]) :
+private def hoistAt (same : Same L) (d : Command L [T] [I,Bit L.Base]) :
     Option (Candidate (Tests.ofModel M) d) := by
   refine (arms d).bind fun a => ?_
   rcases a with ⟨p,q,eq⟩
   cases eq
   refine (initial p rfl).bind fun l => (initial q rfl).bind fun r => ?_
   by_cases h : l.mid = r.mid
-  · exact merge M (D := D) l r h same
+  · exact merge M l r h same
   · exact none
 
 private def finish (f : L.Pure A T) : Consumer L A [T] [] :=
-  .muTilde (.cut (.prim f .var) (.left .nil) (.covar .here))
+  .muTilde (.cut (.prim f .var) (.left .nil) .covar)
 
 private def factorCommon (f : L.Pure A T) (x y : Producer L A [I]) :
-    Candidate (Tests.ofModel M) (fork (D := []) (.prim f x) (.prim f y)) :=
-  ⟨.join (fork x y) (.left (.left .nil)) (finish f), by
+    Candidate (Tests.ofModel M) (fork (.prim f x) (.prim f y)) :=
+  ⟨.join (fork x y) (.right .nil) (.left (.left .nil)) (finish f), by
     intro ρ
     refine M.trans ?_ (Command.factorJoin M (.var (A := Bit L.Base))
-      (.right (.left .nil)) (arm x) (.both .nil) (arm y) (.left (.left .nil)) (finish f) ρ)
+      (.right (.left .nil)) ⟨arm x, .nil, .both .nil, arm y⟩ (.right .nil) (.left (.left .nil)) (finish f) ρ)
     rcases ρ with ⟨z, (tag | tag), _⟩
-    · exact Command.tailPeel M f x (.left .nil) (.covar (.here (xs := []))) (z,⟨⟩)
-    · exact Command.tailPeel M f y (.left .nil) (.covar (.here (xs := []))) (z,⟨⟩)⟩
+    · exact Command.tailPeel M f x (.left .nil) .covar (z,⟨⟩)
+    · exact Command.tailPeel M f y (.left .nil) .covar (z,⟨⟩)⟩
 
 /-- Peel and merge matching outer primitives. Both arms must return to
 the singleton exit with the same argument type for the shared handler. -/
@@ -145,8 +145,8 @@ an already shared return suffix. The join handler remains unchanged. -/
 def hoist (same : Same L) (d : Command L [T] [I,Bit L.Base]) :
     Option (Candidate (Tests.ofModel M) d) :=
   match d with
-  | .join body (.left (.left .nil)) k =>
-    let path := Context.push Context.hole (Frame.joinLeft (.left (.left .nil)) k)
+  | .join body (.right .nil) (.left (.left .nil)) k =>
+    let path := Context.push Context.hole (Frame.joinLeft (.right .nil) (.left (.left .nil)) k)
     (hoistAt M same body).map (Discover.lift M path)
   | d => hoistAt M same d
 

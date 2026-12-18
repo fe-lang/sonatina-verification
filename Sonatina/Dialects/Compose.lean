@@ -10,7 +10,7 @@ witnesses, environments, and return interfaces are shared definitionally.
 
 set_option autoImplicit false
 namespace Sonatina.Sequent
-open Prelude
+open Prelude Sonatina.Binding
 
 universe s p₁ p₂ e₁ e₂ v c e r err w z b
 
@@ -61,17 +61,17 @@ mutual
   def Consumer.mapSig : {A : Ty B} → {D Γ : Ctx B} → Consumer ⟨B,P₁,E₁⟩ A D Γ →
       Consumer ⟨B,P₂,E₂⟩ A D Γ
     | _, _, _, .absurd => .absurd
-    | _, _, _, .covar i => .covar i
+    | _, _, _, .covar => .covar
     | _, _, _, .muTilde d => .muTilde (d.mapSig)
     | _, _, _, .drop d => .drop (d.mapSig)
     | _, _, _, .split m d => .split m (d.mapSig)
-    | _, _, _, .caseSum l w r => .caseSum (l.mapSig) w (r.mapSig)
+    | _, _, _, .caseSum l u w r => .caseSum (l.mapSig) u w (r.mapSig)
 
   def Command.mapSig : {D Γ : Ctx B} → Command ⟨B,P₁,E₁⟩ D Γ → Command ⟨B,P₂,E₂⟩ D Γ
     | _, _, .loop p w k => .loop (p.mapSig h) w (k.mapSig)
     | _, _, .cut p w k => .cut (p.mapSig h) w (k.mapSig)
     | _, _, .perform op p w k => .perform (h.eff op) (p.mapSig h) w (k.mapSig)
-    | _, _, .join d w k => .join (d.mapSig) w (k.mapSig)
+    | _, _, .join d u w k => .join (d.mapSig) u w (k.mapSig)
 end
 
 /-- Interpret the smaller language by forwarding symbols to the larger one. -/
@@ -116,37 +116,37 @@ variable (M : ElgotModel.{s,p₂,e₂,v,c} ⟨B,P₂,E₂⟩)
 include ok in
 mutual
   theorem Consumer.eval_mapSig_of_congr :
-      {A : Ty B} → {D Γ : Ctx B} → (k : Consumer ⟨B,P₁,E₁⟩ A D Γ) →
+      {A : Ty B} → {D Γ Z : Ctx B} → (t : Thin D Z) → (k : Consumer ⟨B,P₁,E₁⟩ A D Γ) →
       (ρ : Env M.ValBase Γ) → (x : Val M.ValBase A) →
-      rel ((k.mapSig h).eval M ρ x) (k.eval (h.pull M) ρ x)
-    | _, _, _, .absurd, _, x => PEmpty.elim x
-    | _, _, _, .covar _, _, _ => ok.same _
-    | _, _, _, .muTilde d, ρ, x => d.eval_mapSig_of_congr (x,ρ)
-    | _, _, _, .drop d, ρ, _ => d.eval_mapSig_of_congr ρ
-    | _, _, _, .split m d, ρ, x =>
-      d.eval_mapSig_of_congr (All.append (m.select (x.1,x.2,⟨⟩)) ρ)
-    | _, _, _, .caseSum l w r, ρ, x => by
+      rel ((k.mapSig h).evalIn M t ρ x) (k.evalIn (h.pull M) t ρ x)
+    | _, _, _, _, _, .absurd, _, x => PEmpty.elim x
+    | _, _, _, _, _, .covar, _, _ => ok.same _
+    | _, _, _, _, t, .muTilde d, ρ, x => d.eval_mapSig_of_congr t (x,ρ)
+    | _, _, _, _, t, .drop d, ρ, _ => d.eval_mapSig_of_congr t ρ
+    | _, _, _, _, t, .split m d, ρ, x =>
+      d.eval_mapSig_of_congr t (All.append (m.select (x.1,x.2,⟨⟩)) ρ)
+    | _, _, _, _, t, .caseSum l u w r, ρ, x => by
       cases x with
-      | inl a => exact l.eval_mapSig_of_congr (w.split ρ).1 a
-      | inr b => exact r.eval_mapSig_of_congr (w.split ρ).2 b
+      | inl a => exact l.eval_mapSig_of_congr (u.thinLeft.comp t) (w.split ρ).1 a
+      | inr b => exact r.eval_mapSig_of_congr (u.thinRight.comp t) (w.split ρ).2 b
 
   theorem Command.eval_mapSig_of_congr :
-      {D Γ : Ctx B} → (d : Command ⟨B,P₁,E₁⟩ D Γ) → (ρ : Env M.ValBase Γ) →
-      rel ((d.mapSig h).eval M ρ) (d.eval (h.pull M) ρ)
-    | _, _, .loop p w k, ρ => by
-      dsimp only [Command.mapSig, Command.eval]
+      {D Γ Z : Ctx B} → (t : Thin D Z) → (d : Command ⟨B,P₁,E₁⟩ D Γ) → (ρ : Env M.ValBase Γ) →
+      rel ((d.mapSig h).evalIn M t ρ) (d.evalIn (h.pull M) t ρ)
+    | _, _, _, t, .loop p w k, ρ => by
+      dsimp only [Command.mapSig, Command.evalIn]
       rw [p.eval_mapSig h M]
-      exact ok.iteration (k.eval_mapSig_of_congr (w.split ρ).2) _
-    | _, _, .cut p w k, ρ => by
-      dsimp only [Command.mapSig, Command.eval]
+      exact ok.iteration (k.eval_mapSig_of_congr (.keep t) (w.split ρ).2) _
+    | _, _, _, t, .cut p w k, ρ => by
+      dsimp only [Command.mapSig, Command.evalIn]
       rw [p.eval_mapSig h M]
-      exact k.eval_mapSig_of_congr (w.split ρ).2 _
-    | _, _, .perform op p w k, ρ => by
-      dsimp only [Command.mapSig, Command.eval]
+      exact k.eval_mapSig_of_congr t (w.split ρ).2 _
+    | _, _, _, t, .perform op p w k, ρ => by
+      dsimp only [Command.mapSig, Command.evalIn]
       rw [p.eval_mapSig h M]
-      exact ok.request (h.eff op) _ (k.eval_mapSig_of_congr (w.split ρ).2)
-    | _, _, .join d w k, ρ => ok.joinStep (d.eval_mapSig_of_congr (w.split ρ).1)
-        (k.eval_mapSig_of_congr (w.split ρ).2)
+      exact ok.request (h.eff op) _ (k.eval_mapSig_of_congr t (w.split ρ).2)
+    | _, _, _, t, .join d u w k, ρ => ok.joinStep (d.eval_mapSig_of_congr (.keep (u.thinLeft.comp t)) (w.split ρ).1)
+        (k.eval_mapSig_of_congr (u.thinRight.comp t) (w.split ρ).2)
 end
 
 end
@@ -157,12 +157,12 @@ theorem Consumer.eval_mapSig {A D Γ} (k : Consumer ⟨B,P₁,E₁⟩ A D Γ)
     (ρ : Env M.ValBase Γ) (x : Val M.ValBase A) :
     M.Rel ((k.mapSig h).eval M.toElgotModel ρ x) (k.eval (h.pull M.toElgotModel) ρ x) :=
   k.eval_mapSig_of_congr h M.toElgotModel M.Rel
-    ⟨M.refl, resumeCongr M.toLawfulModel, M.effOpCongr, M.iterCongr⟩ ρ x
+    ⟨M.refl, resumeCongr M.toLawfulModel, M.effOpCongr, M.iterCongr⟩ (.id _) ρ x
 
 theorem Command.eval_mapSig {D Γ} (d : Command ⟨B,P₁,E₁⟩ D Γ) (ρ : Env M.ValBase Γ) :
     M.Rel ((d.mapSig h).eval M.toElgotModel ρ) (d.eval (h.pull M.toElgotModel) ρ) :=
   d.eval_mapSig_of_congr h M.toElgotModel M.Rel
-    ⟨M.refl, resumeCongr M.toLawfulModel, M.effOpCongr, M.iterCongr⟩ ρ
+    ⟨M.refl, resumeCongr M.toLawfulModel, M.effOpCongr, M.iterCongr⟩ (.id _) ρ
 
 end Mapping
 

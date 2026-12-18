@@ -3,8 +3,7 @@ import Backend.Evm.Lower.Block
 /-!
 # Finite fuel and confined prefixes
 
-Source fuel counts nested loop entries. The first visit can be free when
-a body has no edge to its head, but every *re-entry* executes a JUMPDEST.
+Source fuel counts nested loop entries. Each back-edge executes a JUMPDEST.
 Charging one initial visit per enclosing loop suffices for all budgets.
 -/
 
@@ -23,16 +22,16 @@ mutual
   def loopDepth : {D Γ : Ctx L.Base} → Command L D Γ → Nat
     | _, _, .cut _ _ k => bodyDepth k
     | _, _, .perform _ _ _ k => bodyDepth k
-    | _, _, .join d _ k => maxNat (loopDepth d) (bodyDepth k)
+    | _, _, .join d _ _ k => maxNat (loopDepth d) (bodyDepth k)
     | _, _, .loop _ _ k => bodyDepth k + 1
 
   def bodyDepth : {A : Ty L.Base} → {D Γ : Ctx L.Base} → Consumer L A D Γ → Nat
-    | _, _, _, .covar _ => 0
+    | _, _, _, .covar => 0
     | _, _, _, .absurd => 0
     | _, _, _, .muTilde d => loopDepth d
     | _, _, _, .drop d => loopDepth d
     | _, _, _, .split _ d => loopDepth d
-    | _, _, _, .caseSum l _ r => maxNat (bodyDepth l) (bodyDepth r)
+    | _, _, _, .caseSum l _ _ r => maxNat (bodyDepth l) (bodyDepth r)
 end
 
 /-- The prefix need not end on a block boundary. This counts machine
@@ -75,16 +74,6 @@ theorem timeout_mono {X : Type} {f : Fuel.Run R E X} {s : R}
   cases e : f s (k + i) with
   | none => rfl
   | some _ => cases timeout.symm.trans (f.stable (Nat.add_le_add_left le k) e)
-
-theorem bodyPath (machine : Container.Machine (Eff L V) R E) (ops : PureOp L V)
-    (b : Consumer L A D Γ) (ρ : Env V Γ) (x : Val V A) {s : R} {out}
-    (ok : b.eval (ElgotModel.fuel machine ops) ρ x s n = some out) :
-    Nonempty (b.eval (ElgotModel.rel machine ops) ρ x s out) := by
-  let d := Command.cut (L := L) (.var (A := A)) (.left (Cover.allRight Γ)) b
-  have sim := d.relIffFuel machine ops (x,ρ) s out
-  dsimp only [d, Command.eval, Sep.split] at sim
-  rw [Cover.splitAllRight] at sim
-  exact sim.mpr ⟨n,ok⟩
 
 /-- Loop induction is uniform across stack and memory-resident captures.
 Only the back-edge must spend gas, including when nested loops time out. -/

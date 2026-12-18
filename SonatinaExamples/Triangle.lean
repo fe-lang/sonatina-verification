@@ -1,4 +1,5 @@
 import Sonatina.Sequent.Verify
+import Sonatina.Sequent.Context
 import Sonatina.Core.Choice
 import Backend.Evm.Lower
 import Backend.Evm.Driver
@@ -56,15 +57,15 @@ private def operands : Producer L State [Word, Word] :=
 zero, and otherwise send both updated fields back to the head exit. -/
 def step : Consumer L State [State, Word] [] :=
   .splitBoth (.cut (.prim .test .var) (.both (.right .nil))
-    (.caseSum (.drop (.cut .var (.left .nil) (.covar (.there .here))))
+    (.caseSum (.drop (.cut .var (.left .nil) .covar)) (.right (.left .nil))
       (.right (.both .nil))
       (.drop (.cut (.pair (.prim .dec .var) (.both (.right .nil)) (.prim .add operands))
-        (.left (.left .nil)) (.covar .here)))))
+        (.left (.left .nil)) .covar))))
 
 /-- The guard encloses the same command hole in both compiled variants. -/
 def guardCtx : Context L (.cmd [Word]) [Word] (.cmd [Word]) [Word,Flag] :=
   .push (.push (.push .hole .drop)
-    (.caseLeft (.left .nil) (.drop (.perform .revert .unit .nil .absurd))))
+    (.caseLeft (.left .nil) (.left .nil) (.drop (.perform .revert .unit .nil .absurd))))
     (.cut .var (.right (.left .nil)))
 
 def original : Term := guardCtx.plug (.loop start (.left .nil) step)
