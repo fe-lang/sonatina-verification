@@ -10,8 +10,6 @@ when there is at least one parameter.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Decode
 
 open EvmBridge Sonatina Frontend.Stele

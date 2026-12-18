@@ -10,8 +10,6 @@ in those slots. The rest of the storage function is unrestricted.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.Erc20
 open Prelude Sequent Binding Typed
 

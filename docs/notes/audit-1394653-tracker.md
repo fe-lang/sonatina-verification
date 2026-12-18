@@ -1,20 +1,20 @@
 # Audit remediation tracker (baseline `1394653`)
 
-Living register tracking all 59 merged register entries (across 262 verified findings) from the commit `1394653` adversarial audit of Sonatina v2. The scoreboard includes checked work on the named base and the M7-2 working tree. Partial entries state the remaining work.
+Living register tracking all 59 merged register entries (across 262 verified findings) from the commit `1394653` adversarial audit of Sonatina v2. The scoreboard includes checked work on the named base and the M7-2.5 working tree. Partial entries state the remaining work.
 
 See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-audit.md](prototype-audit.md) for earlier semantic audit cases.
 
 ## Scoreboard
 
-**Base** M7-1 (`fe92ff6`) and CI cache pruning (`e22c154`). M6-7c (`c5b3cde`) closes 0.0.x. The [0.1.0 release](../../ROADMAP.md#planned-compiler-milestones) requires M7-1 through M7-4, followed by Fe region scheduling in 0.1.x and the Fe frontend and production code generation benchmarks in 0.2.0.
+**Base** M7-2 (`792d96d`). M6-7c (`c5b3cde`) closes 0.0.x. The [0.1.0 release](../../ROADMAP.md#planned-compiler-milestones) requires M7-1 through M7-4, followed by Fe region scheduling in 0.1.x and the Fe frontend and production code generation benchmarks in 0.2.0.
 
 | Severity | Total | Closed | Partial | Open / Planned / Deferred |
 |---|---:|---:|---:|---:|
 | **P0** | 3 | **3** | 0 | 0 |
-| **P1** | 12 | **11** | 0 | 1 |
-| **P2** | 30 | **22** | 2 | 6 |
+| **P1** | 12 | **12** | 0 | 0 |
+| **P2** | 30 | **23** | 2 | 5 |
 | **P3** | 14 | **4** | 5 | 5 |
-| **Total** | **59** | **40** | **7** | **12** |
+| **Total** | **59** | **42** | **7** | **10** |
 
 - **Pre-Milestone VI blockers:** **22 / 22 closed** (3/3 P0, 6/6 P1, 13/13 P2) + ERC-20 `transfer` exit test passed (`a008046`).
 - **Completed remediation waves:**
@@ -41,7 +41,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ---
 
-## P1 — Architectural & Scalability Blockers (11 / 12 Closed)
+## P1 — Architectural & Scalability Blockers (12 / 12 Closed)
 
 | ID | Summary | Timing | Status | Commit / Target | Verified Evidence / Remaining Scope |
 |---|---|---|---|---|---|
@@ -56,11 +56,11 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P1-09** | Loop clients need hand-built total runs & total `observe` | VI+ | **Closed** | `c22111e` | Unified `Bool`-indexed `Command.Verify` (`.loopCount`, `.total`, `twiceCount`) in [Verify.lean](../../Sonatina/Sequent/Verify.lean); relational [Contextual.lean](../../Sonatina/Core/Contextual.lean) (`Rel`, `Tests.ofEq`, `Tests.ofModel`); deleted `Program`/`rounds`/`path` across `Triangle`, `StorageLoop`, `Erc20` (−111 net lines); divergent `spin` candidate checked. |
 | **P1-10** | Typed calls and shared return addresses | VI+ | **Closed** | M6-5 | [`CallTable`](../../Sonatina/Dialects/Calls.lean) interprets verified bodies. [`Calls.runSite`](../../Backend/Evm/Lower/Calls.lean) proves entry and resumption. [Unequal depths](../../Backend/Evm/Checks/Calls/Depth.lean), [framed writes](../../Backend/Evm/Checks/Calls.lean) and [Cancun execution](../../EvmBridge/Checks/Calls.lean) exercise shared code. |
 | **P1-11** | `.get (by rfl)` & `admit` elaborator cliffs above current sizes | Before | **Closed** | `62b91a6`, `a008046` | Switched to `.get (by decide +kernel)` and generic [`Driver.Target.admit`](../../Sonatina/Driver.lean). |
-| **P1-12** | Expensive kernel evaluation on long closed programs (`Machine.run` O(N²)) | VI+ | **Open** | Milestone VI+ | Suffix-carrying `Machine.run` + block-by-block kernel composition when closed multi-KB checks are needed. |
+| **P1-12** | Expensive kernel evaluation on long closed programs (`Machine.run` O(N²)) | VI+ | **Closed** | M7-2.5 | [`Machine.run_succ`](../../Backend/Evm/EvmMachine.lean) recovers the PC-indexed equation from the suffix evaluator. Fall-through consumes one instruction without rescanning. Taken jumps still seek their destinations and P2-21 covers stack checks and recursion. |
 
 ---
 
-## P2 — Redundancy, Hygiene & Ad-Hoc Constructions (22 / 30 Closed, 2 Partial)
+## P2 — Redundancy, Hygiene & Ad-Hoc Constructions (23 / 30 Closed, 2 Partial)
 
 | ID | Summary | Timing | Status | Commit / Target | Verified Evidence / Remaining Scope |
 |---|---|---|---|---|---|
@@ -88,7 +88,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | **P2-22** | `theorem … := rfl` triple-evaluated (`@[defeq]`); async check RAM peaks | VI+ | **Closed** | `62b91a6` | Closed checks on `by decide +kernel`, open checks on `(rfl)`, `set_option Elab.async false` on heavy check modules. |
 | **P2-23** | Import walls deny-list only; `example` unaudited; local gate misses CI sweeps | Before | **Closed** | `62b91a6` | Transitive allow-list policy table in [check_axioms.lean](../../scripts/check_axioms.lean); `StateSeparation` examples named; single unified `verify.py` + CI; lint documented in [AGENTS.md](../../AGENTS.md). |
 | **P2-24** | False-alarm mtime/exe artifact failures; >3 GB parallel `leanchecker` | Before | **Closed** | `62b91a6` | Lake checks artifact freshness. The [audit and replay workers](../../scripts/check_axioms.lean) run sequentially. Each replay worker reads its own declarations directly and imports its base once. |
-| **P2-25** | `genInjectivity false` pasted in 62+ files; undocumented `sparseCases` | VI+ | **Open** | Backlog (VI+) | Move `genInjectivity` once to [lakefile.toml](../../lakefile.toml) `leanOptions` and document `sparseCases`. |
+| **P2-25** | `genInjectivity false` pasted in 62+ files; undocumented `sparseCases` | VI+ | **Closed** | M7-2.5 | [Lake](../../lakefile.toml) disables automatic injectivity theorems for the workspace. [Elaboration rules](../../AGENTS.md#boundaries) explain the local sparse-match setting. |
 | **P2-26** | Kernel deep recursion on `SUB` through definitional wrapper | Before | **Closed** | `62b91a6` | `wordMod` moved first across all `SUB` sites + kernel regression added. |
 | **P2-27** | 6 doc/citation inaccuracies (Yellow Paper fork, gas wording, VSDG, Schuster, Elgot) | Before | **Closed** | `62b91a6` | All 6 corrected; Shanghai `efc5f9a` minimum fork & Cancun `EVMLean` target cited in [CITATIONS.md](../../CITATIONS.md) & backend docstrings. |
 | **P2-28** | `Storage` alias guard host-side only; `StorageLoop` extensional heap observer | VI+ | **Closed** | M6-3 | [`Storage.runGuarded`](../../SonatinaExamples/Storage.lean) covers every calldata alias pattern. [`StorageLoop.collapseCandidate`](../../SonatinaExamples/StorageLoop.lean) compares the last write per slot, including the zero-trip case. |
@@ -97,7 +97,7 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 
 ---
 
-## P3 — Minor & Future Items (3 / 14 Closed, 5 Partial)
+## P3 — Minor & Future Items (4 / 14 Closed, 5 Partial)
 
 | ID | Summary | Status | Commit / Target | Notes |
 |---|---|---|---|---|
@@ -141,4 +141,5 @@ See [ROADMAP.md](../../ROADMAP.md) for current checked results and [prototype-au
 | 2026-12-17 | `c5b3cde` | M6-7c | 0.0.x [automatic certificates](../../ROADMAP.md#automatic-runtime-certificates-m6-7c) cover checked expressions, framed scalar writes, static violations and diverging loops. Deployment and dynamic ABI support keep `P3-08` partial. |
 | 2026-12-17 | `fe92ff6` | M7-1 | [ERC20](../../ROADMAP.md#erc20-runtime-and-compiler-comparison-m7-1) covers all six transitions, guarded subtraction and nested mappings. P3-08 remains partial through deployment and dynamic ABI work. |
 | 2026-12-17 | `e22c154` | CI | [Verification](../../scripts/verify.py) prunes restored orphan artifacts before the CI build and rejects any remaining orphans after the build. |
-| 2026-12-17 | M7-2 (post-e22c154) | M7-2 | [Constructor and runtime proofs](../../ROADMAP.md#deployment-and-immutable-runtimes-m7-2), [joint account refinement](../../EvmBridge/Accounts.lean) and [EIP-170 admission](../../Backend/Evm/Driver.lean). P3-10 is closed. P3-08 remains partial. |
+| 2026-12-17 | `792d96d` | M7-2 | [Constructor and runtime proofs](../../ROADMAP.md#deployment-and-immutable-runtimes-m7-2), [joint account refinement](../../EvmBridge/Accounts.lean) and [EIP-170 admission](../../Backend/Evm/Driver.lean). P3-10 is closed. P3-08 remains partial. |
+| 2026-12-17 | M7-2.5 (post-792d96d) | M7-2.5 | P1-12 and P2-25 closed. [Static and mutable execution](../architecture/verification.md) share one lowering. [Replay profiling](kernel-replay.md) covers every partition. |

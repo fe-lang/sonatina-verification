@@ -10,8 +10,6 @@ Comparisons stay as sums until materialization in a local, storage or ABI
 slot. Control flow threads only rebound locals through loop and join ports. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Frontend.Stele
 open Sonatina.Frontend Sonatina.Binding Prelude
 

@@ -3,8 +3,6 @@ import SteleBridge.Admission
 /-! # Admission depends on the comparison still holding at the subtraction. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Checks
 open Frontend.Stele
 

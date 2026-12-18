@@ -8,8 +8,6 @@ Unbound calls, unauthorized accesses, invalid operands and exhausted fuel
 fail without producing a certificate. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg
 
 private abbrev Answer (R : Nat → Result → Prop) :=

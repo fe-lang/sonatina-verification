@@ -4,8 +4,6 @@ import SteleBridge.Pack
 /-! # Conditional execution and rejoining local frames -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Sonatina.Sequent Sonatina.Binding Sonatina.Frontend Prelude
 open Frontend.Stele Frontend.Stele.Internal Builder
@@ -26,12 +24,14 @@ private theorem Post.widen {x w w' z} (post : Post u l w ty i k fuel x z)
 
 private theorem eitherArm {g : Bool × B Γ} {x y : C D Γ}
     (yes : Correct u a (Seq u xs)) (no : Correct u b (Seq u ys))
-    (al : Aligned u l e t) (sync : Sync s ρ l) (names : Names s)
+    (al : Aligned u l e t) (frameOk : FrameSync s ρ l)
     (ev : Stele.evalExpr? u.cfg (u.fr l) e expr = .ok (.bool (asBool g.1 (prod g.2 ρ))))
-    (left : a.run s (.envelope ty i) k = .ok x) (right : b.run s (.envelope ty i) k = .ok y)
+    (arms : a.run s (.envelope ty i) k = .ok x ∧ b.run s (.envelope ty i) k = .ok y)
     (path : cmd (machineFor u.p) (Internal.choose g x y) ρ t fuel = some out) :
     ∃ result, S u (.ite expr xs ys) (u.fr l) e result ∧
       Post u l (a.writes ++ b.writes) ty i k fuel result out := by
+  obtain ⟨sync,names⟩ := frameOk
+  obtain ⟨left,right⟩ := arms
   rw [cmd_choose,test_eq] at path
   split at path
   next hg =>
@@ -45,7 +45,7 @@ private theorem eitherArm {g : Bool × B Γ} {x y : C D Γ}
 
 private theorem rejoin {w result z}
     {tail : TCons L (frame (locals w s)) D Γ}
-    (sync : Sync s ρ l) (names : Names s) (hu : unpack k (locals w s) s = .ok tail)
+    (frameOk : FrameSync s ρ l) (hu : unpack k (locals w s) s = .ok tail)
     (post : Post u l w ty (.there i) (Internal.resume (locals w s) .here) fuel result z)
     (path : Fuel.resume (Sum.elim (cons (machineFor u.p) tail ρ) Fuel.ret) z fuel = some out) :
     Post u l w ty i k fuel result out := by
@@ -59,7 +59,7 @@ private theorem rejoin {w result z}
     rw [cmd_cut,cons_covar] at go
     cases go
     obtain ⟨_,_,_,_,h,sy',ns',run⟩ :=
-      unpack_ok sync names hu (pack_ok sy eq) rest (machineFor u.p)
+      unpack_ok frameOk hu ⟨rest,pack_ok sy eq⟩ (machineFor u.p)
     exact .normal al rest sy' ns' h (by rw [← run]; exact path)
 
 theorem branch_ok {pre : Assume} {test : Eval} {cond : Stele.Expr}
@@ -77,7 +77,7 @@ theorem branch_ok {pre : Assume} {test : Eval} {cond : Stele.Expr}
   · cases ay : a.run scope (.envelope ty i) k <;> rw [ay] at ht
     · cases ht
     cases by' : b.run scope (.envelope ty i) k <;> rw [by'] at ht <;> cases ht
-    exact eitherArm yes no al sy ns ev ay by' path
+    exact eitherArm yes no al ⟨sy,ns⟩ ev ⟨ay,by'⟩ path
   · let vs := locals (a.writes ++ b.writes) scope
     let next : Tail (frame vs :: D) := Internal.resume vs .here
     let ret : Exit (frame vs :: D) := Exit.envelope ty (.there i)
@@ -92,7 +92,7 @@ theorem branch_ok {pre : Assume} {test : Eval} {cond : Stele.Expr}
     rename_i tail y n
     cases arm : cmd (machineFor al.ctx.p) (Internal.choose g y n) ρ' al.ctx.st fuel <;> rw [arm] at path
     · cases path
-    obtain ⟨r,ex,post⟩ := eitherArm yes no al sy ns ev ay by' arm
-    exact ⟨r,ex,rejoin sy ns hu post path⟩
+    obtain ⟨r,ex,post⟩ := eitherArm yes no al ⟨sy,ns⟩ ev ⟨ay,by'⟩ arm
+    exact ⟨r,ex,rejoin ⟨sy,ns⟩ hu post path⟩
 
 end SteleBridge.Elab

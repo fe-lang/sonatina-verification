@@ -11,8 +11,6 @@ leaves storage untouched and takes the same event continuation.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.Erc20
 open Prelude Sequent Binding
 

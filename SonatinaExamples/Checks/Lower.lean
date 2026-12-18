@@ -10,7 +10,6 @@ instructions.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
 set_option Elab.async false
 
 namespace Sonatina.Examples.Checks.Lower
@@ -69,12 +68,18 @@ private def wider (d : Term) := do
     (d.val.straightOf noEff d.property)
   assemble p.fragment
 
-theorem fitsStack : (lower far).toOption.map (fun p => p.fragment.maxStack) = some 3 := by decide +kernel
+private theorem distance :
+    (lower far).toOption.map (fun p => p.fragment.maxStack) = some 3 ∧
+    Sonatina.Driver.rejection (emit far) = some ⟨[], .jumpWidthOverflow⟩ ∧
+    Sonatina.Driver.rejection (prepare far) = some ⟨[], .jumpWidthOverflow⟩ ∧
+    (wider far).isSome = true := by decide +kernel
+
+theorem fitsStack : (lower far).toOption.map (fun p => p.fragment.maxStack) = some 3 := distance.1
 theorem widthFailure : emit far = .error ⟨[], .jumpWidthOverflow⟩ :=
-  Sonatina.Driver.rejected (by decide +kernel)
+  Sonatina.Driver.rejected distance.2.1
 theorem widthUnpriced : prepare far = .error ⟨[], .jumpWidthOverflow⟩ :=
-  Sonatina.Driver.rejected (by decide +kernel)
-theorem wideEnough : (wider far).isSome = true := by decide +kernel
+  Sonatina.Driver.rejected distance.2.2.1
+theorem wideEnough : (wider far).isSome = true := distance.2.2.2
 
 theorem overflowExcluded (cost : Artifact → Nat) : (select cost).winner.term.source ≠ far :=
   failedUnselectable cost far widthFailure

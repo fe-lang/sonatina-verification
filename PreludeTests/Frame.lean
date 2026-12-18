@@ -3,8 +3,6 @@ import Prelude
 /-! The frame rule of specifications with a runtime. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 open Prelude Container
 
 namespace PreludeTests.Frame

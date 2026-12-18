@@ -4,8 +4,6 @@ import Sonatina.Dialects.WordArith
 /-! # EVM interpretation of the modular word slice -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s
 
 namespace Sonatina.Typed.Lower

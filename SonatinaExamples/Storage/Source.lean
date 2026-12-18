@@ -13,8 +13,6 @@ slot. Requiring agreement at each slot avoids function extensionality.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.Storage
 
 open Prelude Prelude.Container Sonatina.Sequent Sonatina.Binding

@@ -8,6 +8,8 @@ Lean 4.29 verified compiler workspace. Read [ROADMAP.md](ROADMAP.md) first for c
 - `Prelude` is axiom-free in both `Type` and `Prop`. The isolated opt-in module [Prelude.Axiom](Prelude/Axiom.lean) and its dedicated test may use `Quot.sound`.
 - `Sonatina`, `Backend` and `SonatinaExamples` stay computable and axiom-free in `Type`. Use constructive `Prop` for equations, forded structure fields and erased proofs. Prefer native `Eq` (`=`) without axioms. [The checker](scripts/check_axioms.lean) permits at most `propext` and `Quot.sound` in these propositions. Keep proof-relevant witnesses in `Type`, using `PLift`/`ULift` only at `Type`-indexed slots such as `DepPoly` or `PRSA`.
 - Keep `Sonatina` independent of `Backend`. Compiler and check modules may reach only registered workspace dependencies and the toolchain’s `Init`. Only `EvmBridge` and `SteleBridge` may import external packages or use `noncomputable` or classical `Prop`. Only `SteleBridge` may import EquiVM. Bridge propositions and explicitly noncomputable definitions may also depend on `Classical.choice`.
+- [Lake](lakefile.toml) sets `genInjectivity = false` globally. Use `set_option backward.match.sparseCases false in` locally when sparse case compilation would introduce axiom dependencies in generated equational helpers.
+- Bundle related compilation and frame invariants into named structures when theorem signatures would otherwise thread ten or more separate hypotheses.
 - Keep reusable APIs universe-polymorphic. Give independent data and evidence independent levels. Document any required coupling and [test clients at different levels](Sonatina/Checks/Universes.lean). Concrete examples may use small types.
 - Apply the [charter's design questions](CHARTER.md#develop-the-theory-and-the-compiler-together) before adding to `Sonatina.Core`. Keep fixtures in `Sonatina.Checks` and executable examples in `SonatinaExamples`.
 - Keep `Sonatina.Core` and `Backend.Evm` free of test imports. Register checks through a separate root in [lakefile.toml](lakefile.toml) or import them from an existing check root.
@@ -21,6 +23,7 @@ Lean 4.29 verified compiler workspace. Read [ROADMAP.md](ROADMAP.md) first for c
   python3 scripts/verify.py --fast             # git hygiene, lakefile, doc-link, elaborator-flag checks (<2s)
   python3 scripts/verify.py --file PATH.lean   # fast checks + single-file check with repo flags
   python3 scripts/verify.py                    # build, audit, kernel replay, stack probes and bytecode sweeps
+  lake env lean --run scripts/check_axioms.lean --profile --replay-only  # module times, top 15 declarations and peak RSS per partition
   ```
 
 ## Git & Docs

@@ -9,8 +9,6 @@ A branch sees only its own support and consumes only its own padding.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e r err q
 
 namespace Sonatina.Typed.Lower.Spill

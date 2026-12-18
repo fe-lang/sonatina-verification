@@ -300,7 +300,6 @@ open Prelude Sonatina.Binding Sonatina.Sequent
 /-- Symbols and contexts live below semantic arguments, answers and computations. -/
 abbrev T : Ty Type := .base Unit
 
-set_option genInjectivity false in
 inductive Symbol : Ty Type → Ty Type → Type 1 where
   | step : Symbol T T
 
@@ -399,7 +398,6 @@ theorem agrees (ρ : Env V [T]) (s : PUnit.{2}) (o : Unit ⊕ ExitVal V [T] × P
       ∃ n, cycleOnce.eval (ElgotModel.fuel provider ops) ρ s n = some o :=
   cycleOnce.relIffFuel provider ops ρ s o
 
-set_option genInjectivity false in
 inductive Stop : Ty Type → Ty Type → Type 1 where
   | abort : Stop T .zero
 

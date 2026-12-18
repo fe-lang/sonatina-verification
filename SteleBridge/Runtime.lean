@@ -18,23 +18,14 @@ open Sonatina EvmBridge Stele
 def ownerPresent : StorageWF := fun σ I => ∃ acc, σ.get? I.codeOwner = some acc
 
 /-- The five shared inputs of Stele execution and Cancun Ξ, in oracle order. -/
-noncomputable abbrev Tx := Ethereum.AccountMap × Ethereum.AccountMap ×
-  Ethereum.UInt256 × Ethereum.Substate × Ethereum.ExecutionEnv
+noncomputable abbrev Tx := OracleEntry
 
 namespace Tx
-
-noncomputable abbrev σ (x : Tx) := x.1
-noncomputable abbrev σ₀ (x : Tx) := x.2.1
-noncomputable abbrev gas (x : Tx) := x.2.2.1
-noncomputable abbrev A (x : Tx) := x.2.2.2.1
-noncomputable abbrev I (x : Tx) := x.2.2.2.2
 
 noncomputable def state (x : Tx) : EVM.State :=
   { (default : EVM.State) with
     accountMap := x.σ, σ₀ := x.σ₀,
     executionEnv := x.I, substate := x.A, machineState.gasAvailable := .ofUInt256 x.gas }
-
-noncomputable abbrev result (x : Tx) := Ethereum.EVM.Ξ x.σ x.σ₀ x.gas x.A x.I
 
 def Matched (x : Tx) (cfg : Config) (c : ContractDecl) : Prop :=
   ∃ r abi, steleExec cfg c ∅ x.σ x.σ₀ x.gas x.A x.I r abi ∧
@@ -85,7 +76,7 @@ theorem passive {code : List Opcode} {st : Sonatina.Storage} {g : Nat} {out : Ou
     (cost : g ≤ bound)
     (ok : ReadOnlyMatches x.σ x.gas g out x.result → x.Matched cfg c) :
     x.Bounded cfg c bound := by
-  rcases endsIn_to_Ξ_readOnly x.σ x.σ₀ x.gas x.A x.I len bytes (frameData_rel x.I) path with
+  rcases endsIn_to_Ξ_readOnly x ⟨len,bytes,frameData_rel x.I⟩ path with
     ⟨low,err⟩ | done
   · exact .inl ⟨low.trans_le cost,err⟩
   · exact .inr (ok done)

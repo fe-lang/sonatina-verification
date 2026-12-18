@@ -5,8 +5,6 @@ import Sonatina.Resources.HeapMachine
 /-! # Local writes and rollback through loop and join boundaries -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.LoopFrame
 
 open Prelude Sonatina.Sequent Sonatina.Binding

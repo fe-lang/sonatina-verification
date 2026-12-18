@@ -8,8 +8,6 @@ fresh local return label. A callee sees the caller's return PC below the
 argument and an opaque suffix below the PC. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e i r err q b p'
 
 namespace Sonatina.Typed.Lower.Calls

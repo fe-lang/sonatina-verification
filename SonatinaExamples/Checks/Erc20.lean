@@ -7,7 +7,6 @@ for the compiled program quantifies over all present-account call environments w
 collision freedom on the participating accounts.
 -/
 set_option autoImplicit false
-set_option genInjectivity false
 
 namespace Sonatina.Examples.Erc20.Checks
 
@@ -28,29 +27,35 @@ def run (cd : CallData) (b : Nat := 5) : Option Observation := do
   | .returned data st logs _ => return .success g data (st 10) (st 20) (st 77) logs
   | .reverted data => return .revert g data
 
-theorem layout :
-    (code.length,(encode code).length,peak,gas) = (157,313,10,some 50639) := by decide +kernel
+/-- Check the compiled image once across layout, successful transfers,
+balance failures and malformed calls. Named projections expose each result. -/
+private theorem executions :
+    (code.length,(encode code).length,peak,gas) = (157,313,10,some 50639) ∧
+    (run (call 20 30) = some (.success 50606 (beBytes 32 1) 70 35 77
+      [⟨[topic,10,20],beBytes 32 30⟩]) ∧
+     run (call 10 30) = some (.success 4179 (beBytes 32 1) 100 5 77
+      [⟨[topic,10,10],beBytes 32 30⟩]) ∧
+     run (call 20 0) = some (.success 50606 (beBytes 32 1) 100 5 77
+      [⟨[topic,10,20],beBytes 32 0⟩])) ∧
+    (run (call 20 101) = some (.revert 2342 []) ∧
+     run (call 10 101) = some (.revert 2342 []) ∧
+     run (call 20 1) (wordMod-1) = some (.revert 4570 [])) ∧
+    (run (call 20 30 0) = some (.revert 90 []) ∧
+     run (call (2^160) 1) = some (.revert 129 []) ∧
+     run {call 20 30 with callvalue := 1} = some (.revert 51 []) ∧
+     run {call 20 30 with bytes := beBytes 4 selector} = some (.revert 29 [])) := by decide +kernel
 
-theorem distinct :
-    run (call 20 30) = some (.success 50606 (beBytes 32 1) 70 35 77
-      [⟨[topic,10,20],beBytes 32 30⟩]) := by decide +kernel
-
-theorem self :
-    run (call 10 30) = some (.success 4179 (beBytes 32 1) 100 5 77
-      [⟨[topic,10,10],beBytes 32 30⟩]) := by decide +kernel
-
-theorem zeroQuantity :
-    run (call 20 0) = some (.success 50606 (beBytes 32 1) 100 5 77
-      [⟨[topic,10,20],beBytes 32 0⟩]) := by decide +kernel
-
-theorem insufficient : run (call 20 101) = some (.revert 2342 []) := by decide +kernel
-theorem selfInsufficient : run (call 10 101) = some (.revert 2342 []) := by decide +kernel
-theorem overflow : run (call 20 1) (wordMod-1) = some (.revert 4570 []) := by decide +kernel
-theorem wrongSelector : run (call 20 30 0) = some (.revert 90 []) := by decide +kernel
-theorem badAddress : run (call (2^160) 1) = some (.revert 129 []) := by decide +kernel
-theorem nonpayable : run {call 20 30 with callvalue := 1} = some (.revert 51 []) := by decide +kernel
-theorem truncated :
-    run {call 20 30 with bytes := beBytes 4 selector} = some (.revert 29 []) := by decide +kernel
+theorem layout : type_of% executions.1 := executions.1
+theorem distinct : type_of% executions.2.1.1 := executions.2.1.1
+theorem self : type_of% executions.2.1.2.1 := executions.2.1.2.1
+theorem zeroQuantity : type_of% executions.2.1.2.2 := executions.2.1.2.2
+theorem insufficient : type_of% executions.2.2.1.1 := executions.2.2.1.1
+theorem selfInsufficient : type_of% executions.2.2.1.2.1 := executions.2.2.1.2.1
+theorem overflow : type_of% executions.2.2.1.2.2 := executions.2.2.1.2.2
+theorem wrongSelector : type_of% executions.2.2.2.1 := executions.2.2.2.1
+theorem badAddress : type_of% executions.2.2.2.2.1 := executions.2.2.2.2.1
+theorem nonpayable : type_of% executions.2.2.2.2.2.1 := executions.2.2.2.2.2.1
+theorem truncated : type_of% executions.2.2.2.2.2.2 := executions.2.2.2.2.2.2
 
 def readOnly : Access → Prop
   | .sload _ => True

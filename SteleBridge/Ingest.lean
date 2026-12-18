@@ -10,8 +10,6 @@ ABI signatures determine the selectors. Packed slots and non-scalar operations
 are rejected before elaboration. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge
 
 open Frontend.Stele

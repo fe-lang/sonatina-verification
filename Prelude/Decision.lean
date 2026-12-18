@@ -8,8 +8,6 @@ For `Prop`-valued equalities and predicates, use Lean's built-in `Decidable` and
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u v
 
 namespace Prelude

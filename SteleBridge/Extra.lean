@@ -3,8 +3,6 @@ import SteleBridge.ExtraMath
 /-! # Source simulation of scalar conversions, frame reads and word operators -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Sonatina.Sequent Sonatina.Binding Sonatina.Frontend Prelude
 open Frontend.Stele Frontend.Stele.Internal Builder

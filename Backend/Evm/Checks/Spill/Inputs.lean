@@ -3,8 +3,6 @@ import Backend.Evm.Lower.Interface
 /-! # Repeated word inputs for pressure and capture checks -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Spill
 open Sequent Typed Typed.Lower
 

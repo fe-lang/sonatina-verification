@@ -11,8 +11,6 @@ so word range follows from the prefix of the actual machine execution.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed.Lower
 open Prelude Binding Sequent
 

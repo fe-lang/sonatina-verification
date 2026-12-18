@@ -4,8 +4,6 @@ import SteleBridge.Admission
 /-! Structural information carried by a successful ABI table ingestion. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Ingest
 open Frontend.Stele
 

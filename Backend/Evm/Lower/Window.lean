@@ -8,8 +8,6 @@ word count so each type contributes its width a constant number of times.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed.Lower
 open Prelude Sequent
 

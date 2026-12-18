@@ -8,8 +8,6 @@ import Backend.Evm.Lower.Pure
 /-! # EVM execution of composed slices -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Dialects
 open Prelude Sequent Typed Typed.Lower
 

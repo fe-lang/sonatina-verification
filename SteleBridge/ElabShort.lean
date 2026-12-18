@@ -3,8 +3,6 @@ import SteleBridge.ElabLeaf
 /-! # Boolean negation and conditional evaluation of the right operand -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Sonatina.Sequent Sonatina.Binding Sonatina.Frontend Prelude
 open Frontend.Stele Frontend.Stele.Internal Builder

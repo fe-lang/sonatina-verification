@@ -13,8 +13,6 @@ A full-width literal occurs twice in an addition. Sharing it costs a
 binding. Inlining it places the same immediate in the program twice. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.CrossTarget
 open Sequent
 

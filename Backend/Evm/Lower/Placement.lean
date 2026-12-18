@@ -12,8 +12,6 @@ captures held across a call or a back-edge.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed.Lower
 open Prelude Binding Sequent
 

@@ -9,8 +9,6 @@ tuple contains a word per use in the runtime, in relocation order.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Frontend.Stele.Constructor
 open Sonatina Sonatina.Frontend Prelude Internal
 

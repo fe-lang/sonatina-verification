@@ -6,8 +6,6 @@ The arithmetic here is unbounded. A Boolean is a base value. Only `test`
 turns it into a structural sum suitable for a branch. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg
 open Sequent
 

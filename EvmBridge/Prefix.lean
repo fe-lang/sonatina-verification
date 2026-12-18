@@ -36,10 +36,11 @@ theorem reachesIn_sim_full (len : (encode code).length < wordMod)
   | @step m mid n g step ok _ ih =>
     obtain _ | f := fuel
     · exact False.elim (Nat.not_lt_zero _ enough)
-    rcases step_sim_full len rel step ok with ⟨low, oog⟩ | ⟨next, h, δ, he, cap, paid, env, tail⟩
+    rcases step_sim_full ⟨view,cd,code,P,σ,init⟩ len rel step ok with ⟨low, oog⟩ | ⟨next, h, δ, he, cap, paid, env, tail⟩
     · rw [rel.1.code_eq] at oog
       exact .inl ⟨Nat.lt_add_right _ low, Xstep_X_X_except f _ _ _ oog⟩
     obtain ⟨rfl, pos, debit, nr, store, logs⟩ := tail
+    dsimp only at cap debit
     rw [rel.1.code_eq] at he
     have nextX : runImage code cd.codeTail (f+1) s = runImage code cd.codeTail f next :=
       Xstep_X_X_continue f _ _ _ _ he rfl
@@ -55,30 +56,27 @@ theorem reachesIn_sim_full (len : (encode code).length < wordMod)
 
 /-- Even a path of warm storage operations consumes gas unboundedly.
 The factor only bounds the gap between conservative and actual debits. -/
-theorem reachesIn_to_Ξ_oog (σ σ₀ : AccountMap) (gasAvail : UInt256)
-    (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = image code cd.codeTail)
-    (env : EnvRel cd I cd.codeTail) (store : AccountRel view cd P σ I.codeOwner st tr σ) (perm : PermRel P I)
+theorem reachesIn_to_Ξ_oog (x : OracleEntry) (load : x.Loaded cd code cd.codeTail)
+    (store : AccountRel view cd P x.σ x.I.codeOwner st tr x.σ) (perm : PermRel P x.I)
     (path : Machine.ReachesIn cd code P ⟨0, [], { World.entry st with transient := tr }⟩ g n)
-    (low : 22100 * gasAvail.toNat < g) : Ξ σ σ₀ gasAvail A I = .error .OutOfGass := by
-  have rel := frame_entry σ σ₀ gasAvail A I bytes env store perm
-  rcases reachesIn_sim_full len rel path (fuel := gasAvail.toNat + 1)
-    (Nat.lt_succ_self gasAvail.toNat) with ⟨_, oog⟩ | ⟨_, _, _, _, _, _, debit, _⟩
+    (low : 22100 * x.gas.toNat < g) : x.result = .error .OutOfGass := by
+  have rel := frame_entry x load store perm
+  rcases reachesIn_sim_full load.1 rel path (fuel := x.gas.toNat + 1)
+    (Nat.lt_succ_self x.gas.toNat) with ⟨_, oog⟩ | ⟨_, _, _, _, _, _, debit, _⟩
   · unfold runImage at oog
-    rw [← bytes] at oog
+    rw [← load.2.1] at oog
     unfold fresh at oog
-    rw [Ξ.eq_1, oog]
+    rw [OracleEntry.result, Ξ.eq_1, oog]
     rfl
   · exact False.elim (Nat.not_le_of_lt low (le_trans (Nat.le_add_left _ _) debit))
 
 
-theorem reachesIn_to_Ξ_oog_image (σ σ₀ : AccountMap) (gas : UInt256) (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = image code cd.codeTail)
-    (env : EnvRel cd I cd.codeTail) (store : ExactAccount I.codeOwner σ cd.present st tr σ)
-    (balance : BalanceRel cd I.codeOwner σ) (perm : PermRel P I)
+theorem reachesIn_to_Ξ_oog_image (x : OracleEntry) (load : x.Loaded cd code cd.codeTail)
+    (store : ExactAccount x.I.codeOwner x.σ cd.present st tr x.σ)
+    (balance : BalanceRel cd x.I.codeOwner x.σ) (perm : PermRel P x.I)
     (path : Machine.ReachesIn cd code P ⟨0, [], { World.entry st with transient := tr }⟩ g n)
-    (low : 22100 * gas.toNat < g) : Ξ σ σ₀ gas A I = .error .OutOfGass :=
-  reachesIn_to_Ξ_oog (view := .account) σ σ₀ gas A I len bytes env ⟨store,balance⟩ perm path low
+    (low : 22100 * x.gas.toNat < g) : x.result = .error .OutOfGass :=
+  reachesIn_to_Ξ_oog (view := .account) x load ⟨store,balance⟩ perm path low
 
 private theorem account_prefix (len : (encode code).length < wordMod)
     (rel : StateRel code m s) (env : EnvRel cd s.executionEnv)
@@ -108,41 +106,35 @@ private theorem account_prefix (len : (encode code).length < wordMod)
       · exact .inl (nextX.trans oog)
       exact .inr ⟨f', last, lr, same'.trans same, lf, by omega, nextX.trans hx⟩
 
-private theorem account_oog (σ σ₀ : AccountMap) (gasAvail : UInt256)
-    (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
-    (env : EnvRel cd I)
-    (policy : ∀ a, P a → a = .log ∧ I.perm = true)
+private theorem account_oog (x : OracleEntry) (load : x.Loaded cd code)
+    (policy : ∀ a, P a → a = .log ∧ x.I.perm = true)
     (path : Machine.ReachesIn cd code P ⟨0, [], World.entry st⟩ g n)
-    (low : gasAvail.toNat < g) : Ξ σ σ₀ gasAvail A I = .error .OutOfGass := by
-  have rel := entry_rel (st := st) σ σ₀ gasAvail A I bytes
-  rcases account_prefix len rel env policy path (fuel := gasAvail.toNat+1) (Nat.lt_succ_self _)
+    (low : x.gas.toNat < g) : x.result = .error .OutOfGass := by
+  obtain ⟨len,bytes,env⟩ := load
+  change x.I.code = codeBytes code at bytes
+  have rel := entry_rel (st := st) x.σ x.σ₀ x.gas x.A x.I bytes
+  rcases account_prefix len rel env policy path (fuel := x.gas.toNat+1) (Nat.lt_succ_self _)
     with oog | ⟨_, _, _, _, _, paid, _⟩
   · unfold runX at oog
     rw [← bytes] at oog
     unfold fresh at oog
-    rw [Ξ.eq_1, oog]
+    rw [OracleEntry.result, Ξ.eq_1, oog]
     rfl
   · exact False.elim (Nat.not_le_of_lt low (le_trans (Nat.le_add_left _ _) (Nat.le_of_eq paid)))
 
 /-- Without state accesses every prefix debit is exact, irrespective of
 frame permission or the presence of an executing account. -/
-theorem reachesIn_to_Ξ_oog_readOnly (σ σ₀ : AccountMap) (gasAvail : UInt256)
-    (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
-    (env : EnvRel cd I)
+theorem reachesIn_to_Ξ_oog_readOnly (x : OracleEntry) (load : x.Loaded cd code)
     (path : Machine.ReachesIn cd code (fun _ => False) ⟨0, [], World.entry st⟩ g n)
-    (low : gasAvail.toNat < g) : Ξ σ σ₀ gasAvail A I = .error .OutOfGass :=
-  account_oog σ σ₀ gasAvail A I len bytes env (fun _ h => h.elim) path low
+    (low : x.gas.toNat < g) : x.result = .error .OutOfGass :=
+  account_oog x load (fun _ h => h.elim) path low
 
 /-- Logging without storage also has exact costs in mutable frames. -/
-theorem reachesIn_to_Ξ_oog_logs (σ σ₀ : AccountMap) (gasAvail : UInt256)
-    (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
-    (env : EnvRel cd I) (perm : I.perm = true)
+theorem reachesIn_to_Ξ_oog_logs (x : OracleEntry) (load : x.Loaded cd code)
+    (perm : x.I.perm = true)
     (path : Machine.ReachesIn cd code (fun a => a = .log) ⟨0, [], World.entry st⟩ g n)
-    (low : gasAvail.toNat < g) : Ξ σ σ₀ gasAvail A I = .error .OutOfGass :=
-  account_oog σ σ₀ gasAvail A I len bytes env (fun _ h => ⟨h, perm⟩) path low
+    (low : x.gas.toNat < g) : x.result = .error .OutOfGass :=
+  account_oog x load (fun _ h => ⟨h, perm⟩) path low
 
 variable {suffix : Sonatina.Bytes}
 
@@ -220,19 +212,18 @@ private theorem static_forbidden (len : (encode code).length < wordMod)
   rw [if_neg (by simp [static])] at trap
   exact .inr trap
 
-private theorem static_finish (σ σ₀ : AccountMap) (gasAvail : UInt256)
-    (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = image code suffix)
-    (static : I.perm = false) (step : n.step cd code = some (.next m))
+private theorem static_finish (x : OracleEntry)
+    (len : (encode code).length < wordMod) (bytes : x.I.code = image code suffix)
+    (static : x.I.perm = false) (step : n.step cd code = some (.next m))
     (hit : (∃ k, n.access code = some (.sstore k)) ∨ n.access code = some .log ∨
       ∃ k, n.access code = some (.tstore k))
-    (run : runImage code suffix (gasAvail.toNat + 1) (fresh σ σ₀ gasAvail A I) = .error .OutOfGass ∨
-      ∃ f last, StateRel code n last suffix ∧ last.executionEnv = I ∧
+    (run : runImage code suffix (x.gas.toNat + 1) (fresh x.σ x.σ₀ x.gas x.A x.I) = .error .OutOfGass ∨
+      ∃ f last, StateRel code n last suffix ∧ last.executionEnv = x.I ∧
         last.machineState.gasAvailable.toNat < f ∧
-        runImage code suffix (gasAvail.toNat + 1) (fresh σ σ₀ gasAvail A I) = runImage code suffix f last) :
-    Ξ σ σ₀ gasAvail A I = .error .OutOfGass ∨
-    Ξ σ σ₀ gasAvail A I = .error .StaticModeViolation := by
-  rw [Ξ.eq_1]
+        runImage code suffix (x.gas.toNat + 1) (fresh x.σ x.σ₀ x.gas x.A x.I) = runImage code suffix f last) :
+    x.result = .error .OutOfGass ∨
+    x.result = .error .StaticModeViolation := by
+  rw [OracleEntry.result, Ξ.eq_1]
   rcases run with oog | ⟨f, last, lr, same, lf, nextX⟩
   · unfold runImage at oog
     rw [← bytes] at oog
@@ -256,57 +247,52 @@ private theorem static_finish (σ σ₀ : AccountMap) (gasAvail : UInt256)
 /-- A well-formed store or log after any permitted prefix of a static frame
 (including arbitrarily many reads) either runs out of gas or violates
 static mode. The EIP-2200 stipend check follows the permission check. -/
-theorem reachesIn_to_Ξ_static (σ σ₀ : AccountMap) (gasAvail : UInt256)
-    (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = image code cd.codeTail)
-    (env : EnvRel cd I cd.codeTail) (store : AccountRel view cd P σ I.codeOwner st tr σ) (perm : PermRel P I)
-    (static : I.perm = false)
+theorem reachesIn_to_Ξ_static (x : OracleEntry) (load : x.Loaded cd code cd.codeTail)
+    (store : AccountRel view cd P x.σ x.I.codeOwner st tr x.σ) (perm : PermRel P x.I)
+    (static : x.I.perm = false)
     (path : Machine.ReachesIn cd code P ⟨0, [], { World.entry st with transient := tr }⟩ g n)
     (step : n.step cd code = some (.next m))
     (hit : (∃ k, n.access code = some (.sstore k)) ∨ n.access code = some .log ∨
       ∃ k, n.access code = some (.tstore k)) :
-    Ξ σ σ₀ gasAvail A I = .error .OutOfGass ∨
-    Ξ σ σ₀ gasAvail A I = .error .StaticModeViolation := by
-  have rel := frame_entry σ σ₀ gasAvail A I bytes env store perm
-  have run := reachesIn_sim_full len rel path (fuel := gasAvail.toNat + 1)
-    (Nat.lt_succ_self gasAvail.toNat)
-  apply static_finish σ σ₀ gasAvail A I len bytes static step hit
+    x.result = .error .OutOfGass ∨
+    x.result = .error .StaticModeViolation := by
+  have rel := frame_entry x load store perm
+  have run := reachesIn_sim_full load.1 rel path (fuel := x.gas.toNat + 1)
+    (Nat.lt_succ_self x.gas.toNat)
+  apply static_finish x load.1 load.2.1 static step hit
   rcases run with ⟨_, oog⟩ | ⟨f, last, lr, same, lf, _, _, nextX⟩
   · exact .inl oog
   exact .inr ⟨_, _, lr.1, same, lf, nextX⟩
 
-theorem reachesIn_to_Ξ_static_image (σ σ₀ : AccountMap) (gasAvail : UInt256)
-    (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = image code cd.codeTail)
-    (env : EnvRel cd I cd.codeTail) (store : ExactAccount I.codeOwner σ cd.present st tr σ)
-    (balance : BalanceRel cd I.codeOwner σ) (perm : PermRel P I)
-    (static : I.perm = false)
+theorem reachesIn_to_Ξ_static_image (x : OracleEntry) (load : x.Loaded cd code cd.codeTail)
+    (store : ExactAccount x.I.codeOwner x.σ cd.present st tr x.σ)
+    (balance : BalanceRel cd x.I.codeOwner x.σ) (perm : PermRel P x.I)
+    (static : x.I.perm = false)
     (path : Machine.ReachesIn cd code P ⟨0, [], { World.entry st with transient := tr }⟩ g n)
     (step : n.step cd code = some (.next m))
     (hit : (∃ k, n.access code = some (.sstore k)) ∨ n.access code = some .log ∨
       ∃ k, n.access code = some (.tstore k)) :
-    Ξ σ σ₀ gasAvail A I = .error .OutOfGass ∨
-    Ξ σ σ₀ gasAvail A I = .error .StaticModeViolation :=
-  reachesIn_to_Ξ_static (view := .account) σ σ₀ gasAvail A I len bytes env
+    x.result = .error .OutOfGass ∨
+    x.result = .error .StaticModeViolation :=
+  reachesIn_to_Ξ_static (view := .account) x load
     ⟨store,balance⟩ perm static path step hit
 
 /-- With no preceding accesses a static violation does not depend on the
 existence of the executing account. -/
-theorem reachesIn_to_Ξ_static_readOnly (σ σ₀ : AccountMap) (gasAvail : UInt256)
-    (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
-    (env : EnvRel cd I)
-    (static : I.perm = false)
+theorem reachesIn_to_Ξ_static_readOnly (x : OracleEntry) (load : x.Loaded cd code)
+    (static : x.I.perm = false)
     (path : Machine.ReachesIn cd code (fun _ => False) ⟨0, [], World.entry st⟩ g n)
     (step : n.step cd code = some (.next m))
     (hit : (∃ k, n.access code = some (.sstore k)) ∨ n.access code = some .log ∨
       ∃ k, n.access code = some (.tstore k)) :
-    Ξ σ σ₀ gasAvail A I = .error .OutOfGass ∨
-    Ξ σ σ₀ gasAvail A I = .error .StaticModeViolation := by
-  have rel := entry_rel (st := st) σ σ₀ gasAvail A I bytes
-  apply static_finish (suffix := []) σ σ₀ gasAvail A I len bytes static step hit
+    x.result = .error .OutOfGass ∨
+    x.result = .error .StaticModeViolation := by
+  obtain ⟨len,bytes,env⟩ := load
+  change x.I.code = codeBytes code at bytes
+  have rel := entry_rel (st := st) x.σ x.σ₀ x.gas x.A x.I bytes
+  apply static_finish (suffix := []) x len bytes static step hit
   rcases account_prefix len rel env (fun _ h => h.elim) path
-      (fuel := gasAvail.toNat + 1) (Nat.lt_succ_self _) with
+      (fuel := x.gas.toNat + 1) (Nat.lt_succ_self _) with
     oog | ⟨f, last, lr, same, lf, _, nextX⟩
   · exact .inl oog
   exact .inr ⟨_, _, lr, same, lf, nextX⟩

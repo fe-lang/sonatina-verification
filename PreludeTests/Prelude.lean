@@ -1,8 +1,6 @@
 import Prelude
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 open Prelude
 
 namespace PreludeTests

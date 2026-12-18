@@ -3,8 +3,6 @@ import Sonatina.Driver
 /-! Reasons a typed program may fail lowering or assembly. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed
 
 inductive EvmReject where

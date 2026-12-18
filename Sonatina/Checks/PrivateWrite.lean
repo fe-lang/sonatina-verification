@@ -6,8 +6,6 @@ import Sonatina.Dialects.Compose
 /-! Runtime operands, observable successors and retained cells. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.PrivateWrite
 open Prelude Container Sequent Sequent.PrivateWrite
 

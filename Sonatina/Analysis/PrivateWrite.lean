@@ -11,8 +11,6 @@ same-address overwrite give a sufficient criterion.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Sequent.PrivateWrite
 open Prelude Prelude.Container Sonatina.Binding
 open FixedProvider (withResult actual runWithResult)

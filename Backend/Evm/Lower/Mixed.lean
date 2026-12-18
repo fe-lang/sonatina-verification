@@ -9,8 +9,6 @@ location. The exit releases the window beneath its payload. A deeper
 read than the selected window permits declines this placement.
 -/
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e r err q
 namespace Sonatina.Typed.Lower.Spill
 open Prelude Binding Sequent

@@ -5,8 +5,6 @@ Bounded recursion on the 256 input bits keeps the executable definitions
 independent of the well-founded recursion machinery in Nat.bitwise. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Scalar
 
 abbrev W := Fin wordMod

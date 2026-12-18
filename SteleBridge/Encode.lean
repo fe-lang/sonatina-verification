@@ -4,8 +4,6 @@ import SteleBridge.Ingested
 /-! # Exact return encoding for admitted scalar and void transitions -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 
 open Sonatina SonatinaExamples.Stele Frontend.Stele

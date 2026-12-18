@@ -11,8 +11,6 @@ Each iteration stores the decremented counter in slot zero. The join
 receives the original guard and either returns zero or rolls back. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.StorageLoop
 
 open Prelude Sonatina.Sequent Sonatina.Binding

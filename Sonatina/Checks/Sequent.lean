@@ -9,8 +9,6 @@ The cover witnesses distinguish inputs of the same type.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks
 
 open Prelude Sonatina.Sequent Sonatina.Binding

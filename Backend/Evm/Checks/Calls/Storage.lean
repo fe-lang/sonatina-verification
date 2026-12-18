@@ -8,8 +8,6 @@ covers all words and heaps, including access faults. The caller's two
 ownership hypotheses suffice for both calls under an arbitrary caller frame. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Calls.Storage
 open Prelude Sequent Typed Typed.Lower
 open WordStorage (Mem)

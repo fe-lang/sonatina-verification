@@ -22,17 +22,16 @@ def ExactMatches (owner : AccountAddress) (σ : AccountMap) (init : LogSeries)
 /-- Use `ExactStorage.entry` at frame entry. `ExactStorage.unique` identifies
 the returned account map with any map implementing the same slot updates,
 including deletion of zero and preservation of untouched explicit zeros. -/
-theorem endsIn_to_Ξ_exact (σ σ₀ : AccountMap) (gasAvail : UInt256)
-    (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
-    (env : EnvRel cd I) (present : cd.present = true)
-    (store : ExactStorage I.codeOwner σ st σ) (perm : LegacyPerm P I)
+theorem endsIn_to_Ξ_exact (x : OracleEntry) (load : x.Loaded cd code)
+    (present : cd.present = true)
+    (store : ExactStorage x.I.codeOwner x.σ st x.σ) (perm : LegacyPerm P x.I)
     (path : Machine.EndsIn cd code P ⟨0, [], World.entry st⟩ g out) :
-    (gasAvail.toNat < g ∧ Ξ σ σ₀ gasAvail A I = .error .OutOfGass) ∨
-    ExactMatches I.codeOwner σ A.logSeries gasAvail g out (Ξ σ σ₀ gasAvail A I) := by
+    (x.gas.toNat < g ∧ x.result = .error .OutOfGass) ∨
+    ExactMatches x.I.codeOwner x.σ x.A.logSeries x.gas g out x.result := by
+  obtain ⟨len,bytes,env⟩ := load
   have tail := env.2.2.2.2.tail
-  rcases endsIn_to_Ξ_full (cd := cd) (tr := fun _ => 0) (view := .slots) σ σ₀ gasAvail A I len
-    (by rw [tail]; exact bytes) (by rw [tail]; exact env)
+  rcases endsIn_to_Ξ_full (cd := cd) (tr := fun _ => 0) (view := .slots) x
+    ⟨len,by rw [tail]; exact bytes,by rw [tail]; exact env⟩
     ⟨present,perm.2.2,store⟩ perm.perm path with low | ⟨last,bound,le,final,done⟩
   · exact .inl low
   right

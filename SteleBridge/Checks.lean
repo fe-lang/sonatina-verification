@@ -13,8 +13,6 @@ The external driver in `scripts/stele_diff.lean` tests each case against both
 serves as evidence for a refinement theorem. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Checks
 open Sonatina
 

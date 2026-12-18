@@ -10,8 +10,6 @@ decoded result. A morphism induces an exact contract on the callee.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe a b c d e f i j p q
 
 namespace Prelude.Container

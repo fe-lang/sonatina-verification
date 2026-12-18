@@ -11,8 +11,6 @@ starts a fresh fact set.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Frontend.Stele Frontend.Stele.Internal Admission
 

@@ -9,8 +9,6 @@ declared immutable, including declarations not used by the runtime.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Sequent Binding Prelude Frontend.Stele Frontend.Stele.Internal
 open Builder (cmd prod)

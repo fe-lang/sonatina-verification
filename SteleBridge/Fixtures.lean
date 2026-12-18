@@ -1,9 +1,10 @@
+import SteleBridge.Keccak
 import SteleBridge.Admission
+import SteleBridge.Relocation
 
 /-! # Concrete scalar sources and independently checked selector tables -/
 
 set_option autoImplicit false
-set_option genInjectivity false
 
 namespace SteleBridge.Fixtures
 
@@ -122,11 +123,16 @@ theorem vaultAgrees : vaultLayout.Agrees vaultLayout.cfg vault := by
       ABI.abiToSigStr, ABI.elemToSigStr, ABI.intTypeToSigStr, show Nat.repr 256 = "256" by decide +kernel]
     decide +kernel
   simp only [vault, List.map_cons, List.map_nil, dep, st]
-  decide +kernel
+  change (_ : List ByteArray) = [⟨#[0xb6,0xb5,0x5f,0x25]⟩,⟨#[0x3a,0x1c,0xde,0x75]⟩,⟨#[0x6d,0x4c,0xe6,0x3c]⟩]
+  refine congrArg₂ List.cons ?_ (congrArg₂ List.cons ?_ (congrArg₂ List.cons ?_ rfl))
+  all_goals apply SteleBridge.Selector.check <;> decide +kernel
 
 theorem spinAgrees : spinLayout.Agrees spinLayout.cfg spin := by
   refine ⟨?_,rfl,rfl,(by intro row h; cases h),fun h => (h rfl).elim,by intro row h; cases h⟩
-  decide +kernel
+  simp only [spin, List.map_cons, List.map_nil]
+  change (_ : List ByteArray) = [⟨#[0xf0,0xac,0xd7,0xd5]⟩]
+  refine congrArg₂ List.cons ?_ rfl
+  apply SteleBridge.Selector.check <;> decide +kernel
 
 private theorem extract {α : Type} (r : Except String α) (h : r.toOption.isSome) :
     r = .ok (r.toOption.get h) := by
@@ -135,10 +141,13 @@ private theorem extract {α : Type} (r : Except String α) (h : r.toOption.isSom
   | error => cases h
 
 
-def truthCode : List Sonatina.Opcode :=
-  (compile truthLayout truthContract).toOption.get (by decide +kernel)
+def truthRuntime : Template.Ready :=
+  ⟨⟨94,[]⟩,compile truthLayout truthContract,by decide +kernel⟩
 
-theorem truthCompiled : compile truthLayout truthContract = .ok truthCode := extract _ _
+def truthCode : List Sonatina.Opcode := truthRuntime.code
+
+theorem truthCompiled : compile truthLayout truthContract = .ok truthCode :=
+  truthRuntime.compiled
 
 def checkedPowCode : List Sonatina.Opcode :=
   (compile checkedPowLayout checkedPow).toOption.get (by decide +kernel)

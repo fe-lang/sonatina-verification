@@ -3,8 +3,6 @@ import Sonatina.Backend.Machine
 /-! # Verified target execution and resource frames -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p e v r err q b
 
 namespace Sonatina.Backend

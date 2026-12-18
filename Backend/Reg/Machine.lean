@@ -8,8 +8,6 @@ runs a shared library entry in a fresh file, and resumes at the saved link.
 Aborts discard every pending link and carry no final store. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg
 
 inductive RegVal where

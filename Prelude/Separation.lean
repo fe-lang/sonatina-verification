@@ -21,8 +21,6 @@ TU Delft, 2021, p. 96, Figure 4.8 for `Conj`.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u v w z v' w'
 
 namespace Prelude

@@ -9,8 +9,6 @@ witnesses, environments, and return interfaces are shared definitionally.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Sequent
 open Prelude
 

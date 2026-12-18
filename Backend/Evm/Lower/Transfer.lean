@@ -2,8 +2,6 @@ import Backend.Evm.Lower.Control
 import Backend.Evm.Lower.Shuffle
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e r err b q
 
 namespace Sonatina.Typed.Lower

@@ -11,26 +11,13 @@ only other possibilities are a clean revert and exhaustion of the
 oracle's gas budget.
 -/
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Creation
 open Frontend.Stele Frontend.Stele.Internal Frontend.Stele.Constructor
 open Sonatina Sonatina.Sequent SonatinaExamples.Stele.Constructor
 open Elab
 
 variable {layout : Layout} {cfg : Stele.Config} {c : Stele.ContractDecl}
-  {src : ExtendedDecl} {ps : List Param} {body : List Stmt} {code : List Opcode}
-  {d : Term src ps body code} {x : Tx} {args : List Stele.Value} {bs : Bytes}
-
-private theorem endValue {u : Site} {Γ : Internal.Ctx} {l : Data}
-    {s : Locals Γ} {ρ : Env V Γ} {σ : State} {k : Nat} {vs : List Param} {out : Relational.Out State (Stop u.p) (ExitVal V [frame vs, Pair])} {z : C [frame vs, Pair] Γ}
-    (sync : Sync s ρ l) (el : resume vs .here s = .ok z)
-    (path : Builder.cmd (machineFor u.p) z ρ σ k = some out) :
-    ∃ val, out = .inr (.inl val,σ) ∧ Packed vs l val := by
-  unfold Internal.resume at el
-  cases packEq : pack s vs <;> rw [packEq] at el <;> cases el
-  rw [Builder.cmd_cut,Builder.cons_covar] at path
-  exact ⟨_, (Option.some.inj path).symm,pack_ok sync packEq⟩
+  {args : List Stele.Value} {p : PreparedCtor}
 
 private theorem initial_ok (u : Site) (ctor : u.b.ctor = true)
     (fit : Stele.immutablesFit u.c (Stele.initialImmutables u.c))
@@ -38,19 +25,22 @@ private theorem initial_ok (u : Site) (ctor : u.b.ctor = true)
     Aligned u (entry u.c args) u.x.state (initial u.x ∅) :=
   ⟨clean,rfl,rfl,rfl,inputs_entry u.x ∅,fun _ => fit,fun no => by simp [ctor] at no,rfl⟩
 
-private theorem execution (agree : layout.Agrees cfg c)
-    (ing : Ingest.extended layout c = .ok src) (adm : admitExtended src = .ok ())
-    (pub : ps.all (fun p => !secret p.name))
-    (parsed : Ingest.blockIn (context src) c.ctor.body = .ok body)
-    (safe : Admission.statementsIn (context src) body = .ok ())
-    (el : elaborate (decl src ps body) (outputs src.immutables code) = .ok d)
-    (grants : Grants.safe true true d.term) (normal : normalOnly d)
-    (img : Image d (Template.image code).size (offsets code))
-    (allowed : x.I.perm = true) (ar : args.length = c.ctor.params.length)
-    (ids : c.ctor.params.map Stele.Param.name = ps.map Param.name)
-    (values : Values bs 0 ps args) (small : x.I.code.size < wordMod)
-    (bytes : x.I.code = EvmBridge.image img.ops ((Template.image code).data.toList ++ bs)) :
-    Ctor.Matched x cfg c args (runtimeCodeOf code) := by
+/-- A creation transaction supplies one canonical ABI suffix after the
+linked runtime, within the oracle's code-size domain. -/
+def DeployCall (p : PreparedCtor) (c : Stele.ContractDecl) (x : Tx) (args : List Stele.Value) : Prop :=
+  ∃ bs, x.I.perm = true ∧ args.length = c.ctor.params.length ∧
+    c.ctor.params.map Stele.Param.name = p.params.map Param.name ∧
+    Values bs 0 p.params args ∧ x.I.code.size < wordMod ∧
+    x.I.code = EvmBridge.image p.image.ops ((Template.image p.code).data.toList ++ bs)
+
+private theorem execution {x : Tx} (agree : layout.Agrees cfg c)
+    (valid : p.Valid layout c) (call : DeployCall p c x args) :
+    Ctor.Matched x cfg c args (runtimeCodeOf p.code) := by
+  rcases p with ⟨src,ps,body,code,d,img⟩
+  obtain ⟨ing,adm,_,pub,parsed,safe,el,grants,normal⟩ := valid
+  dsimp only at ing adm pub parsed safe el grants normal
+  simp only [DeployCall] at call
+  obtain ⟨bs,allowed,ar,ids,values,small,bytes⟩ := call
   unfold Frontend.Stele.Constructor.elaborate at el
   cases v : validateParams (decl src ps body).params <;> rw [v] at el
   · cases el
@@ -80,7 +70,12 @@ private theorem execution (agree : layout.Agrees cfg c)
     change Obs u [frame (outputs src.immutables code),Pair] at out
     cases post with
     | normal align _ sync' _ compiled run =>
-      obtain ⟨val,rfl,packed⟩ := endValue (u := u) sync' compiled run
+      unfold Internal.resume at compiled
+      rename_i s _ _ _ _
+      cases packEq : pack s (outputs src.immutables code) <;> rw [packEq] at compiled <;> cases compiled
+      rw [Builder.cmd_cut,Builder.cons_covar] at run
+      cases Option.some.inj run
+      have packed := pack_ok sync' packEq
       obtain ⟨ws,loc,payload,eq⟩ := publishes (imms := src.immutables) (code := code) packed
       obtain ⟨present,_,_,done⟩ := sim.2.2 path ws loc payload
       rw [eq] at done
@@ -102,34 +97,27 @@ private theorem execution (agree : layout.Agrees cfg c)
 
 theorem constructor (agree : layout.Agrees cfg c)
     (dep : cfg.selfDeployment = Stele.genSolidityConstructorDeployment c.ctor.params)
-    (ing : Ingest.extended layout c = .ok src) (adm : admitExtended src = .ok ())
-    (params : c.ctor.params.mapM readParam = .ok ps) (pub : ps.all (fun p => !secret p.name))
-    (parsed : Ingest.blockIn (context src) c.ctor.body = .ok body)
-    (safe : Admission.statementsIn (context src) body = .ok ())
-    (el : elaborate (decl src ps body) (outputs src.immutables code) = .ok d)
-    (grants : Grants.safe true true d.term) (normal : normalOnly d)
-    (img : Image d (Template.image code).size (offsets code)) :
-    Stele.typedConstructorRefinement cfg
-      (output (src := src) (ps := ps) (body := body) (code := code) img).initcode c (runtimeCodeOf code) := by
+    (valid : p.Valid layout c) :
+    Stele.typedConstructorRefinement cfg p.output.initcode c (runtimeCodeOf p.code) := by
   intro σ σ₀ g A I args deployment encoded actual empty perm
   rw [dep] at encoded
-  obtain ⟨b,rfl,size,ids,ar,v⟩ := args_ok params encoded
+  obtain ⟨b,rfl,size,ids,ar,v⟩ := args_ok valid.params encoded
   let x : Tx := ⟨σ,σ₀,g,A,I⟩
-  apply execution (x := x) agree ing adm pub parsed safe el grants normal img perm ar ids v
+  refine execution (x := x) agree valid ⟨b.data.toList,perm,ar,ids,v,?_,?_⟩
   · change I.code.size < wordMod
     rw [actual,ByteArray.size_append,size]
-    have fit := img.fits
-    have head := img.size
-    change (⟨(encode img.ops ++ encode code).toArray⟩ : ByteArray).size + 32*ps.length < wordMod
+    have fit := p.image.fits
+    have head := p.image.size
+    change (⟨(encode p.image.ops ++ encode p.code).toArray⟩ : ByteArray).size + 32*p.params.length < wordMod
     simp only [ByteArray.size,List.size_toArray,List.length_append]
-    have n : (Template.image code).size = (encode code).length := List.size_toArray
-    change img.head + (Template.image code).size + 32 * ps.length ≤ 49152 at fit
+    have n : (Template.image p.code).size = (encode p.code).length := List.size_toArray
+    change p.image.head + (Template.image p.code).size + 32 * p.params.length ≤ 49152 at fit
     exact lt_of_le_of_lt (by omega) (by decide : 49152 < wordMod)
   · change I.code = _
     rw [actual]
     apply ByteArray.ext
     apply Array.toList_inj.mp
     rw [EvmBridge.image_data]
-    simp [Output.initcode,output,Template.image,EvmBridge.codeBytes]
+    simp [Output.initcode,PreparedCtor.output,Template.image,EvmBridge.codeBytes]
 
 end SteleBridge.Creation

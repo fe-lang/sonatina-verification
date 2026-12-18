@@ -10,8 +10,6 @@ after a different edit. The unchanged program is always an option.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Discover
 open Prelude Contextual Sequent
 

@@ -27,7 +27,7 @@ theorem compiledCredit (bytes : I.code = codeBytes updateCode) (env : EnvRel cd 
       A'.logSeries = A.logSeries ++ #[encodeLog I.codeOwner (event cd st)] := by
   obtain ⟨g, cap, path⟩ := update_endsIn cd st present ok
   obtain ⟨σ', gas', A', done, paid, le, sr, others, logs⟩ :=
-    endsIn_to_Ξ_full_of_gas σ σ₀ gas A I update_size bytes env present store (mutable I perm)
+    endsIn_to_Ξ_full_of_gas ⟨σ,σ₀,gas,A,I⟩ ⟨update_size,bytes,env⟩ present store (mutable I perm)
       path (cap.trans enough)
   exact ⟨σ', gas', A', done, paid.trans (Nat.add_le_add_left cap _), le, sr, others, logs⟩
 
@@ -38,7 +38,7 @@ theorem compiledRejectValue (bytes : I.code = codeBytes updateCode) (env : EnvRe
       gas.toNat ≤ gas'.toNat + 25345 ∧ gas'.toNat ≤ gas.toNat := by
   obtain ⟨g, cap, path⟩ := revert_endsIn cd st present bad
   obtain ⟨gas', done, paid, le⟩ :=
-    endsIn_to_Ξ_full_of_gas σ σ₀ gas A I update_size bytes env present store (mutable I perm)
+    endsIn_to_Ξ_full_of_gas ⟨σ,σ₀,gas,A,I⟩ ⟨update_size,bytes,env⟩ present store (mutable I perm)
       path (cap.trans enough)
   exact ⟨gas', done, paid.trans (Nat.add_le_add_left cap _), le⟩
 
@@ -53,11 +53,11 @@ theorem compiledStatic (bytes : I.code = codeBytes readCode) (env : EnvRel cd I)
   have ro : LegacyPerm (access false) { I with perm := false } :=
     ⟨fun _ h => (nomatch h), fun h => (nomatch h), fun _ h => h, fun _ h => h, fun h => h⟩
   obtain ⟨σ', gas', A', done, paid, le, sr, others, logs⟩ :=
-    endsIn_to_Ξ_full_of_gas σ σ₀ gas A { I with perm := false } read_size bytes (by
+    endsIn_to_Ξ_full_of_gas ⟨σ,σ₀,gas,A,{ I with perm := false }⟩ ⟨read_size,bytes,by
       obtain ⟨h1, h2, h3, h4, h5⟩ := env
       refine ⟨h1, h2, h3, h4, ?_⟩
       cases h5
-      constructor <;> assumption) present store ro
+      constructor <;> assumption⟩ present store ro
       path (cap.trans enough)
   exact ⟨σ', gas', A', done, paid.trans (Nat.add_le_add_left cap _), le, sr, others,
     by simpa [LogsRel] using logs⟩

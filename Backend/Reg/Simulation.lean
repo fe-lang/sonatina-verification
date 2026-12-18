@@ -8,8 +8,6 @@ feeds a join or becomes the next iteration with the same captured registers.
 A clean abort needs no post-state. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg
 open Prelude Sequent Binding
 universe s p e v r err q

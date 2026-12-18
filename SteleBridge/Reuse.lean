@@ -32,23 +32,27 @@ private theorem encodeEmpty : ABI.encodeReturnValues? [] [] = some ⟨#[]⟩ := 
   rw [ABI.encodeABIValuesFrom?.eq_def]
   rfl
 
+/-- The decoded call reaches the write in `g` with an in-range result. -/
+private def Writes (x : Tx) : Prop :=
+  selectorDispatchMsg cContract x.I.calldata = some gTransition ∧
+  ABI.decodeCalldata ["v"] [_root_.Pow.uint256] x.I.calldata =
+    some (Bodies.args "v" ((frameData x.I).word 4)) ∧
+  x.I.weiValue.toNat = 0 ∧ 2 * (frameData x.I).word 4 + 1 < wordMod
+
 private theorem commit (x : Tx) (code : x.I.code = EvmBridge.codeBytes artifact.val.code)
-    (owner : ownerPresent x.σ x.I) (g : Nat) (cost : g ≤ 22397)
-    (hit : selectorDispatchMsg cContract x.I.calldata = some gTransition)
-    (args : ABI.decodeCalldata ["v"] [_root_.Pow.uint256] x.I.calldata =
-      some (Bodies.args "v" ((frameData x.I).word 4)))
-    (free : x.I.weiValue.toNat = 0)
-    (fits : 2 * (frameData x.I).word 4 + 1 < wordMod)
+    (owner : ownerPresent x.σ x.I) {g : Nat} (cost : g ≤ 22397)
+    (writes : Writes x)
     (path : Machine.EndsIn (frameData x.I) artifact.val.code (allowed (frameData x.I))
       ⟨0,[],seed⟩ g (.returned [] (Machine.store seed.storage 0 (2 * (frameData x.I).word 4 + 1)) seed.logs)) :
     x.Bounded cConfig cContract 22397 := by
+  obtain ⟨hit,args,free,fits⟩ := writes
   let n := (frameData x.I).word 4
   obtain ⟨acc, present⟩ := owner
   have value : Machine.store seed.storage 0 (2*n+1) 0 = 2*n+1 :=
     (Machine.store_same seed.storage 0 _).trans (wrap256_of_lt fits)
   have changed : Machine.store seed.storage 0 (2*n+1) 0 ≠ seed.storage 0 :=
     fun e => Nat.ne_of_lt fits (value.symm.trans e)
-  rcases endsIn_to_Ξ_writeOnly x.σ x.σ₀ x.gas x.A x.I small code (frameData_rel x.I)
+  rcases endsIn_to_Ξ_writeOnly x ⟨small, code, frameData_rel x.I⟩
       rfl present (onlyZero _) path changed (cost.trans_lt (by decide)) with ⟨low,err⟩ | ok
   · exact .inl ⟨low.trans_le cost,err⟩
   right
@@ -134,7 +138,7 @@ private theorem checked (x : Tx) (code : x.I.code = EvmBridge.codeBytes artifact
               if_pos forward.2, if_pos (show cd.present = true from rfl)]
             rfl
           rw [writes] at path
-          exact commit x code owner g cost hit decoded free fits path
+          exact commit x code owner cost ⟨hit,decoded,free,fits⟩ path
         · exact revertPath (overflow fits) fun _ done =>
             ⟨_,_,.intro hit rfl decoded rfl (Bodies.gOverflow x.state n free (Nat.le_of_not_lt fits)),
               .revert done rfl⟩

@@ -12,8 +12,6 @@ Schuster et al., *Compiling Classical Sequent Calculus to Stock Hardware*
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u v s p e c w x a b i j
 
 namespace Sonatina.Sequent

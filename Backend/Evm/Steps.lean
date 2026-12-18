@@ -12,8 +12,6 @@ Jump rules take the exact destination from the enclosing block's placement.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed
 
 abbrev Closed (n m : Nat) := Fragment n (some m) ⟨[], []⟩

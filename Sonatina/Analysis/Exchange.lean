@@ -11,8 +11,6 @@ cover and every skipped arm can be shared with the input command.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s v o a b
 
 namespace Sonatina.Sequent.Exchange

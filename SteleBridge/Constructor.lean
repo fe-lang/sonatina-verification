@@ -2,8 +2,6 @@ import SteleBridge.Certify
 
 /-! # Deployment observations over an executable prefix and a byte suffix -/
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Ctor
 open Sonatina EvmBridge
 
@@ -45,8 +43,7 @@ theorem success {st tr logs f s}
       (.returned (runtime f.immutables).data.toList st logs tr)) :
     Matched x cfg c args runtime := by
   have perm : PermRel P x.I := ⟨fun _ _ => env,fun _ => env,fun _ _ => env⟩
-  rcases endsIn_to_Ξ_image (cd := cd x tail) x.σ x.σ₀ x.gas x.A x.I
-      (small bytes size) bytes (rel x tail) (inputs_entry x ∅) (inputs_balance x ∅) perm path with
+  rcases endsIn_to_Ξ_image (cd := cd x tail) x ⟨small bytes size, bytes, rel x tail⟩ (inputs_entry x ∅) (inputs_balance x ∅) perm path with
     ⟨_,low⟩ | ⟨_,_,_,res,_,_,acc,_⟩
   · exact .outOfGas low
   · exact .execution rfl run (.success res rfl (acc.unique store) (by simp)) fit
@@ -58,8 +55,7 @@ theorem failure
     (path : Machine.EndsIn (cd x tail) code P ⟨0,[],world x⟩ g (.reverted [])) :
     Matched x cfg c args runtime := by
   have perm : PermRel P x.I := ⟨fun _ _ => env,fun _ => env,fun _ _ => env⟩
-  rcases endsIn_to_Ξ_image (cd := cd x tail) x.σ x.σ₀ x.gas x.A x.I
-      (small bytes size) bytes (rel x tail) (inputs_entry x ∅) (inputs_balance x ∅) perm path with
+  rcases endsIn_to_Ξ_image (cd := cd x tail) x ⟨small bytes size, bytes, rel x tail⟩ (inputs_entry x ∅) (inputs_balance x ∅) perm path with
     ⟨_,low⟩ | ⟨_,res,_⟩
   · exact .outOfGas low
   · exact .execution rfl run (.revert res rfl) trivial
@@ -71,7 +67,6 @@ theorem oog {m}
     (low : 22100 * x.gas.toNat < g) :
     Matched x cfg c args runtime := by
   have perm : PermRel P x.I := ⟨fun _ _ => env,fun _ => env,fun _ _ => env⟩
-  exact .outOfGas (reachesIn_to_Ξ_oog_image (cd := cd x tail) x.σ x.σ₀ x.gas x.A x.I
-      (small bytes size) bytes (rel x tail) (inputs_entry x ∅) (inputs_balance x ∅) perm path low)
+  exact .outOfGas (reachesIn_to_Ξ_oog_image (cd := cd x tail) x ⟨small bytes size, bytes, rel x tail⟩ (inputs_entry x ∅) (inputs_balance x ∅) perm path low)
 
 end SteleBridge.Ctor

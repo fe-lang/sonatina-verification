@@ -32,13 +32,14 @@ variable {cd : CallData} {st : Sonatina.Storage} {code : List Opcode}
 are ordinary EVM instructions, even in a frame without write permission. -/
 theorem linkedCalls {T : Table} {answer : Nat} (p : Linked T)
     (asm : assemble p.fragment = some code) (proof : Verified T cd answer)
-    (size : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
-    (env : EnvRel cd I) (present : cd.present = true) (store : StorageRel I.codeOwner st σ) :
+    (load : OracleEntry.Loaded ⟨σ,σ₀,gas,A,I⟩ cd code) (present : cd.present = true) (store : StorageRel I.codeOwner st σ) :
     ∃ g, Machine.EndsIn cd code (fun _ => False) ⟨0, [], World.entry st⟩ g
         (.returned (beBytes 32 answer) st []) ∧
       ((gas.toNat < g ∧ Ξ σ σ₀ gas A I = .error .OutOfGass) ∨
        FullMatches I.codeOwner σ A.logSeries gas g (.returned (beBytes 32 answer) st [])
          (Ξ σ σ₀ gas A I)) := by
+  obtain ⟨size,bytes,env⟩ := load
+  dsimp only at *
   obtain ⟨out,path,post⟩ := proof.total (runtime (silent L) T).ev
   cases post.down
   let program := p.toProgram asm
@@ -138,7 +139,7 @@ theorem compiledInc (bytes : I.code = codeBytes callerCode) (env : EnvRel cd I) 
       (.returned (beBytes 32 (result cd)) st []) (Ξ σ σ₀ gas A I) := by
   obtain ⟨p, asm⟩ := built
   obtain ⟨g, path, sim⟩ :=
-    linkedCalls σ σ₀ gas A I p asm (verified cd) small bytes env present store
+    linkedCalls σ σ₀ gas A I p asm (verified cd) ⟨small,bytes,env⟩ present store
   obtain ⟨_, run⟩ := price cd st
   have cost : g = 91 := (path.toEnds.det run).1
   subst g

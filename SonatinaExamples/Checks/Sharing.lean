@@ -8,7 +8,6 @@ The bound and refinement for arbitrary calldata come from the lowering.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
 set_option Elab.async false
 
 namespace Sonatina.Examples.Checks.Sharing
@@ -45,18 +44,25 @@ theorem reuseCosts : metrics reuseOnly = some (63, 4, 89, some 86, some 89) := b
 theorem tailCosts : metrics tailOnly = some (55, 3, 98, some 98, some 90) := by decide +kernel
 theorem sharedCosts : metrics shared = some (48, 4, 98, some 98, some 90) := by decide +kernel
 
+private theorem choices :
+    (select worst).winner.term.source = unshared ∧
+    (select bytes).winner.term.source = shared ∧
+    (select peak).winner.term.source = unshared ∧
+    (select (fun d => bytes d + 2 * worst d)).winner.term.source = reuseOnly ∧
+    (select (fun d => bytes d + 8 * peak d)).winner.term.source = tailOnly := ⟨rfl,rfl,rfl,rfl,rfl⟩
+
 /-- Ties keep the first candidate, including the source. -/
-theorem gasChoice : (select worst).winner.term.source = unshared := (rfl)
-theorem byteChoice : (select bytes).winner.term.source = shared := (rfl)
-theorem peakChoice : (select peak).winner.term.source = unshared := (rfl)
+theorem gasChoice : (select worst).winner.term.source = unshared := choices.1
+theorem byteChoice : (select bytes).winner.term.source = shared := choices.2.1
+theorem peakChoice : (select peak).winner.term.source = unshared := choices.2.2.1
 
 /-- Synthetic tradeoffs. Scaling each gas unit by two favors avoiding
 an extra jump. Charging eight bytes per peak slot favors the smaller stack. -/
 theorem sizeGasChoice :
-    (select (fun d => bytes d + 2 * worst d)).winner.term.source = reuseOnly := (rfl)
+    (select (fun d => bytes d + 2 * worst d)).winner.term.source = reuseOnly := choices.2.2.2.1
 
 theorem sizeStackChoice :
-    (select (fun d => bytes d + 8 * peak d)).winner.term.source = tailOnly := (rfl)
+    (select (fun d => bytes d + 8 * peak d)).winner.term.source = tailOnly := choices.2.2.2.2
 
 /-- Duplicating the left arm in place of the right loses the nonzero path. -/
 def wrongArm : Term :=

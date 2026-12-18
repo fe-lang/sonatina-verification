@@ -3,8 +3,6 @@ import Sonatina.Dialects.Calls
 /-! # Observable target behavior and the source runtime -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Backend
 open Prelude Sequent
 universe c env world acc ret ab out s p e v r err w z b i p' oe os oo

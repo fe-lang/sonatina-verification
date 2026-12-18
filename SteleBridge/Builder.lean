@@ -9,8 +9,6 @@ ordinary execution and the static first-store monitor, at every fuel depth.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Builder
 
 open Prelude Sonatina.Binding Sonatina.Sequent Sonatina.Frontend

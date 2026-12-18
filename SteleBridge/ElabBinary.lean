@@ -4,8 +4,6 @@ import SteleBridge.Compare
 /-! # Strict binary operators and checked word arithmetic -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Sonatina.Sequent Sonatina.Binding Sonatina.Frontend Prelude
 open Frontend.Stele Frontend.Stele.Internal Builder
@@ -92,15 +90,23 @@ theorem prod_div (a b : P Γ) (ρ : Env V Γ) :
     prod (prim .div (pair a b)) ρ = wrap256 (prod a ρ) / wrap256 (prod b ρ) := by
   rw [prod_prim,prod_pair]; rfl
 
-private theorem compare_ok {o : BinaryOp}
-    (no : arithmetic o = false) (and : o ≠ .and) (or : o ≠ .or)
-    (div : o ≠ .div) (mod : o ≠ .mod)
+/-- Eager comparisons are disjoint from all checked arithmetic, division
+and short-circuit boolean operators. -/
+private structure Comparison (o : BinaryOp) : Prop where
+  plain : arithmetic o = false
+  noAnd : o ≠ .and
+  noOr : o ≠ .or
+  noDiv : o ≠ .div
+  noMod : o ≠ .mod
+
+private theorem compare_ok {o : BinaryOp} (op : Comparison o)
     (ha : Represents t (prod a ρ) X) (hb : Represents t (prod b ρ) Y)
     (ex : Stele.evalExpr? w.cfg w.fr w.evm x = .ok X)
     (ey : Stele.evalExpr? w.cfg w.fr w.evm y = .ok Y)
     (h : binary o checked t t a b k = .ok d)
     (run : cmd (machineFor w.p) d ρ w.st fuel = some out) :
     Outcome w k ρ (Stele.evalExpr? w.cfg w.fr w.evm (binarySource o x y)) fuel out := by
+  obtain ⟨no,and,or,div,mod⟩ := op
   have na : bin o ≠ .and := by cases o <;> first | contradiction | decide
   have nr : bin o ≠ .or := by cases o <;> first | contradiction | decide
   rw [binarySource, if_neg (by simp [no]), Stele.evalExpr?.eq_23 _ _ _ _ _ _ na nr,ex,ey]
@@ -243,7 +249,7 @@ private theorem strictFail {o : BinaryOp}
   · exact eq
 
 private theorem binary_ok {o : BinaryOp}
-    (and : o ≠ .and) (or : o ≠ .or)
+    (strict : o ≠ .and ∧ o ≠ .or)
     (guard : arithmetic o = true → checked = true)
     (ha : Represents t (prod a ρ) X) (hb : Represents u (prod b ρ) Y)
     (ex : Stele.evalExpr? w.cfg w.fr w.evm x = .ok X)
@@ -263,7 +269,8 @@ private theorem binary_ok {o : BinaryOp}
     subst t
     exact number_ok ar guard ha hb ex ey h run
   · have no : arithmetic o = false := by cases o <;> first | rfl | simp at ar
-    exact compare_ok no and or (fun e => ar (by simp [e])) (fun e => ar (by simp [e])) ha hb ex ey h run
+    exact compare_ok ⟨no, strict.1, strict.2, fun e => ar (by simp [e]), fun e => ar (by simp [e])⟩
+      ha hb ex ey h run
 
 theorem strictSimWith {o : BinaryOp} {f g : Eval} {z : Stele.Expr}
     (l : Sim w f x) (r : Sim w g y)
@@ -301,7 +308,7 @@ theorem strictSim {o : BinaryOp} {f g : Eval}
     (guard : arithmetic o = true → checked = true)
     (l : Sim w f x) (r : Sim w g y) :
     Sim w (strictOp o checked f g) (binarySource o x y) := by
-  exact strictSimWith l r (strictFail and or) (fun a b c d e f => binary_ok and or guard a b c d e f)
+  exact strictSimWith l r (strictFail and or) (fun a b c d e f => binary_ok ⟨and,or⟩ guard a b c d e f)
 
 /-- A successful unsigned subtraction with a dominating comparison has
 the same value in unbounded arithmetic and in the word representation. -/

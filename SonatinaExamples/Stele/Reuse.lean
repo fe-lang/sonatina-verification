@@ -7,8 +7,6 @@ import SonatinaExamples.Stele.Link
 /-! # Checked arithmetic shared between a public method and a storage update -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SonatinaExamples.Stele.Reuse
 open Sonatina Sonatina.Sequent Sonatina.Binding _root_.Frontend.Stele
 open Sonatina.Typed.Lower (callFields)

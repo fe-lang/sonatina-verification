@@ -11,8 +11,6 @@ Somewhere*, MSFP 2018, §§6–7).
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p e u v w
 
 namespace Sonatina.Frontend

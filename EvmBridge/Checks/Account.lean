@@ -6,8 +6,6 @@ The update indexes a balance by the hash of the caller word. On a zero-value
 call it credits the first calldata word, logs the amount and returns it.
 The static entry point only reads the slot named by the caller. -/
 
-set_option genInjectivity false
-
 namespace EvmBridge.Checks.Account
 open Sonatina Sonatina.Typed Sonatina.Typed.Lower Sonatina.Sequent
 

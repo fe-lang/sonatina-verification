@@ -6,8 +6,6 @@ import Sonatina.Sequent.Fuel
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Iteration
 open Prelude Sonatina.Sequent Sonatina.Binding
 

@@ -9,8 +9,6 @@ The only world component a read may change is the memory high-water mark.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e
 
 namespace Sonatina.Typed.Lower

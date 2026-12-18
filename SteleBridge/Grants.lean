@@ -8,8 +8,6 @@ partial derivation covers every reachable exit, including stops. Loops need
 only preserve these permissions, independently of the values they compute. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Grants
 open Prelude Sonatina Sonatina.Sequent Sonatina.Binding Frontend.Stele
 

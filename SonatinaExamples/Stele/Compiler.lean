@@ -8,8 +8,6 @@ Hashing uses two scratch words and log emission requires its own permission.
 The call-table fragment uses the memory-preserving subset of this provider. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SonatinaExamples.Stele
 open Sonatina Sonatina.Sequent Sonatina.Typed Sonatina.Typed.Lower _root_.Frontend.Stele
 

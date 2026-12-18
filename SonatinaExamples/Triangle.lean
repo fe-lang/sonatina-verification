@@ -11,8 +11,6 @@ revert. A successful execution adds the counter down to one modulo 2^256.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.Triangle
 open Prelude Prelude.Container Sonatina.Sequent Sonatina.Binding Sonatina.Typed
 

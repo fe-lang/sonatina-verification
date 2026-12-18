@@ -8,8 +8,6 @@ The machine saves the caller's registers across the call, so no proof
 depends on the caller's register count. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg
 open Prelude Sequent
 universe s p e v r err i q p'

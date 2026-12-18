@@ -6,8 +6,6 @@ The tagged machine uses exact natural-number addresses and values. The
 runtime relates only owned slots to the total target store. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg
 open Prelude Sequent Backend
 

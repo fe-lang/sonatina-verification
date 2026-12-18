@@ -8,8 +8,6 @@ during emission. Only a successful emission supplies code to measure.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Driver
 
 universe u c v w z e

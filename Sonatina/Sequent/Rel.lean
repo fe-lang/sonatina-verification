@@ -10,8 +10,6 @@ outcome, so changing the grouping or the number of steps is unobservable.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p e v r err b
 
 namespace Sonatina.Sequent

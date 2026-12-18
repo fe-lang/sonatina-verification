@@ -6,8 +6,6 @@ Only the word sort appears in requests and replies. The provider determines
 the meaning of an offset and the contents of the call. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u v r e b
 
 namespace Sonatina.Sequent

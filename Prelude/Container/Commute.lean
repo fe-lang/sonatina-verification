@@ -9,8 +9,6 @@ the congruence relates two calls of it to one call whose response goes to the tw
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p u v v' w z x y
 
 namespace Prelude.Container

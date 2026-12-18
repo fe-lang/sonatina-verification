@@ -7,8 +7,6 @@ import Sonatina.Sequent.Verify
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Contexts
 open Prelude Binding Sequent
 

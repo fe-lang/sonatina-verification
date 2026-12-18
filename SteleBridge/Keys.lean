@@ -5,8 +5,6 @@ A successful key step consumes exactly one ABI word and one index.
 The continuation sees the original environment through the composed thinning. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Sonatina.Sequent Sonatina.Binding Sonatina.Frontend Prelude
 open Frontend.Stele Frontend.Stele.Internal Builder
@@ -51,23 +49,38 @@ private theorem hashRun (w : Context) (a b : P Γ) (ρ : Env V Γ)
   rw [cmd_call,prod_pair]
   cases w.p <;> rfl
 
+/-- A mapping cursor tracks the already evaluated prefix, the suffix
+types still to consume, and the slot shared with the compiled producer. -/
+structure KeyCursor (Γ : Internal.Ctx) where
+  locals : Locals Γ
+  env : Env V Γ
+  name : String
+  steps : List Stele.EvaledStorageRefStep
+  types : List Frontend.Stele.Ty
+  addr : P Γ
+  slot : Ethereum.UInt256
+
+def KeyCursor.Valid (cursor : KeyCursor Γ) (w : Context) : Prop :=
+  Sync cursor.locals cursor.env (Data.ofFrame w.fr) ∧ prod cursor.addr cursor.env = cursor.slot.toNat
+
 set_option backward.match.sparseCases false in
-theorem resolve_ok {Γ : Internal.Ctx} {xs : Keys} (hs : KeySound w xs) (ts : List Frontend.Stele.Ty)
-    (n : String) (pre : List Stele.EvaledStorageRefStep)
-    (s : Locals Γ) (ρ : Env V Γ) (sync : Sync s ρ (Data.ofFrame w.fr))
-    (a : P Γ) (slot : Ethereum.UInt256) (atSlot : prod a ρ = slot.toNat)
-    (k : KeyCont Γ D) (d : C D Γ) fuel out
-    (el : resolve w.slots xs ts s a k = .ok d)
-    (run : cmd (machineFor w.p) d ρ w.st fuel = some out) :
-    (Stele.evalStorageRefSteps w.cfg w.fr w.evm n pre (sourceKeys xs) = .revert ∧
+theorem resolve_ok {Γ : Internal.Ctx} {xs : Keys} (hs : KeySound w xs) (cursor : KeyCursor Γ)
+    (valid : cursor.Valid w)
+    {k : KeyCont Γ D} {d fuel out}
+    (el : resolve w.slots xs cursor.types cursor.locals cursor.addr k = .ok d)
+    (run : cmd (machineFor w.p) d cursor.env w.st fuel = some out) :
+    (Stele.evalStorageRefSteps w.cfg w.fr w.evm cursor.name cursor.steps (sourceKeys xs) = .revert ∧
       out = .inl (revert w.p)) ∨
     ∃ (ks : List Stele.KeyValue) (Δ : Internal.Ctx) (i : Thin Γ Δ)
       (ρ' : Env V Δ) (b : P Δ) (d' : C D Δ),
-      ks.length = ts.length ∧
-      Stele.evalStorageRefSteps w.cfg w.fr w.evm n pre (sourceKeys xs) =
+      ks.length = cursor.types.length ∧
+      Stele.evalStorageRefSteps w.cfg w.fr w.evm cursor.name cursor.steps (sourceKeys xs) =
         .ok (ks.map Stele.EvaledStorageRefStep.mindex) ∧
-      i.select ρ' = ρ ∧ prod b ρ' = (ks.foldl Cells.dig slot).toNat ∧
+      i.select ρ' = cursor.env ∧ prod b ρ' = (ks.foldl Cells.dig cursor.slot).toNat ∧
       k i b = .ok d' ∧ cmd (machineFor w.p) d' ρ' w.st fuel = some out := by
+  obtain ⟨s,ρ,n,pre,ts,a,slot⟩ := cursor
+  dsimp only [KeyCursor.Valid] at valid el run ⊢
+  obtain ⟨sync,atSlot⟩ := valid
   cases xs with
   | nil =>
     cases ts with
@@ -111,9 +124,13 @@ theorem resolve_ok {Γ : Internal.Ctx} {xs : Keys} (hs : KeySound w xs) (ts : Li
           rw [hashRun,prod_rename,recover,atSlot,← word,w.hash] at go
           let σ' : Env V (W :: Θ) := ((Cells.dig slot key).toNat,τ)
           have hsel : (Thin.skip ij).select σ' = ρ := recover
-          rcases resolve_ok rest ts n (pre ++ [.mindex key]) _ σ' (sync.shift _ hsel)
-            (var .here) (Cells.dig slot key) (by rw [prod_var]; rfl)
-            next body fuel out follow go with ⟨failure,stop⟩ | ⟨ks,_,m,ρ',b,d',len,steps,back,pos,tail,done⟩
+          have pos : prod (var (L := L) (A := W) .here) σ' = (Cells.dig slot key).toNat := by
+            rw [prod_var]; rfl
+          have result := resolve_ok (k := next) rest
+            ⟨_,σ',n,pre ++ [.mindex key],ts,var .here,Cells.dig slot key⟩
+            ⟨sync.shift _ hsel,pos⟩ follow go
+          dsimp only at result
+          rcases result with ⟨failure,stop⟩ | ⟨ks,_,m,ρ',b,d',len,steps,back,pos,tail,done⟩
           · refine .inl ⟨?_,stop⟩
             simp only [sourceKeys,Stele.evalStorageRefSteps,Stele.evalStorageRefStep,e,keyOk,
               Stele.EvalResult.ofOption,Bind.bind,Stele.EvalResult.bind,pure,failure]
@@ -121,6 +138,11 @@ theorem resolve_ok {Γ : Internal.Ctx} {xs : Keys} (hs : KeySound w xs) (ts : Li
               by rw [Thin.selectComp,back,hsel],by rw [List.foldl_cons]; exact pos,tail,done⟩
             simp only [sourceKeys,Stele.evalStorageRefSteps,Stele.evalStorageRefStep,e,keyOk,
               Stele.EvalResult.ofOption,Bind.bind,Stele.EvalResult.bind,pure,steps,List.map_cons]
+
+theorem Sync.cursor {s : Locals Γ} {ρ : Env V Γ} (sync : Sync s ρ (Data.ofFrame w.fr))
+    (n : String) (entry : Frontend.Stele.StorageDecl) :
+    (KeyCursor.mk s ρ n [] entry.keys (lit entry.slot) (.ofNat entry.slot)).Valid w :=
+  ⟨sync, by dsimp only; rw [prod_lit]; rfl⟩
 
 private theorem loadRun (w : Context) (b : P Γ) (ρ : Env V Γ)
     (d : C D (W :: Γ)) (fuel : Nat) (n : Nat) (h : prod b ρ = n)
@@ -142,8 +164,9 @@ theorem mapRead (w : Context) (n : String) {xs : Keys} (keys : KeySound w xs) (c
   · cases el
   next entry =>
     dsimp only [Bind.bind,Except.bind] at el
-    rcases resolve_ok keys entry.keys n [] s ρ sync (lit entry.slot) (.ofNat entry.slot)
-      (by rw [prod_lit]; rfl) _ d fuel out el run with
+    have result := resolve_ok keys _ (sync.cursor n entry) el run
+    dsimp only at result
+    rcases result with
       ⟨rev,stop⟩ | ⟨ks,Δ,i,ρ',b,_,len,steps,back,pos,kb,path⟩
     · exact .inl ⟨w.storageRead.2.2.2 rev,stop⟩
     cases kt : k (.skip i) (.word .uint256 (var .here)) <;> rw [kt] at kb <;> cases kb
@@ -154,6 +177,63 @@ theorem mapRead (w : Context) (n : String) {xs : Keys} (keys : KeySound w xs) (c
     refine .inr ⟨W :: Δ,.skip i,.word .uint256 (var .here),t,(v,ρ'),.int v,kt,
       back,w.storageRead.2.2.1 (mappingSlot_ok h) len steps,?_,path⟩
     rw [Rep,prod_var]
+    exact ⟨Nat.mod_lt _ (by decide),rfl⟩
+
+/- Transient mappings share the persistent key evaluation order. -/
+theorem keySteps (cfg fr evm name pre) (keys : Keys) :
+    Stele.evalTransientStorageRefSteps cfg fr evm name pre (sourceKeys keys) =
+    Stele.evalStorageRefSteps cfg fr evm name pre (sourceKeys keys) := by
+  cases keys with
+  | nil => rw [sourceKeys,Stele.evalTransientStorageRefSteps,Stele.evalStorageRefSteps]
+  | cons x xs =>
+    have ih := fun p => keySteps cfg fr evm name p xs
+    simp only [sourceKeys,Stele.evalTransientStorageRefSteps,Stele.evalStorageRefSteps,
+      Stele.evalTransientStorageRefStep,Stele.evalStorageRefStep,ih]
+
+private theorem tloadRun (w : Context) (b : P Γ) (ρ : Env V Γ)
+    (d : C D (W :: Γ)) (fuel : Nat) (n : Nat) (h : prod b ρ = n)
+    (lt : n < wordMod) :
+    cmd (machineFor w.p) (call (.inr (.inr (.extra .tload))) b d) ρ w.st fuel =
+    cmd (machineFor w.p) d (wrap256 (w.st.aux.transient n),ρ) w.st fuel := by
+  rw [cmd_call,h]
+  have req : machineFor w.p (⟨.inr (.inr (.extra .tload)),n⟩,w.st) =
+      .inr (wrap256 (w.st.aux.transient n),w.st) := by
+    cases w.p <;> simp [machineFor,machine,Static.machine,step,Static.step,wrap256_of_lt lt] <;> rfl
+  simp only [Fuel.request,req,Fuel.resume]
+
+theorem tempRead (w : Context) (entry : Frontend.Stele.StorageDecl) {xs : Keys}
+    (mem : entry ∈ w.b.transient) (keys : KeySound w xs) (checked : Bool) :
+    Sim w (expr w.slots (.extra (.transient entry) xs) checked)
+      (source (.extra (.transient entry) xs)) := by
+  intro Γ D s ρ sync k d fuel out el run
+  obtain ⟨ty,layout,cfg,shape⟩ := w.extra.2.1 entry mem
+  change (do
+    Internal.check .uint256 entry.ty
+    resolve w.slots xs entry.keys s (lit entry.slot) fun i key => do
+      return call (.inr (.inr (.extra .tload))) key
+        (← k (.skip i) (.word .uint256 (var .here)))) = .ok d at el
+  rw [ty] at el
+  have result := resolve_ok keys _ (sync.cursor entry.name entry) el run
+  dsimp only at result
+  rcases result with
+    ⟨rev,stop⟩ | ⟨ks,Δ,i,ρ',b,_,len,steps,back,pos,kb,path⟩
+  · refine .inl ⟨?_,stop⟩
+    simp only [srcTemp,Stele.evalExpr?,Stele.resolveTransientStorageRef?,Stele.evalTransientStorageRef,
+      keySteps,rev,Stele.EvalResult.bind,Bind.bind]
+  cases kt : k (.skip i) (.word .uint256 (var .here)) <;> rw [kt] at kb <;> cases kb
+  rename_i t
+  let a := ks.foldl Cells.dig (.ofNat entry.slot)
+  let v := wrap256 (w.st.aux.transient a.toNat)
+  rw [tloadRun w _ _ _ _ a.toNat pos a.val.isLt] at path
+  refine .inr ⟨W :: Δ,.skip i,.word .uint256 (var .here),t,(v,ρ'),.int v,kt,back,?_,?_,path⟩
+  · obtain ⟨ref,atKey⟩ := shape ks len
+    have read := Stele.solidityTransientStorageBackend_read_elem layout _ (.int Reuse.uint256Int)
+      w.evm _ atKey
+    simp only [srcTemp,Stele.evalExpr?,Stele.resolveTransientStorageRef?,Stele.evalTransientStorageRef,
+      keySteps,steps,ref,cfg,Stele.EvalResult.ofOption,Stele.EvalResult.bind,Bind.bind,pure,
+      read,Cells.fullTransient,w.extra.2.2.1]
+    rfl
+  · rw [Rep,prod_var]
     exact ⟨Nat.mod_lt _ (by decide),rfl⟩
 
 end SteleBridge.Elab

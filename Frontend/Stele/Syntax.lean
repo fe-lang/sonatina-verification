@@ -5,8 +5,6 @@ indices refer to full-word persistent or transient slots. Constructors and
 dynamic objects are outside this runtime language. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Frontend.Stele
 
 inductive Ty where

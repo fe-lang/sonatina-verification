@@ -1,4 +1,3 @@
-import SteleBridge.TempWrite
 import SteleBridge.SetImmutable
 import SteleBridge.Events
 import SteleBridge.Guard
@@ -8,8 +7,6 @@ import SteleBridge.Branch
 /-! # Structural simulation of admitted statement lists -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Frontend.Stele Frontend.Stele.Internal
 

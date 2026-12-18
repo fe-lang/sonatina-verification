@@ -3,8 +3,6 @@ import Sonatina.Driver
 /-! # Ranking a list of addends on a target with two operand slots -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Driver
 
 open Sonatina.Driver

@@ -12,8 +12,6 @@ for every missing limit by a family of confined prefixes.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge
 open Sonatina Sonatina.Sequent Sonatina.Typed Sonatina.Typed.Lower
 open Frontend.Stele SonatinaExamples.Stele EvmBridge
@@ -85,17 +83,35 @@ def Stored (cfg : Stele.Config) (c : Stele.ContractDecl) (d : Scalar) (imms : St
       d.eval (ElgotModel.fuel Static.machine ops) ⟨⟩ (initial x imms) k = some out →
         Watched x cfg c imms out
 
-/-- Execution either has a finite source observation or gives arbitrarily
-long prefixes. This split requires no total contract for loop bodies. -/
-theorem alternatives (d : Scalar) (s : State) :
-    (∃ out, Nonempty (d.eval (ElgotModel.rel machine ops) ⟨⟩ s out)) ∨
-    (∀ k, d.eval (ElgotModel.fuel machine ops) ⟨⟩ s k = none) := by
-  by_cases term : ∃ out, Nonempty (d.eval (ElgotModel.rel machine ops) ⟨⟩ s out)
-  · exact .inl term
-  right
-  intro k
-  cases h : d.eval (ElgotModel.fuel machine ops) ⟨⟩ s k with
-  | none => rfl
-  | some z => exact (term ⟨z,(d.relIffFuel machine ops _ _ _).mpr ⟨k,h⟩⟩).elim
+/-- The monitor exposes one additional kind of stop, reachable only in a
+static frame. Successful mutable runs and static observations otherwise agree. -/
+def Observation (x : Tx) (cfg : Stele.Config) (c : Stele.ContractDecl) (imms : Stele.Store) :
+    Relational.Out Static.Frame Bool (ExitVal Frontend.Stele.V [Pair]) → Prop
+  | .inl true => x.I.perm = false ∧ Watched x cfg c imms (.inl true)
+  | .inl false => Observes x cfg c imms (.inl ())
+  | .inr (z,_,t) => Observes x cfg c imms (.inr (z,t))
+
+theorem Stored.observation {cfg c d imms} (sim : Stored cfg c d imms)
+    (x : Tx) (size : x.I.calldata.size < Ethereum.UInt256.size) {k out}
+    (finite : d.eval (ElgotModel.fuel Static.monitor ops) ⟨⟩ (x.I.perm,initial x imms) k =
+      some out) : Observation x cfg c imms out := by
+  have ok := sim x size
+  split at ok
+  · next enabled =>
+      rw [enabled] at finite
+      have lifted := (Static.mutable.command d ⟨⟩ (initial x imms) k).symm.trans finite
+      obtain ⟨b,eq,rfl⟩ := Option.map_eq_some_iff.mp lifted
+      have obs := ok k b eq
+      rcases b with ⟨⟨⟩⟩ | ⟨z,t⟩ <;> exact obs
+  · next disabled =>
+      have h := Bool.eq_false_iff.mpr disabled
+      rw [h] at finite
+      have lifted := (Static.watching.command d ⟨⟩ (initial x imms) k).symm.trans finite
+      obtain ⟨b,eq,rfl⟩ := Option.map_eq_some_iff.mp lifted
+      have obs := ok k b eq
+      rcases b with (_|_) | ⟨z,t⟩
+      · exact obs
+      · exact ⟨h,obs⟩
+      · exact obs
 
 end SteleBridge

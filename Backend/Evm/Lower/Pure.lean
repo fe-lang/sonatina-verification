@@ -7,8 +7,6 @@ a witness for its bound. Pure clients discharge the request specification
 with the trivial provider and receive a word-returning program. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e r err
 
 namespace Sonatina.Typed.Lower

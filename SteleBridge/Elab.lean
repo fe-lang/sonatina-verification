@@ -7,8 +7,6 @@ import SteleBridge.Builder
 /-! # Scalar value and scope simulation -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Sonatina.Sequent Sonatina.Binding Prelude Frontend.Stele Frontend.Stele.Internal
 open Builder (prod lookup_embed)
@@ -143,6 +141,11 @@ theorem Context.scalarRead (w : Context) {name v} (atSlot : slot w.slots name = 
 def Names (s : Locals Γ) : Prop := (s.map (fun b => b.1.name)).Nodup
 
 variable {s : Locals Γ} {ρ : Env V Γ} {l : Data}
+
+/-- The source frame and the compiled locals agree, with unique live names. -/
+def FrameSync (s : Locals Γ) (ρ : Env V Γ) (l : Data) : Prop := Sync s ρ l ∧ Names s
+
+def Rest (writes : List String) (l l' : Data) := ∀ n, n ∉ writes → l'.get? n = l.get? n
 
 theorem Sync.empty : Sync ([] : Locals Γ) ρ l := by simp [Sync]
 

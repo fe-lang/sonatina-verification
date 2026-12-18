@@ -12,7 +12,7 @@ workspace coverage, partitioned kernel replay, and semantic verification of
 ``[`Symbol`](Path/To/Module.lean)`` references in tracked Markdown files.
 
 Usage:
-  lake env lean --run scripts/check_axioms.lean [--no-replay | --replay-only | --replay-partition NAME]
+  lake env lean --run scripts/check_axioms.lean [--profile] [--no-replay | --replay-only | --replay-partition NAME]
 -/
 
 open Lean
@@ -827,11 +827,13 @@ private structure Targets where
   imports : NameSet
   regions : Array CompactedRegion
   partialCount : Nat
+  owners : Std.HashMap Name Name
 
 /-- Read only the target files, without constructing an environment or
 following imports. Constants point into the compacted regions. The worker
 owns these mappings until it exits, including throughout kernel replay. -/
-private def readTargets (members : NameSet) : IO Targets := do
+private def readTargets (members : NameSet) (profile := false) : IO Targets := do
+  let mut owners : Std.HashMap Name Name := {}
   let mut constants : Std.HashMap Name ConstantInfo := {}
   let mut imports : NameSet := {}
   let mut regions := #[]
@@ -852,8 +854,9 @@ private def readTargets (members : NameSet) : IO Targets := do
       if ci.isPartial then partialCount := partialCount + 1
       if ci.isUnsafe || (ci.isPartial && (Lean.Compiler.isUnsafeRecName? name).isNone) then
         throw <| IO.userError s!"unreplayable declaration: {name}"
+      if profile then owners := owners.insert name m
       constants := constants.insert name ci
-  return ⟨constants, imports, regions, partialCount⟩
+  return ⟨constants, imports, regions, partialCount, owners⟩
 
 /-- Check direct edges before loading the base, then its entire closure.
 A bridge can use checked core modules and its oracle's dependencies. -/
@@ -871,9 +874,64 @@ private def checkBase (lib : System.FilePath) (built : NameSet) (p : Partition)
   else if built.contains m || m.getRoot != `Init then
     throw <| IO.userError s!"core replay requires a toolchain Init base, found {m}"
 
-private def replayPartition (lib : System.FilePath) (built : NameSet) (p : Partition) : IO UInt32 := do
+/-- Visit dependencies first so that charging a call to LeanChecker’s
+replayConstant does not also charge it for the proofs it references.
+LeanChecker itself still handles mutual blocks and postponed checks. -/
+private partial def visitDeps (cs : Std.HashMap Name ConstantInfo) (n : Name) :
+    StateM (NameSet × Array Name) Unit := do
+  unless (← get).1.contains n do return
+  modify fun (todo, ns) => (todo.erase n, ns)
+  for d in cs[n]!.getUsedConstantsAsSet do visitDeps cs d
+  modify fun (todo, ns) => (todo, ns.push n)
+
+private def profiledReplay (base : Environment) (t : Targets) (p : Partition) : IO Unit := do
+  let mut remaining : NameSet := {}
+  for (n, ci) in t.constants do
+    unless ci.isPartial do remaining := remaining.insert n
+  let (_, (_, order)) := (show StateM (NameSet × Array Name) Unit from do
+    for n in remaining do visitDeps t.constants n).run (remaining, #[])
+  unless order.size == remaining.size do throw <| IO.userError "incomplete replay order"
+  let timed : Environment.Replay'.M (Array (Name × Nat)) := do
+    let mut times := #[]
+    for n in order do
+      let start ← IO.monoNanosNow
+      Environment.Replay'.replayConstant n
+      times := times.push (n, (← IO.monoNanosNow) - start)
+    Environment.Replay'.checkPostponedConstructors
+    Environment.Replay'.checkPostponedRecursors
+    return times
+  let (times, st) ← (timed.run { newConstants := t.constants }).run { env := base.toKernelEnv, remaining }
+  unless st.remaining.isEmpty && st.pending.isEmpty do
+    throw <| IO.userError "unfinished profile replay"
+  let mut byModule : Std.HashMap Name Nat := {}
+  for m in p.members do byModule := byModule.insert m 0
+  for (n, ns) in times do
+    let m := t.owners[n]!
+    byModule := byModule.insert m (byModule[m]! + ns)
+  for (m, ns) in byModule.toArray.qsort (fun a b => a.2 > b.2) do
+    IO.println s!"profile [{p.label}] module {ns / 1000} us {m}"
+  for (n, ns) in (times.qsort (fun a b => a.2 > b.2)).take 15 do
+    IO.println s!"profile [{p.label}] decl {ns / 1000} us {t.owners[n]!} {n}"
+
+/-- In profile mode only, use wait4 to report the isolated worker's
+high-water mark. Darwin reports bytes and Linux reports KiB. -/
+private def measureWorker (label : String) : IO UInt32 := do
+  let wrapper := "import os,sys\n" ++
+    "pid = os.posix_spawn(sys.argv[2],sys.argv[2:],os.environ)\n" ++
+    "_,status,usage = os.wait4(pid,0)\n" ++
+    "rss = usage.ru_maxrss * (1 if sys.platform=='darwin' else 1024)\n" ++
+    "print('profile ['+sys.argv[1]+'] peak RSS',rss,'bytes')\n" ++
+    "sys.exit(os.waitstatus_to_exitcode(status))"
+  let proc ← IO.Process.spawn { cmd := "python3", args :=
+    #["-c", wrapper, label, (← IO.appPath).toString, "-DautoImplicit=false",
+      "-DrelaxedAutoImplicit=false", "-DwarningAsError=true", "--run",
+      "scripts/check_axioms.lean", "--profile-worker", label] }
+  proc.wait
+
+private def replayPartition (lib : System.FilePath) (built : NameSet) (p : Partition)
+    (profile : Bool) : IO UInt32 := do
   let start ← IO.monoMsNow
-  let targets ← readTargets p.members
+  let targets ← readTargets p.members profile
   for m in targets.imports do checkBase lib built p m true
   let baseEnv ← importModules (importsOf targets.imports) {} 0 (loadExts := false)
   for m in baseEnv.header.moduleNames do checkBase lib built p m false
@@ -882,7 +940,8 @@ private def replayPartition (lib : System.FilePath) (built : NameSet) (p : Parti
   for (name, _) in targets.constants do
     if baseEnv.contains name then throw <| IO.userError s!"declaration already in replay base: {name}"
   let kernel ← IO.monoMsNow
-  discard <| baseEnv.replay' targets.constants
+  if profile then profiledReplay baseEnv targets p
+  else discard <| baseEnv.replay' targets.constants
   let stop ← IO.monoMsNow
   IO.println s!"kernel replay [{p.label}]: PASS ({targets.regions.size} modules, \
     {targets.constants.size} entries, {targets.partialCount} partial runtime helpers, \
@@ -899,12 +958,12 @@ private def child (args : Array String) : IO UInt32 := do
               "--run", "scripts/check_axioms.lean"] ++ args }
   proc.wait
 
-private def replayAll (built : NameSet) (parts : Array Partition) : IO UInt32 := do
+private def replayAll (built : NameSet) (parts : Array Partition) (profile : Bool) : IO UInt32 := do
   let start ← IO.monoMsNow
   -- Global preflight catches duplicate names even across disjoint bases.
   let count := (← readTargets built).constants.size
   for p in parts do
-    let status ← child #["--replay-partition", p.label]
+    let status ← if profile then measureWorker p.label else child #["--replay-partition", p.label]
     if status != 0 then
       IO.eprintln s!"kernel replay [{p.label}]: FAILED (exit {status})"
       return status
@@ -913,6 +972,8 @@ private def replayAll (built : NameSet) (parts : Array Partition) : IO UInt32 :=
   return 0
 
 def main (args : List String) : IO UInt32 := do
+  let profile := args.contains "--profile"
+  let args := args.filter (· != "--profile")
   if args.isEmpty then
     let status ← child #["--no-replay"]
     if status != 0 then return status
@@ -922,11 +983,13 @@ def main (args : List String) : IO UInt32 := do
   let built ← discover
   match args with
   | ["--no-replay"] => audit lib built
-  | [] | ["--replay-only"] => replayAll built (← partitions built)
-  | ["--replay-partition", label] =>
+  | [] | ["--replay-only"] => replayAll built (← partitions built) profile
+  | [mode, label] =>
+    if mode != "--replay-partition" && mode != "--profile-worker" then return 1
     let some p := (← partitions built).find? (·.label == label)
       | throw <| IO.userError s!"unknown replay partition: {label}"
-    replayPartition lib built p
+    if profile then return ← measureWorker label
+    replayPartition lib built p (mode == "--profile-worker")
   | _ =>
-    IO.eprintln "Usage: lake env lean --run scripts/check_axioms.lean [--no-replay | --replay-only | --replay-partition NAME]"
+    IO.eprintln "Usage: lake env lean --run scripts/check_axioms.lean [--profile] [--no-replay | --replay-only | --replay-partition NAME]"
     return 1

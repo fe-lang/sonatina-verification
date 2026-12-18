@@ -7,8 +7,6 @@ The two keys can coincide. The event consumes the scratch token only
 after the balance join, which may preserve both cells unchanged.
 -/
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.Erc20
 open Prelude Sequent Binding Container Relational
 

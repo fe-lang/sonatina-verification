@@ -11,8 +11,6 @@ along a given path, or computes that path itself when total.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p e v rr err w z q w' z' u
 
 namespace Sonatina.Sequent

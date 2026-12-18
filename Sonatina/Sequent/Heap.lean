@@ -10,8 +10,6 @@ trap, which exposes neither the heap nor a preceding publication prefix.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Sequent
 open Prelude Prelude.Container
 

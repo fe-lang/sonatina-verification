@@ -9,8 +9,6 @@ import SteleBridge.Encode
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open EvmBridge Sonatina Sonatina.Sequent Frontend.Stele Frontend.Stele.Internal
 open SonatinaExamples.Stele (encodePair)
@@ -121,11 +119,17 @@ private theorem storage_ok {layout : Layout} {c : Stele.ContractDecl}
     intro ks len
     exact ⟨shape ks len,maps d m ks (by rintro rfl; contradiction) (len.trans depth.symm)⟩
 
-private theorem lookup_ok {layout : Layout} {c : Stele.ContractDecl} {ds : List Stele.StorageDecl}
-    (maps : Cells.Covers layout.storage c.storage) {n : Nat}
-    (subset : ∀ d ∈ ds.zipIdx n, d ∈ c.storage.zipIdx)
-    {slots : Slots} (compiled : (ds.zipIdx n).mapM (Ingest.storage layout.storage) = .ok slots)
-    (words : ∀ v ∈ slots, v.ty = .uint256) {name v} (h : slot slots name = .ok v) :
+/-- The current suffix keeps the original slot indices and has already
+passed both layout translation and word-sized leaf admission. -/
+private def SlotSuffix (layout : Layout) (c : Stele.ContractDecl) (ds : List Stele.StorageDecl)
+    (n : Nat) (slots : Slots) : Prop :=
+  (∀ d ∈ ds.zipIdx n, d ∈ c.storage.zipIdx) ∧
+  (ds.zipIdx n).mapM (Ingest.storage layout.storage) = .ok slots ∧
+  ∀ v ∈ slots, v.ty = .uint256
+
+private theorem lookup_ok {ds : List Stele.StorageDecl} {n : Nat} {slots : Slots}
+    (maps : Cells.Covers layout.storage c.storage) (suffix : SlotSuffix layout c ds n slots)
+    {name v} (h : slot slots name = .ok v) :
     ds ≠ [] ∧ v.ty = .uint256 ∧ v.slot < wordMod ∧
     ∀ ks : List Stele.KeyValue, ks.length = v.keys.length →
       let ref := Stele.EvaledStorageRef.mk name (ks.map Stele.EvaledStorageRefStep.mindex)
@@ -133,9 +137,11 @@ private theorem lookup_ok {layout : Layout} {c : Stele.ContractDecl} {ds : List 
       layout.storage ref = some (.leaf (Cells.loc (ks.foldl Cells.dig (.ofNat v.slot)))) := by
   induction ds generalizing slots n with
   | nil =>
+    have compiled := suffix.2.1
     change Except.ok (ε := String) [] = _ at compiled
     cases compiled; cases h
   | cons a ds ih =>
+    obtain ⟨subset,compiled,words⟩ := suffix
     rw [List.zipIdx_cons] at subset compiled
     rw [List.mapM_cons] at compiled
     obtain ⟨b,bok,rest⟩ := Ingest.bind_ok compiled
@@ -147,8 +153,9 @@ private theorem lookup_ok {layout : Layout} {c : Stele.ContractDecl} {ds : List 
     change a.name = b.name at hn
     rw [slot,List.find?_cons] at h
     cases eq : b.name == name <;> simp only [eq] at h
-    · obtain ⟨_,word,small,steps⟩ := ih (fun _ m => subset _ (List.mem_cons_of_mem _ m))
-        tail (fun v hv => words _ (List.mem_cons_of_mem b hv)) h
+    · obtain ⟨_,word,small,steps⟩ := ih (n := n+1) (slots := bs)
+        ⟨fun _ m => subset _ (List.mem_cons_of_mem _ m),tail,
+          fun v hv => words _ (List.mem_cons_of_mem b hv)⟩ h
       refine ⟨by simp,word,small,?_⟩
       intro ks len
       obtain ⟨ty,loc⟩ := steps ks len
@@ -211,8 +218,8 @@ private theorem locateTemp (agree : layout.Agrees cfg c) (h : Ingest.Parsed layo
       rw [e,of_decide_eq_true named]
     · contradiction
   obtain ⟨ne,ty,_,ok⟩ := lookup_ok (layout := {layout with storage := layout.transient})
-    (c := {c with storage := c.transient}) agree.2.2.2.2.2
-    (fun _ m => m) h.temporary (fun v m => (checked.temp v m).1) eq
+    (c := {c with storage := c.transient}) (n := 0) (ds := c.transient) agree.2.2.2.2.2
+    ⟨fun _ m => m,h.temporary,fun v m => (checked.temp v m).1⟩ eq
   exact ⟨ty,layout.transient,agree.2.2.2.2.1 ne,ok⟩
 
 noncomputable def site (agree : layout.Agrees cfg c) (ing : Ingest.extended layout c = .ok src)
@@ -222,17 +229,17 @@ noncomputable def site (agree : layout.Agrees cfg c) (ing : Ingest.extended layo
   let a := Ingest.admitted adm
   let unique := distinct_ok h.unique
   ⟨{bindings src with ctor},cfg,layout,c,src.storage,x,p,mode,agree,
-    fun eq => lookup_ok agree.2.2.2.1 (fun _ m => m) h.slots a.words eq,
+    fun eq => lookup_ok (n := 0) (ds := c.storage) agree.2.2.2.1 ⟨fun _ m => m,h.slots,a.words⟩ eq,
     unique,locateTemp agree h a,immutable_ok unique h.imms⟩
 
 private theorem matched {imms} {u : Site} {fr : Stele.Frame} {e : EVM.State} {s : State}
     {values conv} {result : Nat × Nat}
     (h : Stele.steleExec u.cfg u.c imms u.x.σ u.x.σ₀ u.x.gas u.x.A u.x.I
       (.returned fr e values) conv)
-    (mem : u.memory s e.accountMap)
-    (eq : Stele.returnDataEquiv ⟨(encodePair result).toArray⟩ values conv) :
+    (resultOk : u.memory s e.accountMap ∧
+      Stele.returnDataEquiv ⟨(encodePair result).toArray⟩ values conv) :
     Match u.x u.cfg u.c imms u.p (.inr (.inl result, s)) := by
-  cases u.p <;> exact ⟨fr,e,values,conv,h,mem,eq⟩
+  cases u.p <;> exact ⟨fr,e,values,conv,h,resultOk⟩
 
 private theorem done_eq {Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ}
     {p k d ty} {σ : State} {out : Result p}
@@ -257,11 +264,11 @@ private theorem finish {u : Site} {t : Stele.TransitionDecl} {locals writes ty k
   cases post with
   | normal align _ _ _ el run =>
     obtain ⟨rfl,rfl⟩ := done_eq el run
-    exact matched (call (.execBlockOK exec)) align.store (fallthroughABI types)
+    exact matched (call (.execBlockOK exec)) ⟨align.store,fallthroughABI types⟩
   | returned align rep =>
     cases rep with
-    | void => exact matched (call (.execBlockRet exec)) align.store (emptyABI types)
-    | scalar v => exact matched (call (.execBlockRet exec)) align.store (returnedABI types v)
+    | void => exact matched (call (.execBlockRet exec)) ⟨align.store,emptyABI types⟩
+    | scalar v => exact matched (call (.execBlockRet exec)) ⟨align.store,returnedABI types v⟩
   | reverted =>
     cases u.p <;> exact ⟨_,_,call (.execBlockRevert exec),.guard⟩
   | forbidden hp =>
@@ -277,7 +284,8 @@ theorem applyBody (agree : layout.Agrees cfg c) (ing : Ingest.extended layout c 
     (correct : ∀ u : Site, u.b = bindings src →
       Correct u (Internal.stmts u.slots ft.body) (Seq u t.body)) :
     BodySound cfg c src.toContractDecl t ft imms := by
-  intro x p args mode call Γ s ρ sync names clean d el k out run
+  intro x p args mode call Γ s ρ decoded d el k out run
+  obtain ⟨⟨sync,names⟩,clean⟩ := decoded
   let u := site agree ing adm x p mode false
   have env : Aligned u ⟨args,imms⟩ x.state (initial x imms) :=
     ⟨clean,rfl,rfl,rfl,inputs_entry x imms,fun _ => fit,

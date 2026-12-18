@@ -2,8 +2,6 @@ import Backend.Evm.Lower.Transfer
 import Backend.Evm.Lower.Operands
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e r err b q
 
 namespace Sonatina.Typed.Lower

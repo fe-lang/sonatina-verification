@@ -14,8 +14,6 @@ The same block assembler and external ABI serve both policies.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e r err q
 
 namespace Sonatina.Typed.Lower

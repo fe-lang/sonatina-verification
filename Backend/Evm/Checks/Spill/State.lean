@@ -13,8 +13,6 @@ The storage command writes their sum to an owned cell and returns that
 same word through the memory scratch region. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Spill.State
 open Prelude Sequent Binding Typed Typed.Lower
 

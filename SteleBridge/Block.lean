@@ -9,8 +9,6 @@ condition on local names, independent of effects on the account map.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Sequent Binding Prelude Frontend.Stele Frontend.Stele.Internal
 open Builder (cmd prod)
@@ -20,7 +18,6 @@ abbrev S (u : Site) (x : Stele.Stmt) : Runs := fun fr e => Stele.ExecStmt u.cfg 
 abbrev Seq (u : Site) (xs : List Stele.Stmt) : Runs := fun fr e => Stele.ExecBlock u.cfg fr e xs
 abbrev RTy := Frontend.Stele.Ty
 noncomputable abbrev Obs (u : Site) (D : Internal.Ctx) := Relational.Out State (Stop u.p) (ExitVal V D)
-def Rest (writes : List String) (l l' : Data) := ∀ n, n ∉ writes → l'.get? n = l.get? n
 
 inductive Return : Option RTy → List Stele.Value → Nat × Nat → Prop
   | void : Return none [] (0,0)

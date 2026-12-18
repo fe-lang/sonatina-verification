@@ -4,7 +4,6 @@ import Sonatina.Driver
 /-! # Representation of sequent values and contracts for target instructions -/
 
 set_option autoImplicit false
-set_option genInjectivity false
 universe s p e v r err
 
 namespace Sonatina.Reg

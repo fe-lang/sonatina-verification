@@ -12,6 +12,37 @@ inductive Observation where
   | slots
   | account
 
+/-- Invariant parameters shared by the one-step and multi-step simulations.
+The parameters keep the oracle's classical map implementation out of the
+generated projections. -/
+structure FrameContext (Accounts Logs : Type) where
+  view : Observation
+  cd : CallData
+  code : List Opcode
+  allowed : Access → Prop
+  initial : Accounts
+  logs : Logs
+
+noncomputable abbrev FrameCtx := FrameContext AccountMap LogSeries
+
+/-- The arguments of Cancun Ξ in invocation order. -/
+structure OracleInputs (Accounts Gas Journal Env : Type) where
+  σ : Accounts
+  σ₀ : Accounts
+  gas : Gas
+  A : Journal
+  I : Env
+
+noncomputable abbrev OracleEntry := OracleInputs AccountMap UInt256 Substate ExecutionEnv
+
+noncomputable abbrev OracleEntry.result (x : OracleEntry) := Ξ x.σ x.σ₀ x.gas x.A x.I
+
+/-- Code identity, addressability and the interpretation of environment reads
+for an executable prefix with an optional deployment suffix. -/
+def OracleEntry.Loaded (x : OracleEntry) (cd : CallData) (code : List Opcode)
+    (suffix : Sonatina.Bytes := []) : Prop :=
+  (encode code).length < wordMod ∧ x.I.code = image code suffix ∧ EnvRel cd x.I suffix
+
 def BalanceRel (cd : CallData) (owner : AccountAddress) (σ : AccountMap) : Prop :=
   (σ.get? owner).elim ⟨0⟩ (·.balance) = ofNat cd.selfbalance
 

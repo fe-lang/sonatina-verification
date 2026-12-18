@@ -9,8 +9,6 @@ re-establishes the caller's slot invariant on every such edge.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e r err q
 
 namespace Sonatina.Typed.Lower.Spill

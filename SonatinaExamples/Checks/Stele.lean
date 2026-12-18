@@ -9,8 +9,6 @@ executable sweep also observes the emitted layout, gas and ABI bytes at
 the boundary inputs, without encoding long traces in the kernel. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SonatinaExamples.Checks.Stele
 open Sonatina SonatinaExamples.Stele
 

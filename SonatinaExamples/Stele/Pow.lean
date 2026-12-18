@@ -7,8 +7,6 @@ import SonatinaExamples.Stele.ABI
 /-! # Total verification of the guarded exponentiation loop -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SonatinaExamples.Stele.Pow
 open Sonatina Sonatina.Sequent _root_.Frontend.Stele
 

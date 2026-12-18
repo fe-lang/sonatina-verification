@@ -8,8 +8,6 @@ to the underlying language, which can itself include earlier tables. Each
 request computes its result from a total verification derivation. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p e v r err b i w z q p'
 
 namespace Sonatina.Sequent

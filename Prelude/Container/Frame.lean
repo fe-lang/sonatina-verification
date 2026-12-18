@@ -10,8 +10,6 @@ separation algebra, has a frame for each condition `F` of the runtime (`t.frame 
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p s' p' rr e b u v w z w' z' f₁ f₂ e' b' i
 
 namespace Prelude.Container

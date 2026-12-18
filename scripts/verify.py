@@ -32,6 +32,15 @@ ROOT = Path(__file__).resolve().parent.parent
 # probes. The checker derives replay partitions from its module policy.
 BRIDGES = ["EvmBridge", "SteleBridge", "SteleBridgeAuto"]
 
+# Direct Lean invocations must use the same defaults as workspace builds.
+LEAN_OPTIONS = {
+    "autoImplicit": False,
+    "relaxedAutoImplicit": False,
+    "warningAsError": True,
+    "genInjectivity": False,
+}
+LEAN_FLAGS = [f"-D{name}={str(value).lower()}" for name, value in LEAN_OPTIONS.items()]
+
 ARTIFACT_SUFFIXES = (
     ".olean.private.hash",
     ".olean.server.hash",
@@ -120,7 +129,7 @@ def check_lakefile() -> tuple[list[str], list[str]]:
                 if pattern.search(option):
                     raise ValueError(f"forbidden `{label}` in {option}")
         opts = cfg.get("leanOptions", {})
-        for key, value in (("autoImplicit", False), ("relaxedAutoImplicit", False), ("warningAsError", True)):
+        for key, value in LEAN_OPTIONS.items():
             if opts.get(key) is not value:
                 raise ValueError(f"missing top-level `leanOptions.{key} = {str(value).lower()}`")
         libs = [lib["name"] for lib in cfg.get("lean_lib", [])]
@@ -619,7 +628,7 @@ def run_fast_checks() -> tuple[list[str], list[str]]:
     return libs, exes
 
 
-LEAN = ["lake", "env", "lean", "-DautoImplicit=false", "-DrelaxedAutoImplicit=false", "-DwarningAsError=true"]
+LEAN = ["lake", "env", "lean", *LEAN_FLAGS]
 
 
 def check_membership(libs: list[str], exes: list[str]) -> int:
@@ -700,9 +709,7 @@ def main() -> int:
                 "lean",
                 str(resolved_path),
                 "--",
-                "-DautoImplicit=false",
-                "-DrelaxedAutoImplicit=false",
-                "-DwarningAsError=true",
+                *LEAN_FLAGS,
             ],
         )
 

@@ -7,8 +7,6 @@ another transition. The callee chooses its postcondition and must satisfy
 it for every input, including clean stops, before it can be linked. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Frontend.Stele
 open Sonatina.Sequent Prelude
 

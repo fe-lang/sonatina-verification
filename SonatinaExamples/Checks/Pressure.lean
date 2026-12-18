@@ -3,8 +3,6 @@ import SonatinaExamples.Pressure
 /-! # Two distinct let sites, each independently recomputable -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.Checks.Pressure
 open Sonatina.Examples.Pressure
 

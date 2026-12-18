@@ -6,8 +6,6 @@ An immutable binding keeps its register until control leaves its scope.
 Overlapping supports can name the same register, including on a back edge. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg
 open Prelude Sequent Binding
 universe s p e v

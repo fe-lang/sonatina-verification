@@ -12,13 +12,13 @@ namespace EvmBridge
 
 open Sonatina Ethereum Ethereum.EVM
 
-theorem step_sim_full {view : Observation} {cd : CallData} {code : List Opcode} {allowed : Access → Prop}
-    {σ : AccountMap} {init : LogSeries} {m : Machine} {s : State} {t : Sonatina.Step}
-    (len : (encode code).length < wordMod)
-    (rel : FullStateRel cd code allowed σ init m s view)
-    (step : m.step cd code = some t)
-    (ok : ∀ k, m.access code = some k → allowed k) :
-    WorldSim view cd allowed σ init code s (m.gasBound code) t := by
+theorem step_sim_full (ctx : FrameCtx) {m : Machine} {s : State} {t : Sonatina.Step}
+    (len : (encode ctx.code).length < wordMod)
+    (rel : FullStateRel ctx.cd ctx.code ctx.allowed ctx.initial ctx.logs m s ctx.view)
+    (step : m.step ctx.cd ctx.code = some t)
+    (ok : ∀ k, m.access ctx.code = some k → ctx.allowed k) :
+    WorldSim ctx.view ctx.cd ctx.allowed ctx.initial ctx.logs ctx.code s (m.gasBound ctx.code) t := by
+  obtain ⟨view, cd, code, allowed, σ, init⟩ := ctx
   obtain ⟨base, env, perm, store, logs⟩ := rel
   obtain ⟨o, a⟩ := atStep len base step
   delta Machine.gasBound Machine.access at *

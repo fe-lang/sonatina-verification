@@ -11,8 +11,6 @@ environment, including repeated labels of equal type.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u v
 
 namespace Sonatina.Binding

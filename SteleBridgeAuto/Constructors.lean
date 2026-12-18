@@ -1,3 +1,4 @@
+import SteleBridge.Keccak
 import SteleBridgeAuto.Deploy
 import SteleBridge.Fixtures
 import SteleBridge.ERC20
@@ -7,8 +8,6 @@ import Examples.TinyImmutable.Spec
 
 /-! # Automatic creation certificates from the EquiVM specifications -/
 set_option autoImplicit false
-set_option genInjectivity false
-
 open private inputs from SteleBridge.ERC20
 private def tokenLayout : SteleBridge.Layout := inputs
 
@@ -17,13 +16,13 @@ open Fixtures
 
 private theorem built {c : Stele.ContractDecl} {layout actual : Layout}
     (ing : Ingest.extended actual c = Ingest.extended layout c)
-    (h : (Creation.build layout c).toOption.isSome) :
-    compileContract actual c = .ok ((Creation.build layout c).toOption.get h).initcode := by
+    {result : Except String Creation.Output} (link : result = Creation.build layout c)
+    (h : result.toOption.isSome) :
+    compileContract actual c = .ok (result.toOption.get h).initcode := by
   unfold compileContract
   have same : Creation.build actual c = Creation.build layout c := by unfold Creation.build; rw [ing]
-  rw [same]
-  generalize Creation.build layout c = a at *
-  cases a <;> first | rfl | cases h
+  rw [same,← link]
+  cases result <;> first | rfl | cases h
 
 noncomputable def ctorTruthLayout : Layout :=
   { storage := ctorTruthConfig.storageBackend.locate?, selectors := truthLayout.selectors }
@@ -31,11 +30,32 @@ noncomputable def ctorTruthLayout : Layout :=
 private theorem truthDeployment : ctorTruthLayout.Agrees ctorTruthConfig CtorTruth.contract :=
   ⟨truthAgrees.1,rfl,rfl,(by intro d h; cases h),fun h => (h rfl).elim,by intro d h; cases h⟩
 
+open Frontend.Stele in
+private theorem sameTruth : compile truthLayout CtorTruth.contract = .ok truthCode := by
+  let c : ExtendedDecl := { toContractDecl := { truth with name := "CtorTruth" } }
+  let r : ExtendedDecl := { toContractDecl := truth }
+  have eq : elaborateExtended c = elaborateExtended r := by with_unfolding_all rfl
+  have ready : prepare c = prepare r := by
+    unfold prepare
+    rw [eq, show admitExtended c = admitExtended r by rfl]
+  have same : compile truthLayout CtorTruth.contract = compile truthLayout truthContract := by
+    unfold compile compileWith
+    rw [show Ingest.extended truthLayout CtorTruth.contract = .ok c by rfl,
+      show Ingest.extended truthLayout truthContract = .ok r by rfl]
+    have via (a b : ExtendedDecl) (eq : prepare a = prepare b) :
+        ((Except.ok a).bind prepare).map (·.code) = ((Except.ok b).bind prepare).map (·.code) := by
+      change (prepare a).map _ = (prepare b).map _
+      rw [eq]
+    exact via c r ready
+  exact same.trans truthCompiled
+
 def ctorTruthImage : Creation.Output :=
-  (Creation.build truthLayout CtorTruth.contract).toOption.get (by decide +kernel)
+  (Creation.buildWith truthLayout CtorTruth.contract truthRuntime).toOption.get
+    (by decide +kernel)
 
 theorem ctorTruth : Stele.contractRefinement ctorTruthConfig ctorTruthImage.initcode CtorTruth.contract :=
-  compileContract_refines truthDeployment rfl (built (layout := truthLayout) rfl _)
+  compileContract_refines truthDeployment rfl
+    (built rfl (Creation.buildWith_eq truthRuntime sameTruth) _)
 
 noncomputable def ctorStoreLayout : Layout :=
   { storage := ctorStoreConfig.storageBackend.locate?, selectors := [] }
@@ -58,7 +78,7 @@ def ctorStoreImage : Creation.Output :=
   (Creation.build storeInput CtorStore.contract).toOption.get (by decide +kernel)
 
 theorem ctorStore : Stele.contractRefinement ctorStoreConfig ctorStoreImage.initcode CtorStore.contract :=
-  compileContract_refines store rfl (built (layout := storeInput) rfl _)
+  compileContract_refines store rfl (built (layout := storeInput) rfl rfl _)
 
 theorem empty_runtime : ctorStoreImage.runtime = [.push0,.push0,.revert] := by decide +kernel
 
@@ -71,11 +91,11 @@ def scaleId := 0xf51e181a
 private def ids : List Nat := [ownerId,quoteId,scaleId]
 private def bytes (n : Nat) := ByteArray.mk (beBytes 4 n).toArray
 private theorem ownerHash :
-    (KEC (String.toByteArray "owner()")).extract 0 4 = bytes ownerId := by decide +kernel
+    (KEC (String.toByteArray "owner()")).extract 0 4 = bytes ownerId := by apply SteleBridge.Selector.check <;> decide +kernel
 private theorem quoteHash :
-    (KEC (String.toByteArray "quote(uint256)")).extract 0 4 = bytes quoteId := by decide +kernel
+    (KEC (String.toByteArray "quote(uint256)")).extract 0 4 = bytes quoteId := by apply SteleBridge.Selector.check <;> decide +kernel
 private theorem scaleHash :
-    (KEC (String.toByteArray "scale()")).extract 0 4 = bytes scaleId := by decide +kernel
+    (KEC (String.toByteArray "scale()")).extract 0 4 = bytes scaleId := by apply SteleBridge.Selector.check <;> decide +kernel
 
 private theorem selectors : Layout.Agrees { storage := config.storageBackend.locate?, selectors := ids } config contract := by
   refine ⟨?_,rfl,rfl,(by intro d h; cases h),fun h => (h rfl).elim,by intro d h; cases h⟩
@@ -107,13 +127,23 @@ def tinyImmutableImage : Creation.Output :=
 
 theorem tinyImmutable :
     Stele.contractRefinement TinyImmutable.config tinyImmutableImage.initcode TinyImmutable.contract :=
-  compileContract_refines Tiny.selectors rfl (built (layout := Tiny.input) rfl _)
+  compileContract_refines Tiny.selectors rfl (built (layout := Tiny.input) rfl rfl _)
+
+private theorem tokenCompiled : compile tokenLayout ERC20.erc20Contract = .ok erc20Code := by
+  have ing : Ingest.extended tokenLayout ERC20.erc20Contract =
+      Ingest.extended erc20Layout ERC20.erc20Contract := rfl
+  have h := erc20Compiled
+  unfold compile compileWith at h ⊢
+  rw [ing]
+  exact h
 
 def erc20Image : Creation.Output :=
-  (Creation.build tokenLayout ERC20.erc20Contract).toOption.get (by decide +kernel)
+  (Creation.buildWith tokenLayout ERC20.erc20Contract erc20Runtime).toOption.get
+    (by decide +kernel)
 
 theorem erc20Deployment :
     Stele.contractRefinement erc20Config erc20Image.initcode ERC20.erc20Contract :=
-  compileContract_refines erc20Agrees rfl (built (layout := tokenLayout) rfl _)
+  compileContract_refines erc20Agrees rfl
+    (built rfl (Creation.buildWith_eq erc20Runtime tokenCompiled) _)
 
 end SteleBridge.Auto

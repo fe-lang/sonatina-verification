@@ -9,7 +9,6 @@ address of its first byte. Patching the image agrees with substituting all
 the names simultaneously, even for repeated uses of one immutable.
 -/
 set_option autoImplicit false
-set_option genInjectivity false
 namespace SteleBridge.Template
 open Sonatina EvmBridge Ethereum Reasoning.Theory Reasoning.Immutables
 
@@ -18,6 +17,54 @@ def sites (pc : Nat) (ops : List Opcode) : List (Nat × Nat × String) :=
 
 def image (ops : List Opcode) := EvmBridge.codeBytes ops
 def relocations (ops : List Opcode) : Layout := ⟨sites 0 ops⟩
+
+/-- The constructor needs only the byte count and relocation sites. Carrying
+these separately lets kernel-checked deployments reuse a runtime certificate
+without normalizing the runtime compiler again. -/
+structure Summary where
+  size : Nat
+  patches : List (Nat × Nat × String)
+
+def summary (ops : List Opcode) : Summary := ⟨(image ops).size,sites 0 ops⟩
+
+def Summary.check (s : Summary) (r : Except String (List Opcode)) : Option (List Opcode) :=
+  match r with
+  | .error _ => none
+  | .ok ops =>
+    if (image ops).size == s.size && sites 0 ops == s.patches then some ops else none
+
+theorem Summary.checked {s : Summary} {r : Except String (List Opcode)}
+    (h : (s.check r).isSome) :
+    r = .ok ((s.check r).get h) ∧ summary ((s.check r).get h) = s := by
+  generalize eq : s.check r = o at *
+  cases o with
+  | none => cases h
+  | some ops =>
+    rcases s with ⟨size,patches⟩
+    cases r with
+    | error => contradiction
+    | ok code =>
+      simp only [check] at eq
+      split at eq
+      next good =>
+        cases eq
+        obtain ⟨sizeEq,sitesEq⟩ := Bool.and_eq_true _ _ |>.mp good
+        exact ⟨rfl,congrArg₂ Summary.mk (eq_of_beq sizeEq) (eq_of_beq sitesEq)⟩
+      · contradiction
+
+/-- Kernel-checked metadata for a separately prepared runtime. -/
+structure Ready where
+  info : Summary
+  result : Except String (List Opcode)
+  accepted : (info.check result).isSome
+
+def Ready.code (r : Ready) : List Opcode := (r.info.check r.result).get r.accepted
+
+theorem Ready.compiled (r : Ready) : r.result = .ok r.code :=
+  (Summary.checked r.accepted).1
+
+theorem Ready.link (r : Ready) : summary r.code = r.info :=
+  (Summary.checked r.accepted).2
 
 private theorem cons (o : Opcode) (ops : List Opcode) :
     image (o :: ops) = (⟨o.bytes.toArray⟩ : ByteArray) ++ image ops := by

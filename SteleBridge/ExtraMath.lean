@@ -7,8 +7,6 @@ signed input convention the admissibility check establishes a clear sign bit.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Frontend.Stele
 

@@ -20,8 +20,6 @@ target is the Cancun semantics of EVMLean pinned in CITATIONS.md.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina
 
 universe u

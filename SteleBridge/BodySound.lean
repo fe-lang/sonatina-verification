@@ -3,8 +3,6 @@ import SteleBridge.Certify
 
 /-! # Contract between body simulation and the ABI decoder -/
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open EvmBridge Sonatina Sonatina.Sequent Frontend.Stele Frontend.Stele.Internal
 
@@ -20,12 +18,16 @@ def Invoke (x : Tx) (cfg : Stele.Config) (c : Stele.ContractDecl)
   ∀ {r}, Stele.ExecTransitionBody cfg c x.state args t.body r imms →
     Stele.steleExec cfg c imms x.σ x.σ₀ x.gas x.A x.I r (.abi t.returnType)
 
+/-- Parameters decoded so far agree with the compiled frame. Scalar
+arguments cannot introduce storage aliases into the transition body. -/
+def Decoded {Γ : Internal.Ctx} (s : Locals Γ) (ρ : Env V Γ) (args imms : Stele.Store) : Prop :=
+  FrameSync s ρ ⟨args,imms⟩ ∧ ∀ n er ty, args.get? n ≠ some (.storageRef er ty)
+
 def BodySound (cfg : Stele.Config) (c : Stele.ContractDecl) (src : ContractDecl)
     (t : Stele.TransitionDecl) (ft : TransitionDecl) (imms : Stele.Store) : Prop :=
   ∀ (x : Tx) (p : Bool) (args : Stele.Store),
     (p = x.I.perm) → Invoke x cfg c imms args t →
-    ∀ {Γ : Internal.Ctx} (s : Locals Γ) (ρ : Env V Γ), Sync s ρ ⟨args,imms⟩ →
-    Names s → (∀ n er ty, args.get? n ≠ some (.storageRef er ty)) →
+    ∀ {Γ : Internal.Ctx} {s : Locals Γ} {ρ : Env V Γ}, Decoded s ρ args imms →
     ∀ {d}, body src ft.toFunctionDecl (.envelope ft.returnType .here) s = .ok (d : C [Pair] Γ) →
     ∀ k out, Builder.cmd (machineFor p) d ρ (initial x imms) k = some out →
     Match x cfg c imms p out

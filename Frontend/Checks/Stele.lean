@@ -5,8 +5,6 @@ import Frontend.Stele.Contracts
 /-! # Scalar ABI, scoped assignments and call resolution -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Frontend.Checks.Stele
 open Frontend.Stele Sonatina.Sequent
 

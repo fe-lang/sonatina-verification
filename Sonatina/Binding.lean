@@ -11,8 +11,6 @@ Language Implementations* (TU Delft, 2021), §§4.2–4.5.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u v
 
 namespace Sonatina.Binding

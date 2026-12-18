@@ -4,8 +4,6 @@ import Backend.Reg.Pure
 /-! # A budget can exclude even an equivalent program -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg.Checks.Diagnostic
 open Sequent
 

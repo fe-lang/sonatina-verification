@@ -12,8 +12,6 @@ the primitive contracts of the selected lowering.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.Storage
 
 open Prelude Sonatina.Sequent Sonatina.Typed

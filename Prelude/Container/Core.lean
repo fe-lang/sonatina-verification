@@ -13,8 +13,6 @@ morphism `Hom C D` has a map of the shapes and a backward map of the positions, 
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p s' p' s'' p'' u v z
 
 namespace Prelude

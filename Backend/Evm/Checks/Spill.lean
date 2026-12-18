@@ -8,8 +8,6 @@ import Backend.Evm.Lower
 /-! # Pressure, wide values, captured joins and placement policy -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Spill
 open Prelude Sequent Binding Typed Typed.Lower
 
@@ -160,17 +158,32 @@ theorem flatCosts :
 theorem tensorCosts :
     measure tensor 14 (batch 1) = some (318,21,40,some 4109,625,19) := by decide +kernel
 
-theorem resumeCosts :
-    measure captured 14 (batch 1) = some (278,21,20,some 1976,537,210) := by decide +kernel
+/- Keep the compiler reductions for each shared source in one kernel
+check. Cache the gas/result tuple instance for the compound decisions. -/
+section
+local instance : DecidableEq (Nat × Option Nat × Nat × Nat) := inferInstance
 
-theorem bypassCosts :
+private theorem capturedCosts :
+    measure captured 14 (batch 1) = some (278,21,20,some 1976,537,210) ∧
     measure captured 14 (batch 0) = some (278,21,20,some 1976,341,0) := by decide +kernel
 
+theorem resumeCosts :
+    measure captured 14 (batch 1) = some (278,21,20,some 1976,537,210) := capturedCosts.1
+
+theorem bypassCosts :
+    measure captured 14 (batch 0) = some (278,21,20,some 1976,341,0) := capturedCosts.2
+
+private theorem policyCosts :
+    measure medium 14 (.ofWords 12 0 []) = some (153,13,0,some 419,419,78) ∧
+    measure medium 6 (.ofWords 12 0 []) = some (157,6,8,some 805,364,78) := by decide +kernel
+
 theorem stackPolicy :
-    measure medium 14 (.ofWords 12 0 []) = some (153,13,0,some 419,419,78) := by decide +kernel
+    measure medium 14 (.ofWords 12 0 []) = some (153,13,0,some 419,419,78) := policyCosts.1
 
 theorem memoryPolicy :
-    measure medium 6 (.ofWords 12 0 []) = some (157,6,8,some 805,364,78) := by decide +kernel
+    measure medium 6 (.ofWords 12 0 []) = some (157,6,8,some 805,364,78) := policyCosts.2
+
+end
 
 /-- The last complete spill word fits exactly. Advancing the literal by
 one byte or allowing a jump between the address and store is unsafe. -/

@@ -136,20 +136,19 @@ def ReadOnlyMatches (σ : AccountMap) (available : UInt256) (g : Nat)
   | .reverted data =>
     ∃ gas', result = .ok (.revert gas' ⟨data.toArray⟩) ∧ gas'.toNat + g = available.toNat
 
-private theorem endsIn_account (σ σ₀ : AccountMap) (gasAvail : UInt256)
-    (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
-    (env : EnvRel cd I)
-    (policy : ∀ a, P a → a = .log ∧ I.perm = true)
+private theorem endsIn_account (x : OracleEntry) (load : x.Loaded cd code)
+    (policy : ∀ a, P a → a = .log ∧ x.I.perm = true)
     (path : Machine.EndsIn cd code P ⟨0, [], World.entry st⟩ g out) :
-    (gasAvail.toNat < g ∧ Ξ σ σ₀ gasAvail A I = .error .OutOfGass) ∨
-    ReadOnlyMatches σ gasAvail g out (Ξ σ σ₀ gasAvail A I) := by
-  have rel := entry_rel (st := st) σ σ₀ gasAvail A I bytes
-  have run := account_end len rel env policy path (fuel := gasAvail.toNat + 1) (Nat.lt_succ_self _)
+    (x.gas.toNat < g ∧ x.result = .error .OutOfGass) ∨
+    ReadOnlyMatches x.σ x.gas g out x.result := by
+  obtain ⟨len,bytes,env⟩ := load
+  change x.I.code = codeBytes code at bytes
+  have rel := entry_rel (st := st) x.σ x.σ₀ x.gas x.A x.I bytes
+  have run := account_end len rel env policy path (fuel := x.gas.toNat + 1) (Nat.lt_succ_self _)
   unfold runX at run
   rw [← bytes] at run
   unfold fresh at run
-  rw [Ξ.eq_1]
+  rw [OracleEntry.result, Ξ.eq_1]
   rcases run with ⟨low, oog⟩ | ⟨last, charge, same, done⟩
   · rw [oog]
     exact .inl ⟨low, rfl⟩
@@ -157,31 +156,26 @@ private theorem endsIn_account (σ σ₀ : AccountMap) (gasAvail : UInt256)
     right
     cases out with
     | returned =>
-      change last.accountMap = σ at same
+      change last.accountMap = x.σ at same
       rw [← same]
       exact ⟨last.machineState.gasAvailable.toUInt256, last.substate, rfl, charge⟩
     | reverted => exact ⟨last.machineState.gasAvailable.toUInt256, rfl, charge⟩
 
 /-- No storage or log instructions executed. The code can contain such
 instructions on other paths. Both permissions and absent owners are allowed. -/
-theorem endsIn_to_Ξ_readOnly (σ σ₀ : AccountMap) (gasAvail : UInt256)
-    (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
-    (env : EnvRel cd I)
+theorem endsIn_to_Ξ_readOnly (x : OracleEntry) (load : x.Loaded cd code)
     (path : Machine.EndsIn cd code (fun _ => False) ⟨0, [], World.entry st⟩ g out) :
-    (gasAvail.toNat < g ∧ Ξ σ σ₀ gasAvail A I = .error .OutOfGass) ∨
-    ReadOnlyMatches σ gasAvail g out (Ξ σ σ₀ gasAvail A I) :=
-  endsIn_account σ σ₀ gasAvail A I len bytes env (fun _ h => h.elim) path
+    (x.gas.toNat < g ∧ x.result = .error .OutOfGass) ∨
+    ReadOnlyMatches x.σ x.gas g out x.result :=
+  endsIn_account x load (fun _ h => h.elim) path
 
 /-- A log-only execution also preserves accounts, including absent owners. -/
-theorem endsIn_to_Ξ_logs (σ σ₀ : AccountMap) (gasAvail : UInt256)
-    (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
-    (env : EnvRel cd I) (perm : I.perm = true)
+theorem endsIn_to_Ξ_logs (x : OracleEntry) (load : x.Loaded cd code)
+    (perm : x.I.perm = true)
     (path : Machine.EndsIn cd code (fun a => a = .log) ⟨0, [], World.entry st⟩ g out) :
-    (gasAvail.toNat < g ∧ Ξ σ σ₀ gasAvail A I = .error .OutOfGass) ∨
-    ReadOnlyMatches σ gasAvail g out (Ξ σ σ₀ gasAvail A I) :=
-  endsIn_account σ σ₀ gasAvail A I len bytes env (fun _ h => ⟨h, perm⟩) path
+    (x.gas.toNat < g ∧ x.result = .error .OutOfGass) ∨
+    ReadOnlyMatches x.σ x.gas g out x.result :=
+  endsIn_account x load (fun _ h => ⟨h, perm⟩) path
 
 private theorem storeOp {a : Nat} (hit : m.access code = some (.sstore a)) :
     nth? code m.pc = some .sstore := by
@@ -287,7 +281,7 @@ private theorem write_step (existsOwner : cd.present = true) (len : (encode code
 /-- A changed cell witnesses the first write, while the second-write price
 excludes further writes. No assumptions on the initial storage values are
 needed in the absence of reads. -/
-private theorem write_end (existsOwner : cd.present = true) (len : (encode code).length < wordMod)
+private theorem write_end (inputs : cd.present = true ∧ (encode code).length < wordMod)
     (rel : StateRel code m s) (env : EnvRel cd s.executionEnv)
     (owner : s.accountMap.get? s.executionEnv.codeOwner = some acc)
     (allowed : ∀ a, P a → a = .sstore 0)
@@ -302,6 +296,7 @@ private theorem write_end (existsOwner : cd.present = true) (len : (encode code)
           (acc.updateStorage (ofNat 0) (ofNat (final 0))) ∧
         runX code fuel s = .ok (.success last ⟨data.toArray⟩)
     else runX code fuel s = .error .StaticModeViolation := by
+  obtain ⟨existsOwner,len⟩ := inputs
   generalize heq : Outcome.returned data final logs = out at path
   induction path generalizing s fuel with
   | @halt m out step ok =>
@@ -376,22 +371,22 @@ def WriteOnlyMatches (I : ExecutionEnv) (σ : AccountMap) (acc : Account)
 
 /-- Exact one-write update or the static-mode exception. The private
 storage sentinel used to witness a write need not match the real account. -/
-theorem endsIn_to_Ξ_writeOnly (σ σ₀ : AccountMap) (gasAvail : UInt256)
-    (A : Substate) (I : ExecutionEnv)
-    (len : (encode code).length < wordMod) (bytes : I.code = codeBytes code)
-    (env : EnvRel cd I) (existsOwner : cd.present = true) (present : σ.get? I.codeOwner = some acc)
+theorem endsIn_to_Ξ_writeOnly (x : OracleEntry) (load : x.Loaded cd code)
+    (existsOwner : cd.present = true) (present : x.σ.get? x.I.codeOwner = some acc)
     (allowed : ∀ a, P a → a = .sstore 0)
     (path : Machine.EndsIn cd code P ⟨0, [], World.entry st⟩ g (.returned data final logs))
     (changed : final 0 ≠ st 0) (cost : g < 44200) :
-    (gasAvail.toNat < g ∧ Ξ σ σ₀ gasAvail A I = .error .OutOfGass) ∨
-    WriteOnlyMatches I σ acc gasAvail g data (final 0) (Ξ σ σ₀ gasAvail A I) := by
-  have rel := entry_rel (st := st) σ σ₀ gasAvail A I bytes
-  have run := write_end existsOwner len rel env present allowed path changed cost
-    (fuel := gasAvail.toNat + 1) (Nat.lt_succ_self _)
+    (x.gas.toNat < g ∧ x.result = .error .OutOfGass) ∨
+    WriteOnlyMatches x.I x.σ acc x.gas g data (final 0) x.result := by
+  obtain ⟨len,bytes,env⟩ := load
+  change x.I.code = codeBytes code at bytes
+  have rel := entry_rel (st := st) x.σ x.σ₀ x.gas x.A x.I bytes
+  have run := write_end ⟨existsOwner,len⟩ rel env present allowed path changed cost
+    (fuel := x.gas.toNat + 1) (Nat.lt_succ_self _)
   unfold runX at run
   rw [← bytes] at run
   unfold fresh at run
-  rw [Ξ.eq_1]
+  rw [OracleEntry.result, Ξ.eq_1]
   rcases run with ⟨low, oog⟩ | run
   · rw [oog]
     exact .inl ⟨low, rfl⟩
@@ -402,7 +397,7 @@ theorem endsIn_to_Ξ_writeOnly (σ σ₀ : AccountMap) (gasAvail : UInt256)
       obtain ⟨last, bound, le, map, done⟩ := run
       rw [done]
       refine ⟨last.machineState.gasAvailable.toUInt256, last.substate, ?_, bound, le⟩
-      change last.accountMap = σ.insert I.codeOwner _ at map
+      change last.accountMap = x.σ.insert x.I.codeOwner _ at map
       rw [← map]
       rfl
     · rw [if_neg perm] at run

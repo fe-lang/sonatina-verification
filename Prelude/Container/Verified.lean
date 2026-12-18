@@ -9,8 +9,6 @@ implementations. This is Aberlé's `FreeDep` with `>>=Dep`, `FreeDep⇒`, `∘De
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p s' p' s'' p'' u v w z w' z' w'' z'' u' v' i
 
 namespace Prelude.Container

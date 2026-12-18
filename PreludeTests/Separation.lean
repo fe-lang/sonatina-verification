@@ -8,8 +8,6 @@ writes up to `PRSA.Eqv` without `funext`), read-only `Copyable.bind`, executed f
 `rfl`, and mixed-universe `DepPoly.invariant`/`ImplDep.thread`. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 open Prelude Container
 
 namespace PreludeTests.Separation

@@ -11,8 +11,6 @@ import Sonatina.Sequent.Fuel
 /-! # A word guard controlling a Boolean-keyed heap of bounded amounts -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Dialects
 open Prelude Prelude.Container Sonatina.Sequent
 

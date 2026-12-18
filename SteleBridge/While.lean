@@ -7,8 +7,6 @@ The argument decreases on the fuel observation. No bound on the source
 counter or user-supplied loop invariant is necessary. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Sequent Binding Prelude Frontend.Stele Frontend.Stele.Internal
 open Sonatina.Frontend (TCmd TCons)
@@ -35,23 +33,44 @@ private def nextStep (test : Eval) (body : Block) (vs : List Param)
     let done ← Internal.resume vs (.there .here) scope
     return Internal.choose cond next done
 
+/-- Both continuations unpack exactly the frame written by the body.
+The exit and the step are fixed for all iterations. -/
+private structure LoopSpec (f : Eval) (b : Block) (s : Locals Γ) (D : Internal.Ctx) where
+  ty : Option RTy
+  i : Elem Pair D
+  k : Tail D
+  tail : TCons L (frame (locals b.writes s)) D Γ
+  step : TCons L (frame (locals b.writes s)) (frame (locals b.writes s) :: frame (locals b.writes s) :: D) Γ
+  leave : unpack k (locals b.writes s) s = .ok tail
+  enter : unpack (nextStep f b (locals b.writes s) ty i) (locals b.writes s) s = .ok step
+
+/-- The current packed values and unchanged outer frame jointly
+represent the source locals at an iteration boundary. -/
+private def LoopState (u : Site) (writes : List String) (s : Locals Γ) (l l' : Data)
+    (e : EVM.State) (t : State) (v : Val V (frame (locals writes s))) : Prop :=
+  Aligned u l' e t ∧ FrameUpdate s writes l l' v
+
+/-- The loop consumes a decreasing budget while the tail always uses
+the original observation budget. -/
+private def LoopSpec.Observed (spec : LoopSpec f b s D) (u : Site) (ρ : Env V Γ)
+    (v : Val V (frame (locals b.writes s))) (t : State) (n fuel : Nat) (out : Obs u D) : Prop :=
+  ∃ mid, Fuel.iterate (cons (machineFor u.p) spec.step ρ) v t n = some mid ∧
+    Fuel.resume (Sum.elim (cons (machineFor u.p) spec.tail ρ) Fuel.ret) mid fuel = some out
+
 private theorem rounds (read : Reads u f x) (body : Correct u b (Seq u xs))
-    (sync : Sync s ρ l) (names : Names s)
-    (ty : Option RTy) (i : Elem Pair D) (k : Tail D)
-    {tail step}
-    (leave : unpack k (locals b.writes s) s = .ok tail)
-    (enter : unpack (nextStep f b (locals b.writes s) ty i) (locals b.writes s) s = .ok step)
-    {fuel} {out : Obs u D} {mid}
-    (resume : Fuel.resume (Sum.elim (cons (machineFor u.p) tail ρ) Fuel.ret) mid fuel = some out)
-    (n : Nat) {l' e t v} (align : Aligned u l' e t)
-    (rest : Rest b.writes l l') (packed : Packed (locals b.writes s) l' v)
-    (path : Fuel.iterate (cons (machineFor u.p) step ρ) v t n = some mid) :
+    (frameOk : FrameSync s ρ l) (spec : LoopSpec f b s D)
+    {fuel out} (n : Nat) {l' e t v} (state : LoopState u b.writes s l l' e t v)
+    (observed : spec.Observed u ρ v t n fuel out) :
     ∃ r, Stele.ExecStmt u.cfg (u.fr l') e (.while x xs) r ∧
-      Post u l b.writes ty i k fuel r out := by
+      Post u l b.writes spec.ty spec.i spec.k fuel r out := by
+  obtain ⟨ty,i,k,tail,step,leave,enter⟩ := spec
   induction n generalizing l' e t v with
-  | zero => cases path
+  | zero => obtain ⟨_,path,_⟩ := observed; cases path
   | succ n ih =>
-    obtain ⟨Δ,sc,η,d,ok,sy,ns,stepEq⟩ := unpack_ok sync names enter packed rest (machineFor u.p)
+    obtain ⟨mid,path,resume⟩ := observed
+    obtain ⟨align,update⟩ := state
+    obtain ⟨Δ,sc,η,d,ok,sy,ns,stepEq⟩ := unpack_ok frameOk enter update (machineFor u.p)
+    have rest := update.1
     rw [Fuel.iterate, stepEq] at path
     cases one : cmd (machineFor u.p) d η t n with
     | none => rw [one] at path; cases path
@@ -80,7 +99,8 @@ private theorem rounds (read : Reads u f x) (body : Correct u b (Seq u xs))
         cases post with
         | normal next rest' sy'' _ send ret =>
           obtain ⟨v',pk,rfl⟩ := resumed sy'' send ret
-          obtain ⟨r,ex',post⟩ := ih next (fun a h => (rest' a h).trans (rest a h)) pk path
+          obtain ⟨r,ex',post⟩ := ih ⟨next,fun a h => (rest' a h).trans (rest a h),pk⟩
+            ⟨mid,path,resume⟩
           exact ⟨r,.whileTrue eq ex ex',post⟩
         | returned next rep =>
           cases path
@@ -98,7 +118,7 @@ private theorem rounds (read : Reads u f x) (body : Correct u b (Seq u xs))
         rw [Bool.eq_false_iff.mpr no] at eq
         obtain ⟨v',pk,rfl⟩ := resumed sy' finish run
         cases path
-        obtain ⟨_,_,_,_,exit,sy'',ns'',leaveEq⟩ := unpack_ok sync names leave pk rest (machineFor u.p)
+        obtain ⟨_,_,_,_,exit,sy'',ns'',leaveEq⟩ := unpack_ok frameOk leave ⟨rest,pk⟩ (machineFor u.p)
         refine ⟨_,.whileFalse eq,.normal align rest sy'' ns'' exit ?_⟩
         rw [← leaveEq]
         exact resume
@@ -122,6 +142,7 @@ theorem loop_ok (read : Reads u f x) (body : Correct u b (Seq u xs)) :
   simp only [Fuel.bind,Fuel.iter] at run
   cases path : Fuel.iterate (cons (machineFor u.p) step ρ) (prod init ρ) t fuel <;> rw [path] at run
   · cases run
-  exact rounds read body sync names ty i k leave enter run fuel align (fun _ _ => rfl) (pack_ok sync pk) path
+  exact rounds read body ⟨sync,names⟩ ⟨ty,i,k,tail,step,leave,enter⟩ fuel
+    ⟨align,fun _ _ => rfl,pack_ok sync pk⟩ ⟨_,path,run⟩
 
 end SteleBridge.Elab

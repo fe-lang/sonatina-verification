@@ -3,8 +3,6 @@ import SteleBridge.Elab
 /-! # Exact storage and immutable environment along block execution -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 
 open EvmBridge Sonatina Frontend.Stele Frontend.Stele.Internal

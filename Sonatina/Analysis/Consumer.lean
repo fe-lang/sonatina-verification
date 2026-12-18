@@ -9,8 +9,6 @@ At a binder the body runs with the selected fields and retained inputs.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u i j a b s p v o
 
 namespace Sonatina.Sequent.Consumer

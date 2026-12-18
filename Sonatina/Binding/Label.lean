@@ -11,8 +11,6 @@ actual occurrences, including when two destinations have the same type.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u v
 
 namespace Sonatina.Binding

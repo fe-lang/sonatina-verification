@@ -7,8 +7,6 @@ The environment must answer each request with the corresponding field of
 the executing call. The provider can share its runtime with other slices. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u r e
 
 namespace Sonatina.Typed.Lower

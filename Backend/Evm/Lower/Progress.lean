@@ -9,8 +9,6 @@ Charging one initial visit per enclosing loop suffices for all budgets.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e r err q
 
 namespace Sonatina.Typed.Lower

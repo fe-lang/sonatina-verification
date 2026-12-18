@@ -8,7 +8,6 @@ the compiled bytecode. The caller retains a nonempty disjoint frame.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
 set_option Elab.async false
 
 namespace Sonatina.Examples.Checks.Storage
@@ -82,12 +81,6 @@ private def path (cd : CallData) (d : Term) := do
   let .returned data st [] _ := execution.2 | none
   return (execution.1, data, st 0, st 1, st 2)
 
-theorem originalRun :
-    path sample.cd original = some (46344, beBytes 32 37, 0, wordMod + 37, 19) := by decide +kernel
-
-theorem eliminatedExec :
-    path sample.cd eliminated = some (24233, beBytes 32 37, 0, wordMod + 37, 19) := by decide +kernel
-
 private def aliasLoad := calldata 0 wordMod 0
 private def noOverwrite := calldata 0 1 1
 
@@ -101,13 +94,21 @@ theorem rejectAlias (pool : List Eligible) (cost : Artifact → Nat) :
     compileFor pool cost aliasLoad = none ∧ compileFor pool cost noOverwrite = none :=
   ⟨rfl, rfl⟩
 
-theorem aliasDiverges :
-    path aliasLoad original = some (46344, beBytes 32 1, 0, wordMod + 37, 19) ∧
-    path aliasLoad eliminated = some (24233, beBytes 32 13, 0, wordMod + 37, 19) := by decide +kernel
+-- Share the nested equality instance across the suite.
+local instance : DecidableEq (Option (Nat × Bytes × Nat × Nat × Nat)) := inferInstance
 
-theorem overwriteDiverges :
-    path noOverwrite original = some (46344, beBytes 32 37, 1, 0, 19) ∧
-    path noOverwrite eliminated = some (24233, beBytes 32 37, 13, 0, 19) := by decide +kernel
+private theorem runs :
+    (path sample.cd original = some (46344, beBytes 32 37, 0, wordMod + 37, 19) ∧
+     path sample.cd eliminated = some (24233, beBytes 32 37, 0, wordMod + 37, 19)) ∧
+    ((path aliasLoad original = some (46344, beBytes 32 1, 0, wordMod + 37, 19) ∧
+     path aliasLoad eliminated = some (24233, beBytes 32 13, 0, wordMod + 37, 19)) ∧
+    (path noOverwrite original = some (46344, beBytes 32 37, 1, 0, 19) ∧
+     path noOverwrite eliminated = some (24233, beBytes 32 37, 13, 0, 19))) := by decide +kernel
+
+theorem originalRun : type_of% runs.1.1 := runs.1.1
+theorem eliminatedExec : type_of% runs.1.2 := runs.1.2
+theorem aliasDiverges : type_of% runs.2.1 := runs.2.1
+theorem overwriteDiverges : type_of% runs.2.2 := runs.2.2
 
 private theorem chosenRun :
     Machine.Ends sample.cd (select (fun a => a.gas)).winner.term.code (entry state)

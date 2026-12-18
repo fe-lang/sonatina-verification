@@ -3,8 +3,6 @@ import Prelude
 /-! Checks for `Prelude.Relation`: paths, accessibility, computations, and loops. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 open Prelude
 
 namespace PreludeTests

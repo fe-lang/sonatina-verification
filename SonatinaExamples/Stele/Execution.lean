@@ -6,8 +6,6 @@ Execution is confined by the selected method. This constrains every
 intermediate access, including those on paths that stop with a revert. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SonatinaExamples.Stele.Reuse
 open Sonatina Sonatina.Sequent _root_.Frontend.Stele
 open Sonatina.Typed.Lower (callFields)

@@ -8,8 +8,6 @@ runtime decides whether reads are enabled and distinguishes an ownership
 fault from any clean stop. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed.Lower
 open Sequent Prelude
 

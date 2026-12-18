@@ -15,8 +15,6 @@ The agreement proof relates both to the configured Solidity layout.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge
 open Frontend.Stele SonatinaExamples.Stele
 
@@ -232,7 +230,7 @@ def admitExtended (src : ExtendedDecl) : Except String Unit := do
   admitHandler (bindings src) src.fallback
   Admission.transitionsIn (bindings src) src.transitions
 
-abbrev Compiled := Sonatina.Driver.Artifact (compilerFor mixedReturn).target
+abbrev Compiled := Sonatina.Typed.Driver.Artifact Static.target
 
 /-- Mixed scalar and void returns use the same typed target. -/
 def prepare (src : ExtendedDecl) : Except String Compiled :=
@@ -243,12 +241,10 @@ def prepare (src : ExtendedDecl) : Except String Compiled :=
     | .error _ => .error "scalar elaboration failed"
     | .ok d =>
       if Grants.safe true true d then
-        match (compilerFor mixedReturn).target.prepare d with
+        match Static.target.prepare d with
         | .error _ => .error "EVM lowering or assembly failed"
         | .ok a =>
-          if Sonatina.runtimeFits a.val.code then
-            if Static.checked a.val.source a.val.code true then .ok a.val
-            else .error "static monitor and ordinary lowering disagree"
+          if Sonatina.runtimeFits a.val.code then .ok a.val
           else .error "runtime exceeds EIP-170 limit"
       else .error "undeclared storage access"
 
@@ -263,9 +259,7 @@ theorem compile_ok {layout : Layout} {c : Stele.ContractDecl} {code}
     ∃ (src : ExtendedDecl) (a : Compiled),
       Ingest.extended layout c = .ok src ∧
       admitExtended src = .ok () ∧ elaborateExtended src = .ok a.source ∧
-      a.code = code ∧ (Sonatina.encode code).length < Sonatina.wordMod ∧
-      Grants.safe true true a.source = true ∧
-      Static.checked a.source a.code true = true := by
+      a.code = code ∧ (Sonatina.encode code).length < Sonatina.wordMod := by
   unfold compile compileWith at h
   cases hi : Ingest.extended layout c <;> rw [hi] at h
   · cases h
@@ -279,19 +273,14 @@ theorem compile_ok {layout : Layout} {c : Stele.ContractDecl} {code}
     · cases h
     next d he =>
       split at h
-      · rename_i hg
-        split at h
+      · split at h
         · cases h
         next a _ =>
           split at h
           · rename_i len
-            split at h
-            · rename_i monitor
-              cases h
-              exact ⟨src, a.val, rfl, ha, he.trans (congrArg Except.ok a.property.symm),
-                rfl, Nat.lt_of_le_of_lt ((Sonatina.runtimeFits_iff _).mp len) (by decide),
-                a.property.symm ▸ hg, monitor⟩
-            · cases h
+            cases h
+            exact ⟨src, a.val, rfl, ha, he.trans (congrArg Except.ok a.property.symm),
+              rfl, Nat.lt_of_le_of_lt ((Sonatina.runtimeFits_iff _).mp len) (by decide)⟩
           · cases h
       · cases h
 

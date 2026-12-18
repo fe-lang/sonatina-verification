@@ -12,8 +12,6 @@ those outside the caller's frame.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.Storage
 
 open Prelude Sonatina.Binding Sonatina.Sequent Sonatina.Typed

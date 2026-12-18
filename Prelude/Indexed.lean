@@ -8,8 +8,6 @@ lists. `All P xs` is stored as right-nested products without retaining runtime i
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u v w
 
 namespace Prelude

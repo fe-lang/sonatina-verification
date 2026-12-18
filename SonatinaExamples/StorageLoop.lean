@@ -10,8 +10,6 @@ command inherits its finite run and supplies its own safety derivation.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.StorageLoop
 
 open Prelude Sonatina.Sequent Sonatina.Typed

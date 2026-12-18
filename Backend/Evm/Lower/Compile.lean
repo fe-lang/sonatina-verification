@@ -3,8 +3,6 @@ import Backend.Evm.Lower.Program
 import Backend.Evm.Lower.Unused
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e r err b q
 
 namespace Sonatina.Typed.Lower

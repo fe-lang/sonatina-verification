@@ -8,8 +8,6 @@ and values on the way into the heap and values on the way out. Identity
 functions give the ordinary unencoded heap. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s v e p f
 
 namespace Sonatina.Sequent

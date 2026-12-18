@@ -13,8 +13,6 @@ is an independent coordinate of the certified search.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.Pressure
 open Prelude Binding Sequent Typed Typed.Lower
 

@@ -6,8 +6,6 @@ import Backend.Evm.Lower.Program
 /-! # Assembling and measuring typed EVM programs -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed.Driver
 
 universe u v w z

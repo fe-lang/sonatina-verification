@@ -12,8 +12,6 @@ or in one join handler. The observer records the entire returned word.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.Sharing
 
 open Prelude Sonatina.Sequent Sonatina.Binding

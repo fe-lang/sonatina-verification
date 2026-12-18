@@ -7,8 +7,6 @@ The mapping uses root zero. Hashing and event data share the two-word
 scratch region. Each primitive preserves all bytes at and above 64.
 -/
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.Erc20
 open Prelude Sequent Binding Typed
 

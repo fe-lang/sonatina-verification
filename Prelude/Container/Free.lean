@@ -10,8 +10,6 @@ in `Prop` with zero axioms.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p s' p' s'' p'' s''' p''' u v w z
 
 namespace Prelude.Container

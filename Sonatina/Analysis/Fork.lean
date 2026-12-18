@@ -10,8 +10,6 @@ interpretation and cost of any symbol.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Sequent.Fork
 open Prelude Binding
 

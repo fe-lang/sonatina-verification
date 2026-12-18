@@ -8,8 +8,6 @@ there. Only a binder extends the live register environment. Branches share
 the same scratch register, and joins and loops retain their captures. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg
 open Prelude Sequent Binding
 universe s p e v r err q

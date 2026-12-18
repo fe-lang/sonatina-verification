@@ -30,8 +30,6 @@ Shared Mutable Data Structures", LICS 2002, §4.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u v w z
 
 namespace Sonatina

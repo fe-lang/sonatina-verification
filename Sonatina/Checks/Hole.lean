@@ -9,8 +9,6 @@ A caller observes the pair returned by a tensor elimination or a case.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe o a b i j
 
 namespace Sonatina.Checks.Hole

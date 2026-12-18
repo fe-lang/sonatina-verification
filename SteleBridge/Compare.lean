@@ -3,8 +3,6 @@ import SteleBridge.ElabValue
 /-! # Scalar comparison at the unsigned-word boundary -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Frontend.Stele
 

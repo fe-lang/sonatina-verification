@@ -9,8 +9,6 @@ slot, even when its value is not a word. The provider supplies the admission
 and any clean stops. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed.WordStorage
 open Prelude Sonatina.Sequent
 

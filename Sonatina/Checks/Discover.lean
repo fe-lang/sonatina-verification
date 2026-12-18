@@ -3,8 +3,6 @@ import Sonatina.Analysis.Fork
 /-! # Support, admissibility and stable order in bounded discovery -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Discover
 open Sequent Binding Sonatina.Discover
 

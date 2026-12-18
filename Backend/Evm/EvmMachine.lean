@@ -17,8 +17,6 @@ CITATIONS.md. This machine does not model transaction gas exhaustion or refunds.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina
 
 abbrev Memory := Nat → UInt8
@@ -385,22 +383,82 @@ theorem Reaches.ends {cd : CallData} {code : List Opcode} {m m' : Machine} {g g'
   | refl m => rw [Nat.zero_add]; exact h'
   | step hs _ ih => rw [Nat.add_assoc]; exact .step hs (ih h')
 
-/-- The run of a program with at most `n` steps: the sum of the bounds of the gas, and the
-end of the run. -/
-def run (cd : CallData) (code : List Opcode) :
-    Nat → Machine → Option (Nat × Outcome)
-  | 0, _ => none
-  | n + 1, m =>
+private theorem drop_head (ops : List Opcode) (n : Nat) :
+    (ops.drop n).head? = nth? ops n := by
+  induction ops generalizing n with
+  | nil => cases n <;> rfl
+  | cons op ops ih => cases n with
+    | zero => rfl
+    | succ n => exact ih n
+
+private theorem drop_next (ops : List Opcode) (n : Nat) :
+    ops.drop (n+1) = (ops.drop n).tail := by
+  induction ops generalizing n with
+  | nil => cases n <;> rfl
+  | cons op ops ih => cases n with
+    | zero => rfl
+    | succ n => exact ih n
+
+/-- Fetch from a fresh program counter only on entry and on taken jumps.
+The fall-through path passes the unconsumed suffix to the next step. -/
+private def runFrom (cd : CallData) (code : List Opcode) :
+    Nat → Machine → List Opcode → Option (Nat × Outcome)
+  | 0, _, _ => none
+  | _ + 1, _, [] => none
+  | n + 1, m, op :: rest =>
+    if m.stack.length ≤ 1024 then
+      let gas := op.gasBound m.world.activeWords m.stack
+      match (m.exec cd code op).bind bounded with
+      | some (.next m') =>
+        let suffix := if m'.pc = m.pc + 1 then rest else code.drop m'.pc
+        (runFrom cd code n m' suffix).map fun p => (gas + p.1, p.2)
+      | some (.halt out) => some (gas,out)
+      | none => none
+    else none
+
+/-- The run of a program with at most `n` steps, returning the sum of the
+gas bounds and the outcome. The suffix cache is internal to the evaluator. -/
+def run (cd : CallData) (code : List Opcode) (n : Nat) (m : Machine) : Option (Nat × Outcome) :=
+  runFrom cd code n m (code.drop m.pc)
+
+/-- The suffix evaluator satisfies the original, PC-indexed step equation. -/
+theorem run_succ (cd : CallData) (code : List Opcode) (n : Nat) (m : Machine) :
+    run cd code (n+1) m =
       match m.step cd code with
       | some (.next m') => (run cd code n m').map fun p => (m.gasBound code + p.1, p.2)
       | some (.halt out) => some (m.gasBound code, out)
-      | none => none
+      | none => none := by
+  unfold run step gasBound
+  rw [← drop_head]
+  cases hc : code.drop m.pc with
+  | nil =>
+    by_cases size : m.stack.length ≤ 1024
+    · rw [if_pos size]; rfl
+    · rw [if_neg size]; rfl
+  | cons op rest =>
+    have advance (m' : Machine) :
+        (if m'.pc = m.pc + 1 then rest else code.drop m'.pc) = code.drop m'.pc := by
+      split
+      · next succ => rw [succ,drop_next,hc]; rfl
+      · rfl
+    rw [runFrom]
+    split
+    · have fetch : ((op :: rest).head?.bind fun o => (m.exec cd code o).bind bounded) =
+          (m.exec cd code op).bind bounded := rfl
+      rw [fetch]
+      cases (m.exec cd code op).bind bounded with
+      | none => rfl
+      | some step =>
+        cases step with
+        | halt => rfl
+        | next m' => dsimp only; rw [advance]; rfl
+    · rfl
 
 theorem run_oversized_entry {cd : CallData} {code : List Opcode} {m : Machine}
     (fuel : Nat) (over : 1024 < m.stack.length) : run cd code fuel m = none := by
   cases fuel with
   | zero => rfl
-  | succ n => rw [run, step, if_neg (Nat.not_le_of_lt over)]
+  | succ n => rw [run_succ, step, if_neg (Nat.not_le_of_lt over)]
 
 theorem run_sound {cd : CallData} {code : List Opcode} :
     ∀ (n : Nat) (m : Machine) (g : Nat) (r : Outcome),
@@ -408,17 +466,17 @@ theorem run_sound {cd : CallData} {code : List Opcode} :
   | 0, _, _, _, h => by cases h
   | n + 1, m, g, r, h => by
       cases hs : m.step cd code with
-      | none => simp only [run, hs] at h; cases h
+      | none => simp only [run_succ, hs] at h; cases h
       | some s =>
           cases s with
           | next m' =>
               cases hr : run cd code n m' with
-              | none => simp only [run, hs, hr] at h; cases h
+              | none => simp only [run_succ, hs, hr] at h; cases h
               | some p =>
-                  simp only [run, hs, hr] at h
+                  simp only [run_succ, hs, hr] at h
                   cases h
                   exact .step hs (run_sound n m' p.1 p.2 hr)
-          | halt out => simp only [run, hs] at h; cases h; exact .halt hs
+          | halt out => simp only [run_succ, hs] at h; cases h; exact .halt hs
 
 /-! ## Intermediate accesses -/
 
@@ -475,8 +533,6 @@ theorem Confined.atReach {cd : CallData} {code : List Opcode} {allowed : Access 
       | some _ => rw [ha] at safe; exact safe.2
 
 section ConfinedExecution
-
-set_option genInjectivity false
 
 /-- A prefix checks permission on the stack before each executed instruction.
 The instruction at the endpoint belongs to the continuation. -/
@@ -1192,10 +1248,10 @@ theorem entry_words {cd : CallData} {code : List Opcode} {st st' : Storage} {g :
 theorem Ends.complete {cd : CallData} {code : List Opcode} {m : Machine} {g : Nat}
     {r : Outcome} (h : Ends cd code m g r) : ∃ n, run cd code n m = some (g, r) := by
   induction h with
-  | halt hs => exact ⟨1, by rw [run, hs]⟩
+  | halt hs => exact ⟨1, by rw [run_succ, hs]⟩
   | step hs _ ih =>
     obtain ⟨n,hn⟩ := ih
-    exact ⟨n+1, by rw [run, hs]; exact congrArg (Option.map _) hn⟩
+    exact ⟨n+1, by rw [run_succ, hs]; exact congrArg (Option.map _) hn⟩
 
 /-- Both accumulated gas and terminal outcome are determined by the entry. -/
 theorem Ends.det {cd : CallData} {code : List Opcode} {m : Machine} {g₁ g₂ : Nat}

@@ -9,8 +9,6 @@ only needs to reach beneath the payload, regardless of the frame's size.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed.Lower
 
 structure Shuffle (n m : Nat) (rel : List Nat → List Nat → Prop) where

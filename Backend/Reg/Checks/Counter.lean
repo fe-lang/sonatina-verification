@@ -4,8 +4,6 @@ import Backend.Reg.Primitives
 cell. A captured Boolean selects return or rollback after the final write. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg.Checks.Counter
 open Prelude Sequent Cells
 

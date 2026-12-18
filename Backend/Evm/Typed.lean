@@ -18,8 +18,6 @@ tail so grouping sequences does not copy previously emitted instructions.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed
 
 open Prelude Sonatina.Binding

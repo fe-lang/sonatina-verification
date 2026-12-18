@@ -6,6 +6,7 @@ defaultTargets = ["Prelude", "PreludeTests", "Sonatina", "Backend", "Frontend", 
 autoImplicit = false
 relaxedAutoImplicit = false
 warningAsError = true
+genInjectivity = false
 
 [[lean_lib]]
 name = "Prelude"

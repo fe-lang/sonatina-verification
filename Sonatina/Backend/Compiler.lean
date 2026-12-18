@@ -9,8 +9,6 @@ post-state. The winning term must itself be authorized at the entry state.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p e v r err q b g lower fail
 
 namespace Sonatina.Backend

@@ -7,8 +7,6 @@ The other sorts and their interpretations remain free. Comparisons produce
 the structural sum of two units, with the right injection representing true. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s v
 
 namespace Sonatina.Sequent

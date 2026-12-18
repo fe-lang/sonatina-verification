@@ -9,8 +9,6 @@ and depends on the actual response. Reindexing uses pointwise response equalitie
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p s' p' s'' p'' u v w z w' z' w'' z''
 
 namespace Prelude.Container

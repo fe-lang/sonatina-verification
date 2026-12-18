@@ -10,8 +10,6 @@ carrier and a stop outcome.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p s' p' s'' p'' u v r e w z w' z' w'' z'' v' v'' e' i
 
 namespace Prelude.Container

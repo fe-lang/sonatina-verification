@@ -4,8 +4,6 @@ import SteleBridgeAuto.Transient
 the same numeric key. The runner checks the two maps independently. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Extended
 open Sonatina
 

@@ -4,8 +4,6 @@ import Backend.Evm.Lower.Interface
 /-! # Forward refinement of a fresh Cancun execution frame -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace EvmBridge
 open Sonatina Sonatina.Typed.Lower Ethereum Ethereum.EVM
 
@@ -27,6 +25,6 @@ noncomputable def cancunBridge : Backend.TargetBridge evmMachine where
   refine := by
     rintro cd code allowed w I ⟨σ,σ₀,gas,A⟩ g out ⟨entry,len,bytes,env,present,storage,perm⟩ path
     rw [entry] at path
-    exact endsIn_to_Ξ_words σ σ₀ gas A I len bytes env present storage perm path
+    exact endsIn_to_Ξ_words ⟨σ,σ₀,gas,A,I⟩ ⟨len,bytes,env⟩ present storage perm path
 
 end EvmBridge

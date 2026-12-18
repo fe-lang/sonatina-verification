@@ -90,15 +90,21 @@ def ImageStep (s : State) (gas : Nat) (stack : List UInt256)
 
 variable {cd : CallData} {code : List Opcode} {i : Nat} {s : State} {mem : Sonatina.Memory}
 
+/-- The executable prefix and PC identify the instruction independently of
+the bytes appended by the deployer. -/
+def ImagePC (cd : CallData) (code : List Opcode) (s : State) (i : Nat) (op : Opcode) : Prop :=
+  s.executionEnv.code.data.toList = encode code ++ cd.codeTail ∧
+  (encode code).length < wordMod ∧ nth? code i = some op ∧
+  s.machineState.pc = UInt256.ofNat (offset code i)
+
 theorem codesize_tail
-    (bytes : s.executionEnv.code.data.toList = encode code ++ cd.codeTail)
-    (len : (encode code).length < wordMod) (atPC : nth? code i = some .codesize)
-    (pc : s.machineState.pc = UInt256.ofNat (offset code i))
+    (imagePC : ImagePC cd code s i .codesize)
     (room : s.machineState.stack.length + 1 ≤ 1024)
     (mr : MemRel mem s.machineState.memory) :
     ImageStep s 2
       (UInt256.ofNat (wrap256 ((encode code).length + cd.codeTail.length)) :: s.machineState.stack)
       mem s.machineState.activeWords.toNat := by
+  obtain ⟨bytes,len,atPC,pc⟩ := imagePC
   have hd := decode_offset_tail bytes len atPC
   rw [← pc] at hd
   have hop := step_codesize s hd
@@ -113,17 +119,17 @@ theorem codesize_tail
       rw [ofNat_wrap256, ← h]
 
 theorem codecopy_tail (imm : cd.imm = fun _ => 0) {off src n : Nat} {xs : List UInt256}
-    (bytes : s.executionEnv.code.data.toList = encode code ++ cd.codeTail)
-    (len : (encode code).length < wordMod) (atPC : nth? code i = some .codecopy)
-    (pc : s.machineState.pc = UInt256.ofNat (offset code i))
-    (ho : off < wordMod) (hs : src < wordMod) (hn : n < wordMod)
+    (imagePC : ImagePC cd code s i .codecopy)
+    (words : off < wordMod ∧ src < wordMod ∧ n < wordMod)
     (stack : s.machineState.stack = UInt256.ofNat off :: UInt256.ofNat src :: UInt256.ofNat n :: xs)
     (room : xs.length ≤ 1024) (mr : MemRel mem s.machineState.memory) :
     ImageStep s (Opcode.codecopy.gasBound s.machineState.activeWords.toNat [off,src,n]) xs
       (memWriteBytes mem off (codeSlice cd code src n))
       (maxNat s.machineState.activeWords.toNat (memWords off n)) := by
+  obtain ⟨bytes,len,atPC,pc⟩ := imagePC
   have hd := decode_offset_tail bytes len atPC
   rw [← pc] at hd
+  obtain ⟨ho,hs,hn⟩ := words
   have hop := step_codecopy s hd
   have charge : memoryExpansionCost s .CODECOPY = expansion s.machineState.activeWords.toNat off n := by
     simp [memoryExpansionCost, memoryExpansionCost.μᵢ', stack, UInt256.toNat_ofNat_of_lt ho,

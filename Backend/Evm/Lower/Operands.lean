@@ -10,8 +10,6 @@ the environment belongs to enclosing handlers and loop entries.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e
 
 namespace Sonatina.Typed.Lower

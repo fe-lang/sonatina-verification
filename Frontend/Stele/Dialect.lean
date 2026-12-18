@@ -7,8 +7,6 @@ produce a structural sum. The ABI carries an explicit byte count when a
 dispatcher has both word and void returns. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Frontend.Stele
 open Sonatina Sonatina.Sequent Prelude
 

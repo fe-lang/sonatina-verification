@@ -7,8 +7,6 @@ Pointwise equality of container extensions without function extensionality.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p s' p' u v w
 
 namespace Prelude.Container

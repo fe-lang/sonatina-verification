@@ -8,8 +8,6 @@ of the excluded label through those binders. The proof applies to all
 source runs, even before the body receives a target layout. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e v r err
 
 namespace Sonatina.Sequent

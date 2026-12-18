@@ -9,8 +9,6 @@ chooses one admission. A pure supplier has both proofs at the same answer.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Admissions
 
 open Prelude Sonatina.Sequent Exchange

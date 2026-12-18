@@ -6,8 +6,6 @@ import Sonatina.Sequent.Fuel
 /-! # Scoped elaboration with differently represented locals -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Builder
 open Sequent Frontend
 

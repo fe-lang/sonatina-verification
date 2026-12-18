@@ -11,8 +11,6 @@ immutable declarations. No termination witness or gas budget is required.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge
 open Frontend.Stele Sonatina EvmBridge
 
@@ -41,8 +39,8 @@ Only fixed-width immutable immediates vary across deployments. -/
 theorem compile_refines (agree : layout.Agrees cfg c) (ok : compile layout c = .ok code)
     (fit : Stele.immutablesFit c imms) :
     Stele.runtimeRefinement cfg (runtimeCodeOf code imms) c imms := by
-  obtain ⟨src,a,hi,adm,he,rfl,small,hg,hc⟩ := compile_ok ok
-  exact storedRun (a := a) small hg hc (elaborateABI_sound agree hi adm he fit)
+  obtain ⟨src,a,hi,adm,he,rfl,small⟩ := compile_ok ok
+  exact storedRun (a := a) small (elaborateABI_sound agree hi adm he fit)
 
 theorem runtimeCodeOf_empty (code : List Opcode) :
     runtimeCodeOf code ∅ = EvmBridge.codeBytes code := by

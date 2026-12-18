@@ -7,8 +7,6 @@ A compiler proves its interpretation on well-tagged inputs. Raw instructions
 are total even on ill-tagged registers, which lowering excludes. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg
 open Prelude Sequent
 

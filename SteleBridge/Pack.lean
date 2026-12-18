@@ -8,8 +8,6 @@ environment, weakened past the slots introduced when unpacking.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Sonatina.Sequent Sonatina.Binding Sonatina.Frontend Prelude
 open Frontend.Stele Frontend.Stele.Internal Builder
@@ -127,15 +125,22 @@ private theorem unpack_general {E : Type}
     rw [cmd_cut,prod_var]
     exact run
 
+/-- Only names in the write set may change. The frame supplies exactly
+their updated values to the enclosing continuation. -/
+def FrameUpdate (s : Locals Γ) (writes : List String) (l l' : Data)
+    (v : Val V (frame (locals writes s))) : Prop :=
+  Rest writes l l' ∧ Packed (locals writes s) l' v
+
 theorem unpack_ok {E : Type} {writes : List String} {k : Tail D}
     {c : TCons L (frame (locals writes s)) D Γ} {v : Val V (frame (locals writes s))}
-    (sync : Sync s ρ l) (names : Names s)
+    (localsOk : FrameSync s ρ l)
     (ok : unpack k (locals writes s) s = .ok c)
-    (packed : Packed (locals writes s) l' v)
-    (rest : ∀ n, n ∉ writes → l'.get? n = l.get? n)
+    (update : FrameUpdate s writes l l' v)
     (m : Container.Machine (Eff L V) State E) :
     ∃ (Δ : Internal.Ctx) (s' : Locals Δ) (ρ' : Env V Δ) (d : C D Δ), k s' = .ok d ∧
       Sync s' ρ' l' ∧ Names s' ∧ cons m c ρ v = cmd m d ρ' := by
+  obtain ⟨sync,names⟩ := localsOk
+  obtain ⟨rest,packed⟩ := update
   refine unpack_general m k _ _ _ _ _ ?_ names ok packed
   intro a ha clean
   have unchanged : a.1.name ∉ writes := by

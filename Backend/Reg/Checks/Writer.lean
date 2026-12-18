@@ -8,8 +8,6 @@ The first result supplies the second key. The caller also returns its
 original argument, which must survive both invocations. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg.Checks.Writer
 open Prelude Sequent Cells
 

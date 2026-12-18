@@ -9,8 +9,6 @@ so the first component of a tuple is again nearest the top.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed.Lower
 
 def addr (i : Nat) := 64 + 32 * i

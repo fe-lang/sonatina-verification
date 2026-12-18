@@ -1,4 +1,3 @@
-import SteleBridge.TempRead
 import SteleBridge.Extra
 import SteleBridge.Keys
 import SteleBridge.ElabRange
@@ -12,8 +11,6 @@ short-circuit the continuation and yield a clean revert in both machines.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Sonatina.Sequent Sonatina.Binding Sonatina.Frontend Prelude
 open Frontend.Stele Frontend.Stele.Internal Builder

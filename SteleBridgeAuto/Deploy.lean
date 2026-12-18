@@ -8,8 +8,6 @@ Consequently the patched runtime observes exactly the immutable store that
 the contract semantics exposes, even if an initializer retains other names.
 -/
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge
 open Creation
 
@@ -23,11 +21,10 @@ theorem compileContract_refines (agree : layout.Agrees cfg c)
   cases h : Creation.build layout c <;> rw [h] at ok
   · contradiction
   cases ok
-  obtain ⟨src,ps,body,code,d,img,ing,adm,rc,params,pub,declared,parsed,safe,el,grants,normal,rfl⟩ :=
-    Creation.build_ok h
-  refine Stele.contractRefinement.of_runtime
-    (Creation.constructor agree dep ing adm params pub parsed safe el grants normal img) ?_
+  obtain ⟨p,valid,rc,declared,rfl⟩ := Creation.build_ok h
+  refine Stele.contractRefinement.of_runtime (Creation.constructor agree dep valid) ?_
   intro imms fit
+  let code := p.code
   have keys : ∀ site ∈ (Template.relocations code).sites,
       site.2.2 ∈ c.immutables.map Stele.ImmutableDecl.name := by
     intro site m

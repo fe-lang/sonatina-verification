@@ -14,8 +14,6 @@ codiagonal. The loop of a function body has its domain evidence and its function
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u v w z r r'
 
 namespace Prelude

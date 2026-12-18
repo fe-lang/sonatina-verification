@@ -8,8 +8,6 @@ and propositional types (`IsProp`) over Lean's native zero-axiom `Eq`.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u v w
 
 namespace Prelude

@@ -11,8 +11,6 @@ one succeeding only at odd budgets.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe s p e v r err
 
 namespace Sonatina.Sequent

@@ -8,8 +8,6 @@ The caller supplies the context and its observations.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe x x' y o
 
 namespace Sonatina.Hole

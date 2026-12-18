@@ -8,8 +8,6 @@ miss redundant cuts, or a thinning that retains a dead input.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Substitution
 open Binding Sequent
 

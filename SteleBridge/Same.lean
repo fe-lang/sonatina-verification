@@ -5,8 +5,6 @@ import SteleBridge.Selectors
 Only admitted forms need a positive equality test. In particular the test
 never traverses general memory values or foreign call declarations. -/
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Ingest
 open Stele
 

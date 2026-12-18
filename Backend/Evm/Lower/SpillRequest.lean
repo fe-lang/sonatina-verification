@@ -9,8 +9,6 @@ even when the operation uses scratch memory.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p e r err q
 
 namespace Sonatina.Typed.Lower.Spill

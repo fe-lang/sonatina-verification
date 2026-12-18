@@ -3,7 +3,6 @@ import SonatinaExamples.StorageLoop
 /-! # Executable storage loops, discarded writes and retained cells -/
 
 set_option autoImplicit false
-set_option genInjectivity false
 set_option Elab.async false
 
 namespace Sonatina.Examples.Checks.StorageLoop
@@ -73,32 +72,44 @@ private def execute (code : List Opcode) (n b : Nat) := do
   | .reverted [] => some (r.1, none)
   | _ => none
 
-theorem runLoop :
-    execute loopCode 0 0 = some (86,some (beBytes 32 0,9,wordMod + 77)) ∧
-    execute loopCode 5 0 = some (110841,some (beBytes 32 0,0,wordMod + 77)) ∧
-    execute loopCode 10 0 = some (221596,some (beBytes 32 0,0,wordMod + 77)) :=
-  ⟨by decide +kernel, by decide +kernel, by decide +kernel⟩
+-- Share the nested equality instance across the suite.
+local instance : DecidableEq (Option (Nat × Option (Bytes × Nat × Nat))) := inferInstance
 
-theorem revertLoop :
-    execute loopCode 0 1 = some (76,none) ∧
-    execute loopCode 5 1 = some (110831,none) ∧
-    execute loopCode 10 1 = some (221586,none) := ⟨by decide +kernel, by decide +kernel, by decide +kernel⟩
+private theorem loopSamples :
+    (execute loopCode 0 0 = some (86,some (beBytes 32 0,9,wordMod + 77)) ∧
+     execute loopCode 5 0 = some (110841,some (beBytes 32 0,0,wordMod + 77)) ∧
+     execute loopCode 10 0 = some (221596,some (beBytes 32 0,0,wordMod + 77))) ∧
+    (execute loopCode 0 1 = some (76,none) ∧
+     execute loopCode 5 1 = some (110831,none) ∧
+     execute loopCode 10 1 = some (221586,none)) := by decide +kernel
 
-theorem pairedLoop :
-    execute twiceCode 3 0 = some (66539,some (beBytes 32 0,0,wordMod + 77)) ∧
-    execute twiceCode 3 1 = some (66529,none) := by decide +kernel
+theorem runLoop : type_of% loopSamples.1 := loopSamples.1
+theorem revertLoop : type_of% loopSamples.2 := loopSamples.2
 
 /-- A real returning run and a rollback after three writes. Both take
 the certified two-round implementation. -/
 private def dst := Machine.store (Machine.store (Machine.store state 0 2) 0 1) 0 0
 
+private theorem paired :
+    Machine.run (sample 3 0).cd twiceCode (twiceCode.length*4) (entry state) =
+      some (66539,.returned (beBytes 32 0) dst []) ∧
+    Machine.run (sample 3 1).cd twiceCode (twiceCode.length*4) (entry state) =
+      some (66529,.reverted []) := ⟨rfl,rfl⟩
+
+theorem pairedLoop :
+    execute twiceCode 3 0 = some (66539,some (beBytes 32 0,0,wordMod + 77)) ∧
+     execute twiceCode 3 1 = some (66529,none) := by
+  unfold execute
+  rw [paired.1,paired.2]
+  exact ⟨rfl,rfl⟩
+
 private theorem returnedRun :
     Machine.Ends (sample 3 0).cd twiceCode (entry state) 66539 (.returned (beBytes 32 0) dst []) :=
-  Machine.run_sound (twiceCode.length*4) _ _ _ rfl
+  Machine.run_sound (twiceCode.length*4) _ _ _ paired.1
 
 private theorem revertedRun :
     Machine.Ends (sample 3 1).cd twiceCode (entry state) 66529 (.reverted []) :=
-  Machine.run_sound (twiceCode.length*4) _ _ _ rfl
+  Machine.run_sound (twiceCode.length*4) _ _ _ paired.2
 
 def returnedTicket : Ticket (sample 3 0) state (.returned (beBytes 32 0) dst []) :=
   receipt loopPool preferPair _ _ (ready 3 0) rfl returnedRun
@@ -141,8 +152,7 @@ theorem missingFinalWrite :
 theorem deadStore :
     metrics rollbackReady.val = (7,2,some 22109) ∧
     metrics (Candidate.choose (fun a => a.bytes) rollbackPool).winner.term = (3,2,some 4) ∧
-    execute rollbackCode 0 0 = some (22109,none) ∧ execute deadCode 0 0 = some (4,none) :=
-  ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+     execute rollbackCode 0 0 = some (22109,none) ∧ execute deadCode 0 0 = some (4,none) := by decide +kernel
 
 theorem bothConfined (x : Input) (st : Nat → Nat) (ref : Typed.WordStorage.Refines x.whole st)
     (write : x.grants (.sstore 0)) :

@@ -23,21 +23,23 @@ def FinalWorld (view : Observation) (cd : CallData) (P : Access → Prop) (owner
       LogsRel owner init logs last.substate
   | .reverted _ => True
 
+/-- Terminal bytes and residual state before Ξ projects the frame result. -/
+noncomputable def terminal (last : State) : Outcome → ExecutionResult State
+  | .returned data _ _ _ => .success last ⟨data.toArray⟩
+  | .reverted data => .revert last.machineState.gasAvailable.toUInt256 ⟨data.toArray⟩
+
 /-- The original account map and initial log prefix are fixed throughout the
 induction. The warm access set may change at each step. -/
-theorem endsIn_sim_full {view : Observation} {cd : CallData} {code : List Opcode} {allowed : Access → Prop}
-    {σ : AccountMap} {init : LogSeries} {m : Machine} {s : State} {g fuel : Nat} {out : Outcome}
-    (sim : FullSimulates view cd code allowed σ init)
-    (rel : FullStateRel cd code allowed σ init m s view)
-    (path : Machine.EndsIn cd code allowed m g out)
+theorem endsIn_sim_full (ctx : FrameCtx) {m : Machine} {s : State} {g fuel : Nat} {out : Outcome}
+    (sim : FullSimulates ctx.view ctx.cd ctx.code ctx.allowed ctx.initial ctx.logs)
+    (rel : FullStateRel ctx.cd ctx.code ctx.allowed ctx.initial ctx.logs m s ctx.view)
+    (path : Machine.EndsIn ctx.cd ctx.code ctx.allowed m g out)
     (enough : s.machineState.gasAvailable.toNat < fuel) :
-    (s.machineState.gasAvailable.toNat < g ∧ runImage code cd.codeTail fuel s = .error .OutOfGass) ∨
+    (s.machineState.gasAvailable.toNat < g ∧ runImage ctx.code ctx.cd.codeTail fuel s = .error .OutOfGass) ∨
     ∃ last : State, s.machineState.gasAvailable.toNat ≤ last.machineState.gasAvailable.toNat + g ∧
       last.machineState.gasAvailable.toNat ≤ s.machineState.gasAvailable.toNat ∧
-      FinalWorld view cd allowed s.executionEnv.codeOwner σ init out last ∧
-      runImage code cd.codeTail fuel s = .ok (match out with
-        | .returned data _ _ _ => .success last ⟨data.toArray⟩
-        | .reverted data => .revert last.machineState.gasAvailable.toUInt256 ⟨data.toArray⟩) := by
+      FinalWorld ctx.view ctx.cd ctx.allowed s.executionEnv.codeOwner ctx.initial ctx.logs out last ∧
+      runImage ctx.code ctx.cd.codeTail fuel s = .ok (terminal last out) := by
   induction path generalizing s fuel with
   | @halt m out step ok =>
     obtain _ | f := fuel
@@ -60,9 +62,9 @@ theorem endsIn_sim_full {view : Observation} {cd : CallData} {code : List Opcode
       exact .inl ⟨Nat.lt_add_right _ low, Xstep_X_X_except f _ _ _ oog⟩
     · obtain ⟨rfl, pos, _, nr, store, logs⟩ := tail
       rw [rel.1.code_eq] at he
-      have nextX : runImage code cd.codeTail (f+1) s = runImage code cd.codeTail f next :=
+      have nextX : runImage ctx.code ctx.cd.codeTail (f+1) s = runImage ctx.code ctx.cd.codeTail f next :=
         Xstep_X_X_continue f _ _ _ _ he rfl
-      have invariant : FullStateRel cd code allowed σ init n next view := by
+      have invariant : FullStateRel ctx.cd ctx.code ctx.allowed ctx.initial ctx.logs n next ctx.view := by
         refine ⟨nr, ?_⟩
         rw [env]
         exact ⟨rel.2.1, rel.2.2.1, store, logs⟩
@@ -71,6 +73,6 @@ theorem endsIn_sim_full {view : Observation} {cd : CallData} {code : List Opcode
       · exact .inl ⟨by omega, nextX.trans oog⟩
       · rw [env] at final
         refine .inr ⟨last, by omega, by omega, final, ?_⟩
-        cases out <;> exact nextX.trans hx
+        exact nextX.trans hx
 
 end EvmBridge

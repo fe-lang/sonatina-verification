@@ -9,8 +9,6 @@ determines the address at every reachable store, even on a back-edge.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed.Lower
 
 set_option backward.match.sparseCases false in

@@ -11,8 +11,6 @@ round trip also covers an absent cell and an explicitly stored zero.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Cells
 
 open Stele EvmBridge

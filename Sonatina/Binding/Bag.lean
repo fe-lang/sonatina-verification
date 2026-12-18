@@ -10,8 +10,6 @@ different permutations even at equal label types.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u v
 
 namespace Sonatina.Binding

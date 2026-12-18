@@ -13,8 +13,6 @@ The kernel compares the two sides of each equality.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.EvmMachine
 
 private abbrev p1 : Fin 32 := ⟨0, by decide⟩
@@ -321,7 +319,7 @@ theorem run_stop_full_stack (cd : CallData) (st : Nat → Nat) :
     Machine.run cd [.stop] 1 ⟨0, List.replicate 1024 0, World.entry st⟩ =
       some (0, .returned [] st []) := by
   have fits : (List.replicate 1024 (0 : Nat)).length ≤ 1024 := Nat.le_of_eq (height _)
-  rw [Machine.run, Machine.step]
+  rw [Machine.run_succ, Machine.step]
   dsimp only
   rw [if_pos fits]
   rfl

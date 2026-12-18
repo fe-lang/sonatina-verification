@@ -8,8 +8,6 @@ injection. Both components therefore use the same world relation, access
 policy and stop convention. Only the request and its contract are retagged. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe u p p₁ p₂ e e₁ e₂ r err
 
 namespace Sonatina.Typed.Lower

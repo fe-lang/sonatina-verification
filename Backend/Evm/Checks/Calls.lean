@@ -8,8 +8,6 @@ import Backend.Evm.Driver
 The second call consumes the result of the first. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed.Lower.Calls.Checks
 open Prelude Sequent
 

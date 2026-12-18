@@ -1,3 +1,4 @@
+import SteleBridge.Keccak
 import SteleBridgeAuto.Constructor.Build
 
 /-! # Two storage namespaces at key zero
@@ -84,11 +85,11 @@ theorem test_selector :
       show Nat.repr 256 = "256" by decide +kernel]
     decide +kernel
   rw [sig]
-  decide +kernel
+  apply SteleBridge.Selector.check <;> decide +kernel
 
 theorem peek_selector :
     (Ethereum.KEC (String.toByteArray (transitionSigStr peek))).extract 0 4
-      = ⟨#[0x59,0xe0,0x2d,0xd7]⟩ := by decide +kernel
+      = ⟨#[0x59,0xe0,0x2d,0xd7]⟩ := by apply SteleBridge.Selector.check <;> decide +kernel
 
 private theorem scalar (d : StorageDecl) (n : String) (t : d.ty = .elem (.int Reuse.uint256Int)) :
     Cells.Covers (atZero n) [d] := by

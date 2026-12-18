@@ -8,8 +8,6 @@ does not change the location. A memory location names the first slot.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Typed.Lower
 open Prelude Binding Sequent
 

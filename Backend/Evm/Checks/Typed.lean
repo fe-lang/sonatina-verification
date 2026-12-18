@@ -11,8 +11,6 @@ assembly result, with an explicit step budget. Bounds are accumulated by
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Typed
 
 open Sonatina.Binding Sonatina.Typed

@@ -7,8 +7,6 @@ import Backend.Reg.Exec
 /-! # Stateful execution through compiled register blocks -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg.Checks
 open Prelude Sequent Cells
 

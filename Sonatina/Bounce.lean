@@ -1,8 +1,6 @@
 import Init
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina
 universe u
 

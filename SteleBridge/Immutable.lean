@@ -2,8 +2,6 @@ import SteleBridge.Elab
 
 /-! # Immutable words implement the declared scalar representations. -/
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SteleBridge.Elab
 open Sonatina Frontend.Stele
 

@@ -8,8 +8,6 @@ import Sonatina.Sequent.Fuel
 /-! Exercise the pass on IR built independently of its matcher. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Rewrite
 
 open Prelude Sonatina.Sequent Sonatina.Sequent.Exchange

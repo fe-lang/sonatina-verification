@@ -6,8 +6,6 @@ import Sonatina.Backend.Program
 /-! # Register results from an owned counter and a retained caller -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Reg.Checks.Counter
 open Prelude Sequent Cells
 

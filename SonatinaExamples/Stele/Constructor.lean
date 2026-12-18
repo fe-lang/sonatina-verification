@@ -11,8 +11,6 @@ and publishes the result. Only the loader and publisher need relocation.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SonatinaExamples.Stele.Constructor
 open Sonatina Sonatina.Binding Sonatina.Sequent Sonatina.Typed Sonatina.Typed.Lower
 open _root_.Frontend.Stele _root_.Frontend.Stele.Constructor

@@ -8,8 +8,6 @@ alternatives and can compare them again under a different cost function.
 -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 universe y o x
 
 namespace Sonatina

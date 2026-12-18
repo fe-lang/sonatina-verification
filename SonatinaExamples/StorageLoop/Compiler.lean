@@ -10,8 +10,6 @@ The stop type distinguishes an unowned store from a source REVERT.
 Both clients use the same relation between owned cells and EVM storage. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Examples.StorageLoop
 
 open Prelude Sonatina.Sequent Sonatina.Typed

@@ -7,8 +7,6 @@ storage namespace. The values in the table cover both signed operands and
 the shift-operand ordering of the scalar frontend. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace SonatinaExamples.Checks.SteleExtras
 open Sonatina SonatinaExamples.Stele _root_.Frontend.Stele
 

@@ -7,8 +7,6 @@ The provider chooses the distinguished stop. Its contract identifies the
 exact stop, so a fault cannot discharge a clean rollback obligation. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Sequent
 open Prelude Prelude.Container
 

@@ -8,8 +8,6 @@ Compute f(f(x) + y). The first call must preserve y below its return
 address. The second consumes both operands and has an empty caller suffix. -/
 
 set_option autoImplicit false
-set_option genInjectivity false
-
 namespace Sonatina.Checks.Calls.Depth
 open Prelude Sequent Typed Typed.Lower Typed.Lower.Calls
 

@@ -1,3 +1,4 @@
+import SteleBridge.Keccak
 import Examples.Truth.Spec
 import Examples.Pow.Spec
 import Examples.Reuse.Spec
@@ -9,7 +10,7 @@ namespace SteleBridge
 
 theorem truthSelector :
     (Ethereum.KEC (String.toByteArray (Stele.transitionSigStr truthTransition))).extract 0 4
-      = ⟨#[0x9e,0x9f,0x51,0xd2]⟩ := by decide +kernel
+      = ⟨#[0x9e,0x9f,0x51,0xd2]⟩ := by apply SteleBridge.Selector.check <;> decide +kernel
 
 theorem powSelector :
     (Ethereum.KEC (String.toByteArray (Stele.transitionSigStr Pow.powTransition))).extract 0 4
@@ -20,7 +21,7 @@ theorem powSelector :
       ABI.intTypeToSigStr, show Nat.repr 256 = "256" by decide +kernel]
     decide +kernel
   rw [sig]
-  decide +kernel
+  apply SteleBridge.Selector.check <;> decide +kernel
 
 theorem fSelector :
     (Ethereum.KEC (String.toByteArray (Stele.transitionSigStr Reuse.fTransition))).extract 0 4
@@ -31,7 +32,7 @@ theorem fSelector :
       ABI.intTypeToSigStr, show Nat.repr 256 = "256" by decide +kernel]
     decide +kernel
   rw [sig]
-  decide +kernel
+  apply SteleBridge.Selector.check <;> decide +kernel
 
 theorem gSelector :
     (Ethereum.KEC (String.toByteArray (Stele.transitionSigStr Reuse.gTransition))).extract 0 4
@@ -42,6 +43,6 @@ theorem gSelector :
       ABI.intTypeToSigStr, show Nat.repr 256 = "256" by decide +kernel]
     decide +kernel
   rw [sig]
-  decide +kernel
+  apply SteleBridge.Selector.check <;> decide +kernel
 
 end SteleBridge
